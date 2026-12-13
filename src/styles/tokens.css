@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #111217;
+  --color-surface: #1b1d26;
+  --color-surface-2: #222532;
+  --color-well: #14161e;
+  --color-ink: #eef0f7;
+  --color-ink-2: #c5cbe0;
+  --color-muted: #848ca8;
+  --color-line: #2a2e3d;
+  --color-line-strong: #3a4054;
+  --color-accent: #7c62ff;
+  --color-accent-bright: #9b87ff;
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Inter",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    sans-serif;
+}
+
+.altera-grid {
+  background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(#262a38 1.1px, transparent 1.1px),
+    radial-gradient(#1b1e29 1px, transparent 1px);
+  background-size:
+    24px 24px,
+    96px 96px;
+}
+
+.altera-wire {
+  stroke-linecap: round;
+  transition:
+    stroke 180ms var(--ease-ui),
+    stroke-width 180ms var(--ease-ui),
+    filter 180ms var(--ease-ui),
+    opacity 180ms var(--ease-ui);
+}
+
+.altera-wire-active {
+  filter: drop-shadow(0 0 6px rgba(149, 128, 255, 0.55));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

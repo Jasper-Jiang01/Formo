@@ -14,9 +14,9 @@ export const inputs: Record<Kind, Kind[]> = {
   asset: [],
   brief: [],
   palette: ["asset"],
-  layout: [],
+  layout: ["asset"],
   style: ["asset"],
-  generate: ["asset", "brief", "palette", "layout", "style"],
+  generate: ["asset", "brief", "palette", "layout", "style", "generate"],
   edit: ["asset", "generate"],
   export: ["generate", "edit"],
 };
