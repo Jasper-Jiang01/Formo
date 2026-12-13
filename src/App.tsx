@@ -4,6 +4,7 @@ import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
+import { NodeEditDialog } from "@/components/nodes/NodeEditDialog.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export function App() {
@@ -14,7 +15,7 @@ export function App() {
   const toast = useCanvasStore((s) => s.toast);
 
   const handleFit = useCallback(() => {
-    fitView(window.innerWidth - 54, window.innerHeight - 52);
+    fitView(window.innerWidth, window.innerHeight);
   }, [fitView]);
 
   useEffect(() => {
@@ -45,6 +46,7 @@ export function App() {
         <LeftRail />
         <CanvasViewport />
         <BottomDock onFit={handleFit} />
+        <NodeEditDialog />
 
         {toast && (
           <div

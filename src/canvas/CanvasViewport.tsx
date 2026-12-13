@@ -1,5 +1,5 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
-import { useRef, type PointerEvent, type WheelEvent } from "react";
+import { useRef, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { AUX_KINDS, CORE_KINDS, NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { WireLayer } from "@/canvas/WireLayer.tsx";
@@ -12,11 +12,13 @@ export function CanvasViewport() {
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const pan = useCanvasStore((s) => s.pan);
   const scale = useCanvasStore((s) => s.scale);
+  const toolMode = useCanvasStore((s) => s.toolMode);
   const setPan = useCanvasStore((s) => s.setPan);
   const zoomBy = useCanvasStore((s) => s.zoomBy);
   const selectNode = useCanvasStore((s) => s.selectNode);
   const moveNode = useCanvasStore((s) => s.moveNode);
   const addNode = useCanvasStore((s) => s.addNode);
+  const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
 
   const dragRef = useRef<{
     type: "pan" | "node";
@@ -30,6 +32,7 @@ export function CanvasViewport() {
   const handleCanvasPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     selectNode(null);
+    toggleDrawer(false);
     dragRef.current = {
       type: "pan",
       startX: e.clientX,
@@ -41,7 +44,7 @@ export function CanvasViewport() {
   };
 
   const handleNodeStartDrag = (node: CanvasNode, e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || toolMode === "pan") return;
     e.stopPropagation();
     selectNode(node.id, e.shiftKey);
     dragRef.current = {
@@ -77,6 +80,13 @@ export function CanvasViewport() {
     zoomBy(Math.exp(-e.deltaY * 0.0014));
   };
 
+  const handleCanvasDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-node-card]")) return;
+    const worldX = Math.round((e.clientX - pan[0]) / scale);
+    const worldY = Math.round((e.clientY - pan[1]) / scale);
+    addNode("asset", worldX - 120, worldY - 80);
+  };
+
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
@@ -85,8 +95,11 @@ export function CanvasViewport() {
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onWheel={handleWheel}
+          onDoubleClick={handleCanvasDoubleClick}
           style={{ backgroundPosition: `${pan[0]}px ${pan[1]}px` }}
-          className="altera-grid fixed inset-0 top-[52px] left-[54px] overflow-hidden select-none"
+          className={`altera-grid fixed inset-0 overflow-hidden select-none ${
+            toolMode === "pan" ? "cursor-grab active:cursor-grabbing" : ""
+          }`}
         >
           <div
             style={{
@@ -109,15 +122,15 @@ export function CanvasViewport() {
       </ContextMenu.Trigger>
 
       <ContextMenu.Portal>
-        <ContextMenu.Content className="z-50 min-w-[200px] rounded-xl border border-line-strong bg-[#181a23]/95 p-1.5 text-xs text-ink shadow-2xl backdrop-blur-xl">
-          <ContextMenu.Label className="px-2 py-1 text-[11px] font-semibold text-muted">
+        <ContextMenu.Content className="altera-glass z-50 min-w-[188px] rounded-xl border border-line-strong p-1.5 text-xs text-ink">
+          <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
             核心节点
           </ContextMenu.Label>
           {CORE_KINDS.map((k) => (
             <ContextMenu.Item
               key={k}
               onSelect={() => addNode(k)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/20 hover:text-white"
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
               <span
                 className="h-2 w-2 rounded-full"
@@ -127,14 +140,14 @@ export function CanvasViewport() {
             </ContextMenu.Item>
           ))}
           <ContextMenu.Separator className="my-1 h-px bg-line" />
-          <ContextMenu.Label className="px-2 py-1 text-[11px] font-semibold text-muted">
+          <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
             辅助节点
           </ContextMenu.Label>
           {AUX_KINDS.map((k) => (
             <ContextMenu.Item
               key={k}
               onSelect={() => addNode(k)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/20 hover:text-white"
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
               <span
                 className="h-2 w-2 rounded-full"

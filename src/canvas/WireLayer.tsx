@@ -7,10 +7,10 @@ interface WireLayerProps {
 }
 
 function approxHeight(n: CanvasNode): number {
-  if (n.kind === "generate") return (n.directions?.length ?? 0) >= 3 ? 360 : 350;
+  if (n.kind === "generate") return (n.directions?.length ?? 0) >= 3 ? 290 : 280;
   if (n.kind === "edit") return 280;
-  if (n.kind === "asset" || n.kind === "brief" || n.kind === "style") return 245;
-  return 170;
+  if (n.kind === "asset" || n.kind === "brief" || n.kind === "style") return 190;
+  return 115;
 }
 
 export function WireLayer({ nodes, edges, selectedIds }: WireLayerProps) {
@@ -41,10 +41,10 @@ export function WireLayer({ nodes, edges, selectedIds }: WireLayerProps) {
             key={`${edge.from}-${edge.to}-${idx}`}
             d={d}
             fill="none"
-            stroke={paused ? "#3c4157" : active ? "#9580ff" : "#545b78"}
-            strokeWidth={active ? 2.5 : 2}
+            stroke={paused ? "var(--al-wire-idle)" : active ? "var(--al-accent-bright)" : "var(--al-wire-idle)"}
+            strokeWidth={active ? 2.4 : 1.75}
             strokeDasharray={paused ? "5 5" : undefined}
-            opacity={paused ? 0.5 : 1}
+            opacity={paused ? 0.35 : active ? 1 : 0.72}
             className={`altera-wire ${active ? "altera-wire-active" : ""}`}
           />
         );

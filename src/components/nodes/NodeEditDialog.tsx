@@ -1,0 +1,824 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { Download, Lock, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useState, type ChangeEvent, type MouseEvent } from "react";
+import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
+import { NODE_META } from "@core/graph.ts";
+import { analyzeImageSource } from "@core/imageAnalyzer.ts";
+import {
+  LAYER_LABELS,
+  renderArtworkSvg,
+  type ArtworkSpec,
+  type LayerKey,
+} from "@core/posterSvg.ts";
+import type { CanvasNode, DirectionItem } from "@core/types.ts";
+import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const ROLES = ["作为主图", "Logo", "已有原稿", "仅参考特征"];
+const LAYOUT_OPTIONS = ["大图沉浸", "票面分区", "杂志分栏", "模块网格"];
+const RATIO_OPTIONS = ["3:4", "1:1", "16:9", "9:16"];
+const STRENGTH_OPTIONS = ["轻微借鉴", "适中融合", "高度贴合"];
+const ALL_LAYERS: LayerKey[] = ["title", "sub", "cta", "badge", "bg"];
+
+const PRESET_PALETTES: { name: string; colors: string[] }[] = [
+  { name: "月夜紫", colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"] },
+  { name: "落日橙", colors: ["#211B19", "#6E2E1D", "#FF7749", "#FFB685", "#FFF1DA"] },
+  { name: "松林绿", colors: ["#0D1F1C", "#1B433B", "#14B8A6", "#6EE7D8", "#E6FAF6"] },
+];
+
+const COLOR_WORDS: Record<string, string> = {
+  橙: "#FF7749",
+  橘: "#FF7749",
+  紫: "#8B74FF",
+  蓝: "#3B82F6",
+  青: "#14B8A6",
+  绿: "#10B981",
+  红: "#EF4444",
+  粉: "#F472B6",
+  黄: "#FACC15",
+  金: "#F59E0B",
+  白: "#FFFFFF",
+  黑: "#111217",
+};
+
+export function NodeEditDialog() {
+  const editingNodeId = useCanvasStore((s) => s.editingNodeId);
+  const nodes = useCanvasStore((s) => s.nodes);
+  const closeEditor = useCanvasStore((s) => s.closeEditor);
+  const updateNode = useCanvasStore((s) => s.updateNode);
+  const showToast = useCanvasStore((s) => s.showToast);
+
+  const node = nodes.find((n) => n.id === editingNodeId) ?? null;
+  const [draft, setDraft] = useState<CanvasNode | null>(null);
+  const [selectedLayer, setSelectedLayer] = useState<LayerKey>("cta");
+  const [localCmd, setLocalCmd] = useState("");
+  const [newTag, setNewTag] = useState("");
+  const [newIdea, setNewIdea] = useState("");
+
+  useEffect(() => {
+    setDraft(node ? structuredClone(node) : null);
+    setSelectedLayer("cta");
+    setLocalCmd("");
+    setNewTag("");
+    setNewIdea("");
+  }, [editingNodeId]);
+
+  if (!node || !draft) return null;
+
+  const meta = NODE_META[draft.kind];
+
+  const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>, target: "asset" | "style") => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const analyzed = await analyzeImageSource(file);
+      if (target === "asset") {
+        setDraft((d) =>
+          d
+            ? {
+                ...d,
+                image: analyzed.dataUrl,
+                name: analyzed.name,
+                analyzedColors: analyzed.colors,
+                analyzedLock: analyzed.lockColor,
+                analyzedPaletteName: analyzed.paletteName,
+                analyzedRatio: analyzed.ratio,
+                analyzedLayouts: analyzed.layouts,
+                analyzedMoodTags: analyzed.moodTags,
+              }
+            : d,
+        );
+      } else {
+        setDraft((d) =>
+          d
+            ? {
+                ...d,
+                images: [analyzed.dataUrl, ...(d.images || []).filter((x) => x !== analyzed.dataUrl)].slice(0, 4),
+              }
+            : d,
+        );
+      }
+    } catch {
+      showToast("读取图片失败，请选择 PNG/JPG/WebP");
+    }
+  };
+
+  const updateArtwork = (patch: Partial<ArtworkSpec>) => {
+    if (!draft.artwork) return;
+    setDraft({ ...draft, artwork: { ...draft.artwork, ...patch } });
+  };
+
+  const setLayerColor = (layer: LayerKey, hex: string) => {
+    if (!draft.artwork) return;
+    setDraft({
+      ...draft,
+      artwork: {
+        ...draft.artwork,
+        layerColors: { ...(draft.artwork.layerColors || {}), [layer]: hex },
+      },
+    });
+  };
+
+  const getLayerColor = (art: ArtworkSpec, layer: LayerKey): string => {
+    if (art.layerColors?.[layer]) return art.layerColors[layer]!;
+    if (layer === "bg") return art.bg;
+    if (layer === "cta" || layer === "badge") return art.accent;
+    return art.fg;
+  };
+
+  const applyLocalInstruction = () => {
+    if (!draft.artwork || !localCmd.trim()) return;
+    const phrase = localCmd.trim();
+    const hexMatch = phrase.match(/#[0-9a-f]{6}/i)?.[0];
+    const wordColor = Object.entries(COLOR_WORDS).find(([w]) => phrase.includes(w))?.[1];
+    const quotedText = phrase.match(/[「“"【](.+?)[」”"】]/)?.[1];
+
+    const nextArt: ArtworkSpec = structuredClone(draft.artwork);
+    let changed = false;
+
+    if (hexMatch || wordColor) {
+      nextArt.layerColors = { ...(nextArt.layerColors || {}), [selectedLayer]: hexMatch || wordColor! };
+      changed = true;
+    }
+    if (quotedText && selectedLayer !== "bg") {
+      nextArt[selectedLayer] = quotedText.slice(0, 32);
+      changed = true;
+    }
+    if (!changed) {
+      showToast("未识别颜色或引号内文字，如：把按钮改成橙色，或「立即预约」");
+      return;
+    }
+    setDraft({ ...draft, artwork: nextArt, reason: `局部调整「${LAYER_LABELS[selectedLayer]}」：${phrase}` });
+    setLocalCmd("");
+    showToast(`已仅修改「${LAYER_LABELS[selectedLayer]}」，其他区域保持不变`);
+  };
+
+  const handleSvgClick = (e: MouseEvent<HTMLDivElement>) => {
+    const el = (e.target as HTMLElement).closest("[data-layer]") as HTMLElement | null;
+    const key = el?.dataset.layer as LayerKey | undefined;
+    if (key && ALL_LAYERS.includes(key)) {
+      setSelectedLayer(key);
+    }
+  };
+
+  const handleSave = () => {
+    updateNode(draft.id, draft, `已保存「${meta.label}」节点修改`);
+    closeEditor();
+  };
+
+  const setDirectionCount = (count: number) => {
+    const current = draft.directions || [];
+    const baseArt: ArtworkSpec = current[0]?.artwork || {
+      layout: "hero",
+      ratio: "3:4",
+      bg: "#12162E",
+      fg: "#F5F7FF",
+      accent: "#8B74FF",
+      colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"],
+      image: "/moon.png",
+      title: "月球漫游",
+      sub: "12 月 19 日 19:30 · 佘山天文台",
+      badge: "NO. 07",
+      cta: "立即报名",
+    };
+    const layouts: ArtworkSpec["layout"][] = ["hero", "ticket", "split", "grid"];
+    const names = ["氛围沉浸", "票面秩序", "杂志分栏", "模块网格"];
+    const next: DirectionItem[] = Array.from({ length: count }, (_, i) => {
+      if (current[i]) return current[i]!;
+      return {
+        id: `dir-${draft.id}-${i}-${Date.now()}`,
+        label: "ABCD"[i] || "A",
+        concept: names[i % 4]!,
+        rationale: `基于当前画布灵感生成的「${names[i % 4]}」方案`,
+        artwork: { ...structuredClone(baseArt), layout: layouts[i % 4]! },
+      };
+    });
+    setDraft({ ...draft, directions: next, source: `${count} 个差异方向` });
+  };
+
+  const isSplitEdit = draft.kind === "edit" && Boolean(draft.artwork);
+
+  return (
+    <Dialog.Root open={Boolean(draft)} onOpenChange={(open) => !open && closeEditor()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Content
+          className={`fixed top-1/2 left-1/2 z-50 max-h-[88vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line-strong bg-surface p-6 text-ink shadow-[0_28px_72px_rgba(0,0,0,0.75)] focus:outline-none ${
+            isSplitEdit ? "w-[min(860px,94vw)]" : "w-[min(560px,92vw)]"
+          }`}
+        >
+          {/* Header */}
+          <div className="mb-5 flex items-center justify-between border-b border-line pb-4">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: meta.color, boxShadow: `0 0 10px ${meta.color}` }}
+              />
+              <Dialog.Title className="text-base font-semibold text-white">
+                {isSplitEdit
+                  ? `局部编辑 · 当前选中「${LAYER_LABELS[selectedLayer]}」`
+                  : `编辑「${meta.label}」节点`}
+              </Dialog.Title>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                aria-label="关闭"
+                className="grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </Dialog.Close>
+          </div>
+
+          {/* Body by Node Kind */}
+          <div className="space-y-4 text-sm">
+            {draft.kind === "brief" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">项目 / 活动标题</label>
+                  <input
+                    value={draft.title || ""}
+                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                    className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">需求描述</label>
+                  <textarea
+                    rows={4}
+                    value={draft.text || ""}
+                    onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                    className="w-full resize-y rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    创意切入点（点选切换，可新增）
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(draft.ideas || []).map((idea) => (
+                      <button
+                        key={idea}
+                        type="button"
+                        onClick={() =>
+                          setDraft({ ...draft, idea: draft.idea === idea ? "" : idea })
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                          draft.idea === idea
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line-strong bg-well text-ink-2 hover:border-accent-bright"
+                        }`}
+                      >
+                        {idea}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      value={newIdea}
+                      onChange={(e) => setNewIdea(e.target.value)}
+                      placeholder="新增创意切入点，如：胶片颗粒"
+                      className="flex-1 rounded-lg border border-line bg-well px-3 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = newIdea.trim();
+                        if (!clean) return;
+                        setDraft({
+                          ...draft,
+                          ideas: [...new Set([...(draft.ideas || []), clean])],
+                          idea: clean,
+                        });
+                        setNewIdea("");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface-2 px-3 py-1.5 text-xs text-ink-2 hover:text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      添加
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {draft.kind === "asset" && (
+              <>
+                {draft.image && (
+                  <img
+                    src={draft.image}
+                    alt={draft.name || ""}
+                    className="h-44 w-full rounded-xl border border-line bg-well object-contain"
+                  />
+                )}
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/18 px-3.5 py-2 text-xs font-semibold text-[#e0d8ff] transition hover:bg-accent/30 hover:text-white">
+                    <Upload className="h-3.5 w-3.5" />
+                    上传 / 替换图片
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleImageUpload(e, "asset")}
+                    />
+                  </label>
+                  <span className="text-xs text-muted">自动提取 5 色阶 OKLab 色彩基因</span>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">参考图名称</label>
+                  <input
+                    value={draft.name || ""}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">图片用途</label>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {ROLES.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, role: r })}
+                        className={`rounded-lg border py-2 text-xs font-medium transition ${
+                          draft.role === r
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line bg-well text-muted hover:text-white"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {draft.kind === "palette" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">色板名称</label>
+                  <input
+                    value={draft.name || ""}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    快速切换内置色集
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {PRESET_PALETTES.map((p) => (
+                      <button
+                        key={p.name}
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            name: p.name,
+                            colors: [...p.colors],
+                            lockColor: p.colors[2],
+                          })
+                        }
+                        className="rounded-xl border border-line bg-well p-2 text-left transition hover:border-accent-bright"
+                      >
+                        <div className="mb-1.5 flex h-5 overflow-hidden rounded">
+                          {p.colors.map((c) => (
+                            <span key={c} className="flex-1" style={{ background: c }} />
+                          ))}
+                        </div>
+                        <span className="text-xs font-medium text-ink-2">{p.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    手动调色与锁定主色
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(draft.colors || []).map((c, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-col items-center gap-1 rounded-xl border border-line bg-well p-1.5"
+                      >
+                        <input
+                          type="color"
+                          value={c}
+                          onChange={(e) => {
+                            const next = [...(draft.colors || [])];
+                            const old = next[idx];
+                            next[idx] = e.target.value;
+                            setDraft({
+                              ...draft,
+                              colors: next,
+                              lockColor: draft.lockColor === old ? e.target.value : draft.lockColor,
+                            });
+                          }}
+                          className="h-9 w-12 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              lockColor: draft.lockColor === c ? "" : c,
+                            })
+                          }
+                          className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] ${
+                            draft.lockColor === c
+                              ? "bg-accent/30 text-white"
+                              : "text-muted hover:text-white"
+                          }`}
+                        >
+                          <Lock className="h-2.5 w-2.5" />
+                          {draft.lockColor === c ? "主色" : "锁定"}
+                        </button>
+                      </div>
+                    ))}
+                    {(draft.colors?.length ?? 0) < 8 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({ ...draft, colors: [...(draft.colors || []), "#8b74ff"] })
+                        }
+                        className="grid h-16 w-12 place-items-center rounded-xl border border-dashed border-line-strong text-muted hover:border-accent-bright hover:text-white"
+                        title="新增色块"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {draft.kind === "layout" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    构图骨架（可多选，分给不同方向）
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {LAYOUT_OPTIONS.map((opt) => {
+                      const active = (draft.layouts || []).includes(opt);
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            const cur = draft.layouts || [];
+                            const next = active
+                              ? cur.length > 1
+                                ? cur.filter((x) => x !== opt)
+                                : cur
+                              : [...cur, opt];
+                            setDraft({ ...draft, layouts: next });
+                          }}
+                          className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+                            active
+                              ? "border-accent-bright bg-accent/20 text-white"
+                              : "border-line bg-well text-muted hover:text-white"
+                          }`}
+                        >
+                          {active ? "✓ " : ""}
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">画幅比例</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {RATIO_OPTIONS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, ratio: r })}
+                        className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                          draft.ratio === r
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line bg-well text-muted hover:text-white"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {draft.kind === "style" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">情绪板名称</label>
+                  <input
+                    value={draft.name || ""}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/18 px-3.5 py-2 text-xs font-semibold text-[#e0d8ff] transition hover:bg-accent/30 hover:text-white">
+                    <Upload className="h-3.5 w-3.5" />
+                    添加参考图
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleImageUpload(e, "style")}
+                    />
+                  </label>
+                  <span className="text-xs text-muted">
+                    当前 {(draft.images || []).length} / 4 张
+                  </span>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    氛围与材质标签
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(draft.tags || []).map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-400/12 px-2.5 py-1 text-xs text-cyan-300"
+                      >
+                        {t}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({ ...draft, tags: (draft.tags || []).filter((x) => x !== t) })
+                          }
+                          className="text-cyan-300/70 hover:text-white"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      value={newTag}
+                      onChange={(e) => setNewTag(e.target.value)}
+                      placeholder="新增风格标签，如：胶片颗粒"
+                      className="flex-1 rounded-lg border border-line bg-well px-3 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = newTag.trim();
+                        if (!clean) return;
+                        setDraft({ ...draft, tags: [...new Set([...(draft.tags || []), clean])] });
+                        setNewTag("");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface-2 px-3 py-1.5 text-xs text-ink-2 hover:text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      添加
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">参考强度</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {STRENGTH_OPTIONS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, strength: s })}
+                        className={`rounded-lg border py-2 text-xs font-medium transition ${
+                          draft.strength === s
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line bg-well text-muted hover:text-white"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {draft.kind === "generate" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">探索方向数量</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[1, 2, 3, 4].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setDirectionCount(cnt)}
+                        className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                          (draft.directions?.length ?? 0) === cnt
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line bg-well text-muted hover:text-white"
+                        }`}
+                      >
+                        {cnt} 个方向
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    本次额外要求或禁忌
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={draft.note || ""}
+                    onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                    placeholder="例：突出月夜沉浸感，不要加过多小字…"
+                    className="w-full resize-y rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Split-Pane Interactive Local Region Editor for "编辑" */}
+            {draft.kind === "edit" && draft.artwork && (
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-[1.05fr_1fr]">
+                {/* Left: Interactive SVG Canvas */}
+                <div>
+                  <div
+                    onClick={handleSvgClick}
+                    className="overflow-hidden rounded-xl border border-line-strong bg-well p-2"
+                    dangerouslySetInnerHTML={{
+                      __html: renderArtworkSvg(draft.artwork, selectedLayer).replace(
+                        "<svg ",
+                        '<svg style="width:100%;max-height:54vh;height:auto;display:block;margin:0 auto" ',
+                      ),
+                    }}
+                  />
+                  <p className="mt-2 text-center text-[11.5px] text-muted">
+                    点击左侧画布任意区域（标题、按钮、背景、角标）即可精准局部修改
+                  </p>
+                </div>
+
+                {/* Right: Selected Layer Inspector */}
+                <div className="space-y-4">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                      选择要局部修改的图层
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALL_LAYERS.map((layer) => (
+                        <button
+                          key={layer}
+                          type="button"
+                          onClick={() => setSelectedLayer(layer)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                            selectedLayer === layer
+                              ? "border-accent-bright bg-accent/25 text-white"
+                              : "border-line bg-well text-muted hover:text-white"
+                          }`}
+                        >
+                          {LAYER_LABELS[layer]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {selectedLayer !== "bg" && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                        {LAYER_LABELS[selectedLayer]}文案
+                      </label>
+                      <input
+                        value={draft.artwork[selectedLayer] || ""}
+                        onChange={(e) =>
+                          updateArtwork({ [selectedLayer]: e.target.value } as Partial<ArtworkSpec>)
+                        }
+                        className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                      {LAYER_LABELS[selectedLayer]}颜色（仅改此图层）
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={getLayerColor(draft.artwork, selectedLayer)}
+                        onChange={(e) => setLayerColor(selectedLayer, e.target.value)}
+                        className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-well p-0.5"
+                      />
+                      <div className="flex flex-1 gap-1.5">
+                        {(draft.artwork.colors || []).slice(0, 5).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setLayerColor(selectedLayer, c)}
+                            style={{ background: c }}
+                            title={c}
+                            className="h-8 flex-1 rounded-md border border-white/15 transition hover:scale-105"
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                      一句话局部微调（仅作用于「{LAYER_LABELS[selectedLayer]}」）
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        value={localCmd}
+                        onChange={(e) => setLocalCmd(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            applyLocalInstruction();
+                          }
+                        }}
+                        placeholder='如：改成橙色 / 改成「立即预约」'
+                        className="flex-1 rounded-xl border border-line bg-well px-3 py-2 text-xs text-white focus:border-accent-bright focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={applyLocalInstruction}
+                        className="inline-flex items-center gap-1 rounded-xl border border-accent-bright/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-[#e0d8ff] hover:bg-accent/35 hover:text-white"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        应用
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">设计 / 修改说明</label>
+                    <input
+                      value={draft.reason || ""}
+                      onChange={(e) => setDraft({ ...draft, reason: e.target.value })}
+                      className="w-full rounded-xl border border-line bg-well px-3 py-2 text-xs text-ink-2 focus:border-accent-bright focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+            <div className="flex gap-2">
+              {isSplitEdit && draft.artwork && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void exportArtworkAsPng(
+                        draft.artwork!,
+                        draft.artwork!.title || "altera-design",
+                        2,
+                      ).then(() => showToast("已导出 2× 高清 PNG 图片"))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/22 hover:text-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    导出高清 PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void exportArtworkAsSvg(
+                        draft.artwork!,
+                        draft.artwork!.title || "altera-design",
+                      ).then(() => showToast("已导出矢量 SVG 文件"))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-xs font-medium text-ink-2 transition hover:text-white"
+                  >
+                    导出 SVG
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="rounded-xl border border-line-strong bg-surface-2 px-4 py-2 text-xs font-semibold text-ink-2 transition hover:text-white"
+                >
+                  取消
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                onClick={handleSave}
+                className="rounded-xl bg-gradient-to-b from-[#8369ff] to-[#6346ee] px-5 py-2 text-xs font-semibold text-white shadow-[0_2px_12px_rgba(114,86,255,0.45)] transition hover:from-[#917aff] hover:to-[#6e52f5]"
+              >
+                保存修改
+              </button>
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

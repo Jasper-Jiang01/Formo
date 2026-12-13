@@ -1,17 +1,14 @@
 import type { Kind } from "../features/exploration/graph.ts";
+import type { ArtworkSpec } from "./posterSvg.ts";
 
-export type { Kind };
+export type { Kind, ArtworkSpec };
 
 export interface DirectionItem {
   id: string;
   label: string;
   concept: string;
   rationale: string;
-  accent: string;
-  bg: string;
-  fg: string;
-  layout: "hero" | "ticket" | "split" | "grid";
-  image?: string;
+  artwork: ArtworkSpec;
 }
 
 export interface CanvasNode {
@@ -25,6 +22,12 @@ export interface CanvasNode {
   name?: string;
   image?: string;
   role?: string;
+  analyzedColors?: string[];
+  analyzedLock?: string;
+  analyzedPaletteName?: string;
+  analyzedRatio?: string;
+  analyzedLayouts?: string[];
+  analyzedMoodTags?: string[];
   // Brief
   title?: string;
   text?: string;
@@ -50,6 +53,7 @@ export interface CanvasNode {
   // Edit
   reason?: string;
   verifiedCount?: number;
+  artwork?: ArtworkSpec;
 }
 
 export interface CanvasEdge {
