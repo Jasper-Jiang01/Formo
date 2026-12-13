@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  Cpu,
   Download,
   Maximize2,
   Moon,
@@ -19,6 +20,8 @@ export function Topbar({ onFit }: TopbarProps) {
   const projectName = useCanvasStore((s) => s.projectName);
   const nodes = useCanvasStore((s) => s.nodes);
   const theme = useCanvasStore((s) => s.theme);
+  const aiConfig = useCanvasStore((s) => s.aiConfig);
+  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const toggleTheme = useCanvasStore((s) => s.toggleTheme);
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
@@ -101,6 +104,22 @@ export function Topbar({ onFit }: TopbarProps) {
           className="grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
         >
           <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+      </Tooltip>
+
+      <Tooltip label={aiConfig.enabled ? `BYOK 已启用 · ${aiConfig.model}` : "配置 BYOK / 本地模型"}>
+        <button
+          onClick={() => setSettingsOpen(true)}
+          aria-label="模型配置"
+          className="relative ml-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-line-strong bg-surface-2 px-2.5 text-xs font-medium text-ink transition hover:border-accent-bright/60 hover:text-accent-bright"
+        >
+          <Cpu className="h-3.5 w-3.5" />
+          模型
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              aiConfig.enabled ? "bg-emerald-400 shadow-[0_0_6px_#34d399]" : "bg-muted/50"
+            }`}
+          />
         </button>
       </Tooltip>
 

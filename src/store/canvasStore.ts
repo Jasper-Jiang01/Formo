@@ -1,4 +1,11 @@
 import { create } from "zustand";
+import {
+  analyzeImageWithVlm,
+  generateDirectionsWithAi,
+  loadAiConfig,
+  saveAiConfig,
+  type AiConfig,
+} from "@core/aiClient.ts";
 import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
 import { NODE_META } from "@core/graph.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
@@ -196,6 +203,8 @@ interface CanvasState {
   scale: number;
   drawerOpen: boolean;
   editingNodeId: number | null;
+  settingsOpen: boolean;
+  aiConfig: AiConfig;
   theme: "dark" | "light";
   toolMode: "select" | "pan";
   toast: string | null;
@@ -205,6 +214,8 @@ interface CanvasState {
   selectNode: (id: number | null, multi?: boolean) => void;
   openEditor: (id: number) => void;
   closeEditor: () => void;
+  setSettingsOpen: (open: boolean) => void;
+  updateAiConfig: (cfg: AiConfig) => void;
   updateNode: (id: number, patch: Partial<CanvasNode>, toastMsg?: string) => void;
   duplicateNode: (id: number) => void;
   toggleTheme: () => void;
@@ -221,7 +232,7 @@ interface CanvasState {
   selectIdea: (id: number, idea: string) => void;
   setMixSelection: (id: number, kind: "borrow" | "keep", idx: number) => void;
   decomposeAsset: (id: number) => Promise<void>;
-  runExplore: (nodeId: number) => void;
+  runExplore: (nodeId: number) => Promise<void>;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
   branchDirection: (nodeId: number, dirIdx: number) => void;
   exportNodeImage: (nodeId: number, format: "png" | "svg") => Promise<void>;
@@ -263,6 +274,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     scale: 0.72,
     drawerOpen: false,
     editingNodeId: null,
+    settingsOpen: false,
+    aiConfig: loadAiConfig(),
     theme: "dark",
     toolMode: "select",
     toast: null,
@@ -283,6 +296,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     openEditor: (id) => set({ editingNodeId: id, selectedIds: [id] }),
 
     closeEditor: () => set({ editingNodeId: null }),
+
+    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+
+    updateAiConfig: (cfg) => {
+      saveAiConfig(cfg);
+      set({ aiConfig: cfg });
+      notify(cfg.enabled ? `已启用 BYOK 模型（${cfg.model}）` : "已切换为纯本地零成本模式");
+    },
 
     updateNode: (id, patch, toastMsg) => {
       set((s) => ({
@@ -452,6 +473,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         }
       }
 
+      // Optional BYOK VLM enhancement (gracefully falls back to local OKLab if disabled/unreachable)
+      const cfg = get().aiConfig;
+      let usedVlm = false;
+      if (cfg.enabled && asset.image) {
+        notify("正在调用视觉模型拆解参考图基因…");
+        const vlm = await analyzeImageWithVlm(asset.image, cfg);
+        if (vlm) {
+          if (vlm.paletteName) paletteName = vlm.paletteName;
+          if (vlm.layouts?.length) layouts = vlm.layouts;
+          if (vlm.moodTags?.length) moodTags = vlm.moodTags;
+          usedVlm = true;
+        }
+      }
+
       const existingOf = (k: Kind) =>
         edges
           .filter((e) => e.from === asset.id)
@@ -492,11 +527,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         edges: nextEdges,
         selectedIds: [id1, id2, id3],
       });
-      notify("已基于真实图片拆解为 3 张基因卡（配色 · 排版 · 情绪板）");
+      notify(
+        usedVlm
+          ? "视觉模型已完成拆解：3 张基因卡（配色 · 排版 · 情绪板）"
+          : "已基于本地算法拆解为 3 张基因卡（配色 · 排版 · 情绪板）",
+      );
     },
 
-    runExplore: (nodeId) => {
-      const { nodes, edges } = get();
+    runExplore: async (nodeId) => {
+      const { nodes, edges, aiConfig } = get();
       const gen = nodes.find((n) => n.id === nodeId);
       if (!gen) return;
 
@@ -544,28 +583,48 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       ];
 
       const count = Math.max(1, Math.min(4, gen.directions?.length || 3));
+      let aiDirs = null;
+      if (aiConfig.enabled) {
+        notify(`正在调用 ${aiConfig.model} 推演 ${count} 个差异方向…`);
+        aiDirs = await generateDirectionsWithAi(
+          {
+            briefTitle: title,
+            briefText: brief?.text || sub,
+            idea,
+            note: gen.note || "",
+            moodTags: style?.tags || asset?.analyzedMoodTags || [],
+            paletteName: pal?.name || asset?.analyzedPaletteName || "月夜紫",
+          },
+          count,
+          aiConfig,
+        );
+      }
+
       const newDirs: DirectionItem[] = Array.from({ length: count }, (_, i) => {
-        const layKey = layoutSequence[i % layoutSequence.length]!;
+        const ai = aiDirs?.[i];
+        const layKey = ai?.layout || layoutSequence[i % layoutSequence.length]!;
         const th = themeSets[i % themeSets.length]!;
         const info = CONCEPT_INFO[layKey];
         return {
           id: `exp-${nodeId}-${i}-${Date.now()}`,
           label: "ABCD"[i] || "A",
-          concept: info.name,
-          rationale: `${info.rationale}${style?.tags?.[0] ? ` · 融入「${style.tags[0]}」` : ""}`,
+          concept: ai?.concept || info.name,
+          rationale:
+            ai?.rationale ||
+            `${info.rationale}${style?.tags?.[0] ? ` · 融入「${style.tags[0]}」` : ""}`,
           artwork: {
             layout: layKey,
             ratio,
             bg: th.bg,
             fg: th.fg,
-            accent: th.accent,
+            accent: ai?.accent || th.accent,
             colors: th.colors,
             image: img,
-            title,
-            sub,
-            badge: `NO. 0${i + 7}`,
-            cta: "立即报名",
-            idea,
+            title: ai?.title || title,
+            sub: ai?.sub || sub,
+            badge: ai?.badge || `NO. 0${i + 7}`,
+            cta: ai?.cta || "立即报名",
+            idea: ai?.idea || idea,
             layerColors: {},
           },
         };
@@ -580,12 +639,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
                 directions: newDirs,
                 borrowIdx: 0,
                 keepIdx: Math.min(1, newDirs.length - 1),
-                source: `已结合${pal ? "配色+" : ""}${lay ? "排版+" : ""}${style ? "情绪板" : "参考图"}生成 ${count} 个方向`,
+                source: aiDirs
+                  ? `AI 模型已推演 ${count} 个差异方向`
+                  : `已结合${pal ? "配色+" : ""}${lay ? "排版+" : ""}${style ? "情绪板" : "参考图"}生成 ${count} 个方向`,
               }
             : n,
         ),
       }));
-      notify(`已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`);
+      notify(
+        aiDirs
+          ? `AI 模型已生成 ${count} 个差异化方向，点击任意方案可进入局部编辑`
+          : `已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`,
+      );
     },
 
     adoptToEdit: (genNodeId, overrideIdx) => {

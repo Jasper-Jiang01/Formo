@@ -3,6 +3,7 @@ import { useCallback, useEffect } from "react";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
+import { ModelSettingsDialog } from "@/components/chrome/ModelSettingsDialog.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { NodeEditDialog } from "@/components/nodes/NodeEditDialog.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -47,6 +48,7 @@ export function App() {
         <CanvasViewport />
         <BottomDock onFit={handleFit} />
         <NodeEditDialog />
+        <ModelSettingsDialog />
 
         {toast && (
           <div
