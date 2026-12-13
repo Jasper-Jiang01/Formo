@@ -447,3 +447,89 @@ test('10. 跨分支混搭 (Remix)：融合 A 版版式 + B 版风格与配色，
   assert.equal(adapter.undo(), true);
   assert.equal(adapter.getTopLevelFrames().length, countBeforeUndo - 1);
 });
+
+import {
+  BUILTIN_RECIPES,
+  executeExplorationRecipe,
+  extractReferenceSpecFromFrame,
+  type ExplorationRecipe,
+} from '../src/features/exploration/index.ts';
+
+test('11. 探索配方引擎：品牌主色锁定 Skill + 生成 4 份多维方案 + 单步事务撤销', () => {
+  const adapter = new MockCanvasAdapter('doc_v3', [createSampleUiFrame()]);
+  adapter.setSelection(['frame_original']);
+
+  const brandRecipe = BUILTIN_RECIPES.find((r) => r.id === 'recipe_brand_guardrail_4x')!;
+  const created = executeExplorationRecipe(adapter, 'frame_original', brandRecipe);
+
+  assert.equal(created.branches.length, 4, '应精准生成配方指定的 4 份方案');
+  assert.equal(adapter.getTopLevelFrames().length, 5);
+
+  // 验证所有 4 份方案均挂载了 brand_accent_lock Skill：原稿蓝色主按钮 #2563EB 必须被锁死！
+  for (const b of created.branches) {
+    const branchFrame = adapter.getTopLevelFrame(b.frameId)!;
+    const ctaNode = branchFrame.children!.find((c) => c.name.includes('主按钮'))!;
+    assert.equal((ctaNode.fills![0] as { hex: string }).hex, '#2563EB', '品牌主色锁定 Skill 应锁死主按钮色');
+    const meta = adapter.getFrameBranchMeta(b.frameId)!;
+    assert.equal(meta.recipeId, brandRecipe.id);
+  }
+
+  // 单步撤销一次清理全部 4 份方案
+  assert.equal(adapter.undo(), true);
+  assert.equal(adapter.getTopLevelFrames().length, 1);
+});
+
+test('12. 流程沉淀与跨页复用：从页面 A 提取参考并沉淀配方，换到完全不同的页面 B 一键重跑', () => {
+  // 页面 A 作为参考源（深靛底 + 翠绿强调）
+  const refPage: SceneNode = {
+    id: 'ref_page_a',
+    name: '参考海报页',
+    type: 'FRAME',
+    x: 0,
+    y: 0,
+    width: 360,
+    height: 240,
+    fills: [{ type: 'SOLID', hex: '#0F172A' }],
+    children: [
+      {
+        id: 'ref_btn',
+        name: '强调标签 badge',
+        type: 'FRAME',
+        x: 20,
+        y: 20,
+        width: 100,
+        height: 30,
+        fills: [{ type: 'SOLID', hex: '#10B981' }],
+      },
+    ],
+  };
+
+  const refAdapter = new MockCanvasAdapter('doc_ref', [refPage]);
+  const refSpec = extractReferenceSpecFromFrame(refAdapter, 'ref_page_a');
+  assert.equal(refSpec.kind, 'canvas_frame');
+  assert.ok(refSpec.swatches!.length >= 2);
+
+  // 沉淀为可复用配方（生成 3 份：配色 + 版式 + 风格）
+  const savedRecipe: ExplorationRecipe = {
+    id: 'recipe_custom_reuse',
+    name: '参考海报三向改版流',
+    description: '复用测试',
+    authorType: 'user',
+    reference: refSpec,
+    dimensions: { color: true, layout: true, style: true },
+    skills: ['wcag_guardrail', 'editorial_craft'],
+    count: 3,
+    createdAt: Date.now(),
+  };
+
+  // 切换到全新页面 B（春季 UI 卡片），一键套用同一配方
+  const targetAdapter = new MockCanvasAdapter('doc_page_b', [createSampleUiFrame()]);
+  targetAdapter.setSelection(['frame_original']);
+  const created = executeExplorationRecipe(targetAdapter, 'frame_original', savedRecipe);
+
+  assert.equal(created.branches.length, 3);
+  assert.equal(targetAdapter.getTopLevelFrames().length, 4);
+  // 验证第 1 份继承了杂志叙事 Skill 的衬线/微直角风格
+  const firstBranch = targetAdapter.getTopLevelFrame(created.branches[0]!.frameId)!;
+  assert.equal(firstBranch.borderRadius, 4);
+});

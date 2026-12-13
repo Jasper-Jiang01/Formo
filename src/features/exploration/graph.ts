@@ -1,0 +1,83 @@
+// The wire protocol has eight node kinds. Only assets are multi-input.
+export type Kind =
+  | "asset"
+  | "brief"
+  | "palette"
+  | "layout"
+  | "style"
+  | "generate"
+  | "edit"
+  | "export";
+type NodeRef = { id: number; kind: Kind };
+type Wire = { from: number; to: number };
+export const inputs: Record<Kind, Kind[]> = {
+  asset: [],
+  brief: [],
+  palette: ["asset"],
+  layout: [],
+  style: ["asset"],
+  generate: ["asset", "brief", "palette", "layout", "style"],
+  edit: ["asset", "generate"],
+  export: ["generate", "edit"],
+};
+export function connection(nodes: NodeRef[], edges: Wire[], from: number, to: number) {
+  const a = nodes.find((n) => n.id === from),
+    b = nodes.find((n) => n.id === to);
+  if (!a || !b || from === to || !inputs[b.kind].includes(a.kind))
+    return { error: "无法连接，请从右侧拖到兼容的节点" };
+  if (edges.some((e) => e.from === from && e.to === to)) return { error: "已经连接过了" };
+  const seen = new Set([to]);
+  for (const id of seen) for (const edge of edges) if (edge.from === id) seen.add(edge.to);
+  if (seen.has(from)) return { error: "无法接回上游" };
+  const incoming = edges.filter(
+    (e) =>
+      e.to === to &&
+      nodes.some(
+        (n) => n.id === e.from && (n.kind === a.kind || b.kind === "edit" || b.kind === "export"),
+      ),
+  );
+  if (b.kind === "style" && incoming.length >= 4) return { error: "风格最多引用 4 张图" };
+  const multi = a.kind === "asset" && (b.kind === "generate" || b.kind === "style");
+  return { replace: multi ? undefined : incoming[0] };
+}
+export function downstream(edges: Wire[], from: number) {
+  const found = new Set([from]);
+  for (const id of found) for (const e of edges) if (e.from === id) found.add(e.to);
+  found.delete(from);
+  return found;
+}
+// Positive allow-list. Never serialize captions, filenames, images or rendered results.
+export function template(
+  nodes: (NodeRef & {
+    x: number;
+    y: number;
+    role?: number;
+    layouts?: number[];
+    ratio?: number;
+    strength?: number;
+    count?: number;
+    format?: number;
+    mult?: number;
+  })[],
+  edges: Wire[],
+) {
+  const ids = new Set(nodes.map((n) => n.id));
+  return {
+    nodes: nodes.map(({ id, kind, x, y, role, layouts, ratio, strength, count, format, mult }) => ({
+      id,
+      kind,
+      x,
+      y,
+      role,
+      layouts,
+      ratio,
+      strength,
+      count,
+      format,
+      mult,
+    })),
+    edges: edges
+      .filter((e) => ids.has(e.from) && ids.has(e.to))
+      .map(({ from, to }) => ({ from, to })),
+  };
+}

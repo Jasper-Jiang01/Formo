@@ -10,4 +10,5 @@ export * from './planner.ts';
 export * from './guardrail.ts';
 export * from './applier.ts';
 export * from './remixEngine.ts';
+export * from './recipeEngine.ts';
 export * from './store.ts';

@@ -213,6 +213,9 @@ export interface BranchMeta {
   previewSwatches: string[];
   /** 展示在副本顶部的变化标签，如 ['版式: 大图沉浸'] 或 ['风格: 新粗野'] */
   summaryTag?: string;
+  /** 若由可复用探索配方生成，记录来源配方 ID 与名称 */
+  recipeId?: string;
+  recipeName?: string;
   createdAt: number;
 }
 

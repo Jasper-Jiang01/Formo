@@ -1,1641 +1,1878 @@
-/**
- * AI 画布 V0.2 多维探索工作台前端
- * 完整串联：配色氛围（含参考图拖入提取）+ 版式构图分支 + 视觉风格 DNA + 跨分支混搭（Remix）
- */
-
+import { inputs, connection, downstream, template } from "/src/features/exploration/graph.ts";
+import { quantizeRgbaToSwatches } from "/src/features/exploration/imagePalette.ts";
 import {
-  MockCanvasAdapter,
-  ExplorationStore,
-  PRESET_PAIRS,
-  LAYOUT_PRESET_PAIRS,
-  STYLE_PRESET_PAIRS,
-  BUILTIN_MOOD_REFERENCES,
-  quantizeRgbaToSwatches,
-  pickPreviewSwatches,
-} from '/src/features/exploration/index.ts';
-import {
-  designSchema,
-  designSystem,
-  editSystem,
-  editRequest,
-  buildDesign,
-  applySelectedEdit,
-} from '/src/features/exploration/design.ts';
-import { SAMPLE_DOCUMENTS } from '/samples.js';
-
-const STORAGE_KEY_MODEL = 'ai_canvas_m1_model_cfg';
-
-import { poster, palette, svg, esc, color, createArtworkSvg, FONT_STACKS } from './artwork.js';
-import { downloadFrame } from './download.js';
-SAMPLE_DOCUMENTS.push({ id: 'tides', label: '潮汐之间 · 海报', frame: poster() });
-
-// DOM 引用
-const sampleSelect = document.getElementById('sampleSelect');
-const undoBtn = document.getElementById('undoBtn');
-const redoBtn = document.getElementById('redoBtn');
-const remixBtn = document.getElementById('remixBtn');
-const remixCountEl = document.getElementById('remixCount');
-const fitBtn = document.getElementById('fitBtn');
-const zoomLabel = document.getElementById('zoomLabel');
-const themeBtn = document.getElementById('themeBtn');
-const modelBtn = document.getElementById('modelBtn');
-const modelStatusDot = document.getElementById('modelStatusDot');
-const modelBtnText = document.getElementById('modelBtnText');
-const viewportEl = document.getElementById('viewport');
-const worldEl = document.getElementById('world');
-const branchLinesEl = document.getElementById('branchLines');
-const framesLayerEl = document.getElementById('framesLayer');
-const popoverHostEl = document.getElementById('popoverHost');
-const remixHostEl = document.getElementById('remixHost');
-const toastEl = document.getElementById('toast');
-
-// 单图层调色条
-const layerInspectorEl = document.getElementById('layerInspector');
-const inspectorNameEl = document.getElementById('inspectorName');
-const inspectorColorInput = document.getElementById('inspectorColorInput');
-const inspectorHexEl = document.getElementById('inspectorHex');
-const inspectorCloseBtn = document.getElementById('inspectorClose');
-
-// 模型配置弹窗
-const modelModal = document.getElementById('modelModal');
-const closeModelModalBtn = document.getElementById('closeModelModal');
-const modelForm = document.getElementById('modelForm');
-const cfgBaseUrlInput = document.getElementById('cfgBaseUrl');
-const cfgModelInput = document.getElementById('cfgModel');
-const cfgApiKeyInput = document.getElementById('cfgApiKey');
-const clearModelCfgBtn = document.getElementById('clearModelCfg');
-
-const camera = { x: 40, y: 20, scale: 1 };
-let adapter;
-let store;
-let currentDocId = 'tides';
-try {
-  currentDocId = localStorage.getItem('ai-canvas.active') || currentDocId;
-} catch {}
-let selectedLayerRef = null;
-let isRemixOpen = false;
-let toastTimer = null;
-
-// ---------------------------------------------------------------------------
-// 模型配置与代理客户端
-// ---------------------------------------------------------------------------
-function loadModelConfig() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_MODEL);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-// 本机 llama.cpp 已开放浏览器请求，其他模型仍使用现有代理。
-const localQwen = (cfg) => cfg.baseUrl.replace(/\/$/, '') === 'http://127.0.0.1:11440/v1' && !cfg.apiKey;
-function postChat(cfg, body, signal) {
-  const direct = localQwen(cfg);
-  return fetch(direct ? 'http://127.0.0.1:11440/v1/chat/completions' : '/api/llm', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    redirect: 'error',
-    body: JSON.stringify(direct ? body : { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey || '', body }),
-  });
-}
-function createProxiedLlmClient(cfg) {
-  if (!cfg || !cfg.baseUrl || !cfg.model) return undefined;
-  return {
-    async completeJson({ systemPrompt, userPrompt, signal }) {
-      const limit = AbortSignal.timeout(45000);
-      const timeout = signal ? AbortSignal.any([signal, limit]) : limit;
-      const request = (json) =>
-        postChat(
-          cfg,
-          {
-            model: cfg.model,
-            temperature: 0.65,
-            response_format: json ? { type: 'json_object' } : undefined,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-          },
-          timeout
-        );
-      let res = await request(true);
-      if ([400, 422].includes(res.status)) {
-        const msg = await res.text();
-        if (/response_format|json_object/i.test(msg) && /unsupported|not support|unknown|不支持/i.test(msg))
-          res = await request(false);
-      }
-      if (!res.ok) throw Error('模型请求失败 (' + res.status + ')，请检查模型和接口配置');
-      const data = await res.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (!content) throw new Error('模型返回内容为空');
-      return content;
-    },
-  };
-}
-
-function syncModelStatusUi(cfg) {
-  if (cfg && cfg.baseUrl && cfg.model) {
-    modelStatusDot.classList.add('is-ready');
-    modelBtnText.textContent = cfg.model === 'qwen2.5-coder:1.5b' ? 'Qwen 2.5 · 1.5B' : cfg.model;
-  } else {
-    modelStatusDot.classList.remove('is-ready');
-    modelBtnText.textContent = '模型设置';
-  }
-}
-
-function showToast(msg) {
-  toastEl.textContent = msg;
-  toastEl.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastEl.hidden = true;
-  }, 2800);
-}
-
-// ---------------------------------------------------------------------------
-// 本地参考图文件 -> Canvas 像素采样 -> OKLab 颜色聚类
-// ---------------------------------------------------------------------------
-function extractSwatchesFromImageFile(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const size = 64;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-        const swatches = quantizeRgbaToSwatches(data, 6);
-        resolve(swatches);
-      } catch (err) {
-        reject(err);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('无法读取该图片文件，请尝试 PNG 或 JPG 格式'));
-    };
-    img.src = url;
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 插画占位与版式迷你结构示意图
-// ---------------------------------------------------------------------------
-function createLayoutDiagramSvg(diagram) {
-  if (diagram === 'hero') {
-    return `<svg viewBox="0 0 100 52" width="96" height="48">
-      <rect x="18" y="2" width="64" height="20" rx="3" fill="currentColor" opacity="0.22"/>
-      <rect x="28" y="26" width="44" height="5" rx="2" fill="currentColor" opacity="0.6"/>
-      <rect x="24" y="34" width="52" height="6" rx="2" fill="currentColor" opacity="0.16"/>
-      <rect x="24" y="43" width="52" height="7" rx="2" fill="#2563eb" opacity="0.8"/>
-    </svg>`;
-  }
-  if (diagram === 'editorial') {
-    return `<svg viewBox="0 0 100 52" width="96" height="48">
-      <rect x="10" y="3" width="54" height="7" rx="2" fill="currentColor" opacity="0.7"/>
-      <rect x="10" y="13" width="76" height="3" rx="1.5" fill="currentColor" opacity="0.28"/>
-      <rect x="10" y="20" width="44" height="19" rx="3" fill="currentColor" opacity="0.14"/>
-      <rect x="58" y="20" width="32" height="19" rx="3" fill="currentColor" opacity="0.28"/>
-      <rect x="42" y="43" width="48" height="6" rx="2" fill="#2563eb" opacity="0.8"/>
-    </svg>`;
-  }
-  if (diagram === 'bento') {
-    return `<svg viewBox="0 0 100 52" width="96" height="48">
-      <rect x="10" y="3" width="48" height="6" rx="2" fill="currentColor" opacity="0.65"/>
-      <rect x="70" y="3" width="20" height="6" rx="3" fill="#2563eb" opacity="0.6"/>
-      <rect x="10" y="13" width="38" height="24" rx="4" fill="currentColor" opacity="0.24"/>
-      <rect x="52" y="13" width="38" height="24" rx="4" fill="currentColor" opacity="0.14"/>
-      <rect x="10" y="41" width="50" height="8" rx="3" fill="#2563eb" opacity="0.8"/>
-      <rect x="64" y="41" width="26" height="8" rx="3" fill="currentColor" opacity="0.18"/>
-    </svg>`;
-  }
-  return `<svg viewBox="0 0 100 52" width="96" height="48">
-    <rect x="6" y="6" width="40" height="7" rx="2" fill="currentColor" opacity="0.68"/>
-    <rect x="6" y="16" width="36" height="10" rx="2" fill="currentColor" opacity="0.22"/>
-    <rect x="6" y="36" width="40" height="10" rx="3" fill="#2563eb" opacity="0.8"/>
-    <rect x="52" y="6" width="42" height="18" rx="3" fill="currentColor" opacity="0.26"/>
-    <rect x="52" y="28" width="42" height="18" rx="3" fill="currentColor" opacity="0.14"/>
-  </svg>`;
-}
-
-// ---------------------------------------------------------------------------
-// 相机控制
-// ---------------------------------------------------------------------------
-function applyCameraTransform() {
-  worldEl.style.setProperty('--ui', Math.min(1.65, Math.max(1, 1 / camera.scale)));
-  worldEl.classList.toggle('overview', camera.scale < 0.85);
-  worldEl.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
-  zoomLabel.textContent = `${Math.round(camera.scale * 100)}%`;
-}
-
-let fitted = [];
-let lastSize = [viewportEl.clientWidth, viewportEl.clientHeight];
-const resizeObserver = new ResizeObserver(() => {
-  const size = [viewportEl.clientWidth, viewportEl.clientHeight];
-  if (size[0] === lastSize[0] && size[1] === lastSize[1]) return;
-  if (adapter) {
-    if (fitted) focusFrameIds(fitted);
-    else {
-      camera.x += (size[0] - lastSize[0]) / 2;
-      camera.y += (size[1] - lastSize[1]) / 2;
-      applyCameraTransform();
-    }
-  }
-  lastSize = size;
-});
-resizeObserver.observe(viewportEl);
-function focusFrameIds(frameIds) {
-  const frames = adapter.getTopLevelFrames().filter((f) => frameIds.length === 0 || frameIds.includes(f.id));
-  if (frames.length === 0) return frameIds.length ? focusFrameIds([]) : undefined;
-  fitted = frameIds;
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const f of frames) {
-    minX = Math.min(minX, f.x);
-    minY = Math.min(minY, f.y - 46);
-    maxX = Math.max(maxX, f.x + f.width);
-    maxY = Math.max(maxY, f.y + f.height);
-  }
-
-  const vw = viewportEl.clientWidth || 1000;
-  const vh = viewportEl.clientHeight || 700;
-  const rightPad = vw < 850 ? 24 : store?.getState().isOpen ? 425 : 54;
-  const leftPad = vw < 850 ? 24 : isRemixOpen ? 350 : 54;
-  const availW = Math.max(300, vw - rightPad - leftPad);
-  const availH = Math.max(155, vh - (selectedLayerRef ? 235 : 192));
-
-  const boxW = Math.max(1, maxX - minX);
-  const boxH = Math.max(1, maxY - minY);
-  const scale = Math.max(0.08, Math.min(1.18, Math.min(availW / boxW, availH / boxH)));
-
-  camera.scale = scale;
-  camera.x = Math.round(leftPad + (availW - boxW * scale) / 2 - minX * scale);
-  camera.y = Math.round(54 + (availH - boxH * scale) / 2 - minY * scale);
-  applyCameraTransform();
-}
-
-// ---------------------------------------------------------------------------
-// 初始化文档
-// ---------------------------------------------------------------------------
-function loadSampleDocument(docId) {
-  const sample = SAMPLE_DOCUMENTS.find((d) => d.id === docId) || SAMPLE_DOCUMENTS[0];
-  if (!pending) {
-    aiStatus.textContent = '点选图层后可局部修改';
-    logButton.hidden = true;
-  }
-  store?.onDocumentChanged();
-  currentDocId = sample.id;
-  sampleSelect.value = currentDocId;
-  try {
-    localStorage.setItem('ai-canvas.active', currentDocId);
-  } catch {}
-  remixBtn.hidden = currentDocId === 'tides' || currentDocId.startsWith('generated-');
-  selectedLayerRef = null;
-  isRemixOpen = false;
-  hideLayerInspector();
-
-  const activeAdapter = (adapter = new MockCanvasAdapter(sample.id, loadFrames(sample)));
-  const origFocus = adapter.focusFrames.bind(adapter);
-  adapter.focusFrames = (ids) => {
-    origFocus(ids);
-    requestAnimationFrame(() => activeAdapter === adapter && focusFrameIds(ids));
-  };
-
-  adapter.setSelection([sample.frame.id]);
-  const modelCfg = loadModelConfig();
-  syncModelStatusUi(modelCfg);
-
-  store = new ExplorationStore(adapter, createProxiedLlmClient(modelCfg));
-  store.subscribe(() => {
-    if (!updatingPrompt && activeAdapter === adapter) renderAll();
-  });
-
-  renderAll();
-  requestAnimationFrame(() => activeAdapter === adapter && focusFrameIds([]));
-}
-
-// ---------------------------------------------------------------------------
-// 节点树渲染（支持字体气质、描边粗细、柔光/硬核阴影）
-// ---------------------------------------------------------------------------
-function renderNodeElement(node, frameId, path) {
-  const el = document.createElement('div');
-  el.className = 'scene-node';
-  el.dataset.path = path.join('.');
-  if (path.length > 0 && node.type !== 'IMAGE') {
-    el.classList.add('scene-node--interactive');
-  }
-
-  el.style.left = `${node.x}px`;
-  el.style.top = `${node.y}px`;
-  el.style.width = `${node.width}px`;
-  el.style.height = `${node.height}px`;
-  if (node.borderRadius !== undefined) {
-    el.style.borderRadius = `${node.borderRadius}px`;
-  }
-
-  const solidFill = node.fills?.find((p) => p.type === 'SOLID' && p.visible !== false);
-  const solidStroke = node.strokes?.find((p) => p.type === 'SOLID' && p.visible !== false);
-
-  if (node.type === 'IMAGE') {
-    el.style.overflow = 'hidden';
-    if (solidStroke && (node.strokeWidth ?? 0) > 0) {
-      el.style.border = `${node.strokeWidth}px solid ${solidStroke.hex}`;
-    }
-    el.innerHTML = createArtworkSvg(node.imageStyle);
-  } else if (node.type === 'TEXT') {
-    el.classList.add('scene-node--text');
-    el.textContent = node.textContent || '';
-    el.style.color = solidFill?.hex || '#111827';
-    el.style.fontSize = `${node.fontSize || 14}px`;
-    el.style.fontWeight = String(node.fontWeight || 400);
-    el.style.fontFamily = FONT_STACKS[node.fontFamily || 'sans'];
-    if (node.letterSpacing) el.style.letterSpacing = `${node.letterSpacing}px`;
-    if (node.lineHeight) el.style.lineHeight = String(node.lineHeight);
-    if (node.textAlign) el.style.textAlign = node.textAlign;
-
-    el.addEventListener('dblclick', (e) => {
-      e.stopPropagation();
-      el.contentEditable = 'true';
-      el.focus();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-
-      const finishEdit = () => {
-        el.contentEditable = 'false';
-        const nextText = el.textContent?.trim() || node.textContent || '';
-        if (nextText !== node.textContent) {
-          adapter.manualEditText(frameId, path, nextText);
-          store.onSelectionChanged();
-          renderAll();
-          showToast('已更新文字（Cmd+Z 可单独撤销）');
-        }
-      };
-      el.addEventListener('blur', finishEdit, { once: true });
-      el.addEventListener('keydown', (ke) => {
-        if (ke.isComposing) return;
-        if (ke.key === 'Enter' && !ke.shiftKey) {
-          ke.preventDefault();
-          el.blur();
-        }
-        if (ke.key === 'Escape') {
-          el.textContent = node.textContent || '';
-          el.blur();
-        }
-      });
-    });
-  } else {
-    if (solidFill) el.style.backgroundColor = solidFill.hex;
-    const sw = node.strokeWidth ?? (solidStroke ? 1 : 0);
-    if (solidStroke && sw > 0) {
-      el.style.border = `${sw}px solid ${solidStroke.hex}`;
-    } else {
-      el.style.border = 'none';
-    }
-
-    if (node.shadowStyle === 'hard') {
-      const c = node.shadowColor || '#111111';
-      el.style.boxShadow = path.length === 0 ? `7px 7px 0 ${c}` : `3px 3px 0 ${c}`;
-    } else if (node.shadowStyle === 'soft' || (node.shadowStyle === undefined && node.hasShadow)) {
-      const c = node.shadowColor || 'rgba(15, 23, 42, 0.12)';
-      el.style.boxShadow = `0 14px 36px ${c}`;
-    } else {
-      el.style.boxShadow = 'none';
-    }
-  }
-
-  if (path.length > 0 && solidFill && node.type !== 'IMAGE') {
-    el.addEventListener('click', (e) => {
-      if (el.contentEditable === 'true') return;
-      e.stopPropagation();
-      selectFrame(frameId);
-      const groupPath = path.slice(0, -1);
-      const parent = groupPath.reduce((n, i) => n.children[i], adapter.getTopLevelFrame(frameId));
-      if (
-        !e.altKey &&
-        groupPath.length &&
-        parent.children?.length === 1 &&
-        node.type === 'TEXT' &&
-        parent.fills?.[0]?.type === 'SOLID'
-      ) {
-        openLayerInspector({ frameId, path: groupPath, name: parent.name, hex: color(parent) });
-      } else openLayerInspector({ frameId, path, name: node.name, hex: solidFill.hex });
-    });
-  }
-
-  if (node.children && node.children.length > 0) {
-    node.children.forEach((child, idx) => {
-      el.appendChild(renderNodeElement(child, frameId, [...path, idx]));
-    });
-  }
-
-  return el;
-}
-
-// ---------------------------------------------------------------------------
-// 分支血缘连线（支持按维度着色 + 多父节点混搭汇聚线）
-// ---------------------------------------------------------------------------
-function renderBranchConnectors(frames) {
-  const frameById = new Map(frames.map((f) => [f.id, f]));
-  const dotColors = {
-    color: '#2563eb',
-    layout: '#7c3aed',
-    style: '#d97706',
-    remix: '#db2777',
-  };
-  const parts = [];
-
-  for (const frame of frames) {
-    const meta = adapter.getFrameBranchMeta(frame.id);
-    if (!meta) continue;
-    const parentIds =
-      meta.sourceFrameIds && meta.sourceFrameIds.length > 0 ? meta.sourceFrameIds : [meta.parentFrameId];
-    const dim = meta.dimension || 'color';
-    const dotColor = dotColors[dim] || '#2563eb';
-
-    parentIds.forEach((pid, idx) => {
-      const parent = frameById.get(pid);
-      if (!parent) return;
-
-      const startX = parent.x + parent.width;
-      const startY = parent.y + parent.height * (0.42 + idx * 0.06);
-      const endX = frame.x;
-      const endY = frame.y + frame.height * (0.42 + idx * 0.06);
-      const dx = Math.max(54, Math.abs(endX - startX) * 0.42);
-      const d = `M ${startX} ${startY} C ${startX + dx} ${startY}, ${endX - dx} ${endY}, ${endX} ${endY}`;
-
-      parts.push(`
-        <path class="branch-curve branch-curve--${dim}" d="${d}" />
-        <circle fill="${dotColor}" cx="${startX}" cy="${startY}" r="3.5" />
-        <circle fill="${dotColor}" cx="${endX}" cy="${endY}" r="3.5" />
-      `);
-    });
-  }
-
-  branchLinesEl.innerHTML = parts.join('');
-}
-
-function getDimBadgeMeta(meta) {
-  if (!meta) return { cls: 'origin', text: '原稿' };
-  if (meta.dimension === 'layout') return { cls: 'layout', text: '版式' };
-  if (meta.dimension === 'style') return { cls: 'style', text: '风格' };
-  if (meta.dimension === 'remix') return { cls: 'remix', text: '混搭' };
-  return { cls: 'color', text: meta.source === 'reference' ? '参考图' : '配色' };
-}
-
-function renderFrames() {
-  const frames = adapter.getTopLevelFrames();
-  const selectedIds = adapter.getSelectedIds();
-  const state = store.getState();
-
-  renderBranchConnectors(frames);
-  framesLayerEl.innerHTML = '';
-
-  for (const frame of frames) {
-    const isSelected = selectedIds.includes(frame.id);
-    const meta = adapter.getFrameBranchMeta(frame.id);
-    const badge = getDimBadgeMeta(meta);
-
-    const wrap = document.createElement('div');
-    wrap.dataset.frame = frame.id;
-    wrap.className = `artboard-wrap${isSelected ? ' is-selected' : ''}`;
-    wrap.style.left = `${frame.x}px`;
-    wrap.style.top = `${frame.y}px`;
-    wrap.style.width = `${frame.width}px`;
-    wrap.style.height = `${frame.height}px`;
-
-    const header = document.createElement('div');
-    header.className = 'artboard-header';
-
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'artboard-title';
-    titleSpan.innerHTML = `<span class="dim-badge dim-badge--${badge.cls}">${badge.text}</span>${esc(
-      meta ? meta.directionName : frame.name
-    )}`;
-    header.appendChild(titleSpan);
-
-    // 拖动标题栏自由摆放画框，连线实时跟随
-    header.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button')) return;
-      e.stopPropagation();
-      selectFrame(frame.id);
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const origX = frame.x;
-      const origY = frame.y;
-      const dragging = adapter;
-      const liveWrap = Array.from(framesLayerEl.children).find((el) => el.dataset.frame === frame.id);
-      let moved = null;
-
-      const onMove = (me) => {
-        const nextX = origX + (me.clientX - startX) / camera.scale;
-        const nextY = origY + (me.clientY - startY) / camera.scale;
-        if (dragging !== adapter) return;
-        moved = { x: nextX, y: nextY };
-        liveWrap.style.left = nextX + 'px';
-        liveWrap.style.top = nextY + 'px';
-        Object.assign(frame, moved);
-        renderBranchConnectors(frames);
-      };
-      const onUp = () => {
-        if (moved && dragging === adapter) {
-          adapter.moveFrame(frame.id, moved.x, moved.y);
-          store.onSelectionChanged();
-        }
-        window.removeEventListener('pointercancel', onUp);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-
-    if (meta) {
-      const bar = document.createElement('div');
-      bar.className = 'branch-bar';
-
-      if (meta.dimension !== 'layout' && meta.previewSwatches?.length) {
-        const swWrap = document.createElement('span');
-        swWrap.className = 'branch-bar__swatches';
-        for (const hex of palette(frame).slice(0, 4)) {
-          const dot = document.createElement('button');
-          dot.type = 'button';
-          dot.className = 'branch-bar__swatch';
-          dot.style.backgroundColor = hex;
-          dot.title = `复制色值 ${hex}`;
-          dot.addEventListener('click', (e) => {
-            e.stopPropagation();
-            navigator.clipboard?.writeText(hex).catch(() => {});
-            showToast(`已复制色值 ${hex}`);
-          });
-          swWrap.appendChild(dot);
-        }
-        bar.appendChild(swWrap);
-      }
-
-      const applyBtn = document.createElement('button');
-      applyBtn.type = 'button';
-      applyBtn.className = 'branch-bar__btn branch-bar__btn--primary';
-      applyBtn.textContent = adapter.getFrameBranchMeta(meta.parentFrameId) ? '回填父稿' : '回填原稿';
-      applyBtn.title = '一键应用该分支改动回原稿（Cmd+Z 可还原）';
-      applyBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        try {
-          const { parentFrameId } = store.applyBranchToOriginal(frame.id);
-          hideLayerInspector();
-          store.closePopover();
-          selectFrame(parentFrameId);
-          renderAll();
-          showToast(`已将「${meta.directionName}」回填到父稿 · Cmd+Z 可还原`);
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
-      bar.appendChild(applyBtn);
-
-      const contBtn = document.createElement('button');
-      contBtn.type = 'button';
-      contBtn.className = 'branch-bar__btn';
-      contBtn.textContent = '继续探索';
-      contBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        hideLayerInspector();
-        store.continueFromBranch(frame.id);
-      });
-      bar.appendChild(contBtn);
-
-      header.appendChild(bar);
-    } else if (isSelected) {
-      const trigger = document.createElement('button');
-      trigger.type = 'button';
-      trigger.className = 'explore-trigger';
-      trigger.innerHTML = `<span class="explore-trigger__spark"></span><span>探索方向</span>`;
-      trigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (state.isOpen) {
-          store.closePopover();
-        } else {
-          store.openPopover();
-        }
-      });
-      header.appendChild(trigger);
-    }
-
-    wrap.appendChild(header);
-
-    const surface = renderNodeElement({ ...frame, x: 0, y: 0 }, frame.id, []);
-    surface.classList.add('artboard-surface');
-    if (currentDocId === 'tides') renderPoster(surface, frame);
-    surface.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectFrame(frame.id);
-      if (frame.fills?.[0]?.type === 'SOLID')
-        openLayerInspector({ frameId: frame.id, path: [], name: frame.name, hex: color(frame) });
-      else hideLayerInspector();
-    });
-
-    wrap.appendChild(surface);
-    framesLayerEl.appendChild(wrap);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 渲染三维度探索浮层（配色+参考图 / 版式构图 / 视觉风格 DNA）
-// ---------------------------------------------------------------------------
-function renderPopover() {
-  const state = store.getState();
-  if (!state.isOpen) {
-    popoverHostEl.innerHTML = '';
-    return;
-  }
-
-  const snap = state.snapshot;
-  const tab = state.activeTab;
-
-  let bodyHtml = '';
-  let commitLabel = '创建两个分支';
-  let canCommit = false;
-
-  if (tab === 'color') {
-    const presetsHtml = PRESET_PAIRS.map((pair) => {
-      const active =
-        !state.referenceLabel &&
-        state.activePresetPairId === pair.id &&
-        state.proposals?.[0]?.source === 'preset';
-      return `<button type="button" class="preset-chip ${active ? 'is-active' : ''}" data-preset="${pair.id}" ${
-        state.status === 'loading' ? 'disabled' : ''
-      }>${pair.label}</button>`;
-    }).join('');
-
-    const moodCardsHtml = BUILTIN_MOOD_REFERENCES.map((mood) => {
-      const active = state.referenceLabel === mood.label;
-      return `
-        <button type="button" class="mood-card ${active ? 'is-active' : ''}" data-mood="${mood.id}">
-          <div class="mood-card__swatch" style="background:${mood.gradient}"></div>
-          <span class="mood-card__name">${mood.label}</span>
-        </button>`;
-    }).join('');
-
-    const cardsHtml = state.proposals
-      ? `<div class="preview-grid">
-          ${state.proposals
-            .map((p) => {
-              const swatches = snap ? pickPreviewSwatches(snap, p.tokenMap) : [];
-              const badge = p.source === 'ai' ? 'AI' : p.source === 'reference' ? '参考图' : '预设';
-              return `
-                <div class="preview-card">
-                  <div class="preview-card__top">
-                    <span class="preview-card__name">${esc(p.directionName)}</span>
-                    <span class="preview-card__badge">${badge}</span>
-                  </div>
-                  <div class="preview-swatches">
-                    ${swatches.map((hex) => `<span class="preview-swatch" style="background:${hex}" title="${hex}"></span>`).join('')}
-                  </div>
-                  <p class="preview-card__desc">${esc(p.rationale)}</p>
-                  <span class="preview-card__wcag">已检查文字与底色对比度</span>
-                </div>`;
-            })
-            .join('')}
-        </div>`
-      : '';
-
-    canCommit = Boolean(state.proposals);
-    commitLabel = '创建两个配色分支';
-    bodyHtml = `
-      <div class="preset-row">${presetsHtml}</div>
-
-      <div id="refDropZone" class="ref-zone">
-        <div class="ref-zone__head">
-          <span class="ref-zone__label">参考图氛围提取${state.referenceLabel ? ` · ${esc(state.referenceLabel)}` : ''}</span>
-          <label class="ref-zone__upload">
-            拖入图片或点此上传
-            <input id="refFileInput" type="file" accept="image/*" />
-          </label>
-        </div>
-        <div class="mood-cards">${moodCardsHtml}</div>
-      </div>
-
-      <form id="popPromptForm" class="prompt-form">
-        <input
-          id="popPromptInput"
-          class="prompt-input"
-          type="text"
-          value="${esc(state.promptText)}"
-          placeholder="或输入中文意图：如海边日落，一浅一深"
-          ${state.status === 'loading' ? 'disabled' : ''}
-        />
-        ${
-          state.status === 'loading'
-            ? `<button id="popCancelBtn" type="button" class="btn-secondary">取消</button>`
-            : `<button type="submit" class="btn-secondary" ${!state.hasAiModel ? 'disabled' : ''}>AI 生成</button>`
-        }
-      </form>
-      ${
-        !state.hasAiModel
-          ? `<div class="notice-line">预设与参考图提取均免配置；想用文字生成可 <button id="popOpenModelBtn" type="button" class="link-btn">连接本机 Qwen3-4B</button></div>`
-          : ''
-      }
-      ${cardsHtml}
-    `;
-  } else if (tab === 'layout') {
-    const pairsHtml = LAYOUT_PRESET_PAIRS.map((pair) => {
-      const active = state.activeLayoutPairId === pair.id;
-      return `<button type="button" class="preset-chip ${active ? 'is-active' : ''}" data-layout-pair="${pair.id}">${pair.label}</button>`;
-    }).join('');
-
-    const cardsHtml = state.layoutProposals
-      ? `<div class="preview-grid">
-          ${state.layoutProposals
-            .map(
-              (p) => `
-              <div class="preview-card">
-                <div class="preview-card__top">
-                  <span class="preview-card__name">${esc(p.directionName)}</span>
-                  <span class="preview-card__badge">版式</span>
-                </div>
-                <div class="wireframe-box">${createLayoutDiagramSvg(p.previewDiagram)}</div>
-                <div class="tag-row">${p.tags.map((t) => `<span class="mini-tag">${t}</span>`).join('')}</div>
-                <p class="preview-card__desc">${esc(p.rationale)}</p>
-              </div>`
-            )
-            .join('')}
-        </div>`
-      : '';
-
-    canCommit = Boolean(state.layoutProposals);
-    commitLabel = '创建两个版式分支';
-    bodyHtml = `
-      <div class="preset-row">${pairsHtml}</div>
-      ${cardsHtml}
-    `;
-  } else if (tab === 'style') {
-    const pairsHtml = STYLE_PRESET_PAIRS.map((pair) => {
-      const active = state.activeStylePairId === pair.id;
-      return `<button type="button" class="preset-chip ${active ? 'is-active' : ''}" data-style-pair="${pair.id}">${pair.label}</button>`;
-    }).join('');
-
-    const cardsHtml = state.styleProposals
-      ? `<div class="preview-grid">
-          ${state.styleProposals
-            .map((p) => {
-              const swatches = snap ? pickPreviewSwatches(snap, p.colorProposal.tokenMap) : [];
-              const d = p.dna;
-              const specimenShadow =
-                d.shadowStyle === 'hard'
-                  ? `3px 3px 0 ${d.shadowColor || '#111'}`
-                  : d.shadowStyle === 'soft'
-                    ? '0 4px 12px rgba(0,0,0,0.08)'
-                    : 'none';
-              return `
-                <div class="preview-card">
-                  <div class="preview-card__top">
-                    <span class="preview-card__name">${esc(p.directionName)}</span>
-                    <span class="preview-card__badge">风格 DNA</span>
-                  </div>
-                  <div
-                    class="style-specimen"
-                    style="
-                      background:${d.theme.canvasBg};
-                      color:${d.theme.textPrimary};
-                      font-family:${FONT_STACKS[d.fontHeading]};
-                      border-radius:${Math.min(12, d.radii.card)}px;
-                      border:${Math.max(1, d.strokeWidth)}px solid ${d.theme.stroke};
-                      box-shadow:${specimenShadow};
-                    "
-                  >
-                    <span>Aa 标题</span>
-                    <span style="padding:2px 6px;border-radius:${Math.min(12, d.radii.button)}px;background:${d.theme.accent};color:${d.theme.textOnAccent};font-size:10px;font-family:${FONT_STACKS[d.fontBody]}">按钮</span>
-                  </div>
-                  <div class="tag-row">${p.tags.map((t) => `<span class="mini-tag">${t}</span>`).join('')}</div>
-                  <div class="preview-swatches">
-                    ${swatches.map((hex) => `<span class="preview-swatch" style="background:${hex}" title="${hex}"></span>`).join('')}
-                  </div>
-                  <p class="preview-card__desc">${esc(p.rationale)}</p>
-                </div>`;
-            })
-            .join('')}
-        </div>`
-      : '';
-
-    canCommit = Boolean(state.styleProposals);
-    commitLabel = '创建两个风格分支';
-    bodyHtml = `
-      <div class="preset-row">${pairsHtml}</div>
-      ${cardsHtml}
-    `;
-  }
-
-  popoverHostEl.innerHTML = `
-    <section class="exp-popover" role="dialog" aria-label="多维方向探索">
-      <header class="exp-popover__head">
-        <div>
-          <div class="exp-popover__title">探索方向 · ${esc(snap?.frameName || '')}</div>
-          <div class="exp-popover__sub">原稿锁定保护 · 全部文字与图层保持独立可编辑</div>
-        </div>
-        <button id="popCloseBtn" type="button" class="icon-btn" aria-label="关闭">×</button>
-      </header>
-
-      <div class="dim-tabs" role="tablist">
-        <button type="button" class="dim-tab ${tab === 'color' ? 'is-active' : ''}" data-tab="color">配色 / 参考图</button>
-        <button type="button" class="dim-tab ${tab === 'layout' ? 'is-active' : ''}" data-tab="layout">版式构图</button>
-        <button type="button" class="dim-tab ${tab === 'style' ? 'is-active' : ''}" data-tab="style">视觉风格</button>
-      </div>
-
-      ${state.errorMessage ? `<div class="error-box">${esc(state.errorMessage)}</div>` : ''}
-
-      ${bodyHtml}
-
-      <footer class="exp-popover__foot">
-        <span class="foot-hint">原稿不改 · Cmd+Z 整轮撤销</span>
-        <button
-          id="popCommitBtn"
-          type="button"
-          class="btn-primary"
-          ${!canCommit || state.status !== 'preview' ? 'disabled' : ''}
-        >
-          ${state.status === 'applying' ? '创建中…' : commitLabel}
-        </button>
-      </footer>
-    </section>
-  `;
-
-  if (currentDocId.startsWith('generated-')) popoverHostEl.querySelector('[data-tab=layout]').hidden = true;
-  if (currentDocId === 'tides') {
-    popoverHostEl.querySelector('.dim-tabs').hidden = true;
-    popoverHostEl.querySelector('.exp-popover__sub').textContent = '矢量海报 · 只探索配色，保留构图与文字';
-  }
-  // 绑定事件
-  document.getElementById('popCloseBtn')?.addEventListener('click', () => store.closePopover());
-  popoverHostEl.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => store.setActiveTab(btn.getAttribute('data-tab')));
-  });
-
-  // 配色 Tab 事件
-  popoverHostEl.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => store.previewPresetPair(btn.getAttribute('data-preset')));
-  });
-  popoverHostEl.querySelectorAll('[data-mood]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mood = BUILTIN_MOOD_REFERENCES.find((m) => m.id === btn.getAttribute('data-mood'));
-      if (mood) {
-        store.previewReferenceSwatches(mood.swatches, mood.label);
-        showToast(`已提取「${mood.label}」主色氛围，生成浅/深两版预览`);
-      }
-    });
-  });
-
-  // 本地参考图拖拽与选择
-  const refDropZone = document.getElementById('refDropZone');
-  const refFileInput = document.getElementById('refFileInput');
-  refFileInput?.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) void handleImageFile(file);
-  });
-  refDropZone?.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    refDropZone.classList.add('is-dragover');
-  });
-  refDropZone?.addEventListener('dragleave', () => refDropZone.classList.remove('is-dragover'));
-  refDropZone?.addEventListener('drop', (e) => {
-    e.preventDefault();
-    refDropZone.classList.remove('is-dragover');
-    const file = e.dataTransfer?.files?.[0];
-    if (file) void handleImageFile(file);
-  });
-
-  document.getElementById('popPromptInput')?.addEventListener('input', (e) => {
-    updatingPrompt = true;
-    try {
-      store.setPromptText(e.target.value);
-    } finally {
-      updatingPrompt = false;
-    }
-  });
-  document.getElementById('popPromptForm')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    store.generateWithAi();
-  });
-  document.getElementById('popCancelBtn')?.addEventListener('click', () => store.cancelPending());
-  document.getElementById('popOpenModelBtn')?.addEventListener('click', openModelModal);
-
-  // 版式 & 风格 Tab 事件
-  popoverHostEl.querySelectorAll('[data-layout-pair]').forEach((btn) => {
-    btn.addEventListener('click', () => store.previewLayoutPair(btn.getAttribute('data-layout-pair')));
-  });
-  popoverHostEl.querySelectorAll('[data-style-pair]').forEach((btn) => {
-    btn.addEventListener('click', () => store.previewStylePair(btn.getAttribute('data-style-pair')));
-  });
-
-  document.getElementById('popCommitBtn')?.addEventListener('click', () => {
-    const created = store.commitPreview();
-    if (created) {
-      renderAll();
-      const tip =
-        currentDocId !== 'tides' && adapter.getTopLevelFrames().length >= 3
-          ? '已生成 2 个新分支 · 现在可以点击顶部「✦ 跨分支混搭」融合不同分支！'
-          : '已生成 2 个可编辑分支';
-      showToast(tip);
-    }
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 渲染跨分支 Remix 混搭面板
-// ---------------------------------------------------------------------------
-function renderRemixPanel() {
-  const frames = adapter.getTopLevelFrames();
-  const canRemix = frames.length >= 2;
-  remixBtn.disabled = !canRemix;
-  remixCountEl.textContent = String(frames.length);
-  remixCountEl.hidden = !canRemix;
-
-  if (!isRemixOpen || !canRemix) {
-    remixHostEl.hidden = true;
-    remixHostEl.innerHTML = '';
-    return;
-  }
-
-  remixHostEl.hidden = false;
-  const originFrame = frames[0];
-
-  // 智能默认：优先选中最新的配色/版式/风格分支，减少手动挑选
-  const findLatestByDim = (dims) =>
-    [...frames].reverse().find((f) => dims.includes(adapter.getFrameBranchMeta(f.id)?.dimension))?.id ||
-    originFrame.id;
-
-  const defaultColor = findLatestByDim(['color', 'style']);
-  const defaultLayout = findLatestByDim(['layout']);
-  const defaultStyle = findLatestByDim(['style']);
-
-  const buildOptions = (selectedId) =>
-    frames
-      .map((f) => {
-        const meta = adapter.getFrameBranchMeta(f.id);
-        const label = meta ? `[${getDimBadgeMeta(meta).text}] ${meta.directionName}` : `[原稿] ${f.name}`;
-        return `<option value="${f.id}" ${f.id === selectedId ? 'selected' : ''}>${esc(label)}</option>`;
-      })
-      .join('');
-
-  remixHostEl.innerHTML = `
-    <section class="remix-panel" role="dialog" aria-label="跨分支混搭">
-      <header class="remix-panel__head">
-        <div>
-          <div class="remix-panel__title">✦ 跨分支混搭（Remix）</div>
-          <div class="remix-panel__sub">把不同分支里最喜欢的维度拼成一版，自动保持文字对比度 ≥ 4.5:1</div>
-        </div>
-        <button id="closeRemixBtn" type="button" class="icon-btn">×</button>
-      </header>
-
-      <label class="remix-field">
-        <span>🎨 采用哪一版的配色方案？</span>
-        <select id="remixColorSel">${buildOptions(defaultColor)}</select>
-      </label>
-
-      <label class="remix-field">
-        <span>📐 采用哪一版的版式构图？</span>
-        <select id="remixLayoutSel">${buildOptions(defaultLayout)}</select>
-      </label>
-
-      <label class="remix-field">
-        <span>✨ 采用哪一版的形态风格（字体/圆角/边框/投影）？</span>
-        <select id="remixStyleSel">${buildOptions(defaultStyle)}</select>
-      </label>
-
-      <button id="runRemixBtn" type="button" class="btn-remix-submit">
-        合成混搭新分支
-      </button>
-    </section>
-  `;
-
-  document.getElementById('closeRemixBtn')?.addEventListener('click', () => {
-    isRemixOpen = false;
-    renderRemixPanel();
-  });
-
-  document.getElementById('runRemixBtn')?.addEventListener('click', () => {
-    const colorSourceId = document.getElementById('remixColorSel').value;
-    const layoutSourceId = document.getElementById('remixLayoutSel').value;
-    const styleSourceId = document.getElementById('remixStyleSel').value;
-    try {
-      const created = store.remixBranches({
-        baseFrameId: originFrame.id,
-        colorSourceId,
-        layoutSourceId,
-        styleSourceId,
-      });
-      isRemixOpen = false;
-      renderAll();
-      showToast(`已合成「${created.branches[0].directionName}」· 多条血缘连线已标记来源`);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-}
-
-function renderTopbarHistory() {
-  undoBtn.disabled = !adapter.canUndo();
-  redoBtn.disabled = !adapter.canRedo();
-  const lastLabel = adapter.getLastUndoLabel();
-  undoBtn.title = lastLabel ? `撤销：${lastLabel} (Cmd+Z)` : '撤销 (Cmd+Z)';
-}
-
-function renderAll() {
-  renderTopbarHistory();
-  renderFrames();
-  syncScope();
-  saveDocument();
-  renderPopover();
-  renderRemixPanel();
-}
-
-function selectFrame(frameId) {
-  const prev = adapter.getSelectedIds()[0];
-  if ((prev ?? null) === frameId) return;
-  hideLayerInspector();
-  adapter.setSelection(frameId ? [frameId] : []);
-  store.onSelectionChanged();
-}
-
-// ---------------------------------------------------------------------------
-// 单图层调色条
-// ---------------------------------------------------------------------------
-function openLayerInspector(ref) {
-  selectedLayerRef = ref;
-  inspectorNameEl.textContent = ref.name;
-  inspectorColorInput.value = ref.hex;
-  inspectorHexEl.textContent = ref.hex;
-  const frame = adapter.getTopLevelFrame(ref.frameId);
-  const colors = palette(frame);
-  quickPalette.replaceChildren(
-    ...colors.map((hex) => {
-      const swatch = document.createElement('button');
-      swatch.className = 'branch-bar__swatch';
-      swatch.style.backgroundColor = hex;
-      swatch.style.width = swatch.style.height = '17px';
-      swatch.title = '应用 ' + hex;
-      swatch.setAttribute('aria-label', swatch.title);
-      swatch.onclick = () => {
-        inspectorColorInput.value = hex;
-        applyLayerColor();
-      };
-      return swatch;
-    })
-  );
-  layerInspectorEl.hidden = false;
-  syncScope();
-}
-
-function hideLayerInspector() {
-  selectedLayerRef = null;
-  layerInspectorEl.hidden = true;
-  syncScope();
-}
-
-const quickPalette = document.createElement('div');
-quickPalette.className = 'branch-bar__swatches';
-layerInspectorEl.insertBefore(quickPalette, inspectorCloseBtn);
-Object.assign(layerInspectorEl.style, { maxWidth: 'calc(100% - 32px)', flexWrap: 'wrap' });
-inspectorColorInput.addEventListener('change', applyLayerColor);
-function applyLayerColor() {
-  if (!selectedLayerRef) return;
-  const nextHex = inspectorColorInput.value.toUpperCase();
-  if (nextHex === selectedLayerRef.hex.toUpperCase()) return;
-  adapter.manualEditPaintHex(selectedLayerRef.frameId, selectedLayerRef.path, 'fill', 0, nextHex);
-  store.onSelectionChanged();
-  selectedLayerRef.hex = nextHex;
-  inspectorHexEl.textContent = nextHex;
-  renderAll();
-  showToast(`已微调「${selectedLayerRef.name}」为 ${nextHex}`);
-}
-
-inspectorCloseBtn.addEventListener('click', hideLayerInspector);
-
-// ---------------------------------------------------------------------------
-// 画布平移、缩放与快捷键
-// ---------------------------------------------------------------------------
-let hand = false;
-let spaceDown = false;
-function syncHand() {
-  worldEl.style.pointerEvents = hand || spaceDown ? 'none' : '';
-}
-window.addEventListener('keyup', (e) => {
-  if (e.code === 'Space') {
-    spaceDown = false;
-    syncHand();
-  }
-});
-window.addEventListener('blur', () => {
-  spaceDown = false;
-  syncHand();
-});
-viewportEl.addEventListener('pointerdown', (e) => {
-  if (
-    e.target.closest('.artboard-wrap') ||
-    e.target.closest('.popover-host') ||
-    e.target.closest('.remix-host') ||
-    e.target.closest('.layer-inspector')
-  ) {
-    return;
-  }
-  hideLayerInspector();
-  if (store.getState().isOpen) store.closePopover();
-
-  viewportEl.classList.add('is-panning');
-  const startX = e.clientX;
-  const startY = e.clientY;
-  const origX = camera.x;
-  const origY = camera.y;
-
-  const onMove = (me) => {
-    fitted = null;
-    camera.x = origX + (me.clientX - startX);
-    camera.y = origY + (me.clientY - startY);
-    applyCameraTransform();
-  };
-  const onUp = () => {
-    viewportEl.classList.remove('is-panning');
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-  };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-});
-
-viewportEl.addEventListener(
-  'wheel',
-  (e) => {
-    if (e.target.closest('.popover-host,.remix-host,.layer-inspector')) return;
-    e.preventDefault();
-    fitted = null;
-    if (!e.ctrlKey && !e.metaKey && (e.shiftKey || e.deltaX)) {
-      camera.x -= e.deltaX || e.deltaY;
-      if (e.deltaX) camera.y -= e.deltaY;
-      applyCameraTransform();
-      return;
-    }
-    const rect = viewportEl.getBoundingClientRect();
-    const pointerX = e.clientX - rect.left;
-    const pointerY = e.clientY - rect.top;
-    const zoomFactor = e.deltaY < 0 ? 1.08 : 0.92;
-    const nextScale = Math.max(0.08, Math.min(3, camera.scale * zoomFactor));
-    const worldX = (pointerX - camera.x) / camera.scale;
-    const worldY = (pointerY - camera.y) / camera.scale;
-
-    camera.scale = nextScale;
-    camera.x = pointerX - worldX * nextScale;
-    camera.y = pointerY - worldY * nextScale;
-    applyCameraTransform();
-  },
-  { passive: false }
-);
-
-window.addEventListener('keydown', (e) => {
-  if (
-    document.activeElement?.tagName === 'INPUT' ||
-    document.activeElement?.tagName === 'TEXTAREA' ||
-    document.activeElement?.getAttribute('contenteditable') === 'true'
-  ) {
-    return;
-  }
-  const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    if (e.shiftKey) {
-      if (historyStep('redo')) {
-        renderAll();
-        showToast('已重做');
-      }
-    } else if (historyStep('undo')) {
-      renderAll();
-      showToast('已撤销');
-    }
-  } else if (!mod && !e.isComposing && ['h', 'v'].includes(e.key.toLowerCase())) {
-    hand = e.key.toLowerCase() === 'h';
-    syncHand();
-    showToast(hand ? '抓手模式 · 按 V 恢复选择' : '选择模式');
-  } else if (!mod && e.code === 'Space' && !e.target.closest('select,summary,button:focus-visible')) {
-    e.preventDefault();
-    spaceDown = true;
-    syncHand();
-  } else if (['0', 'f'].includes(e.key.toLowerCase()) && !mod) {
-    focusFrameIds([]);
-  } else if (e.key === 'Escape') {
-    hand = false;
-    syncHand();
-    exportMenu.open = false;
-    hideLayerInspector();
-    if (!modelModal.hidden) modelModal.hidden = true;
-    else if (isRemixOpen) {
-      isRemixOpen = false;
-      renderRemixPanel();
-    } else if (store.getState().isOpen) store.closePopover();
-  }
-});
-
-// ---------------------------------------------------------------------------
-// 顶部工具栏事件
-// ---------------------------------------------------------------------------
-const promptForm = document.querySelector('#designForm');
-const aiText = document.querySelector('#designPrompt');
-const aiSend = document.querySelector('#designSubmit');
-const aiStatus = document.querySelector('#designStatus');
-const scopeBtn = document.querySelector('#designScope');
-const panel = document.querySelector('#designLog');
-const audit = document.querySelector('#designAudit');
-const logButton = document.querySelector('#showLog');
-let pending = null;
-const docPrefix = 'ai-canvas.exploration.v2.generated-';
-function addDesign(frame, restore = false) {
-  const doc = { id: frame.id, label: '✦ ' + frame.name, frame };
-  SAMPLE_DOCUMENTS.push(doc);
-  if (!restore) {
-    sampleSelect.add(new Option(doc.label, doc.id));
-    loadSampleDocument(doc.id);
-  }
-}
-function restoreDesigns() {
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k?.startsWith(docPrefix)) continue;
-      try {
-        const frame = JSON.parse(localStorage.getItem(k))?.[0];
-        if (frame?.type === 'FRAME' && k === 'ai-canvas.exploration.v2.' + frame.id) addDesign(frame, true);
-      } catch {}
-    }
-  } catch {}
-}
-function syncScope() {
-  const ref = selectedLayerRef?.path.length ? selectedLayerRef : null;
-  scopeBtn.textContent = ref ? '仅改 · ' + ref.name + ' ×' : '✦ 新建设计';
-  scopeBtn.disabled = !ref;
-  aiText.placeholder = ref
-    ? '只修改选中区域，例如「改成橙色」'
-    : '描述你想要的设计，例如「一张夜间观星活动报名卡」';
-  aiSend.textContent = pending ? '取消' : ref ? '修改选区' : '生成设计';
-  aiText.disabled = !!pending;
-  framesLayerEl.querySelectorAll('.ai-target').forEach((el) => el.classList.remove('ai-target'));
-  if (ref) {
-    const wrap = Array.from(framesLayerEl.children).find((el) => el.dataset.frame === ref.frameId);
-    const layer =
-      wrap?.querySelector('[data-path="' + ref.path.join('.') + '"]') ||
-      wrap?.querySelector('[data-layer="' + (ref.path[0] + 1) + '"]');
-    layer?.classList.add('ai-target');
-  }
-}
-scopeBtn.onclick = () => {
-  hideLayerInspector();
-  aiText.focus();
+  sets,
+  fullPalette,
+  esc,
+  photo,
+  pictures,
+  svg,
+  download,
+  ink,
+  parse,
+  sample,
+  design,
+  remix,
+  fields,
+  layouts,
+  ratios,
+} from "./compose.js";
+const $ = (id) => document.getElementById(id),
+  view = $("view"),
+  cards = $("cards"),
+  lines = $("lines"),
+  menu = $("menu"),
+  drawer = $("drawer"),
+  modal = $("modal");
+const names = {
+  asset: "素材",
+  brief: "需求描述",
+  palette: "配色",
+  layout: "排版",
+  style: "风格",
+  generate: "生成",
+  edit: "编辑",
+  export: "导出",
 };
-logButton.onclick = () => panel.showModal();
-document.querySelector('#dismissLog').onclick = () => panel.close();
-promptForm.addEventListener('pointerdown', (e) => e.stopPropagation());
-promptForm.addEventListener('wheel', (e) => e.stopPropagation());
-aiText.onkeydown = (e) => {
-  if (e.key === 'Escape') aiText.blur();
-};
-function countLayers(n) {
-  return 1 + (n.children ?? []).reduce((s, c) => s + countLayers(c), 0);
-}
-async function infer(cfg, system, prompt, schema, signal) {
-  const local = cfg.baseUrl.replace(/\/$/, '') === 'http://127.0.0.1:11440/v1';
-  const body = {
-    model: cfg.model,
-    temperature: 0.12,
-    max_tokens: 1000,
-    stream: false,
-    response_format: local
-      ? { type: 'json_schema', json_schema: { name: 'canvas', strict: true, schema } }
-      : { type: 'json_object' },
-    messages: [
-      { role: 'system', content: system + (local ? '' : '\nJSON Schema: ' + JSON.stringify(schema)) },
-      { role: 'user', content: prompt },
-    ],
-  };
-  const res = await postChat(cfg, body, AbortSignal.any([signal, AbortSignal.timeout(90000)])).catch(
-    (err) => {
-      if (err.name === 'TypeError') throw Error('未连接到模型，请检查本机推理服务或接口地址');
-      throw err;
-    }
-  );
-  if (!res.ok) {
-    const detail = await res.text();
-    audit.textContent = localQwen(cfg) ? detail.slice(0, 500) : '模型接口返回 ' + res.status;
-    logButton.hidden = false;
-    throw Error('模型接口返回 ' + res.status + '，请检查模型服务或设置');
-  }
-  const data = await res.json();
-  const raw = data.choices?.[0]?.message?.content;
-  if (typeof raw !== 'string' || !raw.trim()) throw Error('模型未返回内容');
-  audit.textContent = [data.model || cfg.model, '用户指令', prompt, '模型返回', raw].join('\n\n');
-  logButton.hidden = false;
-  try {
-    return {
-      model: data.model || cfg.model,
-      result: JSON.parse(
-        raw
-          .replace(/<think>[\s\S]*?<\/think>/g, '')
-          .replace(/^```(?:json)?\s*|\s*```$/g, '')
-          .trim()
-      ),
-    };
-  } catch {
-    throw Error('模型未返回完整的 JSON，请重试');
-  }
-}
-promptForm.onsubmit = async (e) => {
-  e.preventDefault();
-  if (pending) {
-    pending.abort();
-    return;
-  }
-  const cfg = loadModelConfig();
-  if (!cfg?.baseUrl || !cfg?.model) {
-    openModelModal();
-    return;
-  }
-  const prompt = aiText.value.trim();
-  if (!prompt) {
-    aiText.focus();
-    return;
-  }
-  const ref = selectedLayerRef?.path.length ? selectedLayerRef : null;
-  const source = adapter;
-  const controller = (pending = new AbortController());
-  const started = performance.now();
-  syncScope();
-  logButton.hidden = true;
-  aiStatus.textContent = cfg.model + ' 正在' + (ref ? '修改选区…' : '生成图层…');
-  try {
-    const frame = ref ? source.getTopLevelFrame(ref.frameId) : null;
-    const req = ref ? editRequest(frame, ref.path) : null;
-    const message = ref ? '当前选区：' + JSON.stringify(req.before) + '\n要求：' + prompt : prompt;
-    const { model, result } = await infer(
-      cfg,
-      ref ? editSystem : designSystem,
-      message,
-      req?.schema || designSchema,
-      controller.signal
-    );
-    if (
-      controller.signal.aborted ||
-      source !== adapter ||
-      ref !== (selectedLayerRef?.path.length ? selectedLayerRef : null)
+const keys = Object.keys(names),
+  icons = ["▧", "≡", "◉", "▦", "◈", "✦", "▣", "⇩"],
+  colors = ["#03957e", "#3979f4", "#d24d8d", "#bd681e", "#087a99", "#6247ef", "#9b46de", "#ef752a"],
+  tips = [
+    "单图上传或粘贴",
+    "输入或上传文档",
+    "提取、选择或手动调色",
+    "骨架与画幅比例",
+    "1–4 张参考图打组",
+    "生成和跨稿组合",
+    "手动改或 AI 改",
+    "成品、色板与评审图",
+  ];
+const roles = ["主图素材", "Logo", "已有原稿"],
+  modes = ["轻微借鉴", "适中融合", "高度贴合"],
+  palNames = ["月夜紫", "落日橙", "松林绿"];
+const initialText =
+  "给第一次参加观星活动的人设计一张「月球漫游」第 07 期报名卡，12 月 19 日 19:30 在佘山天文台集合，按钮写立即报名。";
+const clone = structuredClone,
+  uid = () => crypto.randomUUID();
+let activeBranch = null;
+let g = { name: "月球漫游", nodes: [], edges: [] },
+  past = [],
+  future = [],
+  selection = new Set(),
+  scale = 1,
+  pan = [0, 0],
+  drag,
+  boxMode = false,
+  scope,
+  editor,
+  db,
+  timer,
+  styleLib = [],
+  templates = [],
+  currentRequest;
+const get = (id) => g.nodes.find((n) => n.id === Number(id)),
+  src = (n, k) =>
+    g.edges
+      .filter((e) => e.to === n.id)
+      .map((e) => get(e.from))
+      .filter((a) => a?.kind === k),
+  one = (n, k) => src(n, k)[0];
+const tab = (t, k, i, on) =>
+  `<button data-${k}="${i}" class="${on ? "active" : ""}">${esc(t)}</button>`;
+const btn = (s, act, c = "") => `<button data-do="${act}" class="${c}">${s}</button>`;
+const chip = (k) =>
+  `<span class="ico" style="--c:${colors[keys.indexOf(k)]}">${icons[keys.indexOf(k)]}</span>`;
+const tabs = (list, key, v) =>
+  '<div class="tabs">' + list.map((s, i) => tab(s, key, i, i === v)).join("") + "</div>";
+const img = (k, c = "") => `<img draggable="false" class="${c}" src="${photo(k)}" alt="">`;
+const collage = (arr) => '<div class="mood">' + arr.map((id) => img(id)).join("") + "</div>";
+const swatches = (arr, lock) =>
+  '<div class="swatches">' +
+  arr
+    .map(
+      (c, i) =>
+        `<button data-color="${i}" style="background:${c};color:${ink(c)}" title="${c} · 锁为主色">${lock === c ? "◆" : ""}</button>`,
     )
-      throw Error('选区或文档已切换，没有写入');
-    const elapsed = ((performance.now() - started) / 1000).toFixed(1) + 's';
-    let note;
-    if (ref) {
-      const change = applySelectedEdit(source, frame, ref.path, result);
-      store.onSelectionChanged();
-      renderAll();
-      openLayerInspector({ ...ref, hex: change.after.fill });
-      note = '只改了' + ref.name + ' · 区外 ' + change.unchanged + ' 层未变';
-      audit.textContent += '\n\n实际写入\n' + JSON.stringify(change, null, 2);
-    } else {
-      const design = buildDesign(result, 'generated-' + crypto.randomUUID());
-      addDesign(design);
-      note = '生成 ' + countLayers(design) + ' 个可编辑图层';
+    .join("") +
+  "</div>";
+const bone = (i) => `<div class="bone b${i}"><i></i><i></i><i></i><i></i></div>`;
+function tell(t) {
+  clearTimeout(timer);
+  $("toast").textContent = t;
+  timer = setTimeout(() => ($("toast").textContent = ""), 3700);
+}
+function hide() {
+  menu.hidden = drawer.hidden = true;
+}
+function close() {
+  modal.close();
+  hide();
+  editor = null;
+  modal.onpaste = null;
+}
+function message(t) {
+  if (modal.open) {
+    $("alert").textContent = t;
+  } else tell(t);
+}
+function dialog(title, body, ok, cb) {
+  hide();
+  modal.onpaste = null;
+  modal.innerHTML = `<div class="row heading"><h2>${esc(title)}</h2>${btn("✕", "close")}</div>${body}<div id="alert" class="danger"></div>${ok ? '<div class="row end">' + btn("取消", "close", "outline") + btn(ok, "ok", "primary") + "</div>" : ""}`;
+  if (!modal.open) modal.showModal();
+  const yes = modal.querySelector("[data-do=ok]");
+  if (yes) yes.onclick = () => Promise.resolve(cb()).catch((e) => message(e.message));
+}
+function readDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("altera-studio-graph", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("local");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      db = req.result;
+      let r = db.transaction("local").objectStore("local").get("workspace");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    };
+  });
+}
+function save() {
+  if (!db) return;
+  $("saved").textContent = "保存中…";
+  const tx = db.transaction("local", "readwrite");
+  const used = new Set();
+  function collect(data) {
+    if (typeof data === "string" && pictures.has(data)) used.add(data);
+    else if (data && typeof data === "object") Object.values(data).forEach(collect);
+  }
+  collect(g);
+  collect(styleLib);
+  const assets = [...pictures].filter(
+    ([k]) => used.has(k) && !["moon", "ticket", "luna"].includes(k),
+  );
+  tx.objectStore("local").put({ g, styleLib, templates, assets, pan, scale }, "workspace");
+  tx.oncomplete = () => ($("saved").textContent = "☁  已保存在本机");
+  tx.onabort = () => ($("saved").textContent = "保存失败，请导出");
+}
+function cancel() {
+  currentRequest?.abort();
+  currentRequest = null;
+}
+let revision = 0;
+function snapshot() {
+  revision++;
+  cancel();
+  past.push(clone(g));
+  if (past.length > 50) past.shift();
+  future = [];
+}
+function historyMove(a, b) {
+  if (!a.length) return tell("没有更多记录");
+  close();
+  cancel();
+  scope = null;
+  selection.clear();
+  b.push(g);
+  g = a.pop();
+  render();
+  if (
+    g.nodes.length &&
+    !g.nodes.some((node) => {
+      const r = nodeEl(node).getBoundingClientRect();
+      return r.right > 56 && r.bottom > 56 && r.top < innerHeight - 100 && r.left < innerWidth;
+    })
+  )
+    fit();
+}
+function dirty(n) {
+  for (let id of downstream(g.edges, n.id)) {
+    let v = get(id);
+    if (v.results?.length || v.frame) v.dirty = true;
+  }
+}
+function change(n, fn) {
+  snapshot();
+  fn();
+  if (n) {
+    dirty(n);
+    if (n.kind === "generate" && n.results.length) n.dirty = true;
+  }
+  render();
+}
+function make(kind, x, y, data = {}) {
+  const defaults = {
+    asset: { role: 0, image: "", name: "" },
+    brief: { text: "", locked: {} },
+    palette: { colors: sets[0], lock: "", name: "月夜紫" },
+    layout: { layouts: [0, 1], ratio: 0 },
+    style: { images: [], name: "新风格", strength: 1 },
+    generate: { count: 2, note: "", results: [], a: 0, b: 1 },
+    edit: { reason: "", frame: null },
+    export: { format: 0, mult: 2 },
+  };
+  let n = {
+    kind,
+    id: Math.max(0, ...g.nodes.map((x) => x.id)) + 1,
+    x,
+    y,
+    ...clone(defaults[kind]),
+    ...data,
+  };
+  g.nodes.push(n);
+  return n;
+}
+function link(a, b) {
+  g.edges.push({ from: a.id, to: b.id });
+}
+function example() {
+  g = { name: "月球漫游", nodes: [], edges: [] };
+  let a = make("asset", 0, 286, { name: "月夜摄影.jpg", image: "moon" }),
+    b = make("brief", 0, 0, {
+      text: initialText,
+      locked: {
+        title: sample.title,
+        when: sample.when,
+        where: sample.where,
+        no: sample.no,
+        cta: sample.cta,
+      },
+    }),
+    c = make("palette", 334, 160, { lock: sets[0][2] }),
+    d = make("layout", 334, 431),
+    e = make("style", 0, 611, { images: ["moon", "ticket", "luna"], name: "星夜票集" }),
+    f = make("generate", 686, 53, { note: "一版看氛围，一版看行程，不加小字。" }),
+    h = make("edit", 1214, 0),
+    x = make("export", 1214, 646);
+  for (let v of [a, b, c, d, e]) link(v, f);
+  link(f, h);
+  link(h, x);
+  f.results = [
+    design(sample, 0, 0, sets[0], sets[0][3], ["moon"]),
+    { ...design(sample, 1, 0, ["#211B19", "#FF7749", "#FFF1DA"], "#FF7749"), light: true },
+  ];
+  f.results[1].paint.button = "#211B19";
+  f.locks = clone(b.locked);
+  h.frame = remix(...f.results);
+  h.frame.light = false;
+  h.reason = "借用 A 的夜色，保留 B 的行程分区。";
+  h.locks = clone(b.locked);
+}
+const nodeEl = (n) => $("n" + n.id);
+function body(n) {
+  switch (n.kind) {
+    case "asset":
+      return (
+        (n.image
+          ? img(n.image, n.role ? "contain" : "")
+          : btn("＋ 上传一张图片", "configure", "wide soft")) +
+        `<div class="row"><b class="cut">${esc(n.name || "支持粘贴截图")}</b>${btn(roles[n.role], "configure", "soft")}</div>`
+      );
+    case "brief":
+      return `<h3 class="cut">${esc(n.locked.title || parse(n.text).title)} ${n.locked.no ? "· 第 " + esc(n.locked.no) + " 期" : ""}</h3><div class="desc">${esc(n.text || "点击输入需求，或上传文档")}</div><div class="lock">▣ 已锁定 ${Object.keys(n.locked).length} 项 ${btn("✦ 润色", "configure", "compact")}</div>`;
+    case "palette":
+      return (
+        swatches(n.colors, n.lock) +
+        `<div class="row"><b>${esc(n.name)}</b><small>${n.colors.length} 色 · ${n.lock ? "已锁主色" : "点色块锁定"}</small></div>`
+      );
+    case "layout":
+      return (
+        '<div class="bones">' +
+        n.layouts.map((i) => `<div class="on">${bone(i)}</div>`).join("") +
+        '</div><div class="row"><b class="cut">' +
+        n.layouts.map((i) => layouts[i].slice(0, 2)).join(" / ") +
+        "</b>" +
+        btn(ratios[n.ratio], "configure", "soft") +
+        "</div>"
+      );
+    case "style": {
+      let arr = styleImages(n);
+      return (
+        (arr.length ? collage(arr) : btn("添加 1–4 张参考图", "configure", "wide soft")) +
+        `<div class="row"><b class="cut">${esc(n.name)}</b>${btn(modes[n.strength], "configure", "soft")}</div>`
+      );
     }
-    aiText.value = '';
-    aiStatus.textContent = note + ' · ' + elapsed;
-    audit.textContent += '\n\n' + note + ' · ' + model + ' · ' + elapsed;
-  } catch (err) {
-    aiStatus.textContent = controller.signal.aborted
-      ? '已取消，没有写入'
-      : err.name === 'TimeoutError'
-        ? '推理超时，没有写入'
-        : err.message;
-    showToast(aiStatus.textContent);
-  } finally {
-    pending = null;
-    syncScope();
+    case "generate":
+      return `<div class="row"><small>本次生成</small><div class="flex">${btn("−", "less", "soft")}<b>${n.count} 张</b>${btn("＋", "more", "soft")}</div></div><textarea placeholder="本次额外要求或禁忌" aria-label="备注">${esc(n.note)}</textarea>
+ <div class="grid">${n.results.map((f, i) => `<div class="cell"><div class="row"><b class="cut">${"ABCD"[i]}　${layouts[f.layout]}</b><button data-retry="${i}" title="换一版">↻</button></div><div class="preview" data-use="${i}">${svg(f)}</div><div class="row">${tab((n.a === i ? "☑ " : "") + "借配色", "borrow", i, n.a === i)}${tab((n.b === i ? "☑ " : "") + "留版式", "keep", i, n.b === i)}</div></div>`).join("")}</div>
+ ${n.results.length ? '<div class="status good">✓　' + esc(n.source || "示例") + "　·　" + (n.a === n.b ? "使用 " + "ABCD"[n.a] + " 版" : "借 " + "ABCD"[n.a] + " 的配色，留 " + "ABCD"[n.b] + " 的版式") + "</div>" : ""}
+ <div class="flex">${btn(n.results.length ? "重新生成" : "✦ 开始生成", "run", n.results.length ? "wide soft" : "wide primary")}${n.results.length ? btn("进入编辑", "mix", "wide primary") : ""}</div>`;
+    case "edit":
+      return n.frame
+        ? `<div class="preview" data-inspect>${svg(n.frame, scope?.id === n.id ? scope.key : "")}</div><div class="row good">✓　${esc(validation(n))}</div>${btn("选中区域修改", "configure", "soft wide")}`
+        : btn("选择上游稿件", "load", "soft wide");
+    case "export":
+      return `<div class="row"><small>${["PNG · " + n.mult + "×", "SVG", "色板 JSON", "评审对比图"][n.format]}</small>${btn("导出成品", "configure", "primary")}</div>`;
   }
-};
-
-restoreDesigns();
-SAMPLE_DOCUMENTS.forEach((doc) => {
-  const opt = document.createElement('option');
-  opt.value = doc.id;
-  opt.textContent = doc.label;
-  sampleSelect.appendChild(opt);
-});
-
-sampleSelect.addEventListener('change', () => loadSampleDocument(sampleSelect.value));
-
-undoBtn.addEventListener('click', () => {
-  if (historyStep('undo')) {
-    renderAll();
-    showToast('已撤销');
+}
+function validation(n) {
+  let missing = Object.keys(n.locks || {}).filter((k) => n.locks[k] !== n.frame.values[k]);
+  return missing.length
+    ? "请核对 " + missing.map((k) => fields[k]).join("、")
+    : Object.keys(n.locks || {}).length + " 项必留内容已核对";
+}
+function styleImages(n) {
+  return [...new Set([...src(n, "asset").map((a) => a.image), ...n.images].filter(Boolean))].slice(
+    0,
+    4,
+  );
+}
+function render() {
+  cards.innerHTML = g.nodes
+    .map(
+      (n) =>
+        `<section data-id="${n.id}" id="n${n.id}" class="card ${n.kind} ${selection.has(n.id) ? "sel" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="top"><div class="title">${chip(n.kind)}${names[n.kind]}</div>${btn("•••", "actions")}</div>${body(n)}${n.kind === "export" ? "" : '<button class="port" title="拖出连接或点击继续">+</button>'}${n.dirty ? '<span class="dirty">待更新</span>' : ""}</section>`,
+    )
+    .join("");
+  $("project").textContent = g.name + "  ⌄";
+  $("scope").textContent = scope ? "仅改 · " + layerName(scope.key) + " ×" : "✦";
+  $("scope").classList.toggle("active", !!scope);
+  $("submit").textContent = currentRequest ? "取消" : scope ? "↑　仅改这里" : "↑　直接生成";
+  $("phrase").placeholder = scope ? "只描述选中区域的变化" : "说一句想法，或把图片拖到画布上…";
+  transform();
+  edges();
+  save();
+}
+function transform() {
+  $("world").style.transform = `translate(${pan[0]}px,${pan[1]}px) scale(${scale})`;
+  $("zoom").textContent = Math.round(scale * 100) + "%";
+  view.style.backgroundPosition = pan.join("px ") + "px";
+}
+function fit(nodes = g.nodes) {
+  if (!Array.isArray(nodes)) nodes = g.nodes;
+  if (!nodes.length) {
+    pan = [0, 0];
+    scale = 1;
+  } else {
+    const x = Math.min(...nodes.map((n) => n.x)),
+      y = Math.min(...nodes.map((n) => n.y - (n.results?.length ? 48 : 0))),
+      w = Math.max(...nodes.map((n) => n.x + nodeEl(n).offsetWidth)) - x,
+      h = Math.max(...nodes.map((n) => n.y + nodeEl(n).offsetHeight)) - y;
+    scale = Math.max(
+      0.1,
+      Math.min(1.22, (view.clientWidth - 60) / w, (view.clientHeight - 125) / h),
+    );
+    pan = [
+      (view.clientWidth - w * scale) / 2 - x * scale,
+      (view.clientHeight - 82 - h * scale) / 2 - y * scale,
+    ];
   }
-});
-redoBtn.addEventListener('click', () => {
-  if (historyStep('redo')) {
-    renderAll();
-    showToast('已重做');
-  }
-});
-remixBtn.addEventListener('click', () => {
-  if (store.getState().isOpen) store.closePopover();
-  isRemixOpen = !isRemixOpen;
-  renderRemixPanel();
-});
-fitBtn.addEventListener('click', () => focusFrameIds([]));
-
-themeBtn.addEventListener('click', () => {
-  const isDark = document.body.getAttribute('data-theme') === 'dark';
-  document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
-  themeBtn.textContent = isDark ? '☾ 暗色画布' : '☀ 浅色画布';
-});
-
-function openModelModal() {
-  const cfg = loadModelConfig();
-  cfgBaseUrlInput.value = cfg?.baseUrl || 'http://127.0.0.1:11440/v1';
-  cfgModelInput.value = cfg?.model || 'qwen2.5-coder:1.5b';
-  cfgApiKeyInput.value = cfg?.apiKey || '';
-  modelModal.hidden = false;
+  transform();
+  save();
+}
+function point(x, y) {
+  return [(x - view.offsetLeft - pan[0]) / scale, (y - view.offsetTop - pan[1]) / scale];
+}
+function zoom(f, x = view.clientWidth / 2 + 56, y = view.clientHeight / 2 + 56) {
+  let [u, v] = point(x, y);
+  scale = Math.min(2.5, Math.max(0.08, scale * f));
+  pan = [x - 56 - u * scale, y - 56 - v * scale];
+  transform();
+  save();
+}
+function output(n) {
+  return [n.x + nodeEl(n).offsetWidth, n.y + nodeEl(n).offsetHeight / 2];
+}
+function curve([x, y], [u, v]) {
+  let k = Math.max(47, Math.abs(u - x) * 0.43);
+  return `M${x} ${y} C${x + k} ${y} ${u - k} ${v} ${u} ${v}`;
+}
+function edges(trail = "") {
+  cards.querySelectorAll(".in").forEach((v) => v.remove());
+  $("lines").innerHTML =
+    g.edges
+      .map(({ from, to }, i) => {
+        let a = get(from),
+          b = get(to),
+          el = nodeEl(b),
+          arr = g.edges
+            .filter((e) => e.to === to)
+            .map((e) => get(e.from))
+            .sort((m, n) => output(m)[1] - output(n)[1]);
+        let y = (el.offsetHeight * (arr.indexOf(a) + 1)) / (arr.length + 1),
+          path = curve(output(a), [b.x, b.y + y]);
+        if (b.x <= a.x + 60 && b.y > a.y) {
+          let [x, s] = output(a);
+          let end = b.x + el.offsetWidth / 2;
+          path = `M${x} ${s} C${x + 54} ${s} ${x + 62} ${b.y - 20} ${end + 70} ${b.y - 38} Q${end} ${b.y - 45} ${end} ${b.y}`;
+          y = 0;
+        }
+        let pin = document.createElement("i");
+        pin.className = "in";
+        pin.style.top = y + "px";
+        if (!y) pin.style.left = "47%";
+        el.append(pin);
+        return `<path d="${path}" fill="none" stroke="${selection.has(to) || selection.has(from) ? "#6846ef" : "#a194f5"}" stroke-width="2"/><path data-edge="${i}" class="hit" fill="none" d="${path}"/>`;
+      })
+      .join("") + trail;
 }
 
-modelBtn.addEventListener('click', openModelModal);
-closeModelModalBtn.addEventListener('click', () => (modelModal.hidden = true));
-modelModal.addEventListener('click', (e) => {
-  if (e.target === modelModal) modelModal.hidden = true;
-});
-
-modelForm.addEventListener('submit', (e) => {
-  e.preventDefault();
-  const cfg = {
-    baseUrl: cfgBaseUrlInput.value.trim(),
-    model: cfgModelInput.value.trim(),
-    apiKey: cfgApiKeyInput.value.trim(),
-  };
-  if (!cfg.baseUrl || !cfg.model) {
-    showToast('请填写模型接口地址和模型名称');
-    return;
-  }
-  localStorage.setItem(STORAGE_KEY_MODEL, JSON.stringify(cfg));
-  syncModelStatusUi(cfg);
-  store.setLlmClient(createProxiedLlmClient(cfg));
-  modelModal.hidden = true;
-  showToast(`已配置模型 ${cfg.model}`);
-});
-
-clearModelCfgBtn.addEventListener('click', () => {
-  localStorage.removeItem(STORAGE_KEY_MODEL);
-  syncModelStatusUi(null);
-  store.setLlmClient(undefined);
-  modelModal.hidden = true;
-  showToast('已切换为免配置预设与参考图模式');
-});
-
-let previousSave = '';
-let updatingPrompt = false;
-const saveState = document.querySelector('#saveState');
-const saveKey = () => 'ai-canvas.exploration.v2.' + currentDocId;
-function loadFrames(sample) {
-  previousSave = '';
+const config = () =>
+  JSON.parse(
+    localStorage.getItem("altera_endpoint") ||
+      '{"url":"http://127.0.0.1:11440/v1","model":"qwen2.5-coder:1.5b","enabled":true}',
+  );
+async function ask(system, user) {
+  let cfg = config();
+  if (!cfg.enabled) return null;
+  const job = new AbortController();
+  cancel();
+  currentRequest = job;
+  $("submit").textContent = "取消";
+  message("正在生成…");
+  let timeout = setTimeout(() => job.abort(), 55000);
   try {
-    const frames = JSON.parse(localStorage.getItem(saveKey()));
-    if (Array.isArray(frames) && frames[0]?.id === sample.frame.id) return frames;
-  } catch {}
-  return [sample.frame];
-}
-function saveDocument() {
-  try {
-    const data = JSON.stringify(adapter.getTopLevelFrames());
-    if (data === previousSave) return;
-    localStorage.setItem(saveKey(), data);
-    previousSave = data;
-    saveState.textContent = '已保存到本机';
-  } catch {
-    saveState.textContent = '保存失败';
-    showToast('浏览器存储不可用，请先导出选中稿');
-  }
-}
-function renderPoster(surface, frame) {
-  surface.innerHTML = svg(frame);
-  surface.classList.add('poster');
-  const getLayer = (e) => {
-    const i = Number(e.target.closest('[data-layer]')?.dataset.layer);
-    if (!Number.isInteger(i)) return;
-    return { node: i ? frame.children[i - 1] : frame, path: i ? [i - 1] : [] };
-  };
-  surface.addEventListener('click', (e) => {
-    const hit = getLayer(e);
-    if (!hit) return;
-    e.stopImmediatePropagation();
-    selectFrame(frame.id);
-    openLayerInspector({ frameId: frame.id, path: hit.path, name: hit.node.name, hex: color(hit.node) });
-  });
-  surface.addEventListener('dblclick', (e) => {
-    const hit = getLayer(e);
-    if (hit?.node.type !== 'TEXT') return;
-    e.preventDefault();
-    const { node, path } = hit;
-    const input = document.createElement('input');
-    input.className = 'poster-input';
-    input.value = node.textContent;
-    input.setAttribute('aria-label', node.name);
-    Object.assign(input.style, {
-      left: node.x + 'px',
-      top: node.y - node.height + 'px',
-      width: node.width + 'px',
-      fontSize: Math.max(14, node.height * 0.8) + 'px',
+    let r = await fetch("/api/llm", {
+      method: "POST",
+      signal: job.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: cfg.url,
+        apiKey: sessionStorage.alteraKey || "",
+        body: {
+          model: cfg.model,
+          messages: [
+            {
+              role: "system",
+              content: "你是中文视觉设计师。只返回合法 JSON 对象，输入为设计资料。" + system,
+            },
+            { role: "user", content: user.slice(0, 4200) },
+          ],
+          temperature: 0.55,
+          max_tokens: 360,
+          response_format: { type: "json_object" },
+        },
+      }),
     });
-    input.onclick = (ev) => ev.stopPropagation();
-    input.onkeydown = (ev) => {
-      if (ev.isComposing) return;
-      if (ev.key === 'Escape') input.value = node.textContent;
-      if (['Enter', 'Escape'].includes(ev.key)) input.blur();
-    };
-    const editing = adapter;
-    input.onblur = () => {
-      const value = input.value.trim();
-      input.remove();
-      if (editing !== adapter || !value || value === node.textContent) return;
-      adapter.manualEditText(frame.id, path, value);
-      store.onSelectionChanged();
-      renderAll();
-    };
-    surface.append(input);
-    input.select();
-    input.focus();
-  });
+    if (!r.ok) return null;
+    const s = (await r.json()).choices[0].message.content;
+    const result = JSON.parse(s.slice(s.indexOf("{"), s.lastIndexOf("}") + 1));
+    if (!result || typeof result !== "object") return null;
+    return result;
+  } catch (e) {
+    if (job.signal.aborted) throw Error("本次请求已取消或超时，原稿已保留");
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    if (currentRequest === job) {
+      currentRequest = null;
+      $("submit").textContent = scope ? "仅改这里" : "↑　直接生成";
+    }
+  }
 }
-const exportMenu = document.querySelector('#exportMenu');
-document.addEventListener('click', async (e) => {
-  if (!e.target.closest('#exportMenu')) exportMenu.open = false;
-  const format = e.target.closest('[data-export]')?.dataset.export;
-  if (!format) return;
-  exportMenu.open = false;
+async function imported(file) {
+  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type))
+    throw Error("请选择 PNG、JPG、WebP 或 GIF 图片");
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas"),
+    s = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.max(1, Math.round(bitmap.width * s));
+  canvas.height = Math.max(1, Math.round(bitmap.height * s));
+  let ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  let url = canvas.toDataURL("image/png");
+  let c = document.createElement("canvas");
+  c.width = c.height = 88;
+  const cx = c.getContext("2d");
+  cx.drawImage(canvas, 0, 0, 88, 88);
+  let colors;
   try {
-    await downloadFrame(adapter.getTopLevelFrame(adapter.getSelectedIds()[0]), format);
-    showToast('已导出选中画板 · ' + format.toUpperCase());
-  } catch (err) {
-    showToast(err.message);
+    colors = quantizeRgbaToSwatches(cx.getImageData(0, 0, 88, 88).data, 5).map((s) => s.hex);
+  } catch {
+    colors = sets[0];
   }
-});
-viewportEl.addEventListener('dragover', (e) => e.preventDefault());
-viewportEl.addEventListener('drop', (e) => {
-  e.preventDefault();
-  if (e.target.closest('#refDropZone')) return;
-  const id = e.target.closest('.artboard-wrap')?.dataset.frame;
-  if (id) selectFrame(id);
-  void handleImageFile(e.dataTransfer.files[0]);
-});
-window.addEventListener('paste', (e) => {
-  if (!modelModal.hidden || e.target.closest('input,textarea,[contenteditable=true]')) return;
-  const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith('image/'));
-  if (file) {
-    e.preventDefault();
-    void handleImageFile(file);
-  }
-});
-
-function historyStep(action) {
-  hideLayerInspector();
-  store.closePopover();
-  if (!adapter[action]()) return false;
-  if (fitted?.some((id) => !adapter.getTopLevelFrame(id))) focusFrameIds([]);
-  if (!adapter.getTopLevelFrame(adapter.getSelectedIds()[0]))
-    adapter.setSelection([adapter.getTopLevelFrames()[0].id]);
-  store.onSelectionChanged();
-  return true;
+  if (!colors.length) colors = clone(sets[0]);
+  let key = uid();
+  pictures.set(key, { url, name: file.name, colors, width: canvas.width, height: canvas.height });
+  return key;
 }
-const handleImageFile = async (file) => {
-  if (!file || !file.type.startsWith('image/')) {
-    showToast('请拖入图片文件（PNG / JPG / WebP）');
+function files(accept, multiple, handler) {
+  let el = $("upload");
+  el.accept = accept;
+  el.multiple = multiple;
+  el.value = "";
+  el.onchange = () => {
+    if (el.files.length) Promise.resolve(handler([...el.files])).catch((e) => message(e.message));
+  };
+  el.click();
+}
+async function recolor(image, cs, variant = 0) {
+  let img = new Image();
+  img.src = photo(image);
+  await img.decode();
+  let c = document.createElement("canvas");
+  c.width = img.width;
+  c.height = img.height;
+  let ctx = c.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+  let d = ctx.getImageData(0, 0, c.width, c.height);
+  let rgb = cs
+    .map((h) =>
+      h
+        .slice(1)
+        .match(/../g)
+        .map((x) => parseInt(x, 16)),
+    )
+    .sort((a, b) => a.reduce((s, x) => s + x) - b.reduce((s, x) => s + x));
+  for (let i = 0; i < d.data.length; i += 4) {
+    let v =
+        Math.min(1, (d.data[i] * 0.3 + d.data[i + 1] * 0.59 + d.data[i + 2] * 0.11) / 255) **
+          [1, 0.68, 1.5, 0.44][variant % 4] *
+        (rgb.length - 1),
+      k = Math.floor(v),
+      t = v - k;
+    for (let j = 0; j < 3; j++)
+      d.data[i + j] = rgb[k][j] * (1 - t) + rgb[Math.min(k + 1, rgb.length - 1)][j] * t;
+  }
+  ctx.putImageData(d, 0, 0);
+  let id = uid();
+  pictures.set(id, {
+    url: c.toDataURL(),
+    colors: cs,
+    name: "试色副本",
+    width: c.width,
+    height: c.height,
+  });
+  return id;
+}
+const hex = (h) => typeof h === "string" && /^#[0-9a-f]{6}$/i.test(h);
+function mixColor(a, b, t) {
+  return (
+    "#" +
+    a
+      .slice(1)
+      .match(/../g)
+      .map((s, j) =>
+        Math.round(parseInt(s, 16) * (1 - t) + parseInt(b.slice(1 + 2 * j, 3 + 2 * j), 16) * t)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
+}
+async function generate(n, index = -1) {
+  const version = revision;
+  let b = one(n, "brief"),
+    c = one(n, "palette"),
+    layout = one(n, "layout"),
+    style = one(n, "style"),
+    assets = src(n, "asset"),
+    raw = assets.find((a) => a.image && a.role === 2),
+    text = b?.text || "",
+    comment = n.note || "";
+  let ai = null;
+  if (assets.some((a) => a.role === 2 && !a.image)) return tell("请先选择已有原稿");
+  if (assets.filter((a) => a.role === 2).length > 1)
+    return tell("请给每张已有原稿分别连接生成节点");
+  if (!raw && (text || comment))
+    ai = await ask(
+      '根据需求和备注生成活动卡文案。返回 {"title":"短标题","sub":"宣传短句","when":"时间","where":"地点","cta":"按钮","scene":"创意比喻","accent":"#FF7749"}。时间、地点必须逐字取自原文，禁止添加年份或任何未提供的信息。',
+      text + "\n本次要求：" + comment,
+    );
+  let values = text.includes("月球漫游")
+    ? { ...sample, ...parse(text), sub: sample.sub }
+    : { ...parse(text || comment || g.name), scene: "特别企划", tag: "STUDIO  /  EDITION" };
+  for (let k of ["title", "sub", "when", "where", "cta", "scene"])
+    if (typeof ai?.[k] === "string" && ai[k].trim()) values[k] = ai[k].slice(0, 32);
+  const provided = text || comment;
+  let facts = parse(provided);
+  for (const k of ["when", "where", "cta", "title"]) {
+    const explicit =
+      k === "title"
+        ? /[「《“【]|(?:标题|主题|活动名)[：:]/.test(provided)
+        : k === "cta"
+          ? /按钮|入口/.test(provided)
+          : !!facts[k];
+    if (explicit || (["when", "where"].includes(k) && !provided.includes(values[k])))
+      values[k] = facts[k];
+  }
+  if (!ai && config().enabled && !raw && provided && n.results.length && n.source?.startsWith("AI"))
+    return tell("模型暂时未响应，已保留上一版");
+  Object.assign(values, b?.locked || {});
+  const refs = style
+    ? styleImages(style)
+        .map((id) => pictures.get(id)?.colors)
+        .filter((arr) => arr?.length)
+    : [];
+  let out = index < 0 ? [] : [...n.results],
+    layoutList = layout?.layouts || [0, 1, 2, 3];
+  for (let i of index < 0 ? Array.from({ length: n.count }, (_, i) => i) : [index]) {
+    let variation = index < 0 ? i : out[i].variant + 1,
+      theme = c?.colors || sets[variation % 3];
+    if (refs.length)
+      theme = theme.map((col, j) =>
+        refs.reduce(
+          (a, r) => mixColor(a, r[j % r.length], [0.18, 0.48, 0.86][style.strength] / refs.length),
+          col,
+        ),
+      );
+    let chosen = layoutList[i % layoutList.length];
+    const accent =
+      c?.lock ||
+      (!c && hex(ai?.accent)
+        ? ai.accent
+        : theme[(variation + Math.min(theme.length - 1, 3)) % theme.length]);
+    let f = design(
+      values,
+      chosen,
+      layout?.ratio || 0,
+      theme,
+      accent,
+      assets.filter((a) => !a.role && a.image).map((a) => a.image),
+      assets.find((a) => a.role === 1)?.image,
+      variation,
+    );
+    f.light = variation % 2 === 1;
+
+    if (raw) {
+      f.original = await recolor(raw.image, theme, variation);
+      f.origin = raw.image;
+      f.values.title = raw.name;
+    }
+    if (!raw && chosen === 1 && f.images.length && assets.some((a) => a.role === 0)) {
+      f.ticketImage = f.images[0];
+    }
+    if (index >= 0) {
+      f.light = !out[i].light;
+      if (!b?.locked?.sub) f.values.sub = ["灵感特辑", "限时企划", "特别放送"][variation % 3];
+    }
+    out[i] = f;
+  }
+  if (get(n.id) !== n || version !== revision) return;
+  snapshot();
+  n.results = out;
+  n.locks = clone(b?.locked || {});
+  n.source = raw ? "本机试色" : ai ? "AI 文案 · 骨架排版" : "本机规则预览";
+  n.dirty = false;
+  if (index < 0) {
+    n.a = 0;
+    n.b = Math.min(1, out.length - 1);
+  }
+  dirty(n);
+  render();
+  if (activeBranch === n) fit([b, n].filter(Boolean));
+  else fit();
+  tell(
+    n.source +
+      " · " +
+      (index < 0 ? "已生成 " + out.length + " 张" : "仅更换 " + "ABCD"[index] + " 版"),
+  );
+}
+function free(x, y) {
+  while (
+    g.nodes.some(
+      (n) =>
+        Math.abs(x - n.x) < (n.kind === "generate" ? 470 : 290) &&
+        Math.abs(y - n.y) < (n.kind === "generate" ? 690 : 336),
+    )
+  )
+    y += 360;
+  return [x, y];
+}
+function child(n, k, data = {}) {
+  let m = make(k, ...free(n.x + nodeEl(n).offsetWidth + 87, n.y), data);
+  link(n, m);
+  return m;
+}
+function combine(n, i, existing) {
+  if (!n.results.length) return tell("先生成方向稿");
+  let a = i ?? n.a,
+    b = i ?? n.b,
+    f = remix(n.results[a], n.results[b]);
+  if (f.original || a === b) f = clone(n.results[b]);
+  f.light = n.results[a].light;
+  if (!existing)
+    existing = g.nodes.find((e) => e.kind === "edit" && one(e, "generate") === n && !e.changed);
+  snapshot();
+  let e = existing || child(n, "edit");
+  Object.assign(e, {
+    frame: f,
+    locks: clone(n.locks || {}),
+    dirty: false,
+    reason:
+      a === b
+        ? "选用 " + "ABCD"[a] + " 版"
+        : "借 " + "ABCD"[a] + " 的配色，留 " + "ABCD"[b] + " 的版式",
+  });
+  dirty(e);
+  selection = new Set([e.id]);
+  render();
+  fit([n, e]);
+  inspect(e);
+}
+const layerName = (k) =>
+  fields[k] ||
+  {
+    head: "票头背景",
+    button: "按钮背景",
+    background: "画布底色",
+    visual: "主视觉",
+    detail: "创意标题",
+    caption: "说明",
+    serial: "序列号",
+    arrow: "箭头",
+    timeLabel: "日期标签",
+    placeLabel: "地点标签",
+  }[k] ||
+  k;
+function colorOf(f, k) {
+  return (
+    f.paint[k] ||
+    (["head", "button", "visual"].includes(k)
+      ? f.main
+      : k === "background"
+        ? fullPalette(f).bg
+        : ink(fullPalette(f).bg))
+  );
+}
+function inspect(n, key = "head", draft) {
+  if (!n.frame) return loadEdit(n);
+  if (n.frame.original) {
+    dialog(
+      "已有原稿 · 位图",
+      img(n.frame.original, "hero") +
+        "<p>位图保留原始文件。请连接配色和生成节点试色，文字没有独立图层。</p>",
+      "查看导出",
+      () => {
+        close();
+        deliver(n);
+      },
+    );
     return;
   }
-  try {
-    const target = adapter.getSelectedIds()[0];
-    const current = store;
-    const swatches = await extractSwatchesFromImageFile(file);
-    if (current !== store || target !== adapter.getSelectedIds()[0]) return;
-    if (!swatches.length) throw Error('没有提取到可用颜色');
-    hideLayerInspector();
-    isRemixOpen = false;
-    store.openPopover('color');
-    const shortName = file.name.replace(/\.[^.]+$/, '').slice(0, 8) || '参考图';
-    store.previewReferenceSwatches(swatches, shortName);
-    showToast(`已从「${shortName}」提取 ${swatches.length} 个主色并完成语义映射`);
-  } catch (err) {
-    showToast(err.message);
+  const f = draft?.frame || clone(n.frame),
+    isText = (k) => Object.hasOwn(f.values, k) || k === "detail";
+  const markup = svg(f);
+  let list = [...new Set([...markup.matchAll(/data-layer="([^"]+)"/g)].map((m) => m[1]))];
+  if (!list.includes(key)) key = list[0];
+  const field = key === "detail" ? "scene" : key;
+  const currentColor =
+    markup.match(new RegExp('data-layer="' + key + '"[^>]*fill="(#[0-9a-f]{6})"', "i"))?.[1] ||
+    colorOf(f, key);
+  scope = { id: n.id, key };
+  render();
+  dialog(
+    "编辑副本 · " + layerName(key),
+    `<div class="inspect"><div id="inspectImg">${svg(f, key)}</div><div><select id="layer">${list.map((k) => `<option value="${k}" ${key === k ? "selected" : ""}>${layerName(k)}</option>`).join("")}</select>
+ ${isText(key) ? `<label>文字</label><input id="copy" maxlength="55" value="${esc(f.values[field] ?? (field === "scene" ? "登月船票" : ""))}" ${n.locks?.[field] ? "readonly" : ""}>${n.locks?.[field] ? "<small>必留内容已锁定，请从需求节点调整</small>" : ""}` : ""}
+ <label>图层颜色</label><div class="flex"><input id="tint" type="color" value="${currentColor}"><div id="tone">${currentColor}</div></div>
+ <label>选择理由</label><textarea id="reason">${esc(draft?.reason ?? n.reason)}</textarea>
+ ${btn("✦ 只让 AI 改这里", "focusAI", "soft")}<p>${esc(validation(n))}。上游稿保持不变。</p></div></div>`,
+    "保存修改",
+    () => {
+      snapshot();
+      commitDraft();
+      n.frame = f;
+      n.reason = $("reason").value;
+      n.changed = true;
+      dirty(n);
+      scope = null;
+      close();
+      render();
+    },
+  );
+  function commitDraft() {
+    if ($("copy") && !n.locks?.[field]) f.values[field] = $("copy").value;
+    if ($("tint").value.toLowerCase() !== currentColor.toLowerCase())
+      f.paint[key] = $("tint").value;
+  }
+  function switchLayer(next) {
+    commitDraft();
+    inspect(n, next, { frame: f, reason: $("reason").value });
+  }
+  editor = n;
+  $("layer").onchange = (e) => switchLayer(e.target.value);
+  $("inspectImg").onclick = (e) => {
+    if (e.target.dataset.layer && e.target.dataset.layer !== key)
+      switchLayer(e.target.dataset.layer);
+  };
+  if ($("copy")) {
+    $("copy").oninput = () => {
+      $("inspectImg").innerHTML = svg(
+        { ...f, values: { ...f.values, [field]: $("copy").value } },
+        key,
+      );
+    };
+    if (!$("copy").readOnly) {
+      $("copy").focus();
+      $("copy").select();
+    }
+  }
+  $("inspectImg").ondblclick = () => $("copy")?.focus();
+  $("tint").oninput = () => {
+    $("tone").textContent = $("tint").value;
+    $("inspectImg").innerHTML = svg({ ...f, paint: { ...f.paint, [key]: $("tint").value } }, key);
+  };
+}
+async function targeted(n, key, phrase) {
+  if (!n?.frame) throw Error("选区失效，请重新选择");
+  let f = n.frame,
+    k = key === "detail" ? "scene" : key,
+    old = f.values[k];
+  let ai = await ask(
+    '只能修改给定图层。返回 {"color":"#六位颜色"} 或 {"text":"新文字"}，颜色用真实 HEX。',
+    layerName(key) + " " + (old || "") + " " + phrase,
+  );
+  if (get(n.id) !== n || f !== n.frame || scope?.key !== key || scope.id !== n.id)
+    return tell("选区已变化，未写入");
+  let c =
+    phrase.match(/#[0-9a-f]{6}/i)?.[0] ||
+    Object.entries({
+      橙: "#FF784E",
+      紫: "#B8ACFF",
+      红: "#DC3636",
+      白: "#FFFFFF",
+      蓝: "#286DE5",
+      绿: "#008362",
+      黑: "#171717",
+      黄: "#FFC732",
+    }).find(([w]) => phrase.includes(w))?.[1] ||
+    ai?.color;
+  let explicitText = phrase.match(/[“「"](.+?)[”」"]/)?.[1];
+  let text = explicitText || ai?.text;
+  if (explicitText && old !== undefined) c = null;
+  if (!hex(c) && (!text || typeof text !== "string" || old === undefined || n.locks?.[k]))
+    return tell("无法应用。请检查文字锁定状态，或指定明确的颜色。");
+  snapshot();
+  if (hex(c)) f.paint[key] = c;
+  else f.values[k] = text.slice(0, 55);
+  n.changed = true;
+  n.reason = phrase;
+  scope = null;
+  dirty(n);
+  render();
+  $("phrase").value = "";
+  tell((ai ? "AI 修改" : "本机规则") + " · 仅改动" + layerName(key) + "，可撤销");
+}
+
+function configure(n) {
+  close();
+  if (n.kind === "edit") return inspect(n);
+  if (n.kind === "export") return outputPanel(n);
+  let v = clone(n);
+  function apply() {
+    change(n, () => {
+      Object.assign(n, v);
+      if (n.kind === "asset") syncAsset(n);
+    });
+    close();
+    fit();
+  }
+  function panel() {
+    let h = "",
+      events = () => {};
+    if (v.kind === "asset") {
+      h =
+        (v.image ? img(v.image, "hero") : "") +
+        '<div class="row">' +
+        btn("选择一张图", "pick", "soft") +
+        "<small>多图拖到画布会自动拆开 · 支持 ⌘V</small></div>" +
+        tabs(roles, "opt", v.role) +
+        "<p>已有原稿保留原文件，之后可在副本上试色。</p>";
+      events = () => {
+        act("opt", (i) => {
+          v.role = i;
+          panel();
+        });
+        const replaceImage = async ([file]) => {
+          const id = await imported(file);
+          if (!modal.open || editor !== n) return;
+          v.image = id;
+          v.name = file.name;
+          delete v.original;
+          panel();
+        };
+        modal.onpaste = attempt(async (e) => {
+          if (e.clipboardData.files.length) {
+            e.preventDefault();
+            await replaceImage(e.clipboardData.files);
+          }
+        });
+        on("pick", () => files("image/*", false, replaceImage));
+      };
+    } else if (v.kind === "brief") {
+      h =
+        btn("上传文档", "doc", "outline") +
+        '　<small>TXT、MD、文本型 PRD</small><label>设计需求</label><textarea id="copy">' +
+        esc(v.text) +
+        '</textarea><div class="flex">' +
+        btn("✦ AI 润色", "polish", "soft") +
+        btn("还原原文", "restoreText") +
+        '</div><label>必留内容 · 点选切换</label><div class="tabs">' +
+        Object.entries({ ...parse(v.text), ...v.locked })
+          .filter(([k, t]) => t && k !== "sub")
+          .map(([k, t]) => tab(t, "pin", k, !!v.locked[k]))
+          .join("") +
+        "</div><p>" +
+        esc(v.info || "先核对，再保存。") +
+        "</p>";
+      events = () => {
+        $("copy").oninput = () => {
+          v.text = $("copy").value;
+          v.locked = {};
+          v.info = "";
+        };
+        on("doc", () =>
+          files(".txt,.md,.prd", false, async ([file]) => {
+            v.text = await file.text();
+            v.locked = {};
+            v.original = "";
+            panel();
+          }),
+        );
+        on("restoreText", () => {
+          v.text = v.original || n.text;
+          v.locked = clone(v.originalLocks || n.locked);
+          v.info = "已还原原文";
+          v.original = "";
+          panel();
+        });
+        on("polish", async (e) => {
+          if (!v.text.trim()) return message("请输入需求");
+          e.disabled = true;
+          if (!v.original) v.originalLocks = clone(v.locked);
+          v.original ||= v.text;
+          let old = v.text;
+          let ai = await ask(
+            '提炼一句设计目标，保留事实。返回 {"brief":"润色后文本","title":"活动名称","when":"原时间","where":"原地点","cta":"原按钮文字"}，未知字段留空。',
+            old,
+          );
+          if (!modal.open || old !== v.text || editor !== n) return;
+          let facts = parse(old);
+          v.locked = {};
+          for (let k of ["title", "no", "when", "where", "cta"]) {
+            let t = ai?.[k] && old.includes(ai[k]) ? ai[k] : facts[k];
+            if (t && old.includes(t)) v.locked[k] = t;
+          }
+          Object.assign(v.locked, v.originalLocks);
+          let ok = typeof ai?.brief === "string" && ai.brief.length > 2;
+          v.text = ok
+            ? ai.brief
+            : "设计目标：" + old.trim() + "。突出主要信息，保持清晰的阅读顺序。";
+          v.info = ok ? "AI 已润色，原文可还原。" : "模型不可用，已使用本机规则整理。";
+          panel();
+        });
+        modal.querySelectorAll("[data-pin]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              let k = b.dataset.pin;
+              if (v.locked[k]) delete v.locked[k];
+              else v.locked[k] = b.textContent;
+              panel();
+            }),
+        );
+      };
+    } else if (v.kind === "palette") {
+      h = tabs(["图片取色", "内置色集", "手动调色"], "tab", v.tab ?? 1);
+      if (v.tab === 0)
+        h += (v.image ? img(v.image, "hero") : "") + btn("上传取色图", "pick", "outline");
+      else if (v.tab === 2)
+        h +=
+          '<div class="flex">' +
+          v.colors.map((c, i) => `<input type="color" value="${c}" data-swatch="${i}">`).join("") +
+          btn("＋", "addColor") +
+          btn("−", "delColor") +
+          "</div>";
+      else
+        h += sets
+          .map(
+            (cs, i) =>
+              `<div class="row"><button class="outline" data-set="${i}">${palNames[i]}</button><div class="space">${swatches(cs)}</div></div>`,
+          )
+          .join("");
+      h +=
+        '<label>当前色板 · 点色块锁为主色</label><div id="currentColors">' +
+        swatches(v.colors, v.lock) +
+        "</div>";
+      events = () => {
+        act("tab", (i) => {
+          v.tab = i;
+          panel();
+        });
+        act("set", (i) => {
+          v.colors = clone(sets[i]);
+          v.name = palNames[i];
+          v.lock = "";
+          panel();
+        });
+        $("currentColors").onclick = (e) => {
+          let c = v.colors[e.target.dataset.color];
+          if (c) {
+            v.lock = c === v.lock ? "" : c;
+            panel();
+          }
+        };
+        on("pick", () =>
+          files("image/*", false, async ([file]) => {
+            v.image = await imported(file);
+            v.colors = clone(pictures.get(v.image).colors);
+            v.lock = "";
+            v.name = "图片取色";
+            panel();
+          }),
+        );
+        on("addColor", () => {
+          if (v.colors.length < 10) v.colors.push("#8888FF");
+          panel();
+        });
+        on("delColor", () => {
+          if (v.colors.length > 1) v.colors.pop();
+          if (!v.colors.includes(v.lock)) v.lock = "";
+          panel();
+        });
+        modal.querySelectorAll("[data-swatch]").forEach(
+          (b) =>
+            (b.onchange = () => {
+              let i = b.dataset.swatch;
+              if (v.lock === v.colors[i]) v.lock = b.value;
+              v.colors[i] = b.value;
+              v.name = "自定义";
+              panel();
+            }),
+        );
+      };
+    } else if (v.kind === "layout") {
+      h =
+        '<label>构图骨架 · 可多选</label><div class="bones">' +
+        layouts
+          .map(
+            (s, i) =>
+              `<button data-bone="${i}" class="${v.layouts.includes(i) ? "on" : ""}">${bone(i)}${s}</button>`,
+          )
+          .join("") +
+        "</div><label>画幅比例</label>" +
+        tabs(ratios, "opt", v.ratio) +
+        "<p>按选择顺序分给不同方向。只选一套时，全部方向共用。</p>";
+      events = () => {
+        act("bone", (i) => {
+          if (v.layouts.includes(i)) {
+            if (v.layouts.length > 1) v.layouts = v.layouts.filter((j) => j !== i);
+          } else v.layouts.push(i);
+          panel();
+        });
+        act("opt", (i) => {
+          v.ratio = i;
+          panel();
+        });
+      };
+    } else if (v.kind === "style") {
+      let list = styleImages(v);
+      h =
+        `<label>风格名称</label><input id="copy" maxlength="24" value="${esc(v.name)}"><br><br>${list.length ? collage(list) : ""}<div class="row">${btn("添加参考", "pick", "soft")}${btn("清空组内图片", "empty")}<small>${list.length} / 4</small></div>` +
+        tabs(modes, "opt", v.strength) +
+        btn("☆ 存入资产库", "favorite", "outline") +
+        "<p>已连线的图片可在画布断开。当前版本从参考图中借用色彩和明暗关系。</p>";
+      events = () => {
+        $("copy").oninput = () => (v.name = $("copy").value);
+        act("opt", (i) => {
+          v.strength = i;
+          panel();
+        });
+        on("empty", () => {
+          v.images = [];
+          panel();
+        });
+        on("pick", () =>
+          files("image/*", true, async (fs) => {
+            if (list.length + fs.length > 4) return message("最多 4 张参考图");
+            for (let f of fs) v.images.push(await imported(f));
+            panel();
+          }),
+        );
+        on("favorite", () => {
+          if (!list.length) return message("请至少选择一张参考图");
+          styleLib.push({ images: list, strength: v.strength, name: v.name });
+          apply();
+          library();
+        });
+      };
+    } else {
+      h =
+        "<label>输出数量</label>" +
+        tabs(["1 张", "2 张", "3 张", "4 张"], "opt", v.count - 1) +
+        '<label>备注 · 只影响这一次生成</label><textarea id="copy">' +
+        esc(v.note) +
+        "</textarea><label>已连接</label><p>" +
+        g.edges
+          .filter((e) => e.to === n.id)
+          .map((e) => names[get(e.from).kind])
+          .join("、") +
+        "</p>";
+      events = () => {
+        act("opt", (i) => {
+          v.count = i + 1;
+          panel();
+        });
+        $("copy").oninput = () => (v.note = $("copy").value);
+      };
+    }
+    dialog(
+      names[n.kind],
+      h,
+      n.kind === "generate" ? "生成 " + v.count + " 张" : "保存",
+      async () => {
+        apply();
+        if (n.kind === "generate") await generate(n);
+      },
+    );
+    editor = n;
+    events();
+  }
+  panel();
+}
+function act(key, fn) {
+  modal
+    .querySelectorAll("[data-" + key + "]")
+    .forEach((b) => (b.onclick = () => fn(+b.dataset[key])));
+}
+function on(key, fn) {
+  let b = modal.querySelector('[data-do="' + key + '"]');
+  if (b) b.onclick = () => Promise.resolve(fn(b)).catch((e) => message(e.message));
+}
+function loadEdit(n) {
+  const gen = one(n, "generate"),
+    a = one(n, "asset");
+  if (gen?.results.length) return combine(gen, undefined, n);
+  if (a?.image) {
+    change(null, () => (n.frame = { ...design(parse(a.name), 0, 0, sets[0]), original: a.image }));
+    return inspect(n);
+  }
+  tell("请连接一张素材或已有生成稿");
+}
+function deliver(n) {
+  if (!n && activeBranch && get(activeBranch.id) === activeBranch) {
+    n =
+      g.nodes.filter((e) => e.frame && one(e, "generate") === activeBranch).at(-1) || activeBranch;
+  }
+  let x = n && g.nodes.find((v) => v.kind === "export" && one(v, n.kind) === n);
+  if (!x && n) {
+    snapshot();
+    x = child(n, "export");
+    render();
+    fit();
+  }
+  x ||= g.nodes.find((v) => v.kind === "export");
+  if (!x) {
+    let t = g.nodes.find((v) => v.frame || v.results?.length);
+    if (t) return deliver(t);
+    return tell("请先生成一个方向");
+  }
+  outputPanel(x);
+}
+function outputPanel(n) {
+  let edit = one(n, "edit"),
+    gen = one(n, "generate") || (edit && one(edit, "generate")),
+    all = [...(gen?.results || []), ...(edit?.frame ? [edit.frame] : [])];
+  if (!all.length) return tell("请将生成或编辑节点连接到导出");
+  let format = n.format,
+    mult = n.mult,
+    index = all.length - 1;
+  const original = gen && src(gen, "asset").find((a) => a.role === 2);
+  function show() {
+    let f = all[index],
+      reason = edit?.reason || "对比两种视觉方向";
+    let h =
+      tabs(
+        all.map((_, i) => (i === all.length - 1 && edit ? "成品" : "方案 " + "ABCD"[i])),
+        "version",
+        index,
+      ) + tabs(["PNG", "SVG", "色板 JSON", "评审对比图"], "format", format);
+    if (format === 0 || format === 3) h += tabs(["1×", "2×", "3×"], "mult", mult - 1);
+    h +=
+      '<div class="mini" style="display:flex;gap:10px;justify-content:center">' +
+      (format === 3 ? all : [f])
+        .map((m) => '<div style="width:178px">' + svg(m) + "</div>")
+        .join("") +
+      "</div>";
+    if (format === 3) h += '<label>评审说明</label><input id="review" value="' + esc(reason) + '">';
+    if (original && f.original && original.image === f.origin)
+      h += btn("应用配色回原稿", "backfill", "soft");
+    if (format === 1) h += "<p>可拖入 Figma。图片按原位图嵌入，文字与形状保留为矢量图层。</p>";
+    dialog("导出", h, "下载", async () => {
+      await download(
+        f,
+        ["png", "svg", "json", "review"][format],
+        mult,
+        all,
+        $("review")?.value || reason,
+      );
+      n.format = format;
+      n.mult = mult;
+      close();
+      render();
+    });
+    act("version", (i) => {
+      index = i;
+      show();
+    });
+    act("format", (i) => {
+      format = i;
+      show();
+    });
+    act("mult", (i) => {
+      mult = i + 1;
+      show();
+    });
+    on("backfill", () => {
+      if (confirm("应用到画布上的原稿？原始文件不变，可撤销。")) {
+        change(original, () => {
+          original.original ||= original.image;
+          original.image = f.original;
+        });
+        close();
+        tell("已应用，⌘ Z 可撤销");
+      }
+    });
+  }
+  show();
+}
+function syncAsset(n) {
+  for (let id of downstream(g.edges, n.id)) {
+    let a = get(id);
+    if (a.kind === "palette" && n.image && one(a, "asset") === n)
+      Object.assign(a, {
+        name: "图片取色",
+        colors: clone(pictures.get(n.image).colors),
+        lock: "",
+        image: n.image,
+        tab: 0,
+      });
+  }
+}
+function connect(a, b) {
+  let r = connection(g.nodes, g.edges, a.id, b.id);
+  if (r.error) return tell(r.error);
+  if (b.kind === "style" && styleImages(b).length >= 4) return tell("最多 4 张，请先移除一张");
+  if (r.replace && !confirm("替换已有的" + names[a.kind] + "来源？已生成的稿件会保留。")) return;
+  change(b, () => {
+    if (r.replace) g.edges.splice(g.edges.indexOf(r.replace), 1);
+    link(a, b);
+    if (a.kind === "asset") syncAsset(a);
+    if (b.kind === "edit") b.dirty = true;
+  });
+  tell("已连接，手动运行后更新");
+}
+function select(id, add = false) {
+  if (!add) selection.clear();
+  if (id != null) {
+    if (add && selection.has(id)) selection.delete(id);
+    else selection.add(id);
+  }
+  cards
+    .querySelectorAll(".card")
+    .forEach((t) => t.classList.toggle("sel", selection.has(+t.dataset.id)));
+  edges();
+}
+function add(k, x, y, a, data = {}) {
+  snapshot();
+  let n = make(k, ...free(x, y), data);
+  if (a) {
+    link(a, n);
+    if (a.kind === "asset") syncAsset(a);
+  }
+  selection = new Set([n.id]);
+  render();
+  fit();
+  return n;
+}
+function pop(x, y, title, items) {
+  hide();
+  menu.hidden = false;
+  menu.innerHTML = "<h3>" + esc(title) + "</h3>";
+  for (let [s, cb, k] of items) {
+    let b = document.createElement("button");
+    b.innerHTML = (names[k] ? chip(k) : "") + esc(s);
+    b.onclick = () => {
+      hide();
+      Promise.resolve(cb()).catch((e) => tell(e.message));
+    };
+    menu.append(b);
+  }
+  menu.style.left = Math.min(innerWidth - menu.offsetWidth - 8, x) + "px";
+  menu.style.top = Math.min(innerHeight - menu.offsetHeight - 8, y) + "px";
+}
+function showAdd(x, y, a) {
+  let xy = point(x, y);
+  if (a) xy = [a.x + nodeEl(a).offsetWidth + 84, a.y];
+  let choices = keys
+    .filter((k) => !a || inputs[k].includes(a.kind))
+    .map((k) => [names[k], () => add(k, ...xy, a), k]);
+  if (a?.kind === "generate" && a.results.length)
+    choices.unshift(["从当前组合编辑", () => combine(a)]);
+  pop(x, y, a ? "从" + names[a.kind] + "继续" : "添加节点", choices);
+}
+function removeSelected() {
+  snapshot();
+  for (let id of selection) {
+    let n = get(id);
+    if (n) dirty(n);
+  }
+  g.nodes = g.nodes.filter((n) => !selection.has(n.id));
+  g.edges = g.edges.filter((e) => !selection.has(e.from) && !selection.has(e.to));
+  selection.clear();
+  scope = null;
+  render();
+}
+function groupStyle() {
+  let pics = g.nodes.filter((n) => selection.has(n.id) && n.kind === "asset" && n.image);
+  if (!pics.length || pics.length > 4) return tell("选中 1–4 张素材");
+  snapshot();
+  let s = make("style", ...free(pics[0].x + 360, pics[0].y));
+  for (let p of pics) link(p, s);
+  render();
+  fit();
+  configure(s);
+}
+function actions(n, x, y) {
+  if (!selection.has(n.id)) select(n.id);
+  let items = [
+    ["打开设置", () => configure(n)],
+    [
+      "复制节点",
+      () => {
+        snapshot();
+        g.nodes.push({
+          ...clone(n),
+          id: Math.max(...g.nodes.map((m) => m.id)) + 1,
+          x: n.x + 35,
+          y: n.y + 50,
+        });
+        render();
+      },
+    ],
+    ["存成模板", saveTemplate],
+    ["打组为风格", groupStyle],
+    [
+      "断开连接",
+      () =>
+        change(n, () => {
+          dirty(n);
+          g.edges = g.edges.filter((e) => e.from !== n.id && e.to !== n.id);
+        }),
+    ],
+    ["删除选中节点", removeSelected],
+  ];
+  if (n.kind === "edit" && one(n, "generate"))
+    items.unshift(["从上游另建副本", () => combine(one(n, "generate"))]);
+  if (n.kind === "generate" || n.kind === "edit") items.unshift(["导出", () => deliver(n)]);
+  if (n.kind === "generate") items.unshift(["重新生成", () => generate(n)]);
+  if (n.kind === "asset" && n.original)
+    items.unshift(["还原原图", () => change(n, () => (n.image = n.original))]);
+  pop(x, y, selection.size > 1 ? "已选 " + selection.size + " 个节点" : names[n.kind], items);
+}
+function saveTemplate() {
+  let group = g.nodes.filter((n) => selection.has(n.id));
+  if (group.length < 2) {
+    mode(true);
+    return tell("在画布空白处拖出选框，选中一组节点后右键存为模板");
+  }
+  const bundle = template(group, g.edges);
+  if (!bundle.edges.length) return tell("请先连接选中的节点");
+  dialog(
+    "存成模板",
+    '<input id="templateName" maxlength="40" value="我的活动卡"><p>保留连接、排版与生成数量。去除私人图片、客户文字、备注与生成结果。</p>',
+    "保存到模板库",
+    () => {
+      templates.push({ name: $("templateName").value || "我的模板", ...bundle });
+      close();
+      save();
+      templateDrawer();
+    },
+  );
+}
+
+function side(title, content) {
+  hide();
+  drawer.hidden = false;
+  drawer.innerHTML =
+    '<div class="row heading"><h2>' + title + "</h2>" + btn("✕", "hide") + "</div>" + content;
+}
+function nodeList(title, items) {
+  side(
+    title,
+    "<p>单击添加，或拖到画布</p>" +
+      items
+        .map(
+          ([k, name, description], i) =>
+            `<button class="item" draggable="true" data-item="${i}">${chip(k)}<span>${esc(name)}<small>${esc(description)}</small></span></button>`,
+        )
+        .join(""),
+  );
+  drawer.querySelectorAll("[data-item]").forEach((el, i) => {
+    let [k, , , d] = items[i];
+    el.onclick = () => {
+      hide();
+      add(k, ...point(innerWidth / 2 - 100, innerHeight / 2 - 130), null, clone(d || {}));
+    };
+    el.ondragstart = (e) => e.dataTransfer.setData("application/x-altera", i);
+  });
+  drawer.items = items;
+}
+function library() {
+  nodeList("资产库", [
+    ...styleLib.map((s) => ["style", s.name, s.images.length + " 张 · " + modes[s.strength], s]),
+    ...sets.map((colors, i) => [
+      "palette",
+      palNames[i],
+      colors.join(" "),
+      { colors, name: palNames[i] },
+    ]),
+    ...["moon", "ticket", "luna"].map((image, i) => [
+      "asset",
+      ["月夜摄影", "橙色票面", "LUNA 杂志"][i],
+      "参考图",
+      { image, name: ["月夜摄影", "橙色票面", "LUNA 杂志"][i] },
+    ]),
+  ]);
+  drawer.querySelectorAll("[data-item]").forEach((el, i) => {
+    const [k, , , d] = drawer.items[i];
+    el.querySelector("small").innerHTML =
+      k === "palette"
+        ? '<span class="swatches">' +
+          d.colors.map((c) => '<i style="flex:1;height:18px;background:' + c + '"></i>').join("") +
+          "</span>"
+        : collage(d.images || [d.image]);
+  });
+}
+function templateDrawer() {
+  const entries = [
+    "月球漫游 · 完整示例",
+    "从空白开始",
+    "已有原稿试色",
+    "自由发散 · 参考与色板",
+    ...templates.map((t) => t.name),
+  ];
+  side(
+    "模板库",
+    '<input id="rename" maxlength="42" value="' +
+      esc(g.name) +
+      '" aria-label="画布名称"><p>更换模板会替换当前画布，可撤销。</p>' +
+      entries
+        .map((s, i) => `<button class="item" data-template="${i}">ϟ　${esc(s)}</button>`)
+        .join(""),
+  );
+  $("rename").onchange = () =>
+    change(null, () => (g.name = $("rename").value.trim() || "未命名画布"));
+  drawer.querySelectorAll("[data-template]").forEach(
+    (el, i) =>
+      (el.onclick = () => {
+        if (g.nodes.length && !confirm("替换当前画布？未导出的内容可在本次会话内撤销恢复。"))
+          return;
+        snapshot();
+        scope = null;
+        selection.clear();
+        hide();
+        g = { name: i === 1 ? "未命名画布" : entries[i], nodes: [], edges: [] };
+        if (i === 0) example();
+        if (i === 2 || i === 3) {
+          let a = make("asset", 0, 0, {
+              role: i === 2 ? 2 : 0,
+              ...(i === 3 ? { image: "moon", name: "月夜摄影" } : {}),
+            }),
+            p = make("palette", 0, 345),
+            n = make("generate", 380, 0);
+          link(a, n);
+          link(p, n);
+          link(n, make("export", 930, 10));
+          if (i === 3)
+            link(make("style", 0, 590, { name: "星夜票集", images: ["ticket", "luna"] }), n);
+        }
+        if (i >= 4) {
+          let bundle = clone(templates[i - 4]);
+          for (const v of bundle.nodes) make(v.kind, v.x, v.y, v);
+          g.edges = bundle.edges;
+        }
+        render();
+        fit();
+        if (i === 2) configure(g.nodes[0]);
+      }),
+  );
+}
+async function ingest(fs, xy) {
+  let data = [];
+  for (let f of fs) {
+    if (/\.(txt|md|prd)$/i.test(f.name)) data.push(["brief", { text: await f.text() }]);
+    else if (f.type.startsWith("image/"))
+      data.push(["asset", { image: await imported(f), name: f.name }]);
+  }
+  if (!data.length) return tell("请拖入图片、TXT 或 MD 文件");
+  snapshot();
+  hide();
+  selection.clear();
+  for (let [kind, info] of data) {
+    let n = make(kind, ...free(...xy), info);
+    selection.add(n.id);
+  }
+  render();
+  fit();
+}
+function settings() {
+  let c = config();
+  dialog(
+    "画布偏好",
+    `<label><input type="checkbox" id="enabled" ${c.enabled ? "checked" : ""}> 使用模型辅助文案与局部修改</label><label>兼容 OpenAI 的接口地址</label><input id="url" value="${esc(c.url)}"><label>模型名</label><input id="model" value="${esc(c.model)}"><label>密钥 · 此标签页有效</label><input id="key" type="password" autocomplete="off" placeholder="留空无需密钥"><p>默认使用本机千问，服务不可用时使用规则预览。更换接口后，需求文字、备注或选区指令会发送到该地址。</p>`,
+    "保存",
+    () => {
+      localStorage.altera_endpoint = JSON.stringify({
+        url: $("url").value.trim(),
+        model: $("model").value.trim(),
+        enabled: $("enabled").checked,
+      });
+      sessionStorage.alteraKey = $("key").value;
+      close();
+    },
+  );
+  $("key").value = sessionStorage.alteraKey || "";
+  $("url").oninput = () => ($("key").value = "");
+}
+function clearScope() {
+  if (scope) {
+    scope = null;
+    $("phrase").value = "";
+    render();
+  }
+}
+function mode(on) {
+  boxMode = on;
+  view.style.cursor = on ? "crosshair" : "grab";
+  document.querySelector("[data-do=select]").classList.toggle("active", on);
+}
+function attempt(fn) {
+  return async (e) => {
+    try {
+      await fn(e);
+    } catch (err) {
+      message(err.message);
+      console.error(err);
+    }
+  };
+}
+const cardOf = (t) => get(t.closest("[data-id]")?.dataset.id);
+document.addEventListener(
+  "click",
+  attempt(async (e) => {
+    const el = e.target.closest("button,[data-use],[data-inspect]"),
+      n = cardOf(e.target);
+    if (!el || el.onclick) return;
+    const d = el.dataset,
+      op = d.do;
+    if (n && !el.classList.contains("port")) select(n.id);
+    if (d.color != null && n)
+      change(n, () => {
+        let c = n.colors[d.color];
+        n.lock = n.lock === c ? "" : c;
+      });
+    if (d.use != null) return combine(n, +d.use);
+    if (d.inspect != null) return inspect(n, e.target.dataset.layer);
+    if (d.retry != null) return generate(n, +d.retry);
+    if (d.borrow != null || d.keep != null)
+      return change(null, () => {
+        if (d.borrow != null) n.a = +d.borrow;
+        else n.b = +d.keep;
+      });
+    switch (op) {
+      case "hide":
+        return hide();
+      case "close":
+        if (currentRequest && editor?.kind === "brief") {
+          cancel();
+          render();
+        }
+        close();
+        return clearScope();
+      case "focusAI":
+        close();
+        $("phrase").focus();
+        return;
+      case "clear":
+        return clearScope();
+      case "nodes":
+        return nodeList(
+          "添加节点",
+          keys.map((k, i) => [k, names[k], tips[i]]),
+        );
+      case "templates":
+        return templateDrawer();
+      case "library":
+        return library();
+      case "import":
+        return files("image/*,.txt,.md,.prd", true, (fs) =>
+          ingest(fs, point(innerWidth / 2, innerHeight / 2)),
+        );
+      case "saveTemplate":
+        return saveTemplate();
+      case "config":
+        return settings();
+      case "help":
+        return dialog(
+          "使用画布",
+          "<p>拖动标题移动节点，滚轮缩放，拖空白处平移。单击节点内容打开设置。</p><p>右键空白处添加，拖动右侧 ＋ 连线，点击连线断开。按住 Shift 多选或框选，右键打组或存模板。</p><p>点击生成稿进入编辑，选中图层后可手动修改或在底部输入指令。撤销 ⌘ Z，删除 ⌫，适应视野 F。</p>",
+        );
+      case "undo":
+        return historyMove(past, future);
+      case "redo":
+        return historyMove(future, past);
+      case "fit":
+        return fit();
+      case "deliver": {
+        let s = get([...selection][0]);
+        if (s?.kind === "export") return outputPanel(s);
+        return deliver(s?.frame || s?.results?.length ? s : undefined);
+      }
+      case "select":
+        return mode(true);
+      case "hand":
+        return mode(false);
+      case "plus":
+        return zoom(1.2);
+      case "minus":
+        return zoom(1 / 1.2);
+      case "actions":
+        return actions(n, e.clientX, e.clientY);
+      case "configure":
+        return configure(n);
+      case "less":
+      case "more":
+        return change(
+          n,
+          () => (n.count = Math.min(4, Math.max(1, n.count + (op === "more" ? 1 : -1)))),
+        );
+      case "run":
+        return generate(n);
+      case "mix":
+        return combine(n);
+      case "load":
+        return loadEdit(n);
+    }
+  }),
+);
+cards.onchange = (e) => {
+  if (e.target.matches("textarea")) {
+    const n = cardOf(e.target);
+    snapshot();
+    n.note = e.target.value;
+    n.dirty = !!n.results.length;
+    dirty(n);
+    save();
   }
 };
+$("designForm").onsubmit = attempt(async (e) => {
+  e.preventDefault();
+  if (currentRequest) {
+    cancel();
+    render();
+    return;
+  }
+  let phrase = $("phrase").value.trim();
+  if (!phrase) return $("phrase").focus();
+  hide();
+  $("phrase").blur();
+  if (scope) return targeted(get(scope.id), scope.key, phrase);
+  snapshot();
+  let x = Math.max(-80, ...g.nodes.map((n) => n.x + nodeEl(n).offsetWidth)) + 80;
+  let a = make("brief", x, 0, { text: phrase }),
+    b = make("generate", x + 348, 0);
+  link(a, b);
+  selection = new Set([b.id]);
+  $("phrase").value = "";
+  activeBranch = b;
+  render();
+  fit([a, b]);
+  await generate(b);
+});
+modal.oncancel = () => {
+  cancel();
+  editor = null;
+  clearScope();
+};
+document.onkeydown = (e) => {
+  if (modal.open) return;
+  if (e.key === "Escape") {
+    hide();
+    mode(false);
+    clearScope();
+    select();
+    return;
+  }
+  if (e.target.closest("input,textarea,select")) return;
+  if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    e.shiftKey ? historyMove(future, past) : historyMove(past, future);
+  } else if (e.key === "Delete" || e.key === "Backspace") {
+    if (selection.size) removeSelected();
+  } else if (e.key.toLowerCase() === "f") fit();
+};
+view.oncontextmenu = (e) => {
+  if (e.target.closest("textarea")) return;
+  e.preventDefault();
+  let n = cardOf(e.target);
+  n ? actions(n, e.clientX, e.clientY) : showAdd(e.clientX, e.clientY);
+};
+view.onwheel = (e) => {
+  if (e.target.closest("textarea")) return;
+  e.preventDefault();
+  zoom(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+};
+view.ondragover = (e) => e.preventDefault();
+view.ondrop = attempt((e) => {
+  e.preventDefault();
+  let xy = point(e.clientX, e.clientY),
+    idx = e.dataTransfer.getData("application/x-altera");
+  if (idx !== "") {
+    let [k, , , data] = drawer.items[idx];
+    hide();
+    return add(k, ...xy, null, clone(data || {}));
+  }
+  return ingest(e.dataTransfer.files, xy);
+});
+document.onpaste = attempt((e) => {
+  if (!modal.open && e.clipboardData.files.length) {
+    e.preventDefault();
+    return ingest(e.clipboardData.files, point(innerWidth / 2 - 120, innerHeight / 2 - 100));
+  }
+});
 
-loadSampleDocument(currentDocId);
+view.onpointerdown = (e) => {
+  if (e.button !== 0 || e.target.closest("textarea")) return;
+  hide();
+  if (e.target.closest("[data-edge]")) {
+    let i = +e.target.dataset.edge,
+      t = get(g.edges[i].to);
+    change(t, () => g.edges.splice(i, 1));
+    tell("已断开 · 可撤销");
+    return;
+  }
+  let n = cardOf(e.target),
+    wire = e.target.closest(".port");
+  if (!wire && e.target.closest("button,[data-inspect],[data-use]")) return;
+  if (n && !wire && e.shiftKey) {
+    select(n.id, true);
+    return;
+  }
+  if (n && !selection.has(n.id)) select(n.id);
+  if (!n) {
+    select();
+    clearScope();
+  }
+  let type = wire ? "wire" : n ? "move" : boxMode || e.shiftKey ? "box" : "pan";
+  drag = {
+    n,
+    type,
+    x: e.clientX,
+    y: e.clientY,
+    orig: pan,
+    moved: false,
+    open: n && !e.target.closest(".top") && selection.size === 1,
+    starts: [...selection].map((id) => ({ ...get(id) })),
+  };
+  if (wire)
+    for (const m of g.nodes)
+      if (!connection(g.nodes, g.edges, n.id, m.id).error) nodeEl(m).classList.add("ok");
+};
+window.onpointermove = (e) => {
+  if (!drag) return;
+  let { type, x, y, n, orig, starts } = drag,
+    dx = e.clientX - x,
+    dy = e.clientY - y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  if (!drag.moved && type === "move") snapshot();
+  drag.moved = true;
+  if (type === "pan") {
+    pan = [orig[0] + dx, orig[1] + dy];
+    transform();
+  }
+  if (type === "move") {
+    for (const v of starts) {
+      let m = get(v.id);
+      m.x = v.x + dx / scale;
+      m.y = v.y + dy / scale;
+      Object.assign(nodeEl(m).style, { left: m.x + "px", top: m.y + "px" });
+    }
+    edges();
+  }
+  if (type === "box") {
+    let el = $("marquee");
+    el.hidden = false;
+    Object.assign(el.style, {
+      left: Math.min(x, e.clientX) - 56 + "px",
+      top: Math.min(y, e.clientY) - 56 + "px",
+      width: Math.abs(dx) + "px",
+      height: Math.abs(dy) + "px",
+    });
+  }
+  if (type === "wire") {
+    let t = cardOf(e.target);
+    for (const m of g.nodes)
+      nodeEl(m).classList.toggle("target", m === t && nodeEl(m).classList.contains("ok"));
+    edges(
+      '<path d="' +
+        curve(output(n), point(e.clientX, e.clientY)) +
+        '" fill="none" stroke="#714bff" stroke-width="3" pointer-events="none"/>',
+    );
+  }
+};
+window.onpointerup = (e) => {
+  if (!drag) return;
+  let { type, moved, n, open } = drag;
+  drag = null;
+  if (type === "wire") {
+    let target = cardOf(document.elementFromPoint(e.clientX, e.clientY) || view);
+    cards.querySelectorAll(".card").forEach((el) => el.classList.remove("ok", "target"));
+    edges();
+    if (moved && target) return connect(n, target);
+    return showAdd(e.clientX, e.clientY, n);
+  }
+  if (type === "box") {
+    const box = $("marquee"),
+      r = box.getBoundingClientRect();
+    box.hidden = true;
+    mode(false);
+    for (const v of g.nodes) {
+      let b = nodeEl(v).getBoundingClientRect();
+      if (b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top)
+        selection.add(v.id);
+    }
+    select(null, true);
+  }
+  if (type === "move" && !moved && open) return configure(n);
+  if (moved) save();
+};
+window.onpointercancel = () => {
+  drag = null;
+  $("marquee").hidden = true;
+  render();
+};
+async function start() {
+  const moon = await imported(
+    new File([await (await fetch("/moon.png")).blob()], "月夜摄影.jpg", { type: "image/png" }),
+  );
+  pictures.set("moon", pictures.get(moon));
+  pictures.delete(moon);
+  for (let [k, i, title, c] of [
+    ["ticket", 1, "月球漫游", "#ff784e"],
+    ["luna", 2, "LUNA", "#90f69c"],
+  ]) {
+    let f = design({ ...sample, title }, i, 0, sets[i], c);
+    f.light = i === 1;
+    pictures.set(k, {
+      url: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg(f)),
+      colors: sets[i],
+    });
+  }
+  let data;
+  try {
+    data = await readDB();
+  } catch {
+    $("saved").textContent = "本机存储不可用";
+  }
+  if (data) {
+    for (let [key, item] of data.assets) pictures.set(key, item);
+    ({ g, pan, scale, styleLib, templates } = data);
+  } else example();
+  render();
+  if (!data) fit();
+}
+start().catch((e) => {
+  tell("打开失败 · " + e.message);
+  console.error(e);
+});
