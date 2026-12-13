@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 画布 · 多维探索工作台 V0.2</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="light">
+  <div id="app" class="studio">
+    <!-- 顶部极简工作室栏 -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true"></span>
+          <span class="brand__name">AI 画布</span>
+          <span class="brand__tag" id="saveState">本机画布</span>
+        </div>
+        <div class="divider"></div>
+        <label class="sample-picker">
+          <span class="sample-picker__label">样稿</span>
+          <select id="sampleSelect" class="select"></select>
+        </label>
+      </div>
+
+      <div class="topbar__center">
+        <button id="undoBtn" type="button" class="tool-btn" disabled title="撤销 (Cmd+Z)">
+          <span>↶ 撤销</span>
+        </button>
+        <button id="redoBtn" type="button" class="tool-btn" disabled title="重做 (Cmd+Shift+Z)">
+          <span>↷ 重做</span>
+        </button>
+        <div class="divider"></div>
+        <button id="remixBtn" type="button" class="tool-btn tool-btn--remix" disabled title="将不同分支的配色、版式、风格自由混搭合成新分支">
+          <span>✦ 跨分支混搭</span>
+          <span id="remixCount" class="count-pill" hidden>0</span>
+        </button>
+        <button id="fitBtn" type="button" class="tool-btn" title="适应全部画板 (0)">
+          适应视野
+        </button>
+        <span id="zoomLabel" class="zoom-pill">100%</span>
+      </div>
+
+      <div class="topbar__right">
+        <button id="themeBtn" type="button" class="tool-btn" title="切换工作台深浅主题">
+          ☾ 暗色画布
+        </button>
+        <button id="modelBtn" type="button" class="tool-btn tool-btn--accent">
+          <span id="modelStatusDot" class="status-dot"></span>
+          <span id="modelBtnText">模型设置</span>
+        </button>
+        <details id="exportMenu">
+          <summary class="tool-btn">导出 ↓</summary>
+          <div class="export-list">
+            <button data-export="svg">矢量图 · SVG</button>
+            <button data-export="png">高清图 · PNG 3×</button>
+            <button data-export="json">色板 · JSON</button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <!-- 无限交互画布 -->
+    <main id="viewport" class="viewport" tabindex="0">
+      <div id="world" class="world">
+        <!-- SVG 分支血缘连线层（支持单父分支与多父混搭汇聚线） -->
+        <svg id="branchLines" class="branch-lines" overflow="visible"></svg>
+        <!-- 画框与副本渲染层 -->
+        <div id="framesLayer" class="frames-layer"></div>
+      </div>
+
+      <!-- 右上角浮动探索面板（三维度切换：配色/参考图、版式、风格） -->
+      <div id="popoverHost" class="popover-host"></div>
+
+      <!-- 跨分支 Remix 混搭面板 -->
+      <div id="remixHost" class="remix-host" hidden></div>
+
+      <!-- 选中单图层时的极轻调色条 -->
+      <div id="layerInspector" class="layer-inspector" hidden>
+        <span id="inspectorName" class="layer-inspector__name"></span>
+        <label class="layer-inspector__picker">
+          <input id="inspectorColorInput" type="color" />
+          <span id="inspectorHex" class="layer-inspector__hex"></span>
+        </label>
+        <button id="inspectorClose" type="button" class="icon-btn" title="关闭">×</button>
+      </div>
+
+      <form id="designForm" class="design-form">
+        <div class="design-meta">
+          <button type="button" id="designScope" title="退出选区，切换为新建设计">✦ 新建设计</button>
+          <span id="designStatus" role="status">点选图层后可局部修改</span>
+          <button type="button" id="showLog" hidden>查看记录 ↗</button>
+        </div>
+        <div class="design-entry">
+          <input id="designPrompt" maxlength="800" autocomplete="off" aria-label="中文设计指令">
+          <button id="designSubmit" type="submit">生成设计</button>
+        </div>
+      </form>
+      <dialog id="designLog"><button type="button" id="dismissLog" class="tool-btn">关闭</button><b>本次模型调用</b><pre id="designAudit"></pre></dialog>
+      <!-- 轻提示 Toast -->
+      <div id="toast" class="toast" hidden></div>
+    </main>
+
+    <!-- 模型设置弹窗 -->
+    <div id="modelModal" class="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-label="AI 模型设置">
+        <header class="modal__head">
+          <div>
+            <h3>配置设计模型</h3>
+            <p>生成时发送设计指令，局部编辑时附带选区文案与色值。配置保存在当前浏览器。</p>
+          </div>
+          <button id="closeModelModal" type="button" class="icon-btn">×</button>
+        </header>
+
+        <form id="modelForm" class="modal__body">
+          <label class="field">
+            <span>接口地址（OpenAI 兼容 Base URL）</span>
+            <input id="cfgBaseUrl" type="url" placeholder="http://127.0.0.1:11434/v1" />
+            <small>Ollama 默认 <code>http://127.0.0.1:11434/v1</code> · LM Studio 默认 <code>http://127.0.0.1:1234/v1</code></small>
+          </label>
+          <label class="field">
+            <span>模型名称</span>
+            <input id="cfgModel" type="text" placeholder="qwen3:4b" />
+          </label>
+          <label class="field">
+            <span>API Key（本地模型可留空）</span>
+            <input id="cfgApiKey" type="password" placeholder="sk-...（本地运行可不填）" />
+          </label>
+          <div class="modal__footer">
+            <button id="clearModelCfg" type="button" class="btn-ghost">清除配置</button>
+            <button type="submit" class="btn-primary">保存并启用 AI</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
