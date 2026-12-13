@@ -15,7 +15,7 @@ export function Tooltip({ label, children, side = "bottom" }: TooltipProps) {
         <RadixTooltip.Content
           side={side}
           sideOffset={8}
-          className="z-50 rounded-lg border border-line-strong bg-surface-2/95 px-2.5 py-1 text-xs font-medium text-ink shadow-xl backdrop-blur-md"
+          className="z-50 rounded-xl border border-line bg-surface-2/95 px-2.5 py-1 text-xs font-medium text-ink shadow-lg backdrop-blur-xl"
         >
           {label}
         </RadixTooltip.Content>

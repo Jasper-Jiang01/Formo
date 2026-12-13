@@ -1,123 +1,239 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
-import { useRef, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
-import { AUX_KINDS, CORE_KINDS, NODE_META } from "@core/graph.ts";
-import type { CanvasNode } from "@core/types.ts";
-import { WireLayer } from "@/canvas/WireLayer.tsx";
-import { NodeShell } from "@/components/nodes/NodeShell.tsx";
+import {
+  Background,
+  BackgroundVariant,
+  ReactFlow,
+  SelectionMode,
+  useReactFlow,
+  type Connection,
+  type EdgeTypes,
+  type IsValidConnection,
+  type OnEdgesChange,
+  type OnNodesChange,
+  type Viewport,
+} from "@xyflow/react";
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
+import { AUX_KINDS, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
+import type { Kind } from "@core/types.ts";
+import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
+import { NODE_TYPES } from "@/nodes/registry.ts";
+import type { AlteraFlowNode } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const EDGE_TYPES: EdgeTypes = {
+  altera: AlteraEdge,
+};
 
 export function CanvasViewport() {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
-  const pan = useCanvasStore((s) => s.pan);
-  const scale = useCanvasStore((s) => s.scale);
   const toolMode = useCanvasStore((s) => s.toolMode);
-  const setPan = useCanvasStore((s) => s.setPan);
-  const zoomBy = useCanvasStore((s) => s.zoomBy);
-  const selectNode = useCanvasStore((s) => s.selectNode);
-  const moveNode = useCanvasStore((s) => s.moveNode);
+  const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
+  const moveNodesBatch = useCanvasStore((s) => s.moveNodesBatch);
+  const pushUndoSnapshot = useCanvasStore((s) => s.pushUndoSnapshot);
+  const connectNodes = useCanvasStore((s) => s.connectNodes);
+  const removeEdge = useCanvasStore((s) => s.removeEdge);
   const addNode = useCanvasStore((s) => s.addNode);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
+  const setViewportState = useCanvasStore((s) => s.setViewportState);
 
-  const dragRef = useRef<{
-    type: "pan" | "node";
-    nodeId?: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
+  const { screenToFlowPosition } = useReactFlow();
+  const contextPosRef = useRef<{ x: number; y: number } | null>(null);
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
 
-  const handleCanvasPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    selectNode(null);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  const rfNodes = useMemo<AlteraFlowNode[]>(
+    () =>
+      nodes.map((n) => ({
+        id: String(n.id),
+        type: n.kind,
+        position: { x: n.x, y: n.y },
+        selected: selectedSet.has(n.id),
+        data: { node: n },
+      })),
+    [nodes, selectedSet],
+  );
+
+  const rfEdges = useMemo<AlteraFlowEdge[]>(
+    () =>
+      edges.map((e) => {
+        const fromNode = nodeById.get(e.from);
+        const toNode = nodeById.get(e.to);
+        const paused = Boolean(fromNode?.disabled || toNode?.disabled);
+        const active = !paused && (selectedSet.has(e.from) || selectedSet.has(e.to));
+        const id = `${e.from}->${e.to}`;
+        return {
+          id,
+          source: String(e.from),
+          target: String(e.to),
+          type: "altera",
+          selected: selectedEdgeIds.has(id),
+          data: { from: e.from, to: e.to, paused, active },
+        };
+      }),
+    [edges, nodeById, selectedSet, selectedEdgeIds],
+  );
+
+  const handleNodesChange = useCallback<OnNodesChange<AlteraFlowNode>>(
+    (changes) => {
+      const posUpdates: Array<{ id: number; x: number; y: number }> = [];
+      for (const ch of changes.getByType("position")) {
+        if (ch.position) {
+          posUpdates.push({
+            id: Number(ch.id),
+            x: ch.position.x,
+            y: ch.position.y,
+          });
+        }
+      }
+      if (posUpdates.length) {
+        moveNodesBatch(posUpdates);
+      }
+
+      const selectChanges = changes.getByType("select");
+      if (selectChanges.length) {
+        const next = new Set(useCanvasStore.getState().selectedIds);
+        for (const ch of selectChanges) {
+          const id = Number(ch.id);
+          if (Number.isNaN(id)) continue;
+          if (ch.selected) next.add(id);
+          else next.delete(id);
+        }
+        setSelectedIds(Array.from(next));
+      }
+    },
+    [moveNodesBatch, setSelectedIds],
+  );
+
+  const handleEdgesChange = useCallback<OnEdgesChange<AlteraFlowEdge>>(
+    (changes) => {
+      for (const ch of changes.getByType("remove")) {
+        const [fromStr, toStr] = ch.id.split("->");
+        const from = Number(fromStr);
+        const to = Number(toStr);
+        if (!Number.isNaN(from) && !Number.isNaN(to)) {
+          removeEdge(from, to);
+        }
+      }
+
+      const selectChanges = changes.getByType("select");
+      if (selectChanges.length) {
+        setSelectedEdgeIds((prev) => {
+          const next = new Set(prev);
+          for (const ch of selectChanges) {
+            if (ch.selected) next.add(ch.id);
+            else next.delete(ch.id);
+          }
+          return next;
+        });
+      }
+    },
+    [removeEdge],
+  );
+
+  const handleConnect = useCallback(
+    (conn: Connection) => {
+      if (!conn.source || !conn.target) return;
+      connectNodes(Number(conn.source), Number(conn.target));
+    },
+    [connectNodes],
+  );
+
+  const isValidConnection = useCallback<IsValidConnection<AlteraFlowEdge>>(
+    (conn) => {
+      if (!conn.source || !conn.target) return false;
+      const result = connection(nodes, edges, Number(conn.source), Number(conn.target));
+      return !("error" in result && result.error);
+    },
+    [nodes, edges],
+  );
+
+  const handleMove = useCallback(
+    (_event: unknown, viewport: Viewport) => {
+      setViewportState([viewport.x, viewport.y], viewport.zoom);
+    },
+    [setViewportState],
+  );
+
+  const handlePaneClick = useCallback(() => {
     toggleDrawer(false);
-    dragRef.current = {
-      type: "pan",
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: pan[0],
-      originY: pan[1],
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
+  }, [toggleDrawer]);
 
-  const handleNodeStartDrag = (node: CanvasNode, e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || toolMode === "pan") return;
-    e.stopPropagation();
-    selectNode(node.id, e.shiftKey);
-    dragRef.current = {
-      type: "node",
-      nodeId: node.id,
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: node.x,
-      originY: node.y,
-    };
-  };
+  const handleContextMenu = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      contextPosRef.current = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    },
+    [screenToFlowPosition],
+  );
 
-  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    if (drag.type === "pan") {
-      setPan([drag.originX + (e.clientX - drag.startX), drag.originY + (e.clientY - drag.startY)]);
-    } else if (drag.type === "node" && drag.nodeId !== undefined) {
-      moveNode(
-        drag.nodeId,
-        Math.round(drag.originX + (e.clientX - drag.startX) / scale),
-        Math.round(drag.originY + (e.clientY - drag.startY) / scale),
-      );
-    }
-  };
+  const handleAddAtContext = useCallback(
+    (kind: Kind) => {
+      const pos = contextPosRef.current;
+      if (pos) {
+        addNode(kind, Math.round(pos.x - 120), Math.round(pos.y - 60));
+      } else {
+        addNode(kind);
+      }
+    },
+    [addNode],
+  );
 
-  const handlePointerUp = () => {
-    dragRef.current = null;
-  };
-
-  const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    zoomBy(Math.exp(-e.deltaY * 0.0014));
-  };
-
-  const handleCanvasDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("[data-node-card]")) return;
-    const worldX = Math.round((e.clientX - pan[0]) / scale);
-    const worldY = Math.round((e.clientY - pan[1]) / scale);
-    addNode("asset", worldX - 120, worldY - 80);
-  };
+  const handleDoubleClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest("[data-node-card], .react-flow__node, .react-flow__edge")) {
+        return;
+      }
+      const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      addNode("asset", Math.round(pos.x - 130), Math.round(pos.y - 80));
+    },
+    [addNode, screenToFlowPosition],
+  );
 
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <main
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onWheel={handleWheel}
-          onDoubleClick={handleCanvasDoubleClick}
-          style={{ backgroundPosition: `${pan[0]}px ${pan[1]}px` }}
-          className={`altera-grid fixed inset-0 overflow-hidden select-none ${
+          onContextMenu={handleContextMenu}
+          onDoubleClick={handleDoubleClick}
+          className={`fixed inset-0 overflow-hidden select-none ${
             toolMode === "pan" ? "cursor-grab active:cursor-grabbing" : ""
           }`}
         >
-          <div
-            style={{
-              transform: `translate(${pan[0]}px, ${pan[1]}px) scale(${scale})`,
-              transformOrigin: "0 0",
-            }}
-            className="absolute will-change-transform"
+          <ReactFlow
+            nodes={rfNodes}
+            edges={rfEdges}
+            nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onNodeDragStart={pushUndoSnapshot}
+            onConnect={handleConnect}
+            isValidConnection={isValidConnection}
+            onMove={handleMove}
+            onPaneClick={handlePaneClick}
+            fitView
+            fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
+            minZoom={0.25}
+            maxZoom={2.2}
+            panOnScroll
+            panOnDrag={toolMode === "pan" ? true : [1, 2]}
+            selectionOnDrag={toolMode === "select"}
+            selectionMode={SelectionMode.Partial}
+            zoomOnDoubleClick={false}
+            deleteKeyCode={null}
+            onlyRenderVisibleElements
+            proOptions={{ hideAttribution: true }}
           >
-            <WireLayer nodes={nodes} edges={edges} selectedIds={selectedIds} />
-            {nodes.map((node) => (
-              <NodeShell
-                key={node.id}
-                node={node}
-                selected={selectedIds.includes(node.id)}
-                onStartDrag={handleNodeStartDrag}
-              />
-            ))}
-          </div>
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={24}
+              size={1.25}
+              color="var(--al-dot)"
+            />
+          </ReactFlow>
         </main>
       </ContextMenu.Trigger>
 
@@ -129,7 +245,7 @@ export function CanvasViewport() {
           {CORE_KINDS.map((k) => (
             <ContextMenu.Item
               key={k}
-              onSelect={() => addNode(k)}
+              onSelect={() => handleAddAtContext(k)}
               className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
               <span
@@ -146,7 +262,7 @@ export function CanvasViewport() {
           {AUX_KINDS.map((k) => (
             <ContextMenu.Item
               key={k}
-              onSelect={() => addNode(k)}
+              onSelect={() => handleAddAtContext(k)}
               className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
               <span

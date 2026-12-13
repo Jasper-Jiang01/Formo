@@ -1,0 +1,19 @@
+import type { NodeTypes } from "@xyflow/react";
+import { AssetNode } from "@/nodes/AssetNode.tsx";
+import { BriefNode } from "@/nodes/BriefNode.tsx";
+import { EditNode } from "@/nodes/EditNode.tsx";
+import { GenerateNode } from "@/nodes/GenerateNode.tsx";
+import { LayoutNode } from "@/nodes/LayoutNode.tsx";
+import { PaletteNode } from "@/nodes/PaletteNode.tsx";
+import { StyleNode } from "@/nodes/StyleNode.tsx";
+
+export const NODE_TYPES: NodeTypes = {
+  asset: AssetNode,
+  brief: BriefNode,
+  style: StyleNode,
+  palette: PaletteNode,
+  layout: LayoutNode,
+  generate: GenerateNode,
+  edit: EditNode,
+  export: EditNode,
+};

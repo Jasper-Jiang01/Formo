@@ -202,7 +202,7 @@ export function NodeEditDialog() {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
         <Dialog.Content
-          className={`fixed top-1/2 left-1/2 z-50 max-h-[88vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line-strong bg-surface p-6 text-ink shadow-[0_28px_72px_rgba(0,0,0,0.75)] focus:outline-none ${
+          className={`altera-glass fixed top-1/2 left-1/2 z-50 max-h-[88vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[22px] border border-line p-6 text-ink shadow-[0_24px_64px_rgba(0,0,0,0.65)] focus:outline-none ${
             isSplitEdit ? "w-[min(860px,94vw)]" : "w-[min(560px,92vw)]"
           }`}
         >
@@ -211,9 +211,9 @@ export function NodeEditDialog() {
             <div className="flex items-center gap-2.5">
               <span
                 className="h-2.5 w-2.5 rounded-full"
-                style={{ background: meta.color, boxShadow: `0 0 10px ${meta.color}` }}
+                style={{ background: meta.color }}
               />
-              <Dialog.Title className="text-base font-semibold text-white">
+              <Dialog.Title className="text-base font-semibold text-ink">
                 {isSplitEdit
                   ? `局部编辑 · 当前选中「${LAYER_LABELS[selectedLayer]}」`
                   : `编辑「${meta.label}」节点`}
@@ -811,7 +811,7 @@ export function NodeEditDialog() {
               <button
                 type="button"
                 onClick={handleSave}
-                className="rounded-xl bg-gradient-to-b from-[#8369ff] to-[#6346ee] px-5 py-2 text-xs font-semibold text-white shadow-[0_2px_12px_rgba(114,86,255,0.45)] transition hover:from-[#917aff] hover:to-[#6e52f5]"
+                className="rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
               >
                 保存修改
               </button>

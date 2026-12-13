@@ -52,11 +52,11 @@ export function ModelSettingsDialog() {
     <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[min(600px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line-strong bg-surface p-6 text-ink shadow-[0_28px_72px_rgba(0,0,0,0.75)] focus:outline-none">
+        <Dialog.Content className="altera-glass fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[min(600px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[22px] border border-line p-6 text-ink shadow-[0_24px_64px_rgba(0,0,0,0.65)] focus:outline-none">
           {/* Header */}
           <div className="mb-5 flex items-center justify-between border-b border-line pb-4">
             <div className="flex items-center gap-2.5">
-              <span className="grid h-7 w-7 place-items-center rounded-lg bg-accent/18 text-accent-bright">
+              <span className="grid h-7 w-7 place-items-center rounded-xl bg-fill-selected text-ink">
                 <Cpu className="h-4 w-4" />
               </span>
               <div>
@@ -93,7 +93,7 @@ export function ModelSettingsDialog() {
                 aria-checked={draft.enabled}
                 onClick={() => setDraft({ ...draft, enabled: !draft.enabled })}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                  draft.enabled ? "bg-accent" : "bg-line-strong"
+                  draft.enabled ? "bg-brand" : "bg-line-strong"
                 }`}
               >
                 <span
@@ -119,7 +119,7 @@ export function ModelSettingsDialog() {
                       onClick={() => applyPreset(preset)}
                       className={`rounded-xl border px-2.5 py-2 text-left transition ${
                         active
-                          ? "border-accent-bright bg-accent/18 text-ink"
+                          ? "border-accent-bright bg-fill-selected text-ink"
                           : "border-line bg-well text-ink-2 hover:border-line-strong"
                       }`}
                     >
@@ -258,7 +258,7 @@ export function ModelSettingsDialog() {
               <button
                 type="button"
                 onClick={handleSave}
-                className="rounded-xl bg-gradient-to-b from-[#8369ff] to-[#6346ee] px-5 py-2 text-xs font-semibold text-white shadow-[0_2px_12px_rgba(114,86,255,0.45)] transition hover:from-[#917aff] hover:to-[#6e52f5]"
+                className="rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
               >
                 保存配置
               </button>

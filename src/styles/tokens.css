@@ -10,8 +10,16 @@
   --color-muted: var(--al-muted);
   --color-line: var(--al-line);
   --color-line-strong: var(--al-line-strong);
+  --color-primary: var(--al-primary);
+  --color-primary-foreground: var(--al-primary-fg);
   --color-accent: var(--al-accent);
   --color-accent-bright: var(--al-accent-bright);
+  --color-brand: var(--al-brand);
+  --color-jade: var(--al-jade);
+  --color-fill-hover: var(--al-fill-hover);
+  --color-fill-selected: var(--al-fill-selected);
+  --color-floating-control: var(--al-floating-control);
+  --color-floating-control-hover: var(--al-floating-control-hover);
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -19,42 +27,78 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --al-canvas: #0f1015;
-  --al-dot: #232634;
-  --al-surface: #181a22;
-  --al-surface-2: #20232f;
-  --al-glass: rgba(22, 24, 32, 0.84);
-  --al-well: #12141b;
-  --al-ink: #f1f3f9;
-  --al-ink-2: #c6cce0;
-  --al-muted: #7f87a3;
-  --al-line: rgba(255, 255, 255, 0.08);
-  --al-line-strong: rgba(255, 255, 255, 0.14);
-  --al-accent: #7c62ff;
-  --al-accent-bright: #9b87ff;
-  --al-shadow-card: 0 8px 28px rgba(0, 0, 0, 0.42);
-  --al-shadow-float: 0 12px 36px rgba(0, 0, 0, 0.52);
-  --al-wire-idle: #49506b;
+  /* FLORA Warm Sand Dark Scale */
+  --al-canvas: #090908;
+  --al-dot: rgba(253, 248, 236, 0.14);
+  --al-surface: #191918;
+  --al-surface-2: #222221;
+  --al-glass: rgba(25, 25, 24, 0.9);
+  --al-floating-panel: rgba(32, 32, 32, 0.9);
+  --al-well: #141413;
+  --al-ink: #eeeeec;
+  --al-ink-2: #b5b3ad;
+  --al-muted: #7c7b74;
+  --al-line: rgba(250, 250, 242, 0.12);
+  --al-line-strong: rgba(250, 250, 242, 0.18);
+
+  /* High-contrast monochrome primary CTA */
+  --al-primary: #eeeeec;
+  --al-primary-fg: #111110;
+
+  /* FLORA Cyan Focus & Jade/Grass Status Accents */
+  --al-accent: #00a2c7;
+  --al-accent-bright: #23afd0;
+  --al-accent-tint: #0e1a1f;
+  --al-brand: #46a758;
+  --al-jade: #1fd8a4;
+
+  /* Subtle translucent interaction fills */
+  --al-fill-hover: rgba(250, 250, 242, 0.08);
+  --al-fill-selected: rgba(251, 251, 239, 0.15);
+  --al-floating-control: rgba(255, 255, 255, 0.09);
+  --al-floating-control-hover: rgba(255, 255, 255, 0.15);
+
+  /* FLORA flat dark cards, subtle floating chrome elevation */
+  --al-shadow-card: none;
+  --al-shadow-float: 0 8px 28px rgba(0, 0, 0, 0.42);
+  --al-wire-idle: #3e3e3c;
+  --al-wire-active: #23afd0;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --al-canvas: #f6f7fb;
-  --al-dot: #d6dbe8;
+  /* Warm Sand Light Scale */
+  --al-canvas: #f8f8f6;
+  --al-dot: rgba(25, 25, 24, 0.14);
   --al-surface: #ffffff;
-  --al-surface-2: #f4f5fa;
-  --al-glass: rgba(255, 255, 255, 0.86);
-  --al-well: #f3f4f9;
-  --al-ink: #16192c;
-  --al-ink-2: #3b425c;
-  --al-muted: #6e7691;
-  --al-line: rgba(22, 25, 44, 0.08);
-  --al-line-strong: rgba(22, 25, 44, 0.14);
-  --al-accent: #6247ef;
-  --al-accent-bright: #785ef8;
-  --al-shadow-card: 0 4px 18px rgba(24, 28, 58, 0.07);
-  --al-shadow-float: 0 10px 30px rgba(24, 28, 58, 0.11);
-  --al-wire-idle: #b6bdd4;
+  --al-surface-2: #f3f3f0;
+  --al-glass: rgba(255, 255, 255, 0.88);
+  --al-floating-panel: rgba(248, 248, 246, 0.92);
+  --al-well: #f2f2ef;
+  --al-ink: #191918;
+  --al-ink-2: #494844;
+  --al-muted: #7c7b74;
+  --al-line: rgba(25, 25, 24, 0.1);
+  --al-line-strong: rgba(25, 25, 24, 0.16);
+
+  --al-primary: #191918;
+  --al-primary-fg: #fafaf8;
+
+  --al-accent: #008eb0;
+  --al-accent-bright: #00a2c7;
+  --al-accent-tint: #eef9fc;
+  --al-brand: #388e49;
+  --al-jade: #12a57d;
+
+  --al-fill-hover: rgba(25, 25, 24, 0.05);
+  --al-fill-selected: rgba(25, 25, 24, 0.09);
+  --al-floating-control: rgba(25, 25, 24, 0.05);
+  --al-floating-control-hover: rgba(25, 25, 24, 0.1);
+
+  --al-shadow-card: 0 2px 10px rgba(25, 25, 24, 0.05);
+  --al-shadow-float: 0 8px 24px rgba(25, 25, 24, 0.08);
+  --al-wire-idle: #c5c4be;
+  --al-wire-active: #008eb0;
 }
 
 body {
@@ -63,21 +107,29 @@ body {
   background: var(--al-canvas);
   color: var(--al-ink);
   font-family:
+    "Geist",
+    "Inter",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
-    "Inter",
     "PingFang SC",
     "Hiragino Sans GB",
     sans-serif;
+  -webkit-font-smoothing: antialiased;
   transition: background-color 200ms var(--ease-ui), color 200ms var(--ease-ui);
 }
 
 .altera-glass {
   background: var(--al-glass);
-  backdrop-filter: blur(18px) saturate(1.3);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
   box-shadow: var(--al-shadow-float);
+}
+
+.altera-floating-panel {
+  background: var(--al-floating-panel);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 .altera-card-shadow {
@@ -86,7 +138,7 @@ body {
 
 .altera-grid {
   background-color: var(--al-canvas);
-  background-image: radial-gradient(var(--al-dot) 1.1px, transparent 1.1px);
+  background-image: radial-gradient(circle at center, var(--al-dot) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
@@ -95,12 +147,79 @@ body {
   transition:
     stroke 180ms var(--ease-ui),
     stroke-width 180ms var(--ease-ui),
-    filter 180ms var(--ease-ui),
     opacity 180ms var(--ease-ui);
 }
 
 .altera-wire-active {
-  filter: drop-shadow(0 0 6px rgba(139, 116, 255, 0.45));
+  filter: drop-shadow(0 0 4px rgba(35, 175, 208, 0.35));
+}
+
+.altera-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--al-fill-hover);
+  border: 1px solid var(--al-line);
+  color: var(--al-muted);
+  font-size: 11px;
+  line-height: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* React Flow v12 FLORA Warm Sand theme integration */
+.react-flow {
+  --xy-background-color-default: var(--al-canvas);
+  --xy-edge-stroke-default: var(--al-wire-idle);
+  --xy-edge-stroke-selected-default: var(--al-wire-active);
+  --xy-connectionline-stroke-default: var(--al-wire-active);
+  --xy-connectionline-stroke-width-default: 2;
+  --xy-selection-background-color-default: color-mix(in srgb, var(--al-accent) 12%, transparent);
+  --xy-selection-border-default: 1px solid var(--al-accent-bright);
+  --xy-node-boxshadow-selected-default: none;
+  background-color: var(--al-canvas);
+}
+
+.react-flow__node {
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+.react-flow__node.selected,
+.react-flow__node:focus,
+.react-flow__node:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.react-flow__handle.altera-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--al-surface);
+  border: 1.5px solid var(--al-line-strong);
+  transition:
+    transform 150ms var(--ease-ui),
+    border-color 150ms var(--ease-ui),
+    background-color 150ms var(--ease-ui),
+    opacity 150ms var(--ease-ui);
+}
+
+.react-flow__handle.altera-handle:hover,
+.react-flow__handle.altera-handle.connectingto,
+.react-flow__handle.altera-handle.connectingfrom {
+  border-color: var(--al-accent-bright);
+  background: var(--al-accent);
+  transform: scale(1.25);
+}
+
+.react-flow__attribution {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

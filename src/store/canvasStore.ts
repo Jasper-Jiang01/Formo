@@ -7,7 +7,7 @@ import {
   type AiConfig,
 } from "@core/aiClient.ts";
 import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
-import { NODE_META } from "@core/graph.ts";
+import { connection, NODE_META } from "@core/graph.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
 import type { ArtworkSpec } from "@core/posterSvg.ts";
 import { buildRecipeFile, downloadRecipeJson } from "@core/recipe.ts";
@@ -212,6 +212,7 @@ interface CanvasState {
   future: Snapshot[];
 
   selectNode: (id: number | null, multi?: boolean) => void;
+  setSelectedIds: (ids: number[]) => void;
   openEditor: (id: number) => void;
   closeEditor: () => void;
   setSettingsOpen: (open: boolean) => void;
@@ -221,7 +222,12 @@ interface CanvasState {
   toggleTheme: () => void;
   setToolMode: (mode: "select" | "pan") => void;
   moveNode: (id: number, x: number, y: number) => void;
+  moveNodesBatch: (updates: Array<{ id: number; x: number; y: number }>) => void;
+  pushUndoSnapshot: () => void;
+  connectNodes: (fromId: number, toId: number) => boolean;
+  removeEdge: (fromId: number, toId: number) => void;
   setPan: (pan: [number, number]) => void;
+  setViewportState: (pan: [number, number], scale: number) => void;
   zoomBy: (factor: number) => void;
   fitView: (vw: number, vh: number) => void;
   toggleDrawer: (open?: boolean) => void;
@@ -293,6 +299,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         };
       }),
 
+    setSelectedIds: (ids) =>
+      set((s) => {
+        if (
+          s.selectedIds.length === ids.length &&
+          s.selectedIds.every((id, i) => id === ids[i])
+        ) {
+          return s;
+        }
+        return { selectedIds: ids };
+      }),
+
     openEditor: (id) => set({ editingNodeId: id, selectedIds: [id] }),
 
     closeEditor: () => set({ editingNodeId: null }),
@@ -347,7 +364,55 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, x, y } : n)),
       })),
 
+    moveNodesBatch: (updates) => {
+      if (!updates.length) return;
+      const map = new Map(updates.map((u) => [u.id, u]));
+      set((s) => ({
+        nodes: s.nodes.map((n) => {
+          const u = map.get(n.id);
+          return u ? { ...n, x: Math.round(u.x), y: Math.round(u.y) } : n;
+        }),
+      }));
+    },
+
+    pushUndoSnapshot: () => set(() => pushHistory()),
+
+    connectNodes: (fromId, toId) => {
+      const { nodes, edges } = get();
+      const check = connection(nodes, edges, fromId, toId);
+      if ("error" in check && check.error) {
+        notify(check.error);
+        return false;
+      }
+      const nextEdges = check.replace
+        ? edges.filter((e) => !(e.from === check.replace!.from && e.to === check.replace!.to))
+        : [...edges];
+      nextEdges.push({ from: fromId, to: toId });
+      set({
+        ...pushHistory(),
+        edges: nextEdges,
+      });
+      const fromNode = nodes.find((n) => n.id === fromId);
+      const toNode = nodes.find((n) => n.id === toId);
+      if (fromNode && toNode) {
+        notify(`已连接「${NODE_META[fromNode.kind].label}」→「${NODE_META[toNode.kind].label}」`);
+      }
+      return true;
+    },
+
+    removeEdge: (fromId, toId) => {
+      const { edges } = get();
+      if (!edges.some((e) => e.from === fromId && e.to === toId)) return;
+      set({
+        ...pushHistory(),
+        edges: edges.filter((e) => !(e.from === fromId && e.to === toId)),
+      });
+      notify("已断开连线（⌘Z 可撤销）");
+    },
+
     setPan: (pan) => set({ pan }),
+
+    setViewportState: (pan, scale) => set({ pan, scale }),
 
     zoomBy: (factor) =>
       set((s) => ({
@@ -357,20 +422,23 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     fitView: (vw, vh) => {
       const { nodes } = get();
       if (!nodes.length) return set({ pan: [0, 0], scale: 1 });
-      const topReserve = 108;
-      const bottomReserve = 88;
-      const sideReserve = 120;
+      const topReserve = 84;
+      const bottomReserve = 122;
+      const leftReserve = 84;
+      const rightReserve = 36;
       const minX = Math.min(...nodes.map((n) => n.x));
-      const minY = Math.min(...nodes.map((n) => n.y)) - 52;
+      const minY = Math.min(...nodes.map((n) => n.y)) - 44;
       const maxX = Math.max(...nodes.map((n) => n.x + n.width));
-      const maxY = Math.max(...nodes.map((n) => n.y + (n.kind === "generate" ? 420 : 260)));
+      const maxY = Math.max(
+        ...nodes.map((n) => n.y + (n.kind === "generate" ? 420 : n.kind === "edit" ? 380 : 260)),
+      );
       const w = Math.max(300, maxX - minX);
       const h = Math.max(300, maxY - minY);
-      const availW = Math.max(240, vw - sideReserve);
+      const availW = Math.max(240, vw - leftReserve - rightReserve);
       const availH = Math.max(240, vh - topReserve - bottomReserve);
       const scale = Math.max(0.28, Math.min(1.0, availW / w, availH / h));
       const pan: [number, number] = [
-        (vw - w * scale) / 2 - minX * scale,
+        leftReserve + (availW - w * scale) / 2 - minX * scale,
         topReserve + (availH - h * scale) / 2 - minY * scale,
       ];
       set({ pan, scale });
