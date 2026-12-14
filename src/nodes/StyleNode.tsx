@@ -1,89 +1,52 @@
-import { Plus, Upload } from "lucide-react";
 import { memo } from "react";
+import { BoardImages } from "@/components/nodes/BoardImages.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
-  const addImageToMoodboard = useCanvasStore((s) => s.addImageToMoodboard);
-  const images = node.images || [];
-
-  const toolbarActions = (
-    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-accent/20 px-2 py-1 text-accent-bright transition hover:bg-accent/30">
-      <Plus className="h-3 w-3" />
-      收纳参考 ({images.length}/4)
-      <input
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void addImageToMoodboard(node.id, f);
-          e.target.value = "";
-        }}
-      />
-    </label>
-  );
-
+  const importImages = useCanvasStore((s) => s.importImages);
+  const update = useCanvasStore((s) => s.updateNode);
+  const save = useCanvasStore((s) => s.saveCollection);
+  const count = node.images?.length || 0;
   return (
     <NodeFrame
+      toolbarActions={
+        count ? (
+          <button
+            type="button"
+            onClick={() => save(node.id)}
+            className="rounded-lg px-2 py-1 text-ink-2 hover:bg-fill-hover"
+          >
+            收藏到本机
+          </button>
+        ) : null
+      }
       node={node}
       selected={Boolean(selected)}
-      subtitle={`${node.name || "情绪板"} · ${images.length}/4`}
-      toolbarActions={toolbarActions}
+      subtitle={(node.name || "情绪板") + " · " + count + "/4"}
     >
-      <div>
-        {images.length > 0 ? (
-          <div
-            className={`grid gap-0.5 bg-well ${
-              images.length === 1 ? "grid-cols-1" : "grid-cols-2"
-            }`}
-          >
-            {images.slice(0, 4).map((src, idx) => (
-              <img
-                key={`${src}-${idx}`}
-                src={src}
-                alt={`${node.name || "情绪板"} ${idx + 1}`}
-                draggable={false}
-                className={`block w-full object-cover ${
-                  images.length === 1 ? "h-[120px]" : "h-[76px]"
-                }`}
-              />
-            ))}
-          </div>
-        ) : (
-          <label
-            onClick={(e) => e.stopPropagation()}
-            className="nodrag nopan flex h-[108px] cursor-pointer flex-col items-center justify-center gap-1.5 bg-well text-xs text-muted transition hover:text-ink"
-          >
-            <Upload className="h-4 w-4 opacity-70" />
-            <span>直接拖入或添加 1–4 张参考图</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void addImageToMoodboard(node.id, f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        )}
-
+      <div data-board-id={node.id} className="space-y-2 p-2">
+        <BoardImages node={node} update={(patch) => update(node.id, patch)} />
+        <label className="nodrag nopan grid cursor-pointer place-items-center rounded-lg border border-dashed border-line-strong p-2 text-[11px] text-ink-2 hover:border-accent-bright">
+          {count === 4 ? "已满 · 移除图片后再添加" : "＋ 拖入或选择参考图 · 最多 4 张"}
+          <input
+            type="file"
+            multiple
+            accept="image/*"
+            disabled={count === 4}
+            className="hidden"
+            onChange={(e) => {
+              void importImages(Array.from(e.target.files || []), { boardId: node.id });
+              e.target.value = "";
+            }}
+          />
+        </label>
         {node.tags?.length ? (
-          <div className="flex flex-wrap gap-1.5 p-2.5">
-            {node.tags.map((t) => (
-              <span
-                key={t}
-                className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 text-[10.5px] font-medium text-cyan-400"
-              >
-                {t}
-              </span>
-            ))}
-          </div>
+          <p className="text-[11px] text-ink-2">{node.tags.join(" · ")}</p>
         ) : null}
+        <p className="text-[10px] text-muted">仅借色时本机取色 · 质感供模型参考</p>
       </div>
     </NodeFrame>
   );

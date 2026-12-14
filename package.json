@@ -10,6 +10,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 5179",
     "dev:legacy": "node server.mjs",
     "test": "node --test tests/*.test.ts tests/*.test.mjs",
+    "eval:models": "node scripts/evaluate-models.mjs",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
@@ -17,11 +18,14 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
+    "tesseract.js": "^7.0.0",
     "typescript": "5.9.3",
     "vite": "^8.4.2"
   },

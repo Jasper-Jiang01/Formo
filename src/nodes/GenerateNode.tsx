@@ -11,10 +11,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
+import { sameDirection } from "@core/directions.ts";
 import { collectUpstreamNodes } from "@/store/graphHelpers.ts";
 import { NODE_META } from "@core/graph.ts";
 import { renderArtworkSvg, type VisualTarget } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
+import { VersionList, QualityNote } from "@/components/nodes/VersionList.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -42,6 +45,8 @@ const DirectionTile = memo(function DirectionTile({
   isKeep: boolean;
   parentSelected: boolean;
 }) {
+  const openImageEdit = useCanvasStore((s) => s.openImageEdit);
+  const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
   const setMixSelection = useCanvasStore((s) => s.setMixSelection);
   const branchDirection = useCanvasStore((s) => s.branchDirection);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
@@ -72,7 +77,7 @@ const DirectionTile = memo(function DirectionTile({
         className="nodrag nopan relative cursor-pointer overflow-hidden rounded-lg border border-line transition hover:border-accent-bright"
       >
         <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
-          {dir.label}
+          {dir.label} · v{dir.version ?? 1}
         </span>
         <div
           dangerouslySetInnerHTML={{
@@ -105,23 +110,35 @@ const DirectionTile = memo(function DirectionTile({
           <span
             onDoubleClick={(e) => {
               e.stopPropagation();
+              if (dir.artwork.mode === "visual") return;
               setTitleDraft(dir.artwork.title);
               setEditingTitle(true);
             }}
             title="双击可就地微调标题"
-            className="nodrag nopan truncate text-[11.5px] font-medium text-ink transition hover:text-accent-bright"
+            className="concept nodrag nopan truncate text-[11.5px] font-medium text-ink transition hover:text-accent-bright"
           >
             {dir.concept}
           </span>
         )}
-        <div className="nodrag nopan flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/tile:opacity-100">
+        <div className="nodrag nopan flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/tile:opacity-100 focus-within:opacity-100">
+          <button
+            type="button"
+            className="px-1 text-[10px] text-ink-2"
+            title={"复制方向 " + dir.label + " 的 SVG"}
+            onClick={(e) => {
+              e.stopPropagation();
+              void exportNodeImage(nodeId, "copy", idx);
+            }}
+          >
+            SVG
+          </button>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               promoteDirectionToAsset(nodeId, idx);
             }}
-            title="转为新参考图节点继续迭代（banana-canvas 迭代链）"
+            title="转为新参考图继续迭代"
             className="rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-jade"
           >
             <ArrowUpRight className="h-3 w-3" />
@@ -150,10 +167,23 @@ const DirectionTile = memo(function DirectionTile({
           </button>
         </div>
       </div>
-      <p className="mt-0.5 line-clamp-2 px-0.5 text-[10.5px] leading-snug text-muted">
+      <p className="concept mt-0.5 line-clamp-2 px-0.5 text-[10.5px] leading-snug text-muted">
         {dir.rationale}
       </p>
 
+      {dir.artwork.image && (
+        <button
+          type="button"
+          className="nodrag nopan mt-1 rounded-md bg-accent/10 py-1 text-[11px] text-accent-bright hover:bg-accent/20"
+          onClick={(e) => {
+            e.stopPropagation();
+            openImageEdit(nodeId, "", dir.id);
+          }}
+        >
+          {dir.artwork.mode === "visual" ? "精准修图" : "精修主图"}
+        </button>
+      )}
+      <QualityNote report={dir.artwork.quality} />
       {dir.error && (
         <p role="alert" className="text-xs text-rose-400">
           {dir.error} · 可单独重试
@@ -177,7 +207,7 @@ const DirectionTile = memo(function DirectionTile({
               : "border-line bg-surface-2 text-muted hover:text-ink"
           }`}
         >
-          {isBorrow ? "✓" : ""}配色
+          {isBorrow ? "✓" : ""}借配色
         </button>
         <button
           type="button"
@@ -191,7 +221,7 @@ const DirectionTile = memo(function DirectionTile({
               : "border-line bg-surface-2 text-muted hover:text-ink"
           }`}
         >
-          {isKeep ? "✓" : ""}版式
+          {isKeep ? "✓" : ""}留版式
         </button>
         <button
           type="button"
@@ -221,7 +251,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const crossMix = useCanvasStore((s) => s.crossMix);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
 
-  const imageModel = useCanvasStore((s) => s.aiConfig.enabled && s.aiConfig.imageModel);
+  const imageModel = useCanvasStore(
+    (s) =>
+      s.aiConfig.enabled &&
+      (s.aiConfig.imageModel || s.aiConfig.textImageModel || s.aiConfig.maskModel),
+  );
+  const [gray, setGray] = useState(false);
   const curRatio = node.ratio || (node.mode === "visual" ? "1:1" : "3:4");
   const curMode = node.mode || "poster";
   const curTarget: VisualTarget = node.visualTarget || "auto";
@@ -230,7 +265,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const connectedSources = useMemo(() => {
     return collectUpstreamNodes(nodes, edges, node.id).map((src) => {
       const meta = NODE_META[src.kind];
-      const detail = src.kind === "brief" ? src.title : src.name;
+      const detail =
+        src.kind === "brief"
+          ? src.title
+          : src.kind === "asset"
+            ? (src.role || "只作参考") + " · " + (src.name || "图片")
+            : src.name;
       return { id: src.id, label: meta.label, color: meta.color, detail: detail || meta.label };
     });
   }, [nodes, edges, node.id]);
@@ -255,7 +295,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           onClick={() => adoptToEdit(node.id)}
           className="inline-flex items-center gap-1 rounded-lg bg-accent px-2 py-1 text-white transition hover:bg-accent-bright"
         >
-          组合进入编辑
+          {crossMix.layout || crossMix.color
+            ? "确认组合"
+            : node.directions?.length === 1
+              ? "进入编辑"
+              : "预览组合"}
         </button>
       )}
       <span className="mx-0.5 h-3.5 w-px bg-line-strong" />
@@ -304,9 +348,16 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           <button
             key={r}
             type="button"
-            onClick={() => updateGenerateConstraint(node.id, { ratio: r })}
+            onClick={() =>
+              updateGenerateConstraint(node.id, {
+                ratio: r,
+                ...(curMode === "visual"
+                  ? { frameMode: node.frameMode === "extend" ? "extend" : "crop" }
+                  : {}),
+              })
+            }
             className={`rounded-md px-1.5 py-0.5 text-[10.5px] transition ${
-              curRatio === r
+              curRatio === r && !(curMode === "visual" && node.frameMode === "original")
                 ? "bg-fill-selected font-semibold text-ink"
                 : "text-muted hover:bg-surface-2 hover:text-ink"
             }`}
@@ -333,7 +384,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       subtitle={`${curMode === "visual" ? "纯视觉/图标" : "版式海报"} · ${curRatio}`}
       toolbarActions={toolbarActions}
       onQuickExtend={() => adoptToEdit(node.id)}
-      quickExtendTitle="组合进入局部编辑"
+      quickExtendTitle={node.directions?.length === 1 ? "进入局部编辑" : "组合预览"}
     >
       <div className="relative p-3">
         {/* Full-card Loading Overlay when model/engine is running */}
@@ -404,6 +455,35 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               </button>
             </div>
 
+            {curMode === "poster" && (
+              <select
+                aria-label="排版风格"
+                className="rounded-lg border border-line bg-surface px-2 py-1 text-ink-2"
+                value={node.typography || "balanced"}
+                onChange={(e) =>
+                  updateGenerateConstraint(node.id, {
+                    typography: e.target.value as typeof node.typography,
+                  })
+                }
+              >
+                <option value="balanced">均衡排版</option>
+                <option value="display">大标题</option>
+                <option value="compact">轻量留白</option>
+              </select>
+            )}
+            {node.directions && node.directions.length > 1 && (
+              <CompareButton items={node.directions} />
+            )}
+            {!!node.directions?.length && (
+              <button
+                type="button"
+                className="rounded-lg border border-line px-2 py-1 text-ink-2 hover:bg-fill-hover"
+                aria-pressed={gray}
+                onClick={() => setGray(!gray)}
+              >
+                {gray ? "恢复色彩" : "去色比较"}
+              </button>
+            )}
             {node.lastRunMeta && (
               <div className="flex items-center gap-1">
                 {node.lastRunMeta.engine === "ai" ? (
@@ -411,13 +491,22 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     title={
                       node.lastRunMeta.error
                         ? `部分告警：${node.lastRunMeta.error}`
-                        : `模型：${node.lastRunMeta.model}${node.lastRunMeta.usedImageGen ? ` + ${node.lastRunMeta.imageModel}` : ""}`
+                        : `模型：${node.lastRunMeta.model}${node.lastRunMeta.usedImageGen && node.lastRunMeta.imageModel !== node.lastRunMeta.model ? ` + ${node.lastRunMeta.imageModel}` : ""}`
                     }
                     className="inline-flex items-center gap-1 rounded-md border border-jade/35 bg-jade/12 px-1.5 py-0.5 font-medium text-jade"
                   >
                     <CheckCircle2 className="h-3 w-3" />
-                    已调用模型 · {node.lastRunMeta.model?.split("/").pop()}
-                    {node.lastRunMeta.usedImageGen ? " + 生图" : ""}
+                    已调用模型 ·{" "}
+                    {(node.lastRunMeta.usedImageGen
+                      ? node.lastRunMeta.imageModel
+                      : node.lastRunMeta.model
+                    )
+                      ?.split("/")
+                      .pop()}
+                    {node.lastRunMeta.usedImageGen &&
+                    node.lastRunMeta.imageModel !== node.lastRunMeta.model
+                      ? " + 生图"
+                      : ""}
                     {node.lastRunMeta.latencyMs
                       ? ` (${(node.lastRunMeta.latencyMs / 1000).toFixed(1)}s)`
                       : ""}
@@ -433,12 +522,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     className="inline-flex max-w-[280px] cursor-pointer items-center gap-1 truncate rounded-md border border-rose-500/35 bg-rose-500/12 px-1.5 py-0.5 font-medium text-rose-400 transition hover:bg-rose-500/20"
                   >
                     <AlertTriangle className="h-3 w-3 shrink-0" />
-                    <span className="truncate">模型失败（{node.lastRunMeta.error}）· 点击配置</span>
+                    <span className="truncate">生成未完成 · 查看设置</span>
                   </button>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-0.5 text-muted">
                     <Cpu className="h-3 w-3" />
-                    本地算法（未开启云端模型）
+                    {curMode === "visual" ? "本机滤镜预览 · 未生图" : "本地算法（未开启云端模型）"}
                   </span>
                 )}
               </div>
@@ -446,9 +535,38 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           </div>
         </div>
 
+        {curMode === "visual" &&
+          collectUpstreamNodes(nodes, edges, node.id).some(
+            (n) => n.kind === "asset" && n.image && ["已有原稿", "作为主图"].includes(n.role || ""),
+          ) && (
+            <div className="nodrag nopan mb-2 flex items-center gap-1 text-[11px] text-muted">
+              主图画幅
+              {(["original", "crop", "extend"] as const).map((mode, i) => (
+                <button
+                  type="button"
+                  key={mode}
+                  className="rounded-md border border-line px-2 py-1 hover:bg-fill-hover aria-pressed:bg-accent/15 aria-pressed:text-accent-bright"
+                  aria-pressed={(node.frameMode ?? "crop") === mode}
+                  onClick={() => updateGenerateConstraint(node.id, { frameMode: mode })}
+                >
+                  {["保留原图", "居中裁切", "AI 扩图"][i]}
+                </button>
+              ))}
+              <span>{node.frameMode === "original" ? "原始比例" : curRatio} · 模型出图</span>
+            </div>
+          )}
+        <VersionList node={node} />
+        {node.lastRunMeta?.error && (
+          <p role="alert" className="mb-2 break-words text-xs text-rose-400">
+            {node.lastRunMeta.error}
+            {node.stale && node.directions?.length ? " · 当前显示上次结果" : ""}
+          </p>
+        )}
         {node.stale && (
           <div className="nodrag nopan mb-2.5 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
-            <span>上游参考或需求已更新，历史结果已保留</span>
+            <span>
+              {node.lastRunMeta?.error ? "生成未完成" : "上游参考或需求已更新，历史结果已保留"}
+            </span>
             <button
               type="button"
               onClick={(e) => {
@@ -463,7 +581,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           </div>
         )}
         <div
-          className={`grid gap-2.5 ${
+          className={`grid gap-2.5 ${gray ? "grayscale [&_.concept]:invisible" : ""} ${
             (node.directions?.length ?? 0) >= 3 ? "grid-cols-3" : "grid-cols-2"
           }`}
         >
@@ -473,16 +591,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               nodeId={node.id}
               dir={dir}
               idx={i}
-              isBorrow={
-                crossMix.color
-                  ? crossMix.color.nodeId === node.id && crossMix.color.dirIdx === i
-                  : node.borrowIdx === i
-              }
-              isKeep={
-                crossMix.layout
-                  ? crossMix.layout.nodeId === node.id && crossMix.layout.dirIdx === i
-                  : node.keepIdx === i
-              }
+              isBorrow={sameDirection(crossMix.color, node.id, dir)}
+              isKeep={sameDirection(crossMix.layout, node.id, dir)}
               parentSelected={Boolean(selected)}
             />
           ))}

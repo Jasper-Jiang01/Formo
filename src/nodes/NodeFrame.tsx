@@ -45,6 +45,7 @@ export function NodeFrame({
 
   return (
     <section
+      data-board-id={node.kind === "style" ? node.id : undefined}
       data-node-card
       onDoubleClick={(e) => {
         e.stopPropagation();

@@ -47,8 +47,8 @@ export async function analyzeImageSource(
   const name = typeof source === "string" ? fallbackName : source.name;
   const img = await loadImage(rawUrl);
 
-  // Normalize max edge to 1400px for crisp rendering & fast export
-  const maxEdge = 1400;
+  // Keep editing detail and alpha. Only the palette sampler needs a thumbnail.
+  const maxEdge = 4096;
   const s = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
   const w = Math.max(1, Math.round((img.naturalWidth || 800) * s));
   const h = Math.max(1, Math.round((img.naturalHeight || 800) * s));
@@ -59,6 +59,7 @@ export async function analyzeImageSource(
   const mctx = mainCanvas.getContext("2d")!;
   mctx.drawImage(img, 0, 0, w, h);
   const dataUrl = mainCanvas.toDataURL("image/png");
+  if (!dataUrl.startsWith("data:image/png;")) throw new Error("图片解码异常，请缩小后重试");
 
   // Sample 88x88 for OKLab quantization
   const sample = document.createElement("canvas");
@@ -75,11 +76,14 @@ export async function analyzeImageSource(
     colors = ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"];
   }
 
-  const rgb = colors.map((hex) => [
-    parseInt(hex.slice(1, 3), 16),
-    parseInt(hex.slice(3, 5), 16),
-    parseInt(hex.slice(5, 7), 16),
-  ] as const);
+  const rgb = colors.map(
+    (hex) =>
+      [
+        parseInt(hex.slice(1, 3), 16),
+        parseInt(hex.slice(3, 5), 16),
+        parseInt(hex.slice(5, 7), 16),
+      ] as const,
+  );
 
   const lums = rgb.map(([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b) / 255);
   const sats = rgb.map(([r, g, b]) => {
@@ -119,7 +123,11 @@ export async function analyzeImageSource(
   const ar = w / h;
   const ratio = ar > 1.25 ? "16:9" : ar > 0.88 ? "1:1" : "3:4";
   const layouts =
-    ar > 1.2 ? ["杂志分栏", "大图沉浸"] : contrast > 0.48 ? ["大图沉浸", "票面分区"] : ["票面分区", "模块网格"];
+    ar > 1.2
+      ? ["杂志分栏", "大图沉浸"]
+      : contrast > 0.48
+        ? ["大图沉浸", "票面分区"]
+        : ["票面分区", "模块网格"];
 
   const moodTags = [
     avgLum < 0.38 ? "暗调氛围" : avgLum > 0.68 ? "明亮通透" : "中性平衡",

@@ -1,6 +1,8 @@
+import { qualityNames, type Quality } from "@core/platform.ts";
 import { useReactFlow } from "@xyflow/react";
 import { ArrowUp, Minus, Moon, Plus, Sparkles, Sun } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
 import { NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
@@ -115,6 +117,7 @@ function CanvasMinimap({
 
 export function BottomDock({ onFit }: BottomDockProps) {
   const { zoomIn, zoomOut } = useReactFlow();
+  const [choice, setChoice] = useState<TaskChoice>("auto");
   const [phrase, setPhrase] = useState("");
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -123,8 +126,13 @@ export function BottomDock({ onFit }: BottomDockProps) {
   const theme = useCanvasStore((s) => s.theme);
   const toggleTheme = useCanvasStore((s) => s.toggleTheme);
   const aiConfig = useCanvasStore((s) => s.aiConfig);
+  const mode = useCanvasStore((s) => s.serviceMode);
+  const quality = useCanvasStore((s) => s.quality);
+  const setService = useCanvasStore((s) => s.setService);
+  const available = useCanvasStore((s) => s.service?.usage.available);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const nodes = useCanvasStore((s) => s.nodes);
+  const running = nodes.some((n) => n.status === "running");
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
   const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
@@ -140,18 +148,34 @@ export function BottomDock({ onFit }: BottomDockProps) {
   const selectedNode =
     selectedIds.length === 1 ? nodes.find((n) => n.id === selectedIds[0]) : undefined;
 
+  const singleImage = Boolean(selectedNode?.image || selectedNode?.artwork?.image);
+  const taskLabels = {
+    auto: "自动",
+    edit: "精准修图",
+    visual: "视觉生成",
+    poster: "海报设计",
+    style: "风格探索",
+  };
+  const predicted = phrase.trim() ? resolveTask(phrase, choice, singleImage) : choice;
   const placeholder =
-    selectedNode?.kind === "edit"
-      ? "局部微调，如：把按钮改成橙色 / 标题改成「夏日夜航」…"
-      : selectedNode?.kind === "generate"
-        ? "针对「探索」节点补充要求，重新发散 3 个方向…"
-        : "输入你的想法，开启灵感探索…";
+    choice === "edit" || selectedNode?.kind === "asset" || selectedNode?.artwork?.mode === "visual"
+      ? "如：把杯子改成红色，背景不变"
+      : selectedNode?.kind === "edit"
+        ? "局部微调，如：把按钮改成橙色 / 标题改成「夏日夜航」…"
+        : selectedNode?.kind === "generate"
+          ? "针对「探索」节点补充要求，重新发散 3 个方向…"
+          : "输入你的想法，开启灵感探索…";
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!phrase.trim()) return;
-    quickExploreFromPrompt(phrase);
-    setPhrase("");
+    const clearSubmitted = () => {
+      setPhrase("");
+      setChoice("auto");
+    };
+    quickExploreFromPrompt(phrase, choice, clearSubmitted);
+    if (useCanvasStore.getState().imageEdit || useCanvasStore.getState().nodes !== nodes)
+      clearSubmitted();
   };
 
   return (
@@ -185,14 +209,24 @@ export function BottomDock({ onFit }: BottomDockProps) {
           <span className="font-medium text-ink-2 tabular-nums">{nodes.length} 节点</span>
           <span className="h-3 w-px bg-line" />
           <span className="font-medium text-jade">
-            {aiConfig.enabled ? "BYOK 已就绪" : "配置模型"}
+            {aiConfig.enabled
+              ? mode === "smart"
+                ? "余 " + (available ?? 0) + " 点"
+                : "开发者"
+              : "本机处理"}
           </span>
         </button>
       </div>
 
       {/* Bottom Center: FLORA-styled Floating Prompt Pill + Quick Action Chips */}
       <div className="fixed bottom-2.5 left-1/2 z-20 flex w-[min(460px,42vw)] -translate-x-1/2 flex-col items-center gap-1.5">
-        {focused && (
+        {focused && phrase.trim() && (
+          <span className="altera-floating-panel rounded-full px-3 py-1.5 text-xs text-ink-2">
+            {taskLabels[predicted]}
+            {predicted === "edit" ? " · 预览后另存" : predicted !== "poster" ? " · 不叠加文字" : ""}
+          </span>
+        )}
+        {focused && !phrase && (
           <div className="flex flex-wrap items-center justify-center gap-1.5">
             <button
               type="button"
@@ -224,7 +258,22 @@ export function BottomDock({ onFit }: BottomDockProps) {
           onSubmit={handleSubmit}
           className="altera-glass flex w-full items-center gap-2 rounded-[20px] border border-line p-1.5 transition focus-within:border-accent-bright"
         >
-          {selectedNode ? (
+          {mode === "smart" && aiConfig.enabled && (
+            <select
+              aria-label="生成偏好"
+              disabled={running}
+              className="max-w-20 rounded-xl border border-line bg-well px-1 py-1.5 text-xs text-ink-2"
+              value={quality}
+              onChange={(e) => setService("smart", e.target.value as Quality)}
+            >
+              {(Object.keys(qualityNames) as Quality[]).map((q) => (
+                <option key={q} value={q}>
+                  {qualityNames[q]}
+                </option>
+              ))}
+            </select>
+          )}
+          {mode === "smart" && aiConfig.enabled ? null : selectedNode ? (
             <span
               className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11.5px] font-medium"
               style={{
@@ -240,6 +289,18 @@ export function BottomDock({ onFit }: BottomDockProps) {
               <Sparkles className="h-3.5 w-3.5" />
             </span>
           )}
+          <select
+            aria-label="任务模式"
+            className="max-w-24 rounded-xl border border-line bg-well px-1 py-1.5 text-xs text-ink-2"
+            value={choice}
+            onChange={(e) => setChoice(e.target.value as TaskChoice)}
+          >
+            {Object.entries(taskLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
           <input
             ref={inputRef}
             value={phrase}

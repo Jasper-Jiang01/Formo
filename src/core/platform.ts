@@ -1,0 +1,159 @@
+import type { AiConfig } from "./aiClient.ts";
+
+export const qualityNames = { fast: "快速", balanced: "均衡", high: "高质量" } as const;
+export const taskNames = {
+  plan: "创意与排版",
+  vision: "读图分析",
+  generate: "从零生图",
+  edit: "原图编辑",
+  mask: "选区重绘",
+  extend: "扩图",
+} as const;
+export type Quality = keyof typeof qualityNames;
+export type CloudTask = keyof typeof taskNames;
+export const modeNames = { smart: "智能选择", local: "仅本机", developer: "开发者" } as const;
+export type ServiceMode = keyof typeof modeNames;
+export type Offer = {
+  model: string;
+  provider: string;
+  backup?: string;
+  units: number;
+  version: string;
+};
+export type Catalog = Record<Quality, Partial<Record<CloudTask, Offer>>>;
+export type Usage = {
+  limit: number;
+  available: number;
+  held: number;
+  resetsAt: string;
+  recent: {
+    id: string;
+    task: CloudTask;
+    status: string;
+    units: number;
+    model: string;
+    backup: boolean;
+    time: number;
+  }[];
+};
+export interface Capabilities {
+  catalog: Catalog;
+  usage: Usage;
+  maxTask: number;
+}
+export interface PlatformConfig {
+  planTask?: "vision" | "plan";
+  quality: Quality;
+  routes: Catalog[Quality];
+  maxTask: number;
+}
+export const defaultCatalog = (): Catalog => ({ fast: {}, balanced: {}, high: {} });
+const key = "altera_model_preferences_v1";
+export function preferences(dev: AiConfig): { mode: ServiceMode; quality: Quality } {
+  let p: Record<string, unknown> = {};
+  try {
+    p = JSON.parse(localStorage.getItem(key) || "{}") || {};
+  } catch {
+    /* storage disabled */
+  }
+  const mode =
+    p.mode === "smart" || p.mode === "local" || p.mode === "developer"
+      ? p.mode
+      : dev.enabled
+        ? "developer"
+        : "smart";
+  return { mode, quality: p.quality === "fast" || p.quality === "high" ? p.quality : "balanced" };
+}
+export function savePreferences(mode: ServiceMode, quality: Quality) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ mode, quality }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function effectiveConfig(
+  mode: ServiceMode,
+  quality: Quality,
+  dev: AiConfig,
+  service?: Capabilities,
+): AiConfig {
+  if (mode === "developer") return dev;
+  const routes = mode === "smart" ? (service?.catalog[quality] ?? {}) : {};
+  const enabled = Object.keys(routes).length > 0;
+  return {
+    enabled,
+    provider: "custom",
+    apiKey: "",
+    rememberKey: false,
+    baseUrl: enabled ? "Altera 平台" : "本机处理",
+    model: routes.plan?.model ?? routes.vision?.model ?? "",
+    imageModel: routes.edit?.model ?? "",
+    textImageModel: routes.generate?.model ?? "",
+    maskModel: routes.mask?.model ?? "",
+    ...(mode === "smart" && enabled
+      ? { platform: { quality, routes, maxTask: service?.maxTask ?? 0 } }
+      : {}),
+  };
+}
+export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
+  const offer = p.routes[task];
+  if (!offer) throw new Error("平台暂未提供" + taskNames[task] + "，请切换任务或使用本机工具");
+  const cost = offer.units * count;
+  if (cost > p.maxTask) throw new Error("本次用量超过单次上限，请减少生成数量或切换偏好");
+  return {
+    offer,
+    cost,
+    label: [
+      qualityNames[p.quality],
+      taskNames[task],
+      offer.provider + " / " + offer.model,
+      offer.backup ? "限流时备用 " + offer.backup : "",
+      "最多 " + cost + " 点",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+export async function capabilities(): Promise<Capabilities> {
+  const res = await fetch("/api/v1/capabilities", {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error("无法读取平台能力");
+  const data = await res.json();
+  if (!data.catalog?.balanced || !data.usage) throw new Error("未接入平台");
+  return data;
+}
+export type PlatformResult = {
+  items: Record<string, unknown>[];
+  model: string;
+  backup: boolean;
+  usage: Usage;
+};
+export async function dispatchPlatform(
+  p: PlatformConfig,
+  task: CloudTask,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+  requestId = crypto.randomUUID(),
+): Promise<PlatformResult> {
+  const { offer } = quote(p, task, Array.isArray(body.prompts) ? body.prompts.length : 1);
+  const timeout = AbortSignal.timeout(task === "plan" || task === "vision" ? 75000 : 250000);
+  try {
+    const res = await fetch("/api/v1/explorations", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId, task, quality: p.quality, version: offer.version, body }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const result = await res.json();
+    if (!res.ok || !Array.isArray(result.items))
+      throw new Error(result.error || "平台没有返回有效结果");
+    return result;
+  } finally {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("altera-usage"));
+  }
+}

@@ -1,3 +1,4 @@
+import { referenceHint } from "@core/references.ts";
 import { Sparkles, Upload } from "lucide-react";
 import { memo } from "react";
 import { BORROW_DIMENSION_META, type BorrowDimension } from "@core/types.ts";
@@ -9,15 +10,27 @@ const ALL_DIMS: BorrowDimension[] = ["palette", "composition", "texture", "mood"
 
 export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const openImageEdit = useCanvasStore((s) => s.openImageEdit);
   const decomposeAsset = useCanvasStore((s) => s.decomposeAsset);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
   const toggleAssetDimension = useCanvasStore((s) => s.toggleAssetDimension);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const activeDims = node.dimensions ?? ["palette", "composition", "mood"];
+  const enabled = useCanvasStore((s) => s.aiConfig.enabled);
   const isMainImage = node.role === "作为主图";
 
+  const save = useCanvasStore((s) => s.saveCollection);
   const toolbarActions = (
     <>
+      {node.image && (
+        <button
+          type="button"
+          className="rounded-lg px-2 py-1 text-ink-2 hover:bg-fill-hover"
+          onClick={() => save(node.id)}
+        >
+          收藏到本机
+        </button>
+      )}
       {node.image && (
         <button
           type="button"
@@ -78,6 +91,16 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
             draggable={false}
             className="block h-[160px] w-full object-cover"
           />
+          <button
+            type="button"
+            className="nodrag nopan block w-full border-t border-line bg-accent/10 py-2 text-xs font-semibold text-accent-bright hover:bg-accent/20"
+            onClick={(e) => {
+              e.stopPropagation();
+              openImageEdit(node.id);
+            }}
+          >
+            精准修图
+          </button>
           {/* Role quick toggle + 4-Dimension Explicit Borrow Toggles */}
           <div className="nodrag nopan space-y-1.5 border-t border-line bg-well/70 px-2.5 py-2">
             <div className="flex items-center justify-between gap-1">
@@ -89,7 +112,9 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   updateNode(
                     node.id,
                     { role: isMainImage ? "只作参考" : "作为主图" },
-                    isMainImage ? "已切换为「只作参考」（原图不入稿）" : "已切换为「作为主图」（原图将进入探索画面）",
+                    isMainImage
+                      ? "已切换为「只作参考」（原图不入稿）"
+                      : "已切换为「作为主图」（原图将进入探索画面）",
                   );
                 }}
                 className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
@@ -98,7 +123,9 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     : "border-line bg-surface text-ink-2 hover:border-line-strong"
                 }`}
               >
-                {isMainImage ? "作为主图（点击切参考）" : "只作参考（点击设主图）"}
+                {isMainImage
+                  ? "作为主图（点击切参考）"
+                  : (node.role || "只作参考") + "（点击设主图）"}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1">
@@ -108,6 +135,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 return (
                   <button
                     key={dim}
+                    aria-pressed={on}
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -125,6 +153,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 );
               })}
             </div>
+            <p className="text-[10px] text-muted">{referenceHint(node, enabled)}</p>
           </div>
         </div>
       ) : (

@@ -1,9 +1,12 @@
+import { serializeRequest } from "./server/requestBody.ts";
+import { createPlatform } from "./server/platform.ts";
 import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
 import { isLocalBaseUrl } from "./src/core/aiClient.ts";
+import { localVision } from "./server/vision.ts";
 import { resolveEnvApiKey } from "./server/modelKeys.ts";
 
 function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandleFunction {
@@ -19,6 +22,11 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) {
         res.statusCode = 403;
         res.end("Origin mismatch");
+        return;
+      }
+      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || "")) {
+        res.statusCode = 403;
+        res.end("开发者代理仅限本机");
         return;
       }
       const chunks: Buffer[] = [];
@@ -57,7 +65,7 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
         url.password ||
         url.search ||
         url.hash ||
-        !["/chat/completions", "/images/generations"].includes(endpointPath)
+        !["/chat/completions", "/images/generations", "/images/edits"].includes(endpointPath)
       ) {
         res.statusCode = 400;
         res.end("Invalid model endpoint");
@@ -65,7 +73,9 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
       }
       const cleanBase = url.href.replace(/\/+$/, "");
       const targetUrl = cleanBase + endpointPath;
-      const effectiveKey = (apiKey || "").trim() || resolveEnvApiKey(cleanBase, env).trim();
+      const effectiveKey =
+        (apiKey || "").trim() ||
+        (env.ALTERA_PLATFORM_ENABLED === "1" ? "" : resolveEnvApiKey(cleanBase, env).trim());
 
       if (!effectiveKey && !isLocalBaseUrl(cleanBase)) {
         res.statusCode = 401;
@@ -81,15 +91,16 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
 
+      const requestBody = serializeRequest(endpointPath, body, headers);
       const upstream = await fetch(targetUrl, {
         method: "POST",
         redirect: "error",
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(endpointPath === "/images/generations" ? 120000 : 35000),
+          AbortSignal.timeout(endpointPath.startsWith("/images/") ? 120000 : 35000),
         ]),
         headers,
-        body: JSON.stringify(body),
+        body: requestBody,
       });
       const text = await upstream.text();
       res.statusCode = upstream.status;
@@ -117,12 +128,17 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
  */
 function alteraAiProxy(env: Record<string, string>): Plugin {
   const middleware = createAiProxyMiddleware(env);
+  const platform = createPlatform(env);
   return {
     name: "altera-ai-proxy",
     configureServer(server) {
+      server.middlewares.use("/api/v1", platform);
+      server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/ai-proxy", middleware);
     },
     configurePreviewServer(server) {
+      server.middlewares.use("/api/v1", platform);
+      server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/ai-proxy", middleware);
     },
   };
@@ -140,6 +156,9 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      fs: {
+        deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/runtime/**", "**/*.sqlite*"],
+      },
       host: "127.0.0.1",
       port: 5179,
     },

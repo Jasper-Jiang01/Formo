@@ -1,4 +1,4 @@
-import { dimensionsForRatio, renderArtworkSvg, type ArtworkSpec } from "./posterSvg.ts";
+import { artworkDimensions, renderArtworkSvg, type ArtworkSpec } from "./posterSvg.ts";
 import type { DirectionItem } from "./types.ts";
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -38,12 +38,31 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
   }
 }
 
+export async function editableSvg(spec: ArtworkSpec) {
+  const markup = renderArtworkSvg(await ensureInlineImage(spec), null);
+  return markup
+    .replaceAll(' style="cursor:pointer"', "")
+    .replace(/data-layer="(bg|title|sub|badge|cta)"/g, 'id="altera-$1"');
+}
+
+export async function copyArtworkSvg(spec: ArtworkSpec) {
+  if (!navigator.clipboard) throw new Error("浏览器不支持剪贴板，请下载 SVG");
+  const markup = editableSvg(spec);
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+    const content: Record<string, Promise<Blob>> = {
+      "text/plain": markup.then((s) => new Blob([s], { type: "text/plain" })),
+    };
+    if (ClipboardItem.supports?.("image/svg+xml"))
+      content["image/svg+xml"] = markup.then((s) => new Blob([s], { type: "image/svg+xml" }));
+    await navigator.clipboard.write([new ClipboardItem(content)]);
+  } else await navigator.clipboard.writeText(await markup);
+}
+
 export async function exportArtworkAsSvg(
   spec: ArtworkSpec,
   baseName = "altera-design",
 ): Promise<void> {
-  const inlined = await ensureInlineImage(spec);
-  const svgMarkup = renderArtworkSvg(inlined, null);
+  const svgMarkup = await editableSvg(spec);
   const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
   triggerDownload(blob, `${baseName}.svg`);
 }
@@ -53,9 +72,18 @@ export async function exportArtworkAsPng(
   baseName = "altera-design",
   scale = 2,
 ): Promise<void> {
+  if (
+    spec.mode === "visual" &&
+    spec.nativeSize &&
+    spec.image?.startsWith("data:image/png;base64,")
+  ) {
+    const bytes = Uint8Array.from(atob(spec.image.split(",")[1]!), (c) => c.charCodeAt(0));
+    triggerDownload(new Blob([bytes], { type: "image/png" }), baseName + ".png");
+    return;
+  }
   const inlined = await ensureInlineImage(spec);
   const svgMarkup = renderArtworkSvg(inlined, null);
-  const [W, H] = dimensionsForRatio(inlined.ratio);
+  const [W, H] = artworkDimensions(inlined);
 
   const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
   const svgUrl = URL.createObjectURL(svgBlob);
@@ -99,14 +127,6 @@ export function exportPaletteJson(name: string, colors: string[], lockColor?: st
   triggerDownload(blob, `${slug}.palette.json`);
 }
 
-function escapeXml(str: string): string {
-  return str
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 /**
  * 导出「评审对比长图」：左侧到右侧并排展示多个差异方向 + 概念名 + 设计理由 + 克制的 Explored with Altera 标识
  */
@@ -115,7 +135,8 @@ export async function exportReviewPosterPng(
   directions: DirectionItem[],
 ): Promise<void> {
   if (!directions.length) throw new Error("暂无可导出的对比方向");
-  const count = Math.min(4, directions.length);
+  if (directions.length > 4) throw new Error("每次最多选择 4 份稿件");
+  const count = directions.length;
   const cols = directions.slice(0, count);
   const cardW = 300;
   const cardH = 400;
@@ -150,11 +171,11 @@ export async function exportReviewPosterPng(
   // Header
   ctx.fillStyle = "#eeeeec";
   ctx.font = '600 22px "Inter", "PingFang SC", sans-serif';
-  ctx.fillText(`${projectName} · 设计方向评审对比`, padX, 50);
+  ctx.fillText(`${projectName} · 设计方向评审对比`, padX, 50, totalW - 2 * padX);
 
   ctx.fillStyle = "#7c7b74";
   ctx.font = '400 13px "Inter", "PingFang SC", sans-serif';
-  ctx.fillText(`共 ${count} 个差异化探索方向 · 保留概念、构图与色彩来源`, padX, 76);
+  ctx.fillText(`共 ${count} 份选稿 · 设计评审`, padX, 76);
 
   // Draw each direction card
   for (let i = 0; i < cols.length; i++) {
@@ -187,7 +208,7 @@ export async function exportReviewPosterPng(
       ctx.beginPath();
       ctx.roundRect(x + 10, y + 10, cardW - 20, cardH - 20, 12);
       ctx.clip();
-      const [w, h] = dimensionsForRatio(inlined.ratio);
+      const [w, h] = artworkDimensions(inlined);
       const scale = Math.min((cardW - 20) / w, (cardH - 20) / h);
       ctx.drawImage(
         img,
@@ -204,7 +225,7 @@ export async function exportReviewPosterPng(
     // Label & concept
     ctx.fillStyle = "#eeeeec";
     ctx.font = '600 14px "Inter", "PingFang SC", sans-serif';
-    ctx.fillText(`${escapeXml(dir.label)} · ${dir.concept}`, x + 16, y + cardH + 22);
+    ctx.fillText(`${dir.label} · ${dir.concept}`, x + 16, y + cardH + 22, cardW - 32);
 
     // Rationale (wrap 2 lines)
     ctx.fillStyle = "#b5b3ad";
@@ -229,7 +250,7 @@ export async function exportReviewPosterPng(
   // Subtle footer watermark
   ctx.fillStyle = "#7c7b74";
   ctx.font = '500 12px "Inter", "PingFang SC", sans-serif';
-  ctx.fillText("Explored with Altera · 可编辑、可解释的设计方向探索画布", padX, totalH - 22);
+  ctx.fillText("Explored with Altera · 设计方向探索画布", padX, totalH - 22, totalW - 2 * padX);
 
   const pngBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("评审图编码失败"))), "image/png");

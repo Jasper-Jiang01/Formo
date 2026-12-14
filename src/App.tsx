@@ -4,10 +4,14 @@ import { lazy, Suspense, useCallback, useEffect } from "react";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
+import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
+const PrecisionEditor = lazy(() =>
+  import("@/components/nodes/PrecisionEditor.tsx").then((m) => ({ default: m.PrecisionEditor })),
+);
 const NodeEditDialog = lazy(() =>
   import("@/components/nodes/NodeEditDialog.tsx").then((m) => ({ default: m.NodeEditDialog })),
 );
@@ -19,6 +23,7 @@ const ModelSettingsDialog = lazy(() =>
 
 function WorkspaceShell() {
   const { fitView } = useReactFlow();
+  const imageEdit = useCanvasStore((s) => s.imageEdit);
   const editing = useCanvasStore((s) => s.editingNodeId !== null);
   const settingsOpen = useCanvasStore((s) => s.settingsOpen);
   const hydrated = useCanvasStore((s) => s.hydrated);
@@ -29,14 +34,23 @@ function WorkspaceShell() {
   const setToolMode = useCanvasStore((s) => s.setToolMode);
   const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
   const hydrateFromStorage = useCanvasStore((s) => s.hydrateFromStorage);
-  const crossMix = useCanvasStore((s) => s.crossMix);
-  const composeCrossBranchMix = useCanvasStore((s) => s.composeCrossBranchMix);
-  const clearCrossMix = useCanvasStore((s) => s.clearCrossMix);
   const toast = useCanvasStore((s) => s.toast);
 
   useEffect(() => {
     void hydrateFromStorage();
   }, [hydrateFromStorage]);
+
+  const refreshPlatform = useCanvasStore((s) => s.refreshPlatform);
+  useEffect(() => {
+    const refresh = () => void refreshPlatform();
+    refresh();
+    window.addEventListener("altera-usage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("altera-usage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refreshPlatform]);
 
   const handleFit = useCallback(() => {
     void fitView({ padding: 0.16, maxZoom: 1, duration: 240 });
@@ -50,7 +64,10 @@ function WorkspaceShell() {
       if (
         !state.hydrated ||
         state.editingNodeId !== null ||
+        state.imageEdit ||
         state.settingsOpen ||
+        state.approval ||
+        document.querySelector('[role="dialog"]') ||
         e.defaultPrevented ||
         e.isComposing
       )
@@ -117,41 +134,14 @@ function WorkspaceShell() {
       <CanvasViewport />
       <BottomDock onFit={handleFit} />
       <Suspense fallback={null}>
+        {imageEdit && <PrecisionEditor session={imageEdit} />}
         {editing && <NodeEditDialog />}
         {settingsOpen && <ModelSettingsDialog />}
       </Suspense>
 
-      {/* Cross-Branch Remix Floating Bar */}
-      {crossMix.color && crossMix.layout && crossMix.color.nodeId !== crossMix.layout.nodeId && (
-        <div className="altera-glass fixed top-[66px] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-accent-bright/45 px-3.5 py-2 text-xs text-ink shadow-2xl">
-          <span className="text-ink-2">
-            跨分支组合：借{" "}
-            <strong className="text-accent-bright">
-              #{crossMix.color.nodeId}-{crossMix.color.label}
-            </strong>{" "}
-            配色 + 留{" "}
-            <strong className="text-jade">
-              #{crossMix.layout.nodeId}-{crossMix.layout.label}
-            </strong>{" "}
-            版式
-          </span>
-          <button
-            type="button"
-            onClick={composeCrossBranchMix}
-            className="rounded-xl bg-primary px-3 py-1 font-medium text-primary-foreground transition hover:opacity-90"
-          >
-            生成组合稿 D
-          </button>
-          <button
-            type="button"
-            onClick={clearCrossMix}
-            className="rounded-lg px-2 py-1 text-muted transition hover:bg-fill-hover hover:text-ink"
-          >
-            取消
-          </button>
-        </div>
-      )}
-
+      <MixPanel />
+      <ImageApproval />
+      <ReviewDialog />
       {saveError && (
         <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">
           {saveError}
@@ -160,7 +150,7 @@ function WorkspaceShell() {
       {toast && (
         <div
           role="status"
-          className="pointer-events-none fixed top-[66px] left-1/2 z-50 -translate-x-1/2 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
+          className="pointer-events-none fixed top-[66px] left-1/2 z-[80] -translate-x-1/2 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
         >
           {toast}
         </div>

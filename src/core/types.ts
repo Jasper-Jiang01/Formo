@@ -31,9 +31,25 @@ export interface LockedFacts {
   cta?: string;
 }
 
+export type ReferenceSettings = Pick<
+  CanvasNode,
+  | "name"
+  | "dimensions"
+  | "analyzedColors"
+  | "analyzedLock"
+  | "analyzedPaletteName"
+  | "analyzedRatio"
+  | "analyzedSize"
+  | "analyzedLayouts"
+  | "analyzedMoodTags"
+>;
+
 export interface CrossMixSlot {
+  detached?: boolean;
   nodeId: number;
-  dirIdx: number;
+  directionId: string;
+  version: number;
+  artwork: ArtworkSpec;
   label: string;
   concept: string;
 }
@@ -44,6 +60,7 @@ export interface CrossMixState {
 }
 
 export interface DirectionItem {
+  version?: number;
   error?: string;
   id: string;
   label: string;
@@ -53,6 +70,9 @@ export interface DirectionItem {
 }
 
 export interface CanvasNode {
+  versions?: import("./versions.ts").Revision[];
+  currentVersion?: number;
+  frameMode?: import("./imageFrame.ts").FrameMode;
   id: number;
   kind: Kind;
   x: number;
@@ -70,6 +90,7 @@ export interface CanvasNode {
   analyzedLock?: string;
   analyzedPaletteName?: string;
   analyzedRatio?: string;
+  analyzedSize?: [number, number];
   analyzedLayouts?: string[];
   analyzedMoodTags?: string[];
   // Brief
@@ -87,10 +108,12 @@ export interface CanvasNode {
   ratio?: string;
   // Moodboard (style)
   images?: string[];
+  imageSettings?: ReferenceSettings[];
   tags?: string[];
   strength?: string;
   // Explore (generate)
   mode?: ExploreMode;
+  imageTask?: "style" | "visual" | "poster";
   visualTarget?: VisualTarget;
   runMessage?: string;
   lastRunMeta?: {
@@ -104,10 +127,13 @@ export interface CanvasNode {
   source?: string;
   note?: string;
   directions?: DirectionItem[];
+  typography?: ArtworkSpec["typography"];
   directionCount?: number;
   borrowIdx?: number;
   keepIdx?: number;
   // Edit
+  editLink?: { sourceId?: number; label?: string; version?: number; directionId?: string };
+  origins?: Required<CrossMixState>;
   reason?: string;
   verifiedCount?: number;
   artwork?: ArtworkSpec;

@@ -1,5 +1,6 @@
 import {
   BaseEdge,
+  useReactFlow,
   EdgeLabelRenderer,
   getBezierPath,
   type Edge,
@@ -13,6 +14,7 @@ export interface AlteraEdgeData extends Record<string, unknown> {
   to: number;
   paused: boolean;
   active: boolean;
+  originLabel?: string;
 }
 
 export type AlteraFlowEdge = Edge<AlteraEdgeData>;
@@ -28,6 +30,7 @@ export function AlteraEdge({
   selected,
   data,
 }: EdgeProps<AlteraFlowEdge>) {
+  const { fitView } = useReactFlow();
   const removeEdge = useCanvasStore((s) => s.removeEdge);
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
@@ -58,7 +61,32 @@ export function AlteraEdge({
           opacity: paused ? 0.35 : active ? 1 : 0.72,
         }}
       />
-      {selected && data && (
+      {active && data?.originLabel && (
+        <EdgeLabelRenderer>
+          <button
+            type="button"
+            title="定位来源节点"
+            onClick={(e) => {
+              e.stopPropagation();
+              useCanvasStore.getState().selectNode(data.from);
+              void fitView({
+                nodes: [{ id: String(data.from) }],
+                duration: 200,
+                padding: 0.16,
+                maxZoom: 1,
+              });
+            }}
+            className="pointer-events-auto nodrag nopan absolute rounded-lg border border-accent/30 bg-surface px-2 py-1 text-xs text-accent-bright"
+            style={{
+              transform:
+                "translate(-50%,-100%) translate(" + labelX + "px," + (labelY - 14) + "px)",
+            }}
+          >
+            {data.originLabel}
+          </button>
+        </EdgeLabelRenderer>
+      )}
+      {selected && data && !data.originLabel && (
         <EdgeLabelRenderer>
           <button
             type="button"

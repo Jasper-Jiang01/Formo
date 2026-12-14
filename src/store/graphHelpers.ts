@@ -1,3 +1,4 @@
+import { needsVisual, noText } from "@core/imageTask.ts";
 import type { ExploreMode } from "@core/posterSvg.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 
@@ -40,11 +41,12 @@ export function isIconColorRepairIntent(brief?: CanvasNode, gen?: CanvasNode): b
 }
 
 export function inferExploreMode(brief?: CanvasNode, gen?: CanvasNode): ExploreMode {
-  const combined = `${brief?.title || ""} ${brief?.text || ""} ${gen?.note || ""}`.toLowerCase();
-  // Explicit no-text / image-repair / icon intent ALWAYS wins so brief text never leaks onto the image
-  if (/图标|icon|logo|修复|修图|图片修改|纯图|无字|不要文字|不需要文字|去字|重绘/.test(combined)) {
-    return "visual";
-  }
+  const note = gen?.note ?? "";
+  const content = [brief?.title, brief?.text].join(" ");
+  if (gen?.imageTask === "visual" || gen?.imageTask === "style") return "visual";
+  if (noText.test(note) || noText.test(content)) return "visual";
+  if (gen?.imageTask === "poster" && gen.mode === "poster") return "poster";
+  if (needsVisual(note) || needsVisual(content)) return "visual";
   const hasBriefContent = Boolean(
     brief &&
       (brief.title?.trim() ||
@@ -73,4 +75,31 @@ export function chooseNode(
   const ids = id === undefined ? state.selectedIds : [id];
   const candidates = state.nodes.filter((n) => (!ids.length || ids.includes(n.id)) && eligible(n));
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+// Rough on-canvas height. Image cards grow with their ratio; text cards stay compact.
+export function estimatedHeight(n: CanvasNode) {
+  if (n.kind === "generate") return 520;
+  const ratio = n.artwork?.ratio || n.analyzedRatio || (n.kind === "asset" ? "1:1" : "");
+  const [w, h] = ratio.split(":").map(Number);
+  const media = w && h ? (n.width * h) / w : 0;
+  return Math.max(n.kind === "edit" || n.kind === "asset" ? 260 : 200, media + 140);
+}
+
+// First free spot below (x, y) that does not cover an existing card.
+export function freeSlot(nodes: CanvasNode[], x: number, y: number, width: number, height = 360) {
+  const gap = 32;
+  let top = y;
+  for (let pass = 0; pass < 50; pass++) {
+    const hit = nodes.find(
+      (n) =>
+        x < n.x + n.width + gap &&
+        n.x < x + width + gap &&
+        top < n.y + estimatedHeight(n) + gap &&
+        n.y < top + height + gap,
+    );
+    if (!hit) return top;
+    top = hit.y + estimatedHeight(hit) + gap;
+  }
+  return top;
 }

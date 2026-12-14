@@ -14,7 +14,7 @@ import {
   type OnNodesChange,
   type Viewport,
 } from "@xyflow/react";
-import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
 import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
@@ -42,6 +42,35 @@ export function CanvasViewport() {
   const setViewportState = useCanvasStore((s) => s.setViewportState);
 
   const { screenToFlowPosition } = useReactFlow();
+  const importImages = useCanvasStore((s) => s.importImages);
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"]') ||
+        (e.target instanceof Element && e.target.closest("input,textarea,[contenteditable]"))
+      )
+        return;
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (!files.length) return;
+      e.preventDefault();
+      const { nodes, selectedIds } = useCanvasStore.getState();
+      const board =
+        selectedIds.length === 1
+          ? nodes.find((n) => n.id === selectedIds[0] && n.kind === "style")
+          : undefined;
+      void importImages(
+        files,
+        board
+          ? { boardId: board.id }
+          : screenToFlowPosition({ x: window.innerWidth * 0.28, y: window.innerHeight * 0.28 }),
+      );
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [importImages, screenToFlowPosition]);
   const contextPosRef = useRef<{ x: number; y: number } | null>(null);
   const connectingFromRef = useRef<number | null>(null);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
@@ -79,24 +108,62 @@ export function CanvasViewport() {
     [nodes, selectedSet, nodeCache],
   );
 
+  // Historical origins are rendered separately and never propagate changes to a frozen mix.
+  const displayEdges = useMemo(() => {
+    const ids = new Set(edges.map((e) => e.from + "->" + e.to));
+    const result = [...edges];
+    for (const node of nodes) {
+      if (!node.origins) continue;
+      for (const src of Object.values(node.origins)) {
+        const id = src.nodeId + "->" + node.id;
+        if (src.detached || ids.has(id) || nodeById.get(src.nodeId)?.kind !== "generate") continue;
+        ids.add(id);
+        result.push({ from: src.nodeId, to: node.id });
+      }
+    }
+    return result;
+  }, [nodes, nodeById, edges]);
   const rfEdges = useMemo<AlteraFlowEdge[]>(
     () =>
-      edges.map((e) => {
+      displayEdges.map((e) => {
         const fromNode = nodeById.get(e.from);
         const toNode = nodeById.get(e.to);
         const paused = Boolean(fromNode?.disabled || toNode?.disabled);
         const active = !paused && (selectedSet.has(e.from) || selectedSet.has(e.to));
+        const origins = toNode?.origins;
+        const single =
+          origins &&
+          origins.layout.nodeId === e.from &&
+          origins.color.nodeId === e.from &&
+          origins.layout.directionId === origins.color.directionId &&
+          origins.layout.version === origins.color.version;
+        const originLabel = single
+          ? "已采用 " + origins.layout.label + " v" + origins.layout.version
+          : origins
+            ? [
+                origins.layout.nodeId === e.from
+                  ? "版式 " + origins.layout.label + " v" + origins.layout.version
+                  : "",
+                origins.color.nodeId === e.from
+                  ? "配色 " + origins.color.label + " v" + origins.color.version
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined;
         const id = `${e.from}->${e.to}`;
         return {
           id,
           source: String(e.from),
           target: String(e.to),
           type: "altera",
-          selected: selectedEdgeIds.has(id),
-          data: { from: e.from, to: e.to, paused, active },
+          selected: !originLabel && selectedEdgeIds.has(id),
+          deletable: !originLabel,
+          selectable: !originLabel,
+          data: { from: e.from, to: e.to, paused, active, originLabel },
         };
       }),
-    [edges, nodeById, selectedSet, selectedEdgeIds],
+    [displayEdges, nodeById, selectedSet, selectedEdgeIds],
   );
 
   const handleNodesChange = useCallback<OnNodesChange<AlteraFlowNode>>(
@@ -267,6 +334,20 @@ export function CanvasViewport() {
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <main
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            const board = (e.target as Element).closest<HTMLElement>("[data-board-id]");
+            void importImages(
+              Array.from(e.dataTransfer.files),
+              board
+                ? { boardId: Number(board.dataset.boardId) }
+                : screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+            );
+          }}
           onContextMenu={handleContextMenu}
           onDoubleClick={handleDoubleClick}
           className={`fixed inset-0 overflow-hidden select-none ${

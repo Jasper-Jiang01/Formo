@@ -1,3 +1,4 @@
+import { fitLine, titleLines, fontFamily } from "./typography.ts";
 import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
 
 export type LayerKey = "bg" | "title" | "sub" | "badge" | "cta";
@@ -12,9 +13,13 @@ export interface ArtworkSpec {
   visualTarget?: VisualTarget;
   /** True when `image` was produced by an AI image-edit / image-gen model (render raw without fake filter) */
   isAiGeneratedImage?: boolean;
+  originalImage?: boolean;
+  nativeSize?: [number, number];
+  quality?: import("./imageQuality.ts").QualityReport;
   /** Applied directly to the icon/image pixels via SVG filter (never alters background) */
   iconColorMode?: IconColorMode;
   iconTint?: string;
+  typography?: "balanced" | "display" | "compact";
   layout: "hero" | "ticket" | "split" | "grid";
   ratio: string;
   bg: string;
@@ -84,8 +89,18 @@ export function renderArtworkSvg(
   return markup.replace(/( id="|="url\(#)([a-zA-Z0-9_]+)/g, (_, attr, id) => attr + prefix + id);
 }
 
+export function artworkDimensions(spec: ArtworkSpec): [number, number] {
+  const size = spec.nativeSize;
+  if (
+    spec.mode === "visual" &&
+    size?.length === 2 &&
+    size.every((n) => Number.isSafeInteger(n) && n > 0 && n <= 8192)
+  )
+    return size;
+  return dimensionsForRatio(spec.ratio);
+}
 function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
-  const [W, H] = dimensionsForRatio(spec.ratio);
+  const [W, H] = artworkDimensions(spec);
   const bg = normalizeHex(spec.layerColors?.bg || spec.bg) || "#12162E";
   const fg = safeTextOn(spec.fg || contrastInk(bg), bg);
   const titleColor = spec.layerColors?.title ? safeTextOn(spec.layerColors.title, bg) : fg;
@@ -107,11 +122,9 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   // Pure Visual / Icon Mode: NEVER overlay poster title, sub, badge, or CTA button!
   if (spec.mode === "visual") {
     // When produced by a real AI image-edit / image-gen model, display cleanly full-bleed without fake filters
-    if (spec.isAiGeneratedImage && spec.image) {
+    if ((spec.originalImage || spec.isAiGeneratedImage || spec.nativeSize) && spec.image) {
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-  <defs><clipPath id="aiFullClip"><rect x="0" y="0" width="${W}" height="${H}" rx="24"/></clipPath></defs>
-  <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="24" fill="#141413"${ring("bg")}/>
-  <image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" clip-path="url(#aiFullClip)"/>
+  <image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid meet"/>
 </svg>`;
     }
 
@@ -225,12 +238,18 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
 </svg>`;
   }
 
+  const display = spec.typography === "display";
+  const compact = spec.typography === "compact";
   const ctaY = H - 108;
   const titleY = Math.min(
     ctaY - 84,
-    Math.round(H * { ticket: 0.56, split: 0.42, grid: 0.74, hero: 0.64 }[spec.layout]),
+    Math.round(
+      H *
+        ({ ticket: 0.59, split: 0.46, grid: 0.74, hero: 0.64 }[spec.layout] +
+          (display ? 0.055 : compact ? 0.025 : 0)),
+    ),
   );
-  const gridH = Math.min(Math.round(H * 0.48), titleY - 218);
+  const gridH = Math.min(Math.round(H * 0.48), titleY - (H < 600 ? 223 : 272));
   const imgTag = spec.image
     ? spec.layout === "hero"
       ? `<image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" opacity="0.62"/>
@@ -252,12 +271,28 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   const titleX = isSplit ? 48 : 52;
   const subY = titleY + 52;
   const ctaX = 48;
-  const ctaW = isSplit ? Math.round(W * 0.38) : W - 96;
+  const ctaW = isSplit ? Math.round(W * 0.38) : compact ? Math.round(W * 0.53) : W - 96;
   const textWidth = isSplit ? Math.round(W * 0.48) - 72 : W - titleX * 2;
-  const fit = (text: string, width: number, size: number) =>
-    Math.min(size, width / Math.max(1, Array.from(text || "").length));
-  const titleSize = fit(spec.title, textWidth, isSplit ? 54 : 66);
-  const subSize = fit(spec.sub, textWidth, 26);
+  const fit = fitLine;
+  const top = isTicket ? Math.round(H * 0.36) + 56 : isGrid ? gridH + 146 : 118;
+  const heading = titleLines(
+    spec.title || "",
+    textWidth,
+    (isSplit ? 54 : 66) * (display ? 1.24 : compact ? 0.78 : 1),
+    titleY - top,
+  );
+  const titleSize = heading.size;
+  const subSize = fit(spec.sub, textWidth, compact ? 22 : 26, 500);
+  const textMarkup =
+    heading.lines.length === 1
+      ? safeTitle
+      : heading.lines
+          .map(
+            (row, i) =>
+              `<tspan x="${titleX}" y="${titleY - (1 - i) * heading.step}">${escXml(row)}</tspan>`,
+          )
+          .join("");
+  const backingTop = titleY - heading.step - Math.ceil(titleSize) - 12;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
   <defs>
@@ -269,14 +304,15 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   </defs>
   <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${bg}"${ring("bg")} style="cursor:pointer"/>
   ${imgTag}
+  ${compact && !isSplit ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${ctaY + 34}" y2="${ctaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
     spec.image && spec.layout === "hero" && (safeTitle || safeSub)
-      ? `<rect x="36" y="${titleY - 74}" width="${W - 72}" height="${safeSub ? 138 : 92}" rx="16" fill="${bg}"/>`
+      ? `<rect x="36" y="${backingTop}" width="${W - 72}" height="${(safeSub ? subY + 14 : titleY + 20) - backingTop}" rx="16" fill="${bg}"/>`
       : ""
   }
   ${
     isTicket
-      ? `<line x1="44" y1="${Math.round(H * 0.44)}" x2="${W - 44}" y2="${Math.round(H * 0.44)}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
+      ? `<line x1="44" y1="${Math.round(H * 0.36) + 50}" x2="${W - 44}" y2="${Math.round(H * 0.36) + 50}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
       : ""
   }
   ${
@@ -287,33 +323,33 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   }
   ${
     safeIdea
-      ? `<rect x="116" y="56" width="${Math.min(W - 340, Array.from(spec.idea || "").length * 25 + 24)}" height="44" rx="10" fill="${bg}"/>
-        <text x="128" y="88" fill="${fg}" font-size="${fit(spec.idea || "", W - 400, 22)}" font-weight="600" letter-spacing="3" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeIdea}</text>`
+      ? `<rect x="116" y="56" width="${W - 340}" height="44" rx="10" fill="${bg}"/>
+        <text x="128" y="88" fill="${fg}" font-size="${fit(spec.idea || "", W - 400, 22)}" font-weight="600" letter-spacing="0" font-family="${fontFamily}">${safeIdea}</text>`
       : ""
   }
   ${
     safeBadge
       ? `<g data-layer="badge" style="cursor:pointer">
     <rect x="${W - 210}" y="54" width="158" height="46" rx="23" fill="${badgeColor}"${ring("badge")}/>
-    <text x="${W - 131}" y="84" text-anchor="middle" fill="${badgeInk}" font-size="${fit(spec.badge, 140, 20)}" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeBadge}</text>
+    <text x="${W - 131}" y="84" text-anchor="middle" fill="${badgeInk}" font-size="${fit(spec.badge, 140, 20)}" font-weight="700" font-family="${fontFamily}">${safeBadge}</text>
   </g>`
       : ""
   }
   ${
     safeTitle
-      ? `<text data-layer="title" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" letter-spacing="-1.5" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("title")} style="cursor:pointer">${safeTitle}</text>`
+      ? `<text data-layer="title" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" xml:space="preserve" font-family="${fontFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
       : ""
   }
   ${
     safeSub
-      ? `<text data-layer="sub" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
+      ? `<text data-layer="sub" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
       : ""
   }
   ${
     safeCta
       ? `<g data-layer="cta" style="cursor:pointer">
     <rect x="${ctaX}" y="${ctaY}" width="${ctaW}" height="68" rx="34" fill="${ctaColor}"${ring("cta")}/>
-    <text x="${ctaX + ctaW / 2}" y="${ctaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="${fit(spec.cta, ctaW - 30, 26)}" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeCta}</text>
+    <text x="${ctaX + ctaW / 2}" y="${ctaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="${fit(spec.cta, ctaW - 30, 26)}" font-weight="700" font-family="${fontFamily}">${safeCta}</text>
   </g>`
       : ""
   }

@@ -1,3 +1,4 @@
+import { qualityNames, modeNames } from "@core/platform.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   BookmarkPlus,
@@ -39,6 +40,8 @@ export function Topbar({ onFit }: TopbarProps) {
   const projectName = useCanvasStore((s) => s.projectName);
 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
+  const mode = useCanvasStore((s) => s.serviceMode);
+  const quality = useCanvasStore((s) => s.quality);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
@@ -53,7 +56,7 @@ export function Topbar({ onFit }: TopbarProps) {
       resetExample();
   };
 
-  const handleExportFormat = (format: "png" | "svg") => {
+  const handleExportFormat = (format: "png" | "svg" | "copy") => {
     const target = chooseNode(
       useCanvasStore.getState(),
       (n) => !!(n.artwork || n.directions?.length),
@@ -130,11 +133,17 @@ export function Topbar({ onFit }: TopbarProps) {
 
         <Tooltip
           label={
-            needsApiKey(aiConfig)
-              ? "模型已开启但未填写 API Key，点击配置"
-              : aiConfig.enabled
-                ? `BYOK 已启用 · ${aiConfig.model}`
-                : "配置 BYOK / 本地模型"
+            mode === "smart"
+              ? "智能选择 · " +
+                qualityNames[quality] +
+                (aiConfig.enabled ? "" : " · 当前使用本机处理")
+              : mode === "local"
+                ? "本机处理 · 不调用云端模型"
+                : needsApiKey(aiConfig)
+                  ? "模型已开启但未填写 API Key，点击配置"
+                  : aiConfig.enabled
+                    ? `BYOK 已启用 · ${aiConfig.model}`
+                    : "配置 BYOK / 本地模型"
           }
         >
           <button
@@ -143,7 +152,7 @@ export function Topbar({ onFit }: TopbarProps) {
             className="inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line bg-floating-control px-3 text-[13px] font-normal text-ink transition hover:bg-floating-control-hover"
           >
             <Cpu className="h-3.5 w-3.5 text-ink-2" />
-            <span>模型</span>
+            <span>{modeNames[mode]}</span>
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 needsApiKey(aiConfig)
@@ -196,8 +205,16 @@ export function Topbar({ onFit }: TopbarProps) {
                 <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
                 <div>
                   <div className="font-medium text-ink">可编辑 SVG</div>
-                  <div className="text-[10.5px] text-muted">图层干净，无缝粘进 Figma</div>
+                  <div className="text-[10.5px] text-muted">保留矢量文字与形状，嵌入图片</div>
                 </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportFormat("copy")}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+              >
+                <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
+                复制 SVG
               </button>
               <button
                 type="button"
@@ -210,7 +227,7 @@ export function Topbar({ onFit }: TopbarProps) {
                 <LayoutPanelTop className="h-3.5 w-3.5 text-jade" />
                 <div>
                   <div className="font-medium text-ink">评审对比长图</div>
-                  <div className="text-[10.5px] text-muted">三方向 + 设计理由，给甲方看</div>
+                  <div className="text-[10.5px] text-muted">选择顺序与公开说明</div>
                 </div>
               </button>
               <button

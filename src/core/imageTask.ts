@@ -1,0 +1,323 @@
+import type { CanvasNode, VisualTarget } from "./types.ts";
+import type { LayerKey } from "./posterSvg.ts";
+
+export type TaskChoice = "auto" | "edit" | "visual" | "style" | "poster";
+export type EditScope = "subject" | "background" | "region" | "both";
+export interface EditSession {
+  sourceId: number;
+  directionId?: string;
+  image: string;
+  name: string;
+  instruction: string;
+  scope: EditScope;
+}
+
+export const noText =
+  /(?:别|没有|无需|不(?:要|需要|用|许|准|允许)?)(?:再|额外)?(?:加上?|添加|增加|出现|生成|有|带|叠加|显示|放|写)?(?:任何|新的?|多余的?)?(?:文案|文字|字|标题|字幕|水印)|禁止(?:新增|加|添加)?(?:文字|字)|(?:别|不要|无需|不需要)(?:做|生成|添加|加)?(?:海报|排版|字样|字|水印)|只要(?:图|画面)|无字|无文字|纯图|纯视觉|去(?:掉|除)?(?:图上)?(?:文字|字)|no\s+(?:new\s+)?text|without\s+text/i;
+const poster =
+  /海报|排版|画布底色|邀请函|宣传单|报名卡|活动卡|宣传页|标题|副标题|文案|按钮|角标|传单|易拉宝|poster|typography/i;
+const modify =
+  /修图|改图|修复|修改|调整|调亮|提亮|亮一点|暗一点|调暗|变亮|变暗|增亮|亮度|明暗|饱和|对比度|锐化|磨皮|降噪|去[掉除字]|抹掉|移除|消除|擦掉|去背|抠图|换[背景色]|换成|改成|改为|变成|变为|改[色下]|调色|改动|重绘|只改|仅改|替换|保留原图|不变|不动|加亮|edit\b|brighten|recolor|replace|remove\b/i;
+const imageCreation =
+  /生成(?:一|.*(?:图片|图像|插画|照片|图标|壁纸))|出一张图|文生图|画一|图标|icon|logo|插画|照片|摄影|壁纸|主视觉|illustration|photograph/i;
+// Quoted copy and protected layers describe content to preserve, never a target color/layer.
+function withoutQuotes(text: string) {
+  return text.replace(/[「“"【][^」”"】]*[」”"】]/g, "");
+}
+function withoutProtectedLayers(text: string) {
+  return text
+    .replace(
+      /(?:保留|保持|锁定|别改|别动|不(?:要|用)?(?:改动?|修改|动|换|改变))\s*(?:原有的?|原来的?|现有的?|原)?(?:海报的?)?(?:副标题|标题|按钮|角标|文案|画布底色|海报底色|海报背景色)(?:的?颜色)?/g,
+      "",
+    )
+    .replace(
+      /(?:副标题|标题|按钮|角标|文案|画布底色|海报底色|海报背景色)(?:的?颜色)?\s*(?:保持不变|保持原样|不变|不动|别动|别改|不(?:要|用)?(?:改动?|修改|换|改变))/g,
+      "",
+    );
+}
+export function resolveTask(
+  text: string,
+  choice: TaskChoice = "auto",
+  singleImage = false,
+): Exclude<TaskChoice, "auto"> {
+  const phrase = text.trim();
+  if (choice !== "auto") return choice === "poster" && noText.test(phrase) ? "visual" : choice;
+  const unquoted = withoutQuotes(phrase);
+  const action = withoutProtectedLayers(unquoted);
+  if (/(?:仅|只)(?:改|动|调整|修改)(?:图片|主图|主体|背景|产品)/.test(action)) return "edit";
+  if (action !== unquoted && !explicitLayer(action)) return "edit";
+  if (
+    /(?:海报|原图|图片)(?:里|中|上)的?/.test(action) &&
+    modify.test(action) &&
+    !explicitLayer(action)
+  )
+    return "edit";
+  if (
+    !noText.test(phrase) &&
+    poster.test(action) &&
+    !/(?:不要|不做|无需|别做)(?:生成)?海报/.test(phrase)
+  )
+    return "poster";
+  if (/风格探索|风格迁移|换个风格|多种风格|不同风格/.test(phrase)) return "style";
+  if (/抠出|透明背景|背景.{0,3}透明|换掉背景|换个背景|改背景|去除背景/.test(phrase)) return "edit";
+  if (
+    /(?:生成|画|绘制|创建|新建)(?:一|几|两|[0-9])/.test(phrase) &&
+    imageCreation.test(phrase) &&
+    !/原图|保留|不变|只改/.test(phrase)
+  )
+    return "visual";
+  if (modify.test(phrase) || /仅主体|仅背景|只动|保留背景|锁定背景/.test(phrase)) return "edit";
+  if (singleImage && !/从零|重新生成|文生图/.test(phrase)) return "edit";
+  if (noText.test(phrase) || imageCreation.test(phrase)) return "visual";
+  return "poster";
+}
+export const splitActions = (text: string) =>
+  text
+    .split(/[，,。！!;；\n]|(?:然后|但是|并且|只需|同时|并(?=提|降|增|减|调|改|保|别|不))/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+const preservePrefix =
+  /(?:保留|保持|锁定|别(?:改|动|碰|变)|不(?:要|用)?(?:改动?|修改|动|碰|换|改变|变更)).{0,5}$/;
+const preserveSuffix =
+  /^.{0,6}(?:不动|不变|照旧|不要变|别变|别碰|保持|原样|原来一样|之前一样|不要动|不要改|别动|别改|不调整|不修改|不做任何修改|不做改动)/;
+export function protectedIn(clause: string, target: RegExp) {
+  const match = target.exec(clause);
+  if (!match) return false;
+  return (
+    preservePrefix.test(clause.slice(0, match.index)) ||
+    preserveSuffix.test(clause.slice(match.index + match[0].length))
+  );
+}
+export const cutoutRequest = (text: string) =>
+  !/(?:不要|别|无需)(?:抠图|去背|透明)/.test(text) &&
+  /抠图|抠出|去背|去[除掉]背景|移除背景|透明背景|背景.{0,4}透明|remove (?:the )?background/i.test(
+    text,
+  );
+export function inferScope(text: string): EditScope {
+  if (cutoutRequest(text)) return "background";
+  const clauses = splitActions(text);
+  const keepBackground = clauses.some(
+    (clause) => protectedIn(clause, /背景|底色|环境/) || /keep (?:the )?background/i.test(clause),
+  );
+  const keepSubject = clauses.some((clause) => protectedIn(clause, /主体|前景|人物|产品/));
+  if (keepBackground && keepSubject) return "region";
+  if (keepBackground) return "subject";
+  if (keepSubject) return "background";
+  if (
+    /整图|全图|整体|全局|(?:这张图|这幅图|这张照片|整张照片|原图)(?:改成|变成|换成|转成|修改为)/.test(
+      text,
+    )
+  )
+    return "both";
+  if (/背景|底色|天空|background/i.test(text)) return "background";
+  if (/整[幅张]/.test(text)) return "both";
+  if (/主体|前景|图标|logo|icon|subject|产品|人物/i.test(text)) return "subject";
+  if (/(?:只|仅)(?:调亮|调暗|提亮|增亮|加亮|调整|提高|降低|修改|改变)/.test(text)) return "region";
+  const object = text
+    .match(
+      /(?:把|将|给)([^，,。；;\n]{1,16}?)(?:调亮|调暗|提亮|增亮|加亮|变亮|变暗|调色|提高|降低)/,
+    )?.[1]
+    ?.trim();
+  if (object && !/^(?:这张|这幅|该|整张|整幅)?(?:原?图|图片|图像|照片|画面)$/.test(object))
+    return "region";
+  if (
+    /局部|选区|擦掉|移除|去[掉除]|换成|改成|变成|改为|重绘|替换|改色|磨皮|修复|只改|仅改|replace|remove/i.test(
+      text,
+    )
+  )
+    return "region";
+  return "both";
+}
+export function needsVisual(text: string) {
+  return noText.test(text) || resolveTask(text) !== "poster";
+}
+export function explicitLayer(input: string): LayerKey | undefined {
+  const text = withoutProtectedLayers(withoutQuotes(input));
+  if (/副标题|时间地点/.test(text)) return "sub";
+  if (/标题/.test(text)) return "title";
+  if (/按钮/.test(text)) return "cta";
+  if (/角标/.test(text)) return "badge";
+  if (/画布底色|海报底色|海报背景色/.test(text) && inferScope(text) !== "subject") return "bg";
+}
+export function requestedColor(text: string) {
+  const clauses = splitActions(withoutQuotes(text)).filter(
+    (c) => !/(?:不要|不用|别|禁止)(?:改|换|变)|颜色保持不变/.test(c),
+  );
+  const colors: Record<string, string> = {
+    橙: "#FF7749",
+    橘: "#FF7749",
+    紫: "#8B74FF",
+    蓝: "#3B82F6",
+    青: "#14B8A6",
+    绿: "#10B981",
+    红: "#EF4444",
+    粉: "#F472B6",
+    黄: "#FACC15",
+    白: "#FFFFFF",
+    黑: "#111217",
+  };
+  const value = (token: string) => (token.startsWith("#") ? token : colors[token[0]!]);
+  // Give a destination priority over the description of the original object.
+  for (const clause of clauses) {
+    const hit = clause.match(
+      /(?:改成|变成|变为|改为|换成|调成|换为|换到|变到|设为|改|换|变|用|涂成|为|→|->)\s*(#[\da-f]{6}\b|[橙橘紫蓝青绿红粉黄白黑]色?)/i,
+    );
+    if (hit) return value(hit[1]!);
+  }
+  for (const clause of clauses) {
+    if (/保持|不变|不动|别碰|保留|锁定|不要修改|调亮|亮度|提亮|对比|饱和/.test(clause)) continue;
+    const token =
+      clause.match(/#[\da-f]{6}\b/i)?.[0] ?? clause.match(/([橙橘紫蓝青绿红粉黄白黑]色?)$/)?.[1];
+    if (token) return value(token);
+  }
+}
+export function editSource(node: CanvasNode, directionId?: string) {
+  if (node.disabled) return;
+  if (directionId) return node.directions?.find((d) => d.id === directionId)?.artwork.image;
+  return node.kind === "asset"
+    ? node.image
+    : node.kind === "edit"
+      ? node.artwork?.image
+      : undefined;
+}
+export function mainAsset(upstream: CanvasNode[]) {
+  const possible = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
+  const drafts = possible.filter((n) => n.role === "已有原稿");
+  const mains = drafts.length ? drafts : possible.filter((n) => n.role === "作为主图");
+  return mains.length === 1 ? mains[0] : undefined;
+}
+export function editScope(text: string, target?: VisualTarget): EditScope {
+  const scope = inferScope(text);
+  if (scope === "subject" || scope === "background") return scope;
+  return target === "subject" || target === "background" ? target : scope;
+}
+function cleanVisualClause(value: string) {
+  if (
+    /(?:写上|添加|加上|放上|印上).{0,5}(?:字|标语|标识)|(?:标题|按钮|角标|文案)(?:写|是|为|用|[：:])|报名卡|活动卡|(?:\d{1,2})\s*(?:月|点|[:：]\d{2})/.test(
+      value,
+    ) &&
+    !noText.test(value)
+  )
+    return "";
+  return value
+    .replace(/(?:无|不带|不含|不要|没有)(?:任何)?(?:文字|字|文案|标题)的/g, "")
+    .replace(/(?:宣传)?海报|(?:宣传)?传单|邀请函|宣传页|易拉宝|排版|poster|typography/gi, "")
+    .trim();
+}
+export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstream: CanvasNode[]) {
+  const main = mainAsset(upstream);
+  const explicit = gen.imageTask === "style" || gen.imageTask === "visual";
+  const note = gen.note?.trim() || "";
+  const oldPoster =
+    !!brief?.lockedFacts || poster.test(brief?.title || "") || poster.test(brief?.text || "");
+  const related = !(note && oldPoster && note !== brief?.text);
+  const input = [note, ...(related ? [brief?.text, brief?.title] : [])];
+  const editText = !explicit && input.find((t) => t && resolveTask(t) === "edit");
+  const targeted = gen.visualTarget === "subject" || gen.visualTarget === "background";
+  const visualText = [related ? brief?.text : "", note]
+    .flatMap((v) => splitActions(v || ""))
+    .map(cleanVisualClause)
+    .filter(Boolean);
+  const title = !note && !brief?.lockedFacts ? cleanVisualClause(brief?.title || "") : "";
+  const instruction =
+    [...new Set(visualText)].join("\n") || title || (main ? "保持原图主体，探索无字画面" : "");
+  const scope: EditScope =
+    editText || targeted ? editScope(editText || note, gen.visualTarget) : "both";
+  const hasSources = upstream.some(
+    (n) =>
+      !n.disabled && ((n.kind === "asset" && n.image) || (n.kind === "style" && n.images?.length)),
+  );
+  const asksForImage = explicit || input.some((t) => t && imageCreation.test(t));
+  const requiresSource = Boolean(
+    editText ||
+      targeted ||
+      gen.imageTask === "style" ||
+      upstream.some(
+        (n) =>
+          !n.disabled && n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图"),
+      ) ||
+      (hasSources && !asksForImage),
+  );
+  return {
+    scope,
+    main,
+    requiresSource,
+    instruction,
+    edit: !!editText || targeted,
+    editPrompt: editText || gen.note || "",
+  };
+}
+// User constraints are applied at the final image boundary. For edits, never pass
+// planner prose through to the image model, even if it claims to match the target.
+export function treatments(
+  count: number,
+  proposals?: { visualTreatment?: import("./posterSvg.ts").VisualTreatment }[] | null,
+) {
+  const available = new Set(["clean", "glass", "matte", "duotone"] as const);
+  return Array.from({ length: count }, (_, i) => {
+    const pick = proposals?.[i]?.visualTreatment;
+    const key = pick && available.has(pick) ? pick : [...available][0]!;
+    available.delete(key);
+    return key;
+  });
+}
+export function visualRequest(text: string, variant: number, treatment?: string, version = 1) {
+  const treatments: Record<string, string> = {
+    clean: "Clean natural lighting and realistic detail.",
+    glass: "Controlled glossy highlights and translucent reflections.",
+    matte: "Soft diffuse light and matte textures.",
+    duotone: "Two-tone palette with deliberate tonal contrast.",
+  };
+  const style =
+    treatment && Object.hasOwn(treatments, treatment)
+      ? treatments[treatment]
+      : Object.values(treatments)[variant % 4];
+  const focus = [
+    "Refine surface detail with soft even light.",
+    "Explore reflective materials and light direction.",
+    "Explore subdued colors and rich midtones.",
+    "Explore negative space and spatial depth.",
+  ];
+  const variation = [
+    "Soft frontal illumination.",
+    "Diffused side lighting.",
+    "Subtle backlight.",
+    "Low-key ambient light.",
+  ];
+  return [
+    text,
+    "Only when consistent with the requested style and protected areas: " + style,
+    focus[variant % 4],
+    version > 1 ? "New take " + version + ". " + variation[(version - 1) % 4] : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+export function imageInstruction(
+  text: string,
+  scope: EditScope,
+  hasSource: boolean,
+  variant?: number,
+) {
+  const area = {
+    background: "Modify the background only. Keep all foreground subjects unchanged.",
+    subject: "Modify the foreground subject only. Keep the entire background unchanged.",
+    region: "Only modify the specified region. Preserve all other details.",
+    both: hasSource
+      ? "Apply only the requested change to the supplied image."
+      : "Create the requested image.",
+  }[scope];
+  return [
+    area,
+    text.trim(),
+    variant === undefined ? "" : "Visual variation " + (variant + 1) + ".",
+    hasSource
+      ? "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
+      : "",
+    "Do not add any text, letters, numbers, captions, typography, signs or UI. No poster layout. " +
+      area,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

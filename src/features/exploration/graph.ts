@@ -60,6 +60,7 @@ export function template(
     layouts?: number[];
     ratio?: number;
     strength?: number;
+    typography?: "balanced" | "display" | "compact";
     mode?: "poster" | "visual";
     count?: number;
     format?: number;
@@ -70,7 +71,7 @@ export function template(
   const ids = new Set(nodes.map((n) => n.id));
   return {
     nodes: nodes.map(
-      ({ id, kind, x, y, role, layouts, ratio, strength, mode, count, format, mult }) => ({
+      ({
         id,
         kind,
         x,
@@ -80,6 +81,21 @@ export function template(
         ratio,
         strength,
         mode,
+        typography,
+        count,
+        format,
+        mult,
+      }) => ({
+        id,
+        kind,
+        x,
+        y,
+        role,
+        layouts,
+        ratio,
+        strength,
+        mode,
+        typography,
         count,
         format,
         mult,

@@ -1,17 +1,8 @@
 // Offline regression checks for the React canvas. Run via npm test.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import { pathToFileURL } from "node:url";
 import { setImmediate as tick } from "node:timers/promises";
-const source = (file) => pathToFileURL("src/" + file).href;
-registerHooks({
-  resolve(id, ctx, next) {
-    if (id.startsWith("@core/")) return next(source("core/" + id.slice(6)), ctx);
-    if (id.startsWith("@/")) return next(source(id.slice(2)), ctx);
-    return next(id, ctx);
-  },
-});
+import { source } from "./source.mjs";
 const replace = (key, value) =>
   Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
 function storage() {
@@ -474,4 +465,1112 @@ test("同页海报不会共享渐变 ID，各画幅各骨架均有按钮留白",
       assert.ok(button - y >= 20);
     }
   }
+});
+
+const { referencePlan, boardItems, readImages } = await import(source("core/references.ts"));
+const { planLayouts } = await import(source("core/directions.ts"));
+const images = ["one", "two", "three"].map((name, i) => ({
+  name,
+  image: "/" + name + ".png",
+  dimensions: [["palette", "composition", "texture"][i]],
+  analyzedColors: ["#112233"],
+  analyzedLayouts: ["模块网格"],
+  analyzedMoodTags: ["未勾选的氛围"],
+}));
+test("多图导入顺序稳定，读取失败单列，画布整批撤销", async () => {
+  const files = images.map((r) => ({ name: r.name, type: "image/png" }));
+  const batch = await readImages(files, async (f) => {
+    if (f.name === "two") throw Error();
+    return { name: f.name, dataUrl: f.name };
+  });
+  assert.deepEqual(batch.failed, ["two"]);
+  state().insertImages(batch.images, { x: 0, y: 0 }, batch.failed);
+  assert.deepEqual(
+    state().selectedIds.map((id) => find(id).name),
+    ["one", "three"],
+  );
+  assert.equal(find(state().selectedIds[0]).x, 0);
+  state().undo();
+  assert.equal(state().nodes.length, initial.nodes.length);
+});
+test("情绪板保留逐图分工，跳过重复，超出四张的图放在旁边", () => {
+  state().insertImages([...images, images[0], { image: "/extra.jpg" }], { boardId: 3 });
+  assert.equal(boardItems(find(3)).length, 4);
+  assert.equal(state().nodes.at(-1).image, "/extra.jpg");
+  assert.deepEqual(boardItems(find(3)).slice(1), images);
+  assert.match(state().toast, /重复/);
+  state().undo();
+  assert.equal(find(3).images.length, 1);
+});
+test("仅借色、未选维度或 Logo 不发送图像，单图标注优先于组内旧副本", () => {
+  const refs = images.map((item) => ({ ...item, kind: "asset" }));
+  const plan = referencePlan([
+    ...refs,
+    { kind: "asset", image: "off", dimensions: [] },
+    { kind: "asset", image: "logo", role: "Logo" },
+    { kind: "style", images: images.map((i) => i.image) },
+  ]);
+  assert.equal(plan.color.name, "one");
+  assert.equal(plan.composition.name, "two");
+  assert.deepEqual(plan.moods, []);
+  assert.deepEqual(
+    plan.photos.map((r) => r.image),
+    ["/two.png", "/three.png"],
+  );
+});
+test("三张图参与模型规划和单版重试，维度逐图标注，原图不会自动入稿", async () => {
+  cloud();
+  state().insertImages(
+    images.map((r) => ({ ...r, dimensions: ["composition"] })),
+    { x: 0, y: 0 },
+  );
+  const ids = state().selectedIds;
+  S.setState({ edges: [{ from: 1, to: 6 }, ...ids.map((from) => ({ from, to: 6 }))] });
+  await state().runExplore(6);
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    const content = call.body.messages.at(-1).content;
+    assert.deepEqual(
+      content.slice(1).map((r) => r.image_url.url),
+      images.map((r) => r.image),
+    );
+    assert.match(content[0].text, /图 3 · 只作参考 · 构图/);
+  }
+  assert.equal(gen().directions[0].artwork.image, undefined);
+});
+test("底栏从整批参考建链，未选维度不发送", () => {
+  state().insertImages(images, { x: 12, y: 32 });
+  const ids = state().selectedIds;
+  state().quickExploreFromPrompt("夏日音乐节");
+  const created = find(state().selectedIds[0]);
+  assert.equal(created.directions.length, 3);
+  assert.ok(ids.every((id) => state().edges.some((e) => e.from === id && e.to === created.id)));
+  assert.equal(created.directions[0].artwork.bg, "#112233");
+  assert.equal(created.directions[0].artwork.layout, "grid");
+});
+test("底栏一句话只锁定用户写出的标题、时间地点和按钮", async () => {
+  state().selectNode(null);
+  state().quickExploreFromPrompt("做一张夏日音乐节海报，标题为夏日回声，按钮写立即购票");
+  await tick();
+  const created = find(state().selectedIds[0]);
+  const brief = state().nodes.find((n) => n.kind === "brief" && n.id === created.id - 1);
+  assert.equal(brief.title, "夏日回声");
+  assert.deepEqual(brief.lockedFacts, { title: "夏日回声", cta: "立即购票" });
+  assert.equal(created.directions[0].artwork.title, "夏日回声");
+  assert.equal(created.directions[0].artwork.cta, "立即购票");
+  const { extractBriefFacts, briefSummary } = await import(source("core/briefFacts.ts"));
+  assert.deepEqual(
+    extractBriefFacts("12 月 19 日 19:30 · 佘山天文台集合，给第一次参加观星的人设计报名卡"),
+    { sub: "12 月 19 日 19:30 · 佘山天文台" },
+  );
+  assert.deepEqual(extractBriefFacts("在海报上突出主视觉"), {});
+  assert.equal(briefSummary("做一张夏日音乐节海报"), "夏日音乐节海报");
+});
+test("方向转参考不会盖住右侧已有的编辑卡", () => {
+  state().promoteDirectionToAsset(6, 0);
+  const created = find(state().selectedIds[0]);
+  const card = find(7);
+  const overlaps =
+    created.x < card.x + card.width && card.x < created.x + created.width &&
+    created.y < card.y + 400 && card.y < created.y + 300;
+  assert.equal(overlaps, false);
+});
+test("取消模型读图授权保留旧稿且不发请求", async () => {
+  cloud();
+  const dirs = gen().directions;
+  replace("document", {});
+  try {
+    const task = state().runExplore(6);
+    assert.equal(state().approval.photos.length, 1);
+    state().approval.resolve(false);
+    await task;
+    assert.equal(calls.length, 0);
+    assert.equal(gen().directions, dirs);
+    assert.equal(state().approval, null);
+  } finally {
+    delete globalThis.document;
+  }
+});
+test("组合选择和取消不入历史，换版不改变已选颜色，来源快照可持久化", async () => {
+  const orig = gen().directions[0];
+  const before = state().past.length;
+  state().setMixSelection(6, "borrow", 0);
+  state().clearCrossMix();
+  state().setMixSelection(6, "borrow", 0);
+  state().setMixSelection(6, "keep", 1);
+  assert.equal(state().past.length, before);
+  await state().retryDirectionSlot(6, 0);
+  assert.notEqual(gen().directions[0].artwork.bg, orig.artwork.bg);
+  state().composeCrossBranchMix();
+  const copy = find(state().selectedIds[0]);
+  assert.equal(copy.artwork.bg, orig.artwork.bg);
+  assert.equal(copy.origins.color.directionId, orig.id);
+  assert.equal(copy.origins.layout.label, "B");
+  assert.equal(gen().directions[0].version, 2);
+  await saveWorkspaceToIndexedDb({ ...workspace(4, state().nodes), edges: state().edges });
+  assert.deepEqual((await loadWorkspaceFromIndexedDb()).nodes.at(-1).origins, copy.origins);
+  assert.ok(
+    !JSON.stringify(buildRecipeFile("分享", state().nodes, state().edges)).includes("origins"),
+  );
+  state().undo();
+  assert.equal(find(copy.id), undefined);
+});
+test("跨分支组合保留两个版本，删除来源不删除组合稿", () => {
+  state().branchDirection(6, 1);
+  const id = state().selectedIds[0];
+  state().setMixSelection(6, "borrow", 0);
+  state().setMixSelection(id, "keep", 1);
+  state().composeCrossBranchMix();
+  const copy = find(state().selectedIds[0]);
+  assert.equal(state().edges.filter((e) => e.to === copy.id).length, 0);
+  assert.equal(copy.origins.color.nodeId, 6);
+  state().selectNode(id);
+  state().deleteSelected();
+  assert.equal(find(copy.id).origins.layout.nodeId, id);
+  assert.equal(find(copy.id).origins.layout.detached, true);
+  state().undo();
+  assert.ok(!find(copy.id).origins.layout.detached);
+});
+test("模型首轮版式和解释与最终画面一致，缺失与冲突的建议让位给有效的版式", async () => {
+  cloud();
+  const layouts = ["split", "hero", "ticket"];
+  respond = () =>
+    reply({
+      directions: layouts.map((layout) => ({ layout, concept: layout, rationale: layout })),
+    });
+  await state().runExplore(6);
+  assert.deepEqual(
+    gen().directions.map((d) => d.artwork.layout),
+    layouts,
+  );
+  assert.ok(gen().directions.every((d) => d.artwork.layout === d.rationale));
+  patch(6, { layouts: ["模块网格"] });
+  await state().runExplore(6);
+  assert.ok(gen().directions.every((d) => d.artwork.layout === "grid" && d.rationale !== "split"));
+  assert.deepEqual(planLayouts(layouts, 3, [{}, { layout: "split" }, { layout: "split" }]), [
+    "hero",
+    "split",
+    "ticket",
+  ]);
+});
+
+test("评审选稿保留多选顺序，编辑稿内部备注不进入评审", async () => {
+  patch(7, { reason: "内部修改指令", note: "隐私" });
+  state().setSelectedIds([7, 6]);
+  await state().exportReviewBoard();
+  assert.deepEqual(
+    state().review.map((r) => r.label),
+    ["编辑 #7", "A", "B", "C"],
+  );
+  assert.ok(!JSON.stringify(state().review).includes("内部修改指令"));
+  state().closeReview();
+  assert.equal(state().review, null);
+});
+test("本机收藏与画布副本相互独立，重复使用不传入配方", () => {
+  const board = state().addNode("style");
+  state().insertImages(images, { boardId: board });
+  state().saveCollection(board);
+  const [entry] = state().collections;
+  state().deleteSelected();
+  state().restoreCollection(entry.id, 10, 20);
+  const copy = find(state().selectedIds[0]);
+  assert.deepEqual(boardItems(copy), images);
+  state().removeCollection(entry.id);
+  assert.deepEqual(boardItems(copy), images);
+  assert.ok(
+    !JSON.stringify(buildRecipeFile("示例", state().nodes, state().edges)).includes("/three.png"),
+  );
+  assert.equal(calls.length, 0);
+});
+test("图片存储按内容去重，来源快照和收藏均可恢复，不转换用户文字", async () => {
+  const { packWorkspace, unpackWorkspace, makeBlob } = await import(source("core/assetStorage.ts"));
+  const image = "data:image/png;base64,QUJD";
+  const doc = workspace(2, [
+    {
+      id: 9,
+      kind: "edit",
+      x: 0,
+      y: 0,
+      width: 280,
+      title: image,
+      artwork: { image },
+      images: [image],
+      origins: { color: { artwork: { image } } },
+    },
+  ]);
+  doc.collections = [{ name: "示例", items: [{ image }] }];
+  const { packed, urls } = await packWorkspace(doc);
+  assert.equal(urls.size, 1);
+  assert.equal(packed.workspace.nodes[0].title, image);
+  assert.notEqual(packed.workspace.nodes[0].artwork.image, image);
+  assert.deepEqual(
+    await unpackWorkspace(packed, new Map([[packed.keys[0], makeBlob(image)]])),
+    doc,
+  );
+  await assert.rejects(unpackWorkspace(packed, new Map()), /缺失/);
+});
+test("12 套版式组合保留锁定长标题和文本图层，复制 SVG 不带画布选择器", async () => {
+  const { editableSvg } = await import(source("core/exportImage.ts"));
+  const title = "夏日音乐节与独立创作者的城市夜间音乐派对";
+  for (const typography of ["display", "compact", "balanced"]) {
+    for (const layout of ["grid", "hero", "ticket", "split"]) {
+      const art = { ...gen().directions[0].artwork, title, layout, typography, image: undefined };
+      const svg = await editableSvg(art);
+      assert.ok(svg.includes('id="altera-title"'));
+      assert.ok(!svg.includes("data-layer="));
+      assert.ok(svg.replace(/<[^>]+>/g, "").includes(title));
+      if (layout === "split") assert.ok(svg.includes("<tspan"));
+    }
+  }
+});
+test("配方往返保留排版风格且不接受任意字符串", async () => {
+  const { parseRecipeJson, decodeConfiguration } = await import(source("core/recipe.ts"));
+  patch(6, { typography: "compact" });
+  const recipe = buildRecipeFile("示例", state().nodes, state().edges);
+  assert.equal(
+    decodeConfiguration(parseRecipeJson(JSON.stringify(recipe)).nodes.find((n) => n.id === 6))
+      .typography,
+    "compact",
+  );
+  recipe.nodes[0].typography = "private";
+  assert.throws(() => parseRecipeJson(JSON.stringify(recipe)));
+});
+
+test("自动构图建议只影响顺序，单独换版优先选择其他稿未用的版式", async () => {
+  patch(2, { analyzedLayouts: ["模块网格", "杂志分栏"] });
+  patch(6, { layouts: undefined, directionCount: 3 });
+  await state().runExplore(6);
+  const layouts = () => gen().directions.map((d) => d.artwork.layout);
+  assert.deepEqual(layouts(), ["grid", "split", "hero"]);
+  cloud();
+  respond = () => reply({ directions: [{ layout: "split", concept: "分栏", rationale: "分栏" }] });
+  await state().retryDirectionSlot(6, 0);
+  assert.deepEqual(layouts(), ["ticket", "split", "hero"]);
+  assert.doesNotMatch(gen().directions[0].concept, /分栏/);
+  patch(6, { layouts: ["票面分区", "杂志分栏", "大图沉浸"] });
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(new Set(layouts()).size, 3);
+});
+
+test("规划和换版仅发送勾选的图片，原稿不会被同图的其他用途隐藏", async () => {
+  cloud();
+  const source = "/main.png";
+  const plan = referencePlan([
+    { kind: "asset", image: source, role: "Logo" },
+    { kind: "asset", image: source, role: "已有原稿" },
+  ]);
+  assert.equal(plan.photos[0].required, true);
+  patch(3, { images: ["/one", "/two", "/three"] });
+  S.setState({
+    edges: [
+      { from: 3, to: 6 },
+      { from: 1, to: 6 },
+    ],
+  });
+  for (const run of [() => state().runExplore(6), () => state().retryDirectionSlot(6, 0)]) {
+    replace("document", {});
+    try {
+      const task = run();
+      assert.equal(state().approval.photos.length, 3);
+      state().approval.resolve(true, [0, 2]);
+      delete globalThis.document;
+      await task;
+      assert.deepEqual(
+        calls
+          .at(-1)
+          .body.messages.at(-1)
+          .content.slice(1)
+          .map((r) => r.image_url.url),
+        ["/one", "/three"],
+      );
+    } finally {
+      delete globalThis.document;
+    }
+  }
+});
+test("组合快捷入口先预览，取消不落稿也不增加撤销历史", () => {
+  const before = state().nodes;
+  state().adoptToEdit(6);
+  assert.equal(state().pendingEdit, null);
+  assert.equal(state().crossMix.color.label, "A");
+  assert.equal(state().crossMix.layout.label, "B");
+  state().clearCrossMix();
+  assert.equal(state().nodes, before);
+  assert.equal(state().past.length, 0);
+});
+
+const { composePixels, suggestedAdjustments } = await import(source("core/pixelEdit.ts"));
+const { resolveTask, editScope, requestedColor } = await import(source("core/imageTask.ts"));
+const { generateImageWithAi } = await import(source("core/aiClient.ts"));
+const { inferExploreMode } = await import(source("store/graphHelpers.ts"));
+const imagePng = "data:image/png;base64,QQ==";
+test("修图词、否定语义和画布文字分开处理", () => {
+  for (const request of [
+    "把杯子改成红色，背景不变",
+    "把这张图调亮一点",
+    "只改主体，背景不动，不加字",
+    "修图，只改主体，背景不动，不要文字",
+    "仅改产品颜色，标题不变",
+  ]) {
+    assert.equal(resolveTask(request), "edit", request);
+    assert.equal(inferExploreMode({ text: request }, { mode: "poster" }), "visual", request);
+  }
+  for (const request of [
+    "海报不要文字",
+    "只要图不加字",
+    "纯视觉，无文字",
+    "poster without text",
+    "不要做海报",
+  ]) {
+    assert.equal(inferExploreMode({ text: request }, { mode: "poster" }), "visual", request);
+  }
+  assert.equal(resolveTask("给海报增加标题"), "poster");
+  assert.equal(resolveTask("给产品做一张活动报名卡", "auto", true), "poster");
+  assert.equal(resolveTask("画一张海滩插画"), "visual");
+  assert.equal(resolveTask("不加字", "poster"), "visual");
+  assert.equal(resolveTask("多种风格"), "style");
+  assert.equal(editScope("别动背景，只改杯子", "background"), "subject");
+  assert.equal(editScope("主体保持不变，更换背景"), "background");
+  assert.equal(requestedColor("保持蓝色背景，杯子改成红色"), "#EF4444");
+});
+test("单图与编辑稿都先预览修图，原稿没有任何副作用", () => {
+  cloud(true);
+  patch(2, { role: "只作参考" });
+  for (const id of [2, 7, 6]) {
+    if (id === 6) patch(2, { role: "作为主图" });
+    state().selectNode(id);
+    const original = state().nodes;
+    state().quickExploreFromPrompt("把杯子改成红色，背景不变");
+    assert.equal(state().imageEdit?.scope, "subject");
+    assert.equal(state().imageEdit?.image, "/moon.png");
+    assert.equal(state().nodes, original);
+    state().closeImageEdit();
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(state().past.length, 0);
+});
+test("亮度走本机调整，视觉编辑稿不会把背景不变解释成改底色", () => {
+  patch(7, { artwork: { ...find(7).artwork, mode: "visual", layerColors: {} } });
+  state().selectNode(7);
+  state().quickExploreFromPrompt("把这张图调亮一点");
+  assert.equal(state().imageEdit.scope, "both");
+  assert.ok(suggestedAdjustments(state().imageEdit.instruction).brightness > 0);
+  state().closeImageEdit();
+  state().quickExploreFromPrompt("把杯子改成红色，背景不变");
+  assert.deepEqual(find(7).artwork.layerColors, {});
+  assert.equal(suggestedAdjustments(state().imageEdit.instruction).tint, "#EF4444");
+});
+test("明确指定的海报按钮仍可修改，未指定图层不默认改按钮", () => {
+  state().selectNode(7);
+  state().quickExploreFromPrompt("把按钮改成橙色");
+  assert.equal(find(7).artwork.layerColors.cta, "#FF7749");
+  const original = find(7).artwork;
+  state().quickExploreFromPrompt("把杯子改成红色");
+  assert.equal(find(7).artwork, original);
+  assert.equal(state().imageEdit.scope, "region");
+});
+test("缺失主图、只作参考、断线和多个主图均不能偷偷文生图", async () => {
+  cloud(true);
+  const prior = gen().directions;
+  patch(6, { mode: "visual", note: "把杯子改成红色，背景不变" });
+  patch(2, { role: "只作参考" });
+  await state().runExplore(6);
+  assert.match(gen().lastRunMeta.error, /主图/);
+  S.setState({ edges: [{ from: 1, to: 6 }] });
+  await state().runExplore(6);
+  patch(2, { role: "作为主图" });
+  S.setState({
+    nodes: [...state().nodes, { ...find(2), id: 9, image: "other" }],
+    edges: [
+      { from: 2, to: 6 },
+      { from: 9, to: 6 },
+    ],
+  });
+  await state().runExplore(6);
+  assert.equal(state().imageEdit, null);
+  assert.equal(gen().directions, prior);
+  assert.equal(calls.length, 0);
+  const outcome = await generateImageWithAi("edit", state().aiConfig, undefined, undefined, {
+    requireSource: true,
+  });
+  assert.match(outcome.error, /原图/);
+  assert.equal(calls.length, 0);
+});
+test("只改主体时首次和换版都先进入涂抹面板，不直接调用规划或生图", async () => {
+  cloud(true);
+  patch(6, {
+    mode: "visual",
+    visualTarget: "subject",
+    directions: gen().directions.map((d) => ({ ...d, artwork: { ...d.artwork, mode: "visual" } })),
+  });
+  await state().runExplore(6);
+  assert.equal(state().imageEdit.scope, "subject");
+  state().closeImageEdit();
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(state().imageEdit.scope, "subject");
+  assert.equal(calls.length, 0);
+});
+test("首次和换版共用受约束的图片请求，规划模型不能插入改背景或加字指令", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", note: "探索三种风格，不加字" });
+  const normal = respond;
+  respond = (req) =>
+    req.endpointPath === "/chat/completions"
+      ? reply({
+          directions: Array.from({ length: 3 }, () => ({
+            concept: "色彩",
+            target: "background",
+            imagePrompt: "Replace background. Write SALE.",
+          })),
+        })
+      : normal(req);
+  await state().runExplore(6);
+  await state().retryDirectionSlot(6, 0);
+  const images = calls.filter((c) => c.endpointPath === "/images/generations");
+  assert.equal(images.length, 4);
+  for (const req of images) {
+    assert.equal(req.body.image, find(2).image);
+    assert.equal("batch_size" in req.body, false);
+    assert.match(req.body.prompt, /不加字/);
+    assert.match(req.body.prompt, /Do not add any text/);
+    assert.doesNotMatch(req.body.prompt, /Replace background|SALE/);
+  }
+  for (const d of gen().directions) {
+    assert.equal(d.artwork.visualTarget, "both");
+    assert.equal(d.artwork.title, "");
+    assert.doesNotMatch(renderArtworkSvg(d.artwork), /<text\b/);
+  }
+});
+test("无模型、全部图片失败与空返回都不会用滤镜冒充成稿", async () => {
+  cloud(false);
+  patch(6, { mode: "visual", directions: [] });
+  await state().runExplore(6);
+  assert.equal(calls.length, 0);
+  assert.match(gen().lastRunMeta.error, /图片模型/);
+  cloud(true);
+  const normal = respond;
+  respond = (req) =>
+    req.endpointPath === "/chat/completions" ? normal(req) : Response.json({ data: [] });
+  await state().runExplore(6);
+  assert.deepEqual(gen().directions, []);
+  assert.ok(gen().stale);
+  assert.match(gen().lastRunMeta.error, /未返回有效图片/);
+});
+test("部分生图失败时仅接受真实返回，新稿不填充占位图", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", directions: [] });
+  const normal = respond;
+  let i = 0;
+  respond = (req) =>
+    req.endpointPath === "/images/generations" && ++i === 2
+      ? Response.json({ error: "异常" }, { status: 500 })
+      : normal(req);
+  await state().runExplore(6);
+  assert.deepEqual(
+    gen().directions.map((d) => d.label),
+    ["A", "C"],
+  );
+  assert.equal(gen().directionCount, 3);
+  assert.ok(gen().directions.every((d) => d.artwork.isAiGeneratedImage));
+  assert.match(gen().lastRunMeta.error, /B/);
+});
+test("未勾选像素、原透明度和半透明边缘受保护，模型越界也不会污染背景", () => {
+  const original = new Uint8ClampedArray([
+    30, 40, 50, 255, 100, 100, 100, 120, 0, 0, 0, 0, 50, 60, 70, 255,
+  ]);
+  const mask = new Uint8ClampedArray([0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 128]);
+  const candidate = new Uint8ClampedArray(16).fill(240);
+  const adjust = suggestedAdjustments("改成红色");
+  for (const data of [candidate, undefined]) {
+    const result = composePixels(original, mask, adjust, data);
+    assert.deepEqual(result.slice(0, 4), original.slice(0, 4));
+    assert.notDeepEqual(result.slice(4, 7), original.slice(4, 7));
+    assert.equal(result[7], 120);
+    assert.deepEqual(result.slice(8, 12), original.slice(8, 12));
+    if (data) assert.equal(result[12], 145);
+  }
+  assert.throws(() => composePixels(original, new Uint8ClampedArray(16), adjust), /未检测/);
+  assert.throws(() => composePixels(original, new Uint8ClampedArray(4), adjust), /尺寸/);
+  assert.throws(() => composePixels(original, mask, adjust, original), /未检测/);
+});
+test("新稿保留原始尺寸、不叠文字、不裁切，可撤销且旧会话无法回写", async () => {
+  const original = state().nodes;
+  state().openImageEdit(2);
+  const session = state().imageEdit;
+  state().saveImageEdit(session, imagePng, [2048, 910], false);
+  const copy = find(state().selectedIds[0]);
+  assert.equal(copy.kind, "edit");
+  assert.equal(find(2).image, "/moon.png");
+  const svg = renderArtworkSvg(copy.artwork);
+  assert.match(svg, /viewBox="0 0 2048 910"/);
+  assert.doesNotMatch(svg, /<text|slice|<clipPath|<rect/);
+  await saveWorkspaceToIndexedDb({ ...workspace(1, state().nodes), edges: state().edges });
+  assert.deepEqual(
+    (await loadWorkspaceFromIndexedDb()).nodes.at(-1).artwork.nativeSize,
+    [2048, 910],
+  );
+  state().undo();
+  assert.deepEqual(state().nodes, original);
+  state().saveImageEdit(session, imagePng, [2048, 910], false);
+  assert.equal(state().nodes.length, original.length);
+});
+
+test("旧海报的标题、报名指令和按钮文案不能泄漏到无字模型请求", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", note: "画一片星空，不要文字" });
+  await state().runExplore(6);
+  assert.equal(calls.length, 4);
+  for (const req of calls) {
+    assert.doesNotMatch(JSON.stringify(req.body), /立即报名|报名卡|月球漫游/);
+    assert.match(JSON.stringify(req.body), /星空/);
+  }
+});
+test("仅有文生图需求时允许从零生成，使用请求画幅", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", note: "生成一张天空插画", ratio: "16:9", directionCount: 1 });
+  S.setState({ edges: [] });
+  await state().runExplore(6);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.image_size, "1280x720");
+  assert.equal(calls[1].body.image, undefined);
+  assert.equal(gen().directions[0].artwork.isAiGeneratedImage, true);
+});
+test("原图被替换后旧预览不能保存为新稿", () => {
+  state().openImageEdit(2);
+  const session = state().imageEdit;
+  patch(2, { image: "/different.png" });
+  state().saveImageEdit(session, imagePng, [96, 64], false);
+  assert.equal(state().nodes.length, initial.nodes.length);
+  assert.match(state().toast, /原图已变化/);
+});
+
+test("保护文字与修改图片同时出现时不改动海报图层", () => {
+  state().selectNode(7);
+  const original = find(7).artwork;
+  for (const phrase of [
+    "海报里的杯子改成红色，标题保持不变",
+    "保留原标题，把杯子改成红色",
+    "把海报上的杯子改成红色",
+  ]) {
+    state().quickExploreFromPrompt(phrase);
+    assert.equal(find(7).artwork, original, phrase);
+    assert.equal(state().imageEdit?.scope, "region", phrase);
+    state().closeImageEdit();
+  }
+});
+test("不改标题时可以改按钮，引号中的颜色只用作文案", () => {
+  state().selectNode(7);
+  const original = find(7).artwork.layerColors?.title;
+  state().quickExploreFromPrompt("按钮改成绿色，不要改标题");
+  assert.equal(find(7).artwork.layerColors?.cta, "#10B981");
+  assert.equal(find(7).artwork.layerColors?.title, original);
+  state().quickExploreFromPrompt("标题改成「红色气球」");
+  assert.equal(find(7).artwork.title, "红色气球");
+  assert.equal(find(7).artwork.layerColors?.title, original);
+});
+test("只提亮局部时先手涂，明确要求整图才整图提亮", () => {
+  for (const text of ["只调亮杯子", "把杯子调亮一点", "仅提高杯子的饱和度"])
+    assert.equal(editScope(text), "region", text);
+  for (const text of ["把这张图调亮一点", "把照片调亮一点", "整图提亮"])
+    assert.equal(editScope(text), "both", text);
+  assert.equal(resolveTask("海报上别加任何文字"), "visual");
+});
+
+test("视觉生成和风格探索手动选择后不被关键词二次改成局部修图", async () => {
+  for (const mode of ["visual", "style"]) {
+    cloud(true);
+    state().selectNode(2);
+    state().quickExploreFromPrompt("把这张图变成水彩风格", mode);
+    await tick();
+    assert.equal(state().imageEdit, null);
+    const output = find(state().selectedIds[0]);
+    assert.equal(output.mode, "visual");
+    assert.equal(output.directions.length, 3);
+    assert.match(calls.at(-1).body.prompt, /水彩/);
+  }
+});
+test("禁字过滤保留新指令中的产品，完整 API 请求不带旧时间地点", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", note: "做一张蓝色背景的耳机宣传海报，不加文字" });
+  await state().runExplore(6);
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(calls.length, 6);
+  for (const c of calls) {
+    assert.match(JSON.stringify(c.body), /蓝色背景.*耳机/);
+    assert.doesNotMatch(JSON.stringify(c.body), /佘山|12 月|月球漫游|立即报名|报名卡/);
+  }
+});
+test("同一风格重复返回仍会差异化出图，换版提示词和记录保持一致", async () => {
+  cloud(true);
+  patch(6, { mode: "visual", ratio: "16:9", note: "画一片星空，不要文字", directionCount: 3 });
+  const normal = respond;
+  respond = (req) =>
+    req.endpointPath === "/chat/completions"
+      ? reply({ directions: [1, 2, 3].map(() => ({ concept: "晴天", visualTreatment: "clean" })) })
+      : normal(req);
+  await state().runExplore(6);
+  const images = () =>
+    calls.filter((c) => c.endpointPath === "/images/generations").map((c) => c.body);
+  assert.equal(new Set(images().map((c) => c.prompt.replace(/variation \d+/, ""))).size, 3);
+  assert.equal(images()[0].image_size, "1280x720");
+  const first = gen().directions;
+  const id = gen().currentVersion;
+  await state().retryDirectionSlot(6, 0);
+  assert.notEqual(images()[0].prompt, images()[3].prompt);
+  const treatment = gen().directions[0].artwork.visualTreatment;
+  assert.match(
+    images()[3].prompt,
+    { glass: /glossy/, matte: /matte/, duotone: /Two-tone/, clean: /natural/ }[treatment],
+  );
+  const branch = gen().currentVersion;
+  state().viewVersion(6, id);
+  assert.deepEqual(gen().directions, first);
+  assert.equal(calls.length, 6);
+  await state().retryDirectionSlot(6, 1);
+  assert.equal(gen().versions.at(-1).parent, id);
+  assert.equal(gen().versions[branch - 1].parent, id);
+  state().viewVersion(6, branch);
+  assert.equal(gen().currentVersion, branch);
+  assert.deepEqual(gen().directions[1], first[1]);
+  assert.equal(calls.length, 8);
+});
+test("仅借用配色时可以从零生图，不发送参考图片；扩图缺模型零请求", async () => {
+  cloud(true);
+  patch(2, { role: "只作参考", dimensions: ["palette"] });
+  patch(6, { mode: "visual", note: "画一张湖面上的白船插画", directionCount: 1 });
+  S.setState({ edges: [{ from: 2, to: 6 }] });
+  await state().runExplore(6);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => !JSON.stringify(c).includes("/moon.png")));
+  assert.equal(calls.at(-1).body.image, undefined);
+  patch(2, { role: "作为主图" });
+  patch(6, { frameMode: "extend" });
+  await state().runExplore(6);
+  assert.equal(calls.length, 2);
+  assert.match(gen().lastRunMeta.error, /遮罩/);
+});
+test("原生遮罩选用独立模型，普通图片不会收到遮罩", async () => {
+  cloud(true);
+  const png = "data:image/png;base64,QUJD";
+  await generateImageWithAi("改色", { ...state().aiConfig, maskModel: "paint" }, png, undefined, {
+    mask: png,
+  });
+  assert.equal(calls[0].endpointPath, "/images/edits");
+  assert.equal(calls[0].body.model, "paint");
+  assert.equal(calls[0].body.mask, png);
+  await generateImageWithAi("改色", state().aiConfig, png, undefined, { mask: png });
+  assert.equal(calls[1].endpointPath, "/images/generations");
+  assert.equal(calls[1].body.mask, undefined);
+});
+test("模型重复返回同一张图片时只保留一次，换版不覆盖旧图", async () => {
+  cloud(true);
+  patch(6, {
+    mode: "visual",
+    directions: [],
+    note: "生成三个不同风格的月球主视觉",
+    directionCount: 3,
+  });
+  const normal = respond;
+  respond = (req) =>
+    req.endpointPath === "/images/generations"
+      ? Response.json({ data: [{ b64_json: "VEVTVA==" }] })
+      : normal(req);
+  await state().runExplore(6);
+  assert.equal(gen().directions.length, 1);
+  assert.match(gen().lastRunMeta.error, /重复/);
+  const initialDirection = gen().directions[0];
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(gen().directions[0], initialDirection);
+  assert.match(state().toast, /重复/);
+});
+
+const { buildCatalog } = await import("../server/catalog.ts");
+const { preferences } = await import(source("core/platform.ts"));
+function managed(overrides = {}, maxTask = 20) {
+  const { catalog } = buildCatalog({
+    ALTERA_PLATFORM_ENABLED: "1",
+    SILICONFLOW_API_KEY: "no-network",
+    DASHSCOPE_API_KEY: "no-network",
+    ...overrides,
+  });
+  S.setState({ service: { catalog, usage: { limit: 40, available: 40, recent: [] }, maxTask } });
+  state().setService("smart", "balanced");
+  respond = (req) =>
+    Response.json({
+      items: req.body.prompts?.map((_, i) => ({
+        data: [{ b64_json: Buffer.from("mock-" + calls.length + "-" + i).toString("base64") }],
+      })) ?? [
+        {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  directions: ["A", "B", "C"].map((concept) => ({ concept })),
+                }),
+              },
+            },
+          ],
+        },
+      ],
+      model: "actual-" + req.task,
+      backup: true,
+    });
+}
+test("智能选模纯图与单独换版都只调用图片模型，按一次批次发送，不携带旧海报和密钥", async () => {
+  state().updateAiConfig({
+    ...initial.developerConfig,
+    enabled: true,
+    apiKey: "developer-test-key",
+  });
+  managed();
+  patch(2, { role: "作为主图", image: "data:image/png;base64,QUJD" });
+  patch(6, { mode: "visual", imageTask: "style", note: "水彩风格，不加字", directionCount: 3 });
+  await state().runExplore(6);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].task, "edit");
+  assert.equal(calls[0].body.image, find(2).image);
+  assert.equal(calls[0].body.prompts.length, 3);
+  assert.equal(new Set(calls[0].body.prompts).size, 3);
+  assert.doesNotMatch(JSON.stringify(calls), /apiKey|baseUrl|developer-test-key|月球漫游|立即报名/);
+  assert.ok(gen().directions.every((d) => d.artwork.isAiGeneratedImage && !d.artwork.title));
+  assert.equal(gen().lastRunMeta.imageModel, "actual-edit");
+  assert.equal(gen().lastRunMeta.engine, "ai");
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].task, "edit");
+  assert.equal(calls[1].body.prompts.length, 1);
+  assert.equal(state().developerConfig.apiKey, "developer-test-key");
+  assert.equal(state().aiConfig.apiKey, "");
+});
+test("智能选模仅发送主图，精修先进入选区界面，拒绝不会提交", async () => {
+  managed();
+  patch(2, { role: "作为主图" });
+  patch(3, { images: ["/unused.png"] });
+  patch(6, { mode: "visual", imageTask: "style", note: "水彩风格", directionCount: 2 });
+  replace("document", {});
+  try {
+    const task = state().runExplore(6);
+    assert.deepEqual(
+      state().approval.photos.map((x) => x.image),
+      [find(2).image],
+    );
+    assert.match(state().approval.model, /10 点/);
+    state().approval.resolve(false);
+    await task;
+    assert.equal(calls.length, 0);
+  } finally {
+    delete globalThis.document;
+  }
+  patch(6, { imageTask: undefined, note: "把杯子改成红色，背景不变" });
+  await state().runExplore(6);
+  assert.equal(state().imageEdit.scope, "subject");
+  assert.equal(calls.length, 0);
+});
+test("智能海报按需选择读图模型，用户去掉可选图片后遵循已确认报价", async () => {
+  managed();
+  patch(3, { images: ["/optional.png"] });
+  S.setState({
+    edges: [
+      { from: 1, to: 6 },
+      { from: 3, to: 6 },
+    ],
+  });
+  replace("document", {});
+  try {
+    const task = state().runExplore(6);
+    assert.match(state().approval.model, /读图分析.*2 点/);
+    state().approval.resolve(true, []);
+    delete globalThis.document;
+    await task;
+    assert.equal(calls[0].task, "vision");
+    assert.doesNotMatch(JSON.stringify(calls[0]), /optional\.png/);
+    assert.equal(gen().lastRunMeta.model, "actual-vision");
+    assert.equal(calls[0].body.directionCount, 3);
+  } finally {
+    delete globalThis.document;
+  }
+});
+test("纯文本也需确认，切换模式撤销待确认任务，已有设置可恢复", async () => {
+  managed();
+  S.setState({ edges: [{ from: 1, to: 6 }] });
+  replace("document", {});
+  try {
+    const task = state().runExplore(6);
+    assert.equal(state().approval.photos.length, 0);
+    assert.match(state().approval.model, /创意与排版.*1 点/);
+    state().setService("local", "high");
+    await task;
+    assert.equal(state().approval, null);
+    assert.equal(state().aiConfig.enabled, false);
+    assert.deepEqual(preferences(initial.developerConfig), { mode: "local", quality: "high" });
+    assert.equal(calls.length, 0);
+  } finally {
+    delete globalThis.document;
+  }
+  state().setService("smart", "high");
+  await state().runExplore(6);
+  assert.equal(calls[0].quality, "high");
+  assert.equal(calls[0].task, "plan");
+  assert.equal(calls[0].version, state().service.catalog.high.plan.version);
+});
+test("无读图能力使用文本规划，缺编辑能力禁止偷换文生图，单次上限先在本机检查", async () => {
+  managed({ ALTERA_SF_VISION: "-", ALTERA_DASH_VISION: "-", ALTERA_SF_EDIT: "-" });
+  await state().runExplore(6);
+  assert.equal(calls[0].task, "plan");
+  assert.equal(typeof calls[0].body.messages[1].content, "string");
+  patch(2, { role: "作为主图" });
+  patch(6, { mode: "visual", imageTask: "style", note: "水彩风格", directionCount: 3 });
+  await state().runExplore(6);
+  assert.match(gen().lastRunMeta.error, /原图编辑/);
+  managed({}, 10);
+  await state().runExplore(6);
+  assert.match(gen().lastRunMeta.error, /单次上限/);
+  assert.equal(calls.length, 1);
+});
+
+test("智能底栏取消时既不修改已有探索，也不创建空节点或消耗撤销记录", async () => {
+  managed();
+  replace("document", {});
+  try {
+    for (const id of [6, null]) {
+      state().selectNode(id);
+      const { nodes, edges, past, future, selectedIds } = state();
+      let accepted = false;
+      state().quickExploreFromPrompt("画一张星空插画，不加字", "visual", () => {
+        accepted = true;
+      });
+      assert.ok(state().approval);
+      assert.equal(state().nodes, nodes);
+      state().approval.resolve(false);
+      await tick();
+      assert.equal(accepted, false);
+      assert.equal(state().nodes, nodes);
+      assert.equal(state().edges, edges);
+      assert.equal(state().past, past);
+      assert.equal(state().future, future);
+      assert.equal(state().selectedIds, selectedIds);
+      assert.equal(calls.length, 0);
+    }
+  } finally {
+    delete globalThis.document;
+  }
+});
+test("底栏仅在确认后加入新需求和探索，等待期间画布变化会终止发送", async () => {
+  managed();
+  state().selectNode(null);
+  const initialCount = state().nodes.length;
+  let accepted = 0;
+  const start = () =>
+    state().quickExploreFromPrompt("画一张星空插画，不加字", "visual", () => {
+      accepted++;
+    });
+  replace("document", {});
+  try {
+    start();
+    const added = state().addNode("brief");
+    state().approval.resolve(true);
+    await tick();
+    assert.equal(accepted, 0);
+    assert.ok(find(added));
+    assert.equal(calls.length, 0);
+    state().selectNode(null);
+    start();
+    state().approval.resolve(true);
+    delete globalThis.document;
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(accepted, 1);
+    assert.equal(state().nodes.length, initialCount + 3);
+    assert.equal(find(state().selectedIds[0]).directions.length, 3);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("编辑预览默认完整采用 A，切换 B/C 原样传入构图、文案、色值及图像，撤销重做不请求模型", () => {
+  const assertCopy = (idx) => {
+    const d = gen().directions[idx];
+    assert.equal(find(7).editLink.label, d.label);
+    assert.equal(find(7).artwork, d.artwork);
+    assert.equal(renderArtworkSvg(find(7).artwork), renderArtworkSvg(d.artwork));
+  };
+  assertCopy(0);
+  state().selectEditDirection(7, "B");
+  assertCopy(1);
+  state().selectEditDirection(7, "C");
+  assertCopy(2);
+  state().undo();
+  assertCopy(1);
+  state().redo();
+  assertCopy(2);
+  state().selectEditDirection(7, "D");
+  assertCopy(2);
+  assert.equal(calls.length, 0);
+});
+test("探索换版、重跑、改标题、版本树恢复都同步编辑预览，独立修改后停止跟随", async () => {
+  state().selectEditDirection(7, "B");
+  const first = find(7).artwork;
+  await state().retryDirectionSlot(6, 0);
+  assert.equal(find(7).artwork, first);
+  await state().retryDirectionSlot(6, 1);
+  assert.equal(find(7).artwork, gen().directions[1].artwork);
+  assert.equal(find(7).editLink.version, 2);
+  state().viewVersion(6, 1);
+  assert.equal(find(7).artwork, first);
+  state().inlineEditDirectionTitle(6, 1, "上游新标题");
+  assert.equal(find(7).artwork.title, "上游新标题");
+  await state().runExplore(6);
+  assert.equal(find(7).artwork, gen().directions[1].artwork);
+  const source = gen().directions[1];
+  state().updateNode(7, { artwork: { ...find(7).artwork, title: "精修独立稿" } });
+  const pinned = find(7);
+  assert.equal(pinned.editLink, undefined);
+  assert.equal(pinned.origins.layout.artwork, source.artwork);
+  assert.equal(gen().directions[1], source);
+  assert.equal(state().connectNodes(2, 7), false);
+  await state().retryDirectionSlot(6, 1);
+  assert.equal(find(7), pinned);
+  assert.equal(find(7).artwork.title, "精修独立稿");
+  state().undo();
+  state().undo();
+  assert.equal(find(7).editLink.label, "B");
+  assert.equal(find(7).artwork, gen().directions[1].artwork);
+});
+test("纯图批次部分失败时按方向字母匹配，缺少已选项保留上次结果并明确标记", async () => {
+  managed();
+  patch(6, { mode: "visual", imageTask: "style", note: "水彩质感", directionCount: 3 });
+  state().selectEditDirection(7, "C");
+  respond = () =>
+    Response.json({
+      items: [
+        { error: "方向 A 失败" },
+        ...["BBB", "CCC"].map((x) => ({ data: [{ b64_json: x }] })),
+      ],
+      model: "demo",
+    });
+  await state().runExplore(6);
+  assert.deepEqual(
+    gen().directions.map((d) => d.label),
+    ["B", "C"],
+  );
+  const last = find(7).artwork;
+  assert.equal(last, gen().directions[1].artwork);
+  assert.equal(last.image, "data:image/png;base64,CCC");
+  assert.equal(last.title, "");
+  patch(6, { directionCount: 1 });
+  respond = () => Response.json({ items: [{ data: [{ b64_json: "AAA" }] }], model: "demo" });
+  await state().runExplore(6);
+  assert.equal(find(7).stale, true);
+  assert.match(find(7).reason, /C 暂不可用/);
+  assert.equal(find(7).artwork, last);
+  state().selectEditDirection(7, "A");
+  assert.equal(find(7).artwork, gen().directions[0].artwork);
+  assert.equal(find(7).stale, false);
+  assert.equal(calls.length, 2);
+});
+test("新建编辑卡连线即时取图，换源、断线、删除与撤销不串图", async () => {
+  const id = state().addNode("edit");
+  assert.ok(state().connectNodes(6, id));
+  assert.equal(find(id).artwork, gen().directions[0].artwork);
+  state().selectEditDirection(id, "B");
+  assert.equal(find(id).artwork, gen().directions[1].artwork);
+  assert.equal(find(7).artwork, gen().directions[0].artwork);
+  const fresh = state().addNode("asset");
+  assert.ok(state().connectNodes(fresh, id));
+  assert.equal(find(id).artwork, undefined);
+  state().updateNode(fresh, { image: "data:image/png;base64,TEST", analyzedSize: [580, 310] });
+  assert.equal(find(id).artwork.image, find(fresh).image);
+  assert.deepEqual(find(id).artwork.nativeSize, [580, 310]);
+  assert.doesNotMatch(renderArtworkSvg(find(id).artwork), /<text|<filter/);
+  const saved = find(id).artwork;
+  state().removeEdge(fresh, id);
+  assert.equal(find(id).editLink.sourceId, undefined);
+  state().updateNode(fresh, { image: "data:image/png;base64,CHANGED" });
+  assert.equal(find(id).artwork, saved);
+  assert.ok(state().connectNodes(6, id));
+  assert.equal(find(id).artwork, gen().directions[0].artwork);
+  state().selectNode(6);
+  state().deleteSelected();
+  assert.match(find(id).reason, /已断开/);
+  state().undo();
+  assert.equal(find(id).artwork, gen().directions[0].artwork);
+  assert.equal(calls.length, 0);
+});
+test("复制编辑预览和保存单版均锁定选中来源，组合稿也不会被重跑覆盖", async () => {
+  state().selectEditDirection(7, "C");
+  state().duplicateNode(7);
+  const copied = find(state().selectedIds[0]);
+  assert.equal(copied.origins.layout.label, "C");
+  state().adoptToEdit(6, 1);
+  state().updateNode(-1, { artwork: state().pendingEdit.artwork });
+  const direct = find(state().selectedIds[0]);
+  assert.equal(direct.origins.layout.label, "B");
+  state().setMixSelection(6, "borrow", 0);
+  state().setMixSelection(6, "keep", 2);
+  state().composeCrossBranchMix();
+  const mix = find(state().selectedIds[0]);
+  await state().runExplore(6);
+  for (const snapshot of [copied, direct, mix]) assert.equal(find(snapshot.id), snapshot);
+  assert.equal(find(7).artwork, gen().directions[2].artwork);
+});
+test("恢复旧示例只迁移未修改的混搭占位图，手改稿不覆盖；跟随方向经刷新恢复", async () => {
+  const [a, b] = gen().directions.map((d) => d.artwork);
+  const old = {
+    ...find(7),
+    editLink: undefined,
+    verifiedCount: 5,
+    reason: "借用 A 的夜色，保留 B 的行程分区",
+    artwork: { ...b, bg: a.bg, fg: a.fg, accent: a.accent, colors: a.colors, layerColors: {} },
+  };
+  const restore = async (card) => {
+    S.setState(initial, true);
+    await saveWorkspaceToIndexedDb(
+      workspace(
+        10,
+        initial.nodes.map((n) => (n.id === 7 ? card : n)),
+      ),
+    );
+    await state().hydrateFromStorage();
+  };
+  await restore({ ...old, artwork: { ...old.artwork, title: "私有标题" } });
+  assert.equal(find(7).artwork.title, "私有标题");
+  assert.equal(find(7).editLink, undefined);
+  await restore(old);
+  assert.equal(find(7).artwork, gen().directions[0].artwork);
+  state().selectEditDirection(7, "B");
+  await restore(find(7));
+  assert.equal(find(7).artwork, gen().directions[1].artwork);
+  assert.doesNotMatch(
+    JSON.stringify(buildRecipeFile("结构", state().nodes, state().edges)),
+    /editLink|directionId|私有标题|moon\.png/,
+  );
+});
+
+test("跟随预览打开后来源版本变化，迟到的图层修改不能覆盖新图", async () => {
+  const draft = structuredClone(find(7));
+  draft.artwork.title = "未提交的旧标题";
+  await state().retryDirectionSlot(6, 0);
+  const latest = find(7);
+  state().updateNode(7, draft);
+  assert.equal(find(7), latest);
+  assert.equal(find(7).artwork, gen().directions[0].artwork);
+  assert.match(state().toast, /方向已变化/);
+});
+test("未生成的上游首次出图会填充编辑预览，暂停时保留最后画面", async () => {
+  const parent = state().addNode("generate");
+  const id = state().addNodeConnected(parent, "edit", 500, 500);
+  assert.equal(find(id).artwork, undefined);
+  patch(parent, { mode: "poster", imageTask: "poster", note: "秋日活动海报" });
+  await state().runExplore(parent);
+  const art = find(parent).directions[0].artwork;
+  assert.equal(find(id).artwork, art);
+  state().updateNode(parent, { disabled: true });
+  state().inlineEditDirectionTitle(parent, 0, "暂停期间修改");
+  assert.equal(find(id).artwork, art);
+  assert.match(find(id).reason, /暂停/);
+  state().updateNode(parent, { disabled: false });
+  assert.equal(find(id).artwork.title, "暂停期间修改");
+  state().undo();
+  assert.equal(find(id).artwork, art);
 });

@@ -25,6 +25,7 @@ export function decodeConfiguration(n: AlteraRecipeFile["nodes"][number]): Parti
     layouts: structure?.length ? structure : layouts.slice(0, 3),
     directionCount: n.count || 3,
     mode: n.mode,
+    typography: n.typography,
   };
 }
 
@@ -96,6 +97,10 @@ export function buildRecipeFile(
     x: n.x,
     y: n.y,
     count: n.directionCount || n.directions?.length || undefined,
+    typography:
+      n.typography === "display" || n.typography === "compact" || n.typography === "balanced"
+        ? n.typography
+        : undefined,
     mode: n.mode === "poster" || n.mode === "visual" ? n.mode : undefined,
     ratio: encode(ratios, n.ratio),
     layouts: n.layouts?.flatMap((l) => encode(layouts, l) ?? []),
@@ -135,6 +140,8 @@ export function parseRecipeJson(rawText: string): AlteraRecipeFile {
     !validGraph(parsed.nodes, parsed.edges) ||
     parsed.nodes.some(
       (n) =>
+        (n.typography !== undefined &&
+          !["balanced", "compact", "display"].includes(n.typography)) ||
         (n.mode !== undefined && !["visual", "poster"].includes(n.mode)) ||
         (n.count !== undefined && (!Number.isInteger(n.count) || n.count < 0 || n.count > 4)) ||
         (n.layouts !== undefined &&

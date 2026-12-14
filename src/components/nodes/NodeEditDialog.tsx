@@ -1,3 +1,7 @@
+import { editInputChanged } from "@core/editInputs.ts";
+import { explicitLayer, requestedColor, resolveTask } from "@core/imageTask.ts";
+import { BoardImages } from "./BoardImages.tsx";
+import { readImages, appendToBoard, asReference } from "@core/references.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, Lock, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useState, type ChangeEvent, type MouseEvent } from "react";
@@ -25,21 +29,6 @@ const PRESET_PALETTES: { name: string; colors: string[] }[] = [
   { name: "松林绿", colors: ["#0D1F1C", "#1B433B", "#14B8A6", "#6EE7D8", "#E6FAF6"] },
 ];
 
-const COLOR_WORDS: Record<string, string> = {
-  橙: "#FF7749",
-  橘: "#FF7749",
-  紫: "#8B74FF",
-  蓝: "#3B82F6",
-  青: "#14B8A6",
-  绿: "#10B981",
-  红: "#EF4444",
-  粉: "#F472B6",
-  黄: "#FACC15",
-  金: "#F59E0B",
-  白: "#FFFFFF",
-  黑: "#111217",
-};
-
 export function NodeEditDialog() {
   const editingNodeId = useCanvasStore((s) => s.editingNodeId);
   const node = useCanvasStore(
@@ -49,6 +38,7 @@ export function NodeEditDialog() {
   const updateNode = useCanvasStore((s) => s.updateNode);
   const showToast = useCanvasStore((s) => s.showToast);
 
+  const [reading, setReading] = useState(false);
   const [draft, setDraft] = useState<CanvasNode | null>(null);
   const [selectedLayer, setSelectedLayer] = useState<LayerKey>("cta");
   const [localCmd, setLocalCmd] = useState("");
@@ -56,7 +46,7 @@ export function NodeEditDialog() {
   const [newIdea, setNewIdea] = useState("");
 
   useEffect(() => {
-    setDraft(node ? structuredClone(node) : null);
+    setDraft(node ? structuredClone(node.editLink ? { ...node, reason: "" } : node) : null);
     setSelectedLayer(node?.artwork?.mode === "visual" ? "bg" : "cta");
     setLocalCmd("");
     setNewTag("");
@@ -68,41 +58,27 @@ export function NodeEditDialog() {
   const meta = NODE_META[draft.kind];
 
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>, target: "asset" | "style") => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length || reading) return;
+    setReading(true);
     try {
-      const analyzed = await analyzeImageSource(file);
       if (target === "asset") {
-        setDraft((d) =>
-          d
-            ? {
-                ...d,
-                image: analyzed.dataUrl,
-                name: analyzed.name,
-                analyzedColors: analyzed.colors,
-                analyzedLock: analyzed.lockColor,
-                analyzedPaletteName: analyzed.paletteName,
-                analyzedRatio: analyzed.ratio,
-                analyzedLayouts: analyzed.layouts,
-                analyzedMoodTags: analyzed.moodTags,
-              }
-            : d,
-        );
+        const item = asReference(await analyzeImageSource(files[0]!));
+        setDraft((d) => (d ? { ...d, ...item, dimensions: d.dimensions } : d));
       } else {
-        setDraft((d) =>
-          d
-            ? {
-                ...d,
-                images: [
-                  analyzed.dataUrl,
-                  ...(d.images || []).filter((x) => x !== analyzed.dataUrl),
-                ].slice(0, 4),
-              }
-            : d,
-        );
+        const { images, failed } = await readImages(files);
+        const { patch, added, overflow } = appendToBoard(draft, images);
+        if (overflow.length)
+          return showToast("本次未添加，请先腾出位置或分批选择，情绪板最多 4 张");
+        if (failed.length || added !== images.length)
+          showToast(failed.length ? "读取失败：" + failed.join("、") : "已跳过重复图片");
+        setDraft((d) => (d ? { ...d, ...patch } : d));
       }
     } catch {
-      showToast("读取图片失败，请选择 PNG/JPG/WebP");
+      showToast("图片读取失败");
+    } finally {
+      setReading(false);
     }
   };
 
@@ -132,17 +108,24 @@ export function NodeEditDialog() {
   const applyLocalInstruction = () => {
     if (!draft.artwork || !localCmd.trim()) return;
     const phrase = localCmd.trim();
-    const hexMatch = phrase.match(/#[0-9a-f]{6}/i)?.[0];
-    const wordColor = Object.entries(COLOR_WORDS).find(([w]) => phrase.includes(w))?.[1];
+    const named = explicitLayer(phrase);
+    if (named && named !== selectedLayer)
+      return showToast("请先选择「" + LAYER_LABELS[named] + "」图层");
+    if (
+      draft.artwork.mode === "visual" ||
+      (!named && resolveTask(phrase) === "edit" && !/^(改成|换成|改为|调成|变成)/.test(phrase))
+    )
+      return showToast("此处只修改选中的海报图层，请从图片卡片进入精准修图");
+    const hexMatch = requestedColor(phrase);
     const quotedText = phrase.match(/[「“"【](.+?)[」”"】]/)?.[1];
 
     const nextArt: ArtworkSpec = structuredClone(draft.artwork);
     let changed = false;
 
-    if (hexMatch || wordColor) {
+    if (hexMatch) {
       nextArt.layerColors = {
         ...(nextArt.layerColors || {}),
-        [selectedLayer]: hexMatch || wordColor!,
+        [selectedLayer]: hexMatch!,
       };
       changed = true;
     }
@@ -171,9 +154,12 @@ export function NodeEditDialog() {
     }
   };
 
+  const sourceChanged = editInputChanged(draft, node);
   const handleSave = () => {
-    const { note, ratio, layouts, directionCount } = draft;
-    const patch = draft.kind === "generate" ? { note, ratio, layouts, directionCount } : draft;
+    if (sourceChanged) return;
+    const { note, ratio, layouts, directionCount, frameMode } = draft;
+    const patch =
+      draft.kind === "generate" ? { note, ratio, layouts, directionCount, frameMode } : draft;
     updateNode(draft.id, patch, `已保存「${meta.label}」节点修改`);
     closeEditor();
   };
@@ -389,6 +375,7 @@ export function NodeEditDialog() {
                       type="file"
                       accept="image/*"
                       className="hidden"
+                      disabled={reading}
                       onChange={(e) => void handleImageUpload(e, "asset")}
                     />
                   </label>
@@ -568,7 +555,15 @@ export function NodeEditDialog() {
                       <button
                         key={r}
                         type="button"
-                        onClick={() => setDraft({ ...draft, ratio: r })}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            ratio: r,
+                            ...(draft.kind === "generate" && draft.mode === "visual"
+                              ? { frameMode: draft.frameMode === "extend" ? "extend" : "crop" }
+                              : {}),
+                          })
+                        }
                         className={`rounded-lg border py-2 text-xs font-semibold transition ${
                           draft.ratio === r
                             ? "border-accent-bright bg-accent/25 text-white"
@@ -603,6 +598,8 @@ export function NodeEditDialog() {
                       type="file"
                       accept="image/*"
                       className="hidden"
+                      multiple
+                      disabled={reading}
                       onChange={(e) => void handleImageUpload(e, "style")}
                     />
                   </label>
@@ -610,6 +607,9 @@ export function NodeEditDialog() {
                     当前 {(draft.images || []).length} / 4 张
                   </span>
                 </div>
+                <fieldset disabled={reading}>
+                  <BoardImages node={draft} update={(patch) => setDraft({ ...draft, ...patch })} />
+                </fieldset>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-ink-2">
                     氛围与材质标签
@@ -709,7 +709,15 @@ export function NodeEditDialog() {
                       <button
                         key={r}
                         type="button"
-                        onClick={() => setDraft({ ...draft, ratio: r })}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            ratio: r,
+                            ...(draft.kind === "generate" && draft.mode === "visual"
+                              ? { frameMode: draft.frameMode === "extend" ? "extend" : "crop" }
+                              : {}),
+                          })
+                        }
                         className={`rounded-lg border py-2 text-xs font-semibold transition ${
                           (draft.ratio || "3:4") === r
                             ? "border-accent-bright bg-accent/25 text-white"
@@ -793,9 +801,16 @@ export function NodeEditDialog() {
 
                 {/* Right: Selected Layer Inspector */}
                 <div className="space-y-4">
-                  {draft.artwork.isAiGeneratedImage ? (
+                  {draft.editLink && (
+                    <p className="rounded-lg bg-well px-3 py-2 text-xs leading-relaxed text-ink-2">
+                      {sourceChanged
+                        ? "来源已变化，当前草稿仍可导出。请重新打开编辑卡后再保存。"
+                        : "保存后这张卡将成为独立稿，后续换版不会改动它。"}
+                    </p>
+                  )}
+                  {draft.artwork.mode === "visual" ? (
                     <p className="text-muted">
-                      AI 合成图可直接导出。调整画面请返回探索节点修改要求后重新生图。
+                      当前稿件没有独立的可编辑图层。选择原始图片后可使用精准修图。
                     </p>
                   ) : (
                     <>
@@ -960,6 +975,7 @@ export function NodeEditDialog() {
               </Dialog.Close>
               <button
                 type="button"
+                disabled={reading || sourceChanged}
                 onClick={handleSave}
                 className="rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
               >

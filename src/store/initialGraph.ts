@@ -1,8 +1,5 @@
-import type {
-  ArtworkSpec,
-  IconColorMode,
-  VisualTreatment,
-} from "@core/posterSvg.ts";
+import type { ArtworkSpec, IconColorMode, VisualTreatment } from "@core/posterSvg.ts";
+import { syncEditInputs } from "@core/editInputs.ts";
 import type { CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
 
 export interface Snapshot {
@@ -57,11 +54,43 @@ export const VISUAL_TREATMENT_INFO: Record<VisualTreatment, { name: string; rati
 };
 
 export const ICON_COLOR_INFO: Record<IconColorMode, { name: string; rationale: string }> = {
-  vivid: { name: "色彩还原增强", rationale: "提升图标本体饱和度与明暗对比，去除发灰发闷，背景保持纯净中性" },
-  recolor: { name: "主色精准重塑", rationale: "将图标本体色相向目标主色校准，保留原透明通道与质感层次" },
+  vivid: {
+    name: "色彩还原增强",
+    rationale: "提升图标本体饱和度与明暗对比，去除发灰发闷，背景保持纯净中性",
+  },
+  recolor: {
+    name: "主色精准重塑",
+    rationale: "将图标本体色相向目标主色校准，保留原透明通道与质感层次",
+  },
   warm: { name: "暖调通透校色", rationale: "微调图标本体暖色增益与高光平衡，背景保持中性不抢戏" },
   cool: { name: "冷调清透校色", rationale: "微调图标本体冷色清晰度与通透感，背景保持中性不抢戏" },
 };
+
+// Only recognize the exact, unchanged demo shipped before edits had a direction link.
+export function migrateExample(nodes: CanvasNode[], edges: CanvasEdge[], initial: Snapshot) {
+  const card = nodes.find((n) => n.id === 7 && n.kind === "edit");
+  if (
+    !card ||
+    card.editLink ||
+    card.origins ||
+    card.versions?.length ||
+    card.currentVersion ||
+    card.note ||
+    card.reason !== "借用 A 的夜色，保留 B 的行程分区" ||
+    card.verifiedCount !== 5 ||
+    !edges.some((e) => e.from === 6 && e.to === 7) ||
+    edges.filter((e) => e.to === 7).length !== 1 ||
+    !nodes.some((n) => n.id === 6 && n.kind === "generate" && n.directions?.length)
+  )
+    return nodes;
+  const [a, b] = initial.nodes.find((n) => n.id === 6)!.directions!;
+  const { bg, fg, accent, colors } = a!.artwork;
+  const old = { ...b!.artwork, bg, fg, accent, colors, layerColors: {} };
+  if (JSON.stringify(card.artwork) !== JSON.stringify(old)) return nodes;
+  return nodes.map((n) =>
+    n === card ? { ...n, artwork: undefined, reason: undefined, verifiedCount: undefined } : n,
+  );
+}
 
 export function createInitialGraph(): Snapshot {
   const dirA: ArtworkSpec = {
@@ -105,15 +134,6 @@ export function createInitialGraph(): Snapshot {
     badge: "NO. 07",
     cta: "立即报名",
     idea: "夜空逃离",
-  };
-
-  const editArtwork: ArtworkSpec = {
-    ...dirB,
-    bg: dirA.bg,
-    fg: dirA.fg,
-    accent: dirA.accent,
-    colors: dirA.colors,
-    layerColors: {},
   };
 
   const nodes: CanvasNode[] = [
@@ -214,10 +234,7 @@ export function createInitialGraph(): Snapshot {
       x: 1404,
       y: 52,
       width: 280,
-      status: "ready",
-      reason: "借用 A 的夜色，保留 B 的行程分区",
-      verifiedCount: 5,
-      artwork: editArtwork,
+      status: "idle",
     },
   ];
   const edges: CanvasEdge[] = [
@@ -229,5 +246,5 @@ export function createInitialGraph(): Snapshot {
     { from: 4, to: 6 },
     { from: 6, to: 7 },
   ];
-  return { nodes, edges };
+  return { nodes: syncEditInputs(nodes, edges), edges };
 }

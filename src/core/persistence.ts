@@ -1,3 +1,4 @@
+import { packWorkspace, writePacked, readPacked, type Collection } from "./assetStorage.ts";
 import { validGraph } from "./recipe.ts";
 import type { CanvasEdge, CanvasNode, TechniqueItem } from "./types.ts";
 
@@ -7,6 +8,7 @@ export interface PersistedWorkspace {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   techniques: TechniqueItem[];
+  collections?: Collection[];
   savedAt: number;
 }
 
@@ -45,11 +47,12 @@ export async function saveWorkspaceToIndexedDb(data: PersistedWorkspace): Promis
   let db: IDBDatabase | undefined;
   try {
     db = await openDb();
+    const { packed, urls } = await packWorkspace(data);
     const tx = db.transaction(STORE_NAME, "readwrite");
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("本机数据库保存失败"));
-      tx.objectStore(STORE_NAME).put(data, RECORD_KEY);
+      writePacked(tx.objectStore(STORE_NAME), RECORD_KEY, packed, urls);
     });
   } catch {
     // Propagate quota errors when neither storage backend can save the current revision.
@@ -72,7 +75,16 @@ function validRecord(data: PersistedWorkspace | null): data is PersistedWorkspac
     data?.schema === "altera.workspace.v1" &&
     Number.isFinite(data.savedAt) &&
     validGraph(data.nodes, data.edges, true) &&
-    Array.isArray(data.techniques)
+    Array.isArray(data.techniques) &&
+    (data.collections === undefined ||
+      (Array.isArray(data.collections) &&
+        data.collections.every(
+          (c) =>
+            c &&
+            typeof c.name === "string" &&
+            Array.isArray(c.items) &&
+            c.items.every((i) => typeof i?.image === "string"),
+        )))
   );
 }
 
@@ -86,7 +98,14 @@ export async function loadWorkspaceFromIndexedDb(): Promise<PersistedWorkspace |
     const tx = db.transaction(STORE_NAME, "readonly");
     primary = await new Promise((resolve, reject) => {
       const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
-      req.onsuccess = () => resolve(req.result ?? null);
+      req.onsuccess = () => {
+        if (req.result?.schema !== "altera.assets.v1") return resolve(req.result ?? null);
+        try {
+          resolve(readPacked(tx.objectStore(STORE_NAME), req.result));
+        } catch (error) {
+          reject(error);
+        }
+      };
       req.onerror = tx.onabort = () => reject(new Error("读取画布失败"));
     });
   } catch {
@@ -120,7 +139,7 @@ export async function clearWorkspaceInIndexedDb(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error);
-      tx.objectStore(STORE_NAME).delete(RECORD_KEY);
+      tx.objectStore(STORE_NAME).clear();
     });
   } finally {
     db?.close();

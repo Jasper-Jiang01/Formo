@@ -1,3 +1,6 @@
+import { dispatchPlatform, quote, type PlatformConfig, type CloudTask } from "./platform.ts";
+import { cropImage, prepareFrame, type FrameMode } from "./imageFrame.ts";
+import { loadBitmap, raster } from "./pixelEdit.ts";
 export type AiProviderId =
   | "ollama"
   | "siliconflow"
@@ -7,6 +10,7 @@ export type AiProviderId =
   | "custom";
 
 export interface AiConfig {
+  platform?: PlatformConfig;
   enabled: boolean;
   provider: AiProviderId;
   baseUrl: string;
@@ -14,6 +18,8 @@ export interface AiConfig {
   rememberKey: boolean;
   model: string;
   imageModel: string;
+  textImageModel?: string;
+  maskModel?: string;
 }
 
 export interface AiPreset {
@@ -43,7 +49,7 @@ export const AI_PRESETS: AiPreset[] = [
     baseUrl: "https://api.siliconflow.cn/v1",
     defaultModel: "Qwen/Qwen3-VL-32B-Instruct",
     defaultImageModel: "Qwen/Qwen-Image-Edit-2509",
-    hint: "国内直连速度快，支持 Qwen3-VL 看图规划 + Qwen-Image-Edit 原图级像素修复",
+    hint: "国内直连速度快，支持 Qwen3-VL 看图规划 + Qwen-Image-Edit 图片编辑",
   },
   {
     id: "dashscope",
@@ -114,7 +120,7 @@ export function isLocalBaseUrl(baseUrl: string): boolean {
 }
 
 export function needsApiKey(cfg: AiConfig): boolean {
-  return cfg.enabled && !isLocalBaseUrl(cfg.baseUrl) && !cfg.apiKey.trim();
+  return cfg.enabled && !cfg.platform && !isLocalBaseUrl(cfg.baseUrl) && !cfg.apiKey.trim();
 }
 
 export function loadAiConfig(): AiConfig {
@@ -127,6 +133,7 @@ export function loadAiConfig(): AiConfig {
     return {
       ...DEFAULT_AI_CONFIG,
       ...parsed,
+      platform: undefined,
       apiKey: parsed.rememberKey ? parsed.apiKey || sessionKey : sessionKey,
     };
   } catch {
@@ -177,6 +184,14 @@ async function postProxy(
   timeoutMs = 35000,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  if (cfg.platform) {
+    const { model: ignored, ...payload } = body;
+    const task =
+      cfg.platform.planTask ??
+      (Array.isArray((body.messages as { content: unknown }[])?.[1]?.content) ? "vision" : "plan");
+    const result = await dispatchPlatform(cfg.platform, task, payload, signal);
+    return { ...result.items[0], actualModel: result.model, backup: result.backup };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -251,6 +266,8 @@ export interface VlmDecomposeResult {
 }
 
 export interface AiCallOutcome<T> {
+  actualModel?: string;
+  backup?: boolean;
   data: T | null;
   error?: string;
 }
@@ -343,6 +360,8 @@ export async function analyzeImageWithVlm(
           .slice(0, 4)
       : undefined;
     return {
+      actualModel: data.actualModel as string | undefined,
+      backup: !!data.backup,
       data: {
         paletteName: typeof obj.paletteName === "string" ? obj.paletteName.slice(0, 10) : undefined,
         layouts: layouts?.length ? layouts : undefined,
@@ -365,7 +384,7 @@ export interface AiDirectionProposal {
   badge: string;
   cta: string;
   idea: string;
-  layout: "hero" | "ticket" | "split" | "grid";
+  layout?: "hero" | "ticket" | "split" | "grid";
   visualTreatment?: "clean" | "glass" | "matte" | "duotone";
   target?: "subject" | "background" | "both";
   imagePrompt?: string;
@@ -376,7 +395,8 @@ export async function generateDirectionsWithAi(
   input: {
     mode?: "visual" | "poster";
     visualTarget?: "auto" | "subject" | "background" | "both";
-    referenceImages?: string[];
+    allowedLayouts?: string[];
+    references?: { image: string; scope: string }[];
     briefTitle: string;
     briefText: string;
     idea: string;
@@ -416,17 +436,24 @@ export async function generateDirectionsWithAi(
 
   const userText = isVisual
     ? `请为以下纯视觉/修图任务生成 ${count} 个差异显著的方案（严禁包含任何海报文字）：\n${targetHint}\n任务：${input.briefTitle}\n具体要求：${input.briefText}\n色系参考：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n补充说明：${input.note || "保持原图结构清晰，精准落实修改意图"}`
-    : `请生成 ${count} 个差异显著的设计方向（layout 必须各不相同）。\n主题：${input.briefTitle}\n需求：${input.briefText}\n切入点：${input.idea}\n色系：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n额外要求：${input.note || "拉开构图与氛围差异"}${lockedLines.length ? `\n【已锁定事实，必须原样保留】：${lockedLines.join("；")}` : ""}`;
+    : `请生成 ${count} 个差异显著的设计方向（layout 从 ${input.allowedLayouts?.join("、") || "hero、ticket、split、grid"} 中选择，每种用完后才可重复，理由必须匹配版式）。\n主题：${input.briefTitle}\n需求：${input.briefText}\n切入点：${input.idea}\n色系：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n额外要求：${input.note || "拉开构图与氛围差异"}${lockedLines.length ? `\n【已锁定事实，必须原样保留】：${lockedLines.join("；")}` : ""}`;
 
   try {
     // Attach compressed upstream reference images so VLM actually SEES the user's image!
-    const refUrls = (input.referenceImages || []).filter(Boolean).slice(0, 2);
+    const refs = input.references ?? [];
+    const refUrls = refs.map((r) => r.image);
     let userContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }> =
       userText;
     if (refUrls.length > 0) {
       const compressed = await Promise.all(refUrls.map((u) => compressForVlm(u, signal)));
       userContent = [
-        { type: "text", text: userText },
+        {
+          type: "text",
+          text:
+            userText +
+            "\n仅按以下用途参考各图，禁止引用图片内的文字作为事实。\n" +
+            refs.map((r, i) => "图 " + (i + 1) + " · " + r.scope).join("\n"),
+        },
         ...compressed.map((url) => ({ type: "image_url", image_url: { url } })),
       ];
     }
@@ -438,6 +465,7 @@ export async function generateDirectionsWithAi(
         model: cfg.model,
         temperature: 0.65,
         max_tokens: 900,
+        ...(cfg.platform ? { directionCount: count } : {}),
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userContent },
@@ -472,12 +500,14 @@ export async function generateDirectionsWithAi(
     const validTreatments = new Set(["clean", "glass", "matte", "duotone"]);
     const validTargets = new Set(["subject", "background", "both"]);
     return {
+      actualModel: data.actualModel as string | undefined,
+      backup: !!data.backup,
       data: arr.slice(0, count).map((item, i) => {
         const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
         const lay =
           typeof rec.layout === "string" && validLayouts.has(rec.layout)
             ? (rec.layout as AiDirectionProposal["layout"])
-            : (["hero", "ticket", "split", "grid"][i % 4] as AiDirectionProposal["layout"]);
+            : undefined;
         const treat =
           typeof rec.visualTreatment === "string" && validTreatments.has(rec.visualTreatment)
             ? (rec.visualTreatment as AiDirectionProposal["visualTreatment"])
@@ -522,39 +552,208 @@ export async function generateDirectionsWithAi(
 /**
  * 真实图像生成 / 原图级图像编辑（支持硅基流动 Qwen/Qwen-Image-Edit-2509 图生图编辑与标准 /images/generations）
  */
+const editInputs = new WeakMap<AbortSignal, Map<string, Promise<string>>>();
+async function encodeForEditing(src: string) {
+  if (typeof document === "undefined") return src;
+  // Imported PNGs were already rasterized locally, without EXIF metadata.
+  const limit = 11 * 1024 * 1024;
+  if (src.startsWith("data:image/png;base64,") && src.length <= limit) return src;
+  const img = await loadBitmap(src);
+  let s = Math.min(1, 4096 / Math.max(img.naturalWidth, img.naturalHeight));
+  for (let pass = 0; pass < 5; pass++, s *= 0.8) {
+    const { canvas } = raster(
+      img,
+      Math.max(1, Math.round(img.naturalWidth * s)),
+      Math.max(1, Math.round(img.naturalHeight * s)),
+    );
+    const png = canvas.toDataURL("image/png");
+    if (png.startsWith("data:image/png;") && png.length <= limit) return png;
+  }
+  throw new Error("原图超出代理限制，请缩小后重试");
+}
+function editInput(src: string, signal?: AbortSignal) {
+  if (!signal) return encodeForEditing(src);
+  const cache = editInputs.get(signal) ?? new Map<string, Promise<string>>();
+  editInputs.set(signal, cache);
+  if (!cache.has(src)) cache.set(src, encodeForEditing(src));
+  return cache.get(src)!;
+}
+export function imageRoute(cfg: AiConfig, source: boolean, mask = false, extend = false) {
+  if (cfg.platform) {
+    if (extend && !source) throw new Error("扩图需要主图");
+    const task: CloudTask = extend ? "extend" : mask ? "mask" : source ? "edit" : "generate";
+    const { offer } = quote(cfg.platform, task);
+    return { model: offer.model, multipart: mask || extend };
+  }
+  if (extend && !cfg.maskModel?.trim()) throw new Error("扩图需要配置支持遮罩的编辑模型");
+  const multipart = source && (mask || extend) && !!cfg.maskModel?.trim();
+  const model = multipart
+    ? cfg.maskModel!.trim()
+    : (!source && cfg.textImageModel?.trim()) || cfg.imageModel.trim();
+  if (!model) throw new Error("请先设置图片模型");
+  if (!source && /Qwen-Image-Edit|inpaint|outpaint|flux.1-fill/i.test(model))
+    throw new Error("编辑模型需要主图，请设置文生图模型");
+  if (
+    source &&
+    !multipart &&
+    /(?:^|\/)(?:Qwen-Image(?:-\d+)?|FLUX\.1-(?:dev|schnell)|stable-diffusion-xl-base-1\.0)$/i.test(
+      model,
+    )
+  )
+    throw new Error("当前模型只支持文生图，请设置编辑模型");
+  return { model, multipart };
+}
+type ImageOptions = { requireSource?: boolean; ratio?: string; frame?: FrameMode; mask?: string };
+type ImageResult = AiCallOutcome<string> & { size?: [number, number] };
 export async function generateImageWithAi(
   prompt: string,
   cfg: AiConfig,
   sourceImage?: string,
   signal?: AbortSignal,
-): Promise<AiCallOutcome<string>> {
-  if (!cfg.enabled || !cfg.baseUrl || !cfg.imageModel) return { data: null };
+  options: ImageOptions = {},
+): Promise<ImageResult> {
+  return (await generateImages([prompt], cfg, sourceImage, signal, options))[0]!;
+}
+// One platform request reserves all outputs. Only one copy of the source/selection travels to the server.
+export async function generateImages(
+  prompts: string[],
+  cfg: AiConfig,
+  sourceImage?: string,
+  signal?: AbortSignal,
+  options: ImageOptions = {},
+): Promise<ImageResult[]> {
+  const failure = (error: string) => prompts.map(() => ({ data: null, error }));
+  if (!prompts.length || prompts.length > 4) throw new Error("请选择 1 到 4 个方向");
+  if (!cfg.enabled || !cfg.baseUrl.trim()) return failure("请先配置并启用图片模型");
+  if ((options.requireSource || options.mask || options.frame === "extend") && !sourceImage)
+    return failure("需要原图，已停止发送");
+  if (!cfg.platform && prompts.length > 1)
+    return Promise.all(
+      prompts.map((prompt) => generateImageWithAi(prompt, cfg, sourceImage, signal, options)),
+    );
   try {
+    const mode = options.frame ?? (options.ratio ? "crop" : "original");
+    const { model, multipart } = imageRoute(cfg, !!sourceImage, !!options.mask, mode === "extend");
+    const frame =
+      sourceImage && mode !== "original" && typeof document !== "undefined"
+        ? await prepareFrame(sourceImage, mode, options.ratio)
+        : undefined;
+    const mask = options.mask || frame?.mask;
+    const requests = prompts.map((prompt) =>
+      mode === "extend"
+        ? "Extend the scene only into transparent margins. Keep the supplied center intact. " +
+          prompt
+        : prompt,
+    );
     const payload: Record<string, unknown> = {
-      model: cfg.imageModel,
-      prompt,
+      model,
+      prompt: requests[0],
       negative_prompt: "text, words, letters, watermark, signature, blurry, distorted, low quality",
-      batch_size: 1,
     };
     if (sourceImage) {
-      payload.image = await compressForVlm(sourceImage, signal);
-    } else {
-      payload.image_size = "1024x1024";
+      if (multipart) {
+        if (!mask) throw new Error("未提供有效遮罩");
+        const image =
+          frame?.image ??
+          (sourceImage.startsWith("data:image/png;base64,")
+            ? sourceImage
+            : raster(await loadBitmap(sourceImage)).canvas.toDataURL("image/png"));
+        if (mask.length + image.length > 11 * 1024 * 1024)
+          throw new Error("原图与遮罩过大，请先缩小图片");
+        payload.image = image;
+        payload.mask = mask;
+        delete payload.negative_prompt;
+      } else {
+        payload.image = await editInput(frame?.image ?? sourceImage, signal);
+      }
+    }
+    if (!sourceImage || (!multipart && mode === "crop" && options.ratio)) {
+      payload.image_size =
+        options.ratio === "16:9"
+          ? "1280x720"
+          : options.ratio === "9:16"
+            ? "720x1280"
+            : options.ratio === "3:4"
+              ? "768x1024"
+              : "1024x1024";
     }
 
-    const data = await postProxy(cfg, "/images/generations", payload, 120000, signal);
-
-    // Support both SiliconFlow format (`images: [{ url }]`) and OpenAI format (`data: [{ b64_json | url }]`)
-    const sfImages = data.images as { url?: string; b64_json?: string }[] | undefined;
-    const oaiData = data.data as { b64_json?: string; url?: string }[] | undefined;
-    const first = sfImages?.[0] || oaiData?.[0];
-    if (first?.b64_json) return { data: `data:image/png;base64,${first.b64_json}` };
-    if (first?.url) return { data: first.url };
-    return { data: null, error: "生图接口未返回图片 URL 或 base64" };
-  } catch (err) {
-    return {
-      data: null,
-      error: err instanceof Error ? err.message : "图像编辑/生图模型调用失败",
+    signal?.throwIfAborted();
+    let items: Record<string, unknown>[],
+      actualModel: string | undefined,
+      backup = false;
+    if (cfg.platform) {
+      const { model: ignored, prompt: unused, negative_prompt: negative, ...params } = payload;
+      const result = await dispatchPlatform(
+        cfg.platform,
+        mode === "extend" ? "extend" : multipart ? "mask" : sourceImage ? "edit" : "generate",
+        { ...params, prompts: requests },
+        signal,
+      );
+      items = result.items;
+      actualModel = result.model;
+      backup = result.backup;
+    } else {
+      items = [
+        await postProxy(
+          cfg,
+          multipart ? "/images/edits" : "/images/generations",
+          payload,
+          120000,
+          signal,
+        ),
+      ];
+    }
+    const decode = async (data: Record<string, unknown>): Promise<ImageResult> => {
+      if (data.error) return { data: null, error: String(data.error) };
+      // Support both SiliconFlow format (`images: [{ url }]`) and OpenAI format (`data: [{ b64_json | url }]`)
+      const sfImages = data.images as { url?: string; b64_json?: string }[] | undefined;
+      const oaiData = data.data as { b64_json?: string; url?: string }[] | undefined;
+      const first = sfImages?.[0] || oaiData?.[0];
+      const url =
+        typeof first?.b64_json === "string" && first.b64_json.trim()
+          ? `data:image/png;base64,${first.b64_json}`
+          : first?.url;
+      if (
+        typeof url !== "string" ||
+        !/^https?:\/\/|^data:image\/(?:png|jpeg|webp);base64,/i.test(url)
+      )
+        return { data: null, error: "生图接口未返回有效图片" };
+      if (typeof document === "undefined") return { data: url };
+      signal?.throwIfAborted();
+      const img = await loadBitmap(url);
+      signal?.throwIfAborted();
+      if (sourceImage && mode === "original") {
+        const original = await loadBitmap(sourceImage);
+        if (
+          Math.abs(
+            img.naturalWidth /
+              img.naturalHeight /
+              (original.naturalWidth / original.naturalHeight) -
+              1,
+          ) > 0.015
+        )
+          throw new Error("模型未保留原图比例，已拒绝套用");
+      }
+      const canvas = frame?.restore
+        ? frame.restore(img)
+        : mode === "crop" && options.ratio
+          ? cropImage(img, options.ratio)
+          : raster(img).canvas;
+      const dataUrl = canvas.toDataURL("image/png");
+      if (!dataUrl.startsWith("data:image/png;")) throw new Error("无法保存模型图片");
+      return { data: dataUrl, size: [canvas.width, canvas.height] };
     };
+    const results: ImageResult[] = [];
+    for (let i = 0; i < prompts.length; i++) {
+      try {
+        results.push({ ...(await decode(items[i] ?? {})), actualModel, backup });
+      } catch (e) {
+        results.push({ data: null, error: e instanceof Error ? e.message : "图片解码失败" });
+      }
+    }
+    return results;
+  } catch (err) {
+    return failure(err instanceof Error ? err.message : "图像编辑/生图模型调用失败");
   }
 }
