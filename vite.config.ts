@@ -1,85 +1,162 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
+import { isLocalBaseUrl } from "./src/core/aiClient.ts";
+import { resolveEnvApiKey } from "./server/modelKeys.ts";
+
+function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandleFunction {
+  return async (req, res) => {
+    if (req.method !== "POST") {
+      res.statusCode = 405;
+      res.end("Method Not Allowed");
+      return;
+    }
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    try {
+      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) {
+        res.statusCode = 403;
+        res.end("Origin mismatch");
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 12 * 1024 * 1024) {
+          res.statusCode = 413;
+          res.end("Payload too large");
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const {
+        baseUrl,
+        endpointPath = "/chat/completions",
+        apiKey,
+        body,
+      } = JSON.parse(raw) as {
+        baseUrl?: string;
+        endpointPath?: string;
+        apiKey?: string;
+        body?: unknown;
+      };
+      if (!baseUrl || typeof baseUrl !== "string") {
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.end(JSON.stringify({ error: "缺少模型接口地址 baseUrl" }));
+        return;
+      }
+      const url = new URL(baseUrl.trim());
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !["/chat/completions", "/images/generations"].includes(endpointPath)
+      ) {
+        res.statusCode = 400;
+        res.end("Invalid model endpoint");
+        return;
+      }
+      const cleanBase = url.href.replace(/\/+$/, "");
+      const targetUrl = cleanBase + endpointPath;
+      const effectiveKey = (apiKey || "").trim() || resolveEnvApiKey(cleanBase, env).trim();
+
+      if (!effectiveKey && !isLocalBaseUrl(cleanBase)) {
+        res.statusCode = 401;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.end(
+          JSON.stringify({
+            error: "未配置 API Key：请点击右上角「模型」填写密钥，或切换为本地 Ollama",
+          }),
+        );
+        return;
+      }
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
+
+      const upstream = await fetch(targetUrl, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(endpointPath === "/images/generations" ? 120000 : 35000),
+        ]),
+        headers,
+        body: JSON.stringify(body),
+      });
+      const text = await upstream.text();
+      res.statusCode = upstream.status;
+      res.setHeader(
+        "Content-Type",
+        upstream.headers.get("content-type") || "application/json; charset=utf-8",
+      );
+      res.end(text);
+    } catch (err) {
+      res.statusCode = 502;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(
+        JSON.stringify({
+          error: `无法连接模型服务: ${err instanceof Error ? err.message : String(err)}`,
+        }),
+      );
+    }
+  };
+}
+
 /**
  * 通用 BYOK / 本地模型转发中间件：
- * 浏览器只请求同源 POST /api/ai-proxy，由 Vite 开发服务代发到任意 OpenAI 兼容端点，
+ * 浏览器只请求同源 POST /api/ai-proxy，由 Vite 开发/预览服务代发到任意 OpenAI 兼容端点，
  * 避免调用本机 Ollama / LM Studio 或云端模型接口时触发 CORS 拦截。
  */
-function alteraAiProxy(): Plugin {
+function alteraAiProxy(env: Record<string, string>): Plugin {
+  const middleware = createAiProxyMiddleware(env);
   return {
     name: "altera-ai-proxy",
     configureServer(server) {
-      server.middlewares.use("/api/ai-proxy", async (req, res) => {
-        if (req.method !== "POST") {
-          res.statusCode = 405;
-          res.end("Method Not Allowed");
-          return;
-        }
-        let raw = "";
-        for await (const chunk of req) raw += chunk;
-        try {
-          const { baseUrl, endpointPath = "/chat/completions", apiKey, body } = JSON.parse(raw) as {
-            baseUrl?: string;
-            endpointPath?: string;
-            apiKey?: string;
-            body?: unknown;
-          };
-          if (!baseUrl || typeof baseUrl !== "string") {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json; charset=utf-8");
-            res.end(JSON.stringify({ error: "缺少模型接口地址 baseUrl" }));
-            return;
-          }
-          const cleanBase = baseUrl.replace(/\/+$/, "");
-          const cleanPath = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`;
-          const targetUrl = `${cleanBase}${cleanPath}`;
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-          const upstream = await fetch(targetUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-          });
-          const text = await upstream.text();
-          res.statusCode = upstream.status;
-          res.setHeader(
-            "Content-Type",
-            upstream.headers.get("content-type") || "application/json; charset=utf-8",
-          );
-          res.end(text);
-        } catch (err) {
-          res.statusCode = 502;
-          res.setHeader("Content-Type", "application/json; charset=utf-8");
-          res.end(
-            JSON.stringify({
-              error: `无法连接模型服务: ${err instanceof Error ? err.message : String(err)}`,
-            }),
-          );
-        }
-      });
+      server.middlewares.use("/api/ai-proxy", middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use("/api/ai-proxy", middleware);
     },
   };
 }
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), alteraAiProxy()],
-  publicDir: "public-assets",
-  resolve: {
-    alias: {
-      "@core": path.resolve(import.meta.dirname, "src/core"),
-      "@": path.resolve(import.meta.dirname, "src"),
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  return {
+    plugins: [react(), tailwindcss(), alteraAiProxy(env)],
+    publicDir: "public-assets",
+    resolve: {
+      alias: {
+        "@core": path.resolve(import.meta.dirname, "src/core"),
+        "@": path.resolve(import.meta.dirname, "src"),
+      },
     },
-  },
-  server: {
-    host: "127.0.0.1",
-    port: 5179,
-  },
-  build: {
-    target: "es2022",
-    sourcemap: true,
-  },
+    server: {
+      host: "127.0.0.1",
+      port: 5179,
+    },
+    build: {
+      target: "es2022",
+      sourcemap: true,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: "vendor-react", test: /node_modules\/(react|react-dom|scheduler)/ },
+              { name: "vendor-xyflow", test: /node_modules\/(@xyflow|d3-)/ },
+              { name: "vendor-ui", test: /node_modules\/(@radix-ui|lucide-react|zustand)/ },
+            ],
+          },
+        },
+      },
+    },
+  };
 });

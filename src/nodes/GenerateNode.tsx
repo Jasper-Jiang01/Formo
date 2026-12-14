@@ -1,12 +1,33 @@
-import { GitBranch, Sparkles } from "lucide-react";
-import { memo } from "react";
-import { renderArtworkSvg } from "@core/posterSvg.ts";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BookmarkPlus,
+  CheckCircle2,
+  Cpu,
+  GitBranch,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
+import { memo, useMemo, useState } from "react";
+import { collectUpstreamNodes } from "@/store/graphHelpers.ts";
+import { NODE_META } from "@core/graph.ts";
+import { renderArtworkSvg, type VisualTarget } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-function DirectionTile({
+const RATIOS = ["3:4", "1:1", "16:9", "9:16"];
+const VISUAL_TARGETS: Array<{ id: VisualTarget; label: string }> = [
+  { id: "auto", label: "自动" },
+  { id: "subject", label: "仅主体" },
+  { id: "background", label: "仅背景" },
+  { id: "both", label: "整体" },
+];
+
+const DirectionTile = memo(function DirectionTile({
   nodeId,
   dir,
   idx,
@@ -24,36 +45,123 @@ function DirectionTile({
   const setMixSelection = useCanvasStore((s) => s.setMixSelection);
   const branchDirection = useCanvasStore((s) => s.branchDirection);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
+  const retryDirectionSlot = useCanvasStore((s) => s.retryDirectionSlot);
+  const promoteDirectionToAsset = useCanvasStore((s) => s.promoteDirectionToAsset);
+  const inlineEditDirectionTitle = useCanvasStore((s) => s.inlineEditDirectionTitle);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(dir.artwork.title);
+
+  const commitTitle = () => {
+    setEditingTitle(false);
+    if (titleDraft.trim() && titleDraft.trim() !== dir.artwork.title) {
+      inlineEditDirectionTitle(nodeId, idx, titleDraft);
+    } else {
+      setTitleDraft(dir.artwork.title);
+    }
+  };
 
   return (
-    <div className="group/tile flex min-w-0 flex-col">
+    <div className="group/tile flex min-w-0 flex-col rounded-xl border border-line/80 bg-well/50 p-2 transition hover:border-line-strong">
       <div
         onClick={(e) => {
           e.stopPropagation();
           adoptToEdit(nodeId, idx);
         }}
         title="点击采用这版进入局部编辑"
-        className="nodrag nopan relative cursor-pointer overflow-hidden rounded-xl border border-line transition hover:border-accent-bright"
-        dangerouslySetInnerHTML={{
-          __html: renderArtworkSvg(dir.artwork, null).replace(
-            "<svg ",
-            '<svg style="width:100%;height:auto;display:block" ',
-          ),
-        }}
-      />
-
-      <div className="mt-1.5 flex items-center justify-between gap-1 px-0.5">
-        <span className="truncate text-[11.5px] font-medium text-ink-2">
-          {dir.label} · {dir.concept}
+        className="nodrag nopan relative cursor-pointer overflow-hidden rounded-lg border border-line transition hover:border-accent-bright"
+      >
+        <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+          {dir.label}
         </span>
+        <div
+          dangerouslySetInnerHTML={{
+            __html: renderArtworkSvg(dir.artwork, null, `gen-${nodeId}-${idx}`).replace(
+              "<svg ",
+              '<svg style="width:100%;height:auto;display:block" ',
+            ),
+          }}
+        />
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-1 px-0.5">
+        {editingTitle ? (
+          <input
+            autoFocus
+            value={titleDraft}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitTitle();
+              if (e.key === "Escape") {
+                setTitleDraft(dir.artwork.title);
+                setEditingTitle(false);
+              }
+            }}
+            className="nodrag nopan w-full rounded border border-accent-bright bg-surface px-1.5 py-0.5 text-[11.5px] font-medium text-ink focus:outline-none"
+          />
+        ) : (
+          <span
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setTitleDraft(dir.artwork.title);
+              setEditingTitle(true);
+            }}
+            title="双击可就地微调标题"
+            className="nodrag nopan truncate text-[11.5px] font-medium text-ink transition hover:text-accent-bright"
+          >
+            {dir.concept}
+          </span>
+        )}
+        <div className="nodrag nopan flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/tile:opacity-100">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              promoteDirectionToAsset(nodeId, idx);
+            }}
+            title="转为新参考图节点继续迭代（banana-canvas 迭代链）"
+            className="rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-jade"
+          >
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void retryDirectionSlot(nodeId, idx);
+            }}
+            title="单独换一版（不影响其他方向）"
+            className="rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-accent-bright"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              adoptToEdit(nodeId, idx);
+            }}
+            title="进入独立编辑"
+            className="rounded p-0.5 text-muted transition hover:bg-surface-2 hover:text-ink"
+          >
+            <Pencil className="h-3 w-3" />
+          </button>
+        </div>
       </div>
       <p className="mt-0.5 line-clamp-2 px-0.5 text-[10.5px] leading-snug text-muted">
         {dir.rationale}
       </p>
 
-      {/* Only show per-direction mix/branch buttons when parent Explore card is selected or hovered */}
+      {dir.error && (
+        <p role="alert" className="text-xs text-rose-400">
+          {dir.error} · 可单独重试
+        </p>
+      )}
+      {/* Per-direction mix/branch buttons */}
       <div
-        className={`nodrag nopan mt-1.5 flex gap-1 transition-opacity duration-150 ${
+        className={`nodrag nopan mt-2 flex gap-1 transition-opacity duration-150 ${
           parentSelected ? "opacity-100" : "opacity-0 group-hover/tile:opacity-100"
         }`}
       >
@@ -100,22 +208,46 @@ function DirectionTile({
       </div>
     </div>
   );
-}
+});
 
 export const GenerateNode = memo(function GenerateNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const nodes = useCanvasStore((s) => s.nodes);
+  const edges = useCanvasStore((s) => s.edges);
   const runExplore = useCanvasStore((s) => s.runExplore);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
+  const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
+  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+  const crossMix = useCanvasStore((s) => s.crossMix);
+  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
+
+  const imageModel = useCanvasStore((s) => s.aiConfig.enabled && s.aiConfig.imageModel);
+  const curRatio = node.ratio || (node.mode === "visual" ? "1:1" : "3:4");
+  const curMode = node.mode || "poster";
+  const curTarget: VisualTarget = node.visualTarget || "auto";
+
+  // Show exact connected upstream data sources transparently on the card
+  const connectedSources = useMemo(() => {
+    return collectUpstreamNodes(nodes, edges, node.id).map((src) => {
+      const meta = NODE_META[src.kind];
+      const detail = src.kind === "brief" ? src.title : src.name;
+      return { id: src.id, label: meta.label, color: meta.color, detail: detail || meta.label };
+    });
+  }, [nodes, edges, node.id]);
 
   const toolbarActions = (
     <>
       <button
         type="button"
+        disabled={node.status === "running"}
         onClick={() => void runExplore(node.id)}
         className="inline-flex items-center gap-1 rounded-lg bg-accent/20 px-2 py-1 text-accent-bright transition hover:bg-accent/30"
       >
         <Sparkles className="h-3 w-3" />
         结合灵感生成
+        {imageModel && curMode === "visual"
+          ? ` · ${node.directionCount || node.directions?.length || 3} 张`
+          : ""}
       </button>
       {(node.directions?.length ?? 0) > 0 && (
         <button
@@ -123,9 +255,74 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           onClick={() => adoptToEdit(node.id)}
           className="inline-flex items-center gap-1 rounded-lg bg-accent px-2 py-1 text-white transition hover:bg-accent-bright"
         >
-          组合进入局部编辑
+          组合进入编辑
         </button>
       )}
+      <span className="mx-0.5 h-3.5 w-px bg-line-strong" />
+      <div className="flex items-center gap-0.5 rounded-lg bg-well p-0.5">
+        <button
+          type="button"
+          onClick={() => updateGenerateConstraint(node.id, { mode: "visual", ratio: "1:1" })}
+          className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition ${
+            curMode === "visual" ? "bg-accent/25 text-accent-bright" : "text-muted hover:text-ink"
+          }`}
+        >
+          纯视觉/图标
+        </button>
+        <button
+          type="button"
+          onClick={() => updateGenerateConstraint(node.id, { mode: "poster", ratio: "3:4" })}
+          className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition ${
+            curMode === "poster" ? "bg-accent/25 text-accent-bright" : "text-muted hover:text-ink"
+          }`}
+        >
+          版式海报
+        </button>
+      </div>
+      {curMode === "visual" && (
+        <>
+          <span className="mx-0.5 h-3.5 w-px bg-line-strong" />
+          <div className="flex items-center gap-0.5 rounded-lg bg-well p-0.5">
+            {VISUAL_TARGETS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => updateGenerateConstraint(node.id, { visualTarget: t.id })}
+                className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition ${
+                  curTarget === t.id ? "bg-jade/20 text-jade" : "text-muted hover:text-ink"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <span className="mx-0.5 h-3.5 w-px bg-line-strong" />
+      <div className="flex items-center gap-0.5">
+        {RATIOS.map((r) => (
+          <button
+            key={r}
+            type="button"
+            onClick={() => updateGenerateConstraint(node.id, { ratio: r })}
+            className={`rounded-md px-1.5 py-0.5 text-[10.5px] transition ${
+              curRatio === r
+                ? "bg-fill-selected font-semibold text-ink"
+                : "text-muted hover:bg-surface-2 hover:text-ink"
+            }`}
+          >
+            {r}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => saveCurrentAsTechnique(node.id)}
+        title="存为脱敏技法卡"
+        className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+      >
+        <BookmarkPlus className="h-3 w-3" />
+      </button>
     </>
   );
 
@@ -133,12 +330,138 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={node.source}
+      subtitle={`${curMode === "visual" ? "纯视觉/图标" : "版式海报"} · ${curRatio}`}
       toolbarActions={toolbarActions}
       onQuickExtend={() => adoptToEdit(node.id)}
       quickExtendTitle="组合进入局部编辑"
     >
-      <div className="p-3">
+      <div className="relative p-3">
+        {/* Full-card Loading Overlay when model/engine is running */}
+        {node.status === "running" && (
+          <div className="nodrag nopan absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-canvas/80 px-6 text-center backdrop-blur-md">
+            <Loader2 className="h-6 w-6 animate-spin text-accent-bright" />
+            <div className="text-xs font-semibold text-ink">
+              {node.runMessage || "正在调用模型推演方向…"}
+            </div>
+            <div className="text-[11px] text-muted">
+              当前模式：{curMode === "visual" ? "纯视觉/图标（无文字覆盖）" : "版式海报"}
+            </div>
+          </div>
+        )}
+
+        {/* Transparent connected data sources + Mode toggle + Model execution telemetry bar */}
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-well/65 px-2.5 py-1.5 text-[10.5px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-muted">输入源：</span>
+            {connectedSources.length > 0 ? (
+              connectedSources.map((src) => (
+                <span
+                  key={src.id}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-0.5 text-ink-2"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: src.color }} />
+                  <span>
+                    {src.label} · {src.detail}
+                  </span>
+                </span>
+              ))
+            ) : (
+              <span className="text-amber-400">未连接上游节点（请从参考/需求右侧拖线连入）</span>
+            )}
+          </div>
+
+          <div className="nodrag nopan flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center rounded-md border border-line bg-surface p-0.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateGenerateConstraint(node.id, { mode: "visual", ratio: "1:1" });
+                }}
+                title="纯视觉/图标模式：画面上不叠加任何海报文字"
+                className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                  curMode === "visual"
+                    ? "bg-accent/25 text-accent-bright"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                纯视觉(无字)
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateGenerateConstraint(node.id, { mode: "poster", ratio: "3:4" });
+                }}
+                title="版式海报模式：叠加标题、副标题与按钮排印"
+                className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                  curMode === "poster"
+                    ? "bg-accent/25 text-accent-bright"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                版式海报
+              </button>
+            </div>
+
+            {node.lastRunMeta && (
+              <div className="flex items-center gap-1">
+                {node.lastRunMeta.engine === "ai" ? (
+                  <span
+                    title={
+                      node.lastRunMeta.error
+                        ? `部分告警：${node.lastRunMeta.error}`
+                        : `模型：${node.lastRunMeta.model}${node.lastRunMeta.usedImageGen ? ` + ${node.lastRunMeta.imageModel}` : ""}`
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-jade/35 bg-jade/12 px-1.5 py-0.5 font-medium text-jade"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    已调用模型 · {node.lastRunMeta.model?.split("/").pop()}
+                    {node.lastRunMeta.usedImageGen ? " + 生图" : ""}
+                    {node.lastRunMeta.latencyMs
+                      ? ` (${(node.lastRunMeta.latencyMs / 1000).toFixed(1)}s)`
+                      : ""}
+                  </span>
+                ) : node.lastRunMeta.engine === "fallback" ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSettingsOpen(true);
+                    }}
+                    title={`${node.lastRunMeta.error || "模型调用失败"}（点击打开模型配置）`}
+                    className="inline-flex max-w-[280px] cursor-pointer items-center gap-1 truncate rounded-md border border-rose-500/35 bg-rose-500/12 px-1.5 py-0.5 font-medium text-rose-400 transition hover:bg-rose-500/20"
+                  >
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span className="truncate">模型失败（{node.lastRunMeta.error}）· 点击配置</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-0.5 text-muted">
+                    <Cpu className="h-3 w-3" />
+                    本地算法（未开启云端模型）
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {node.stale && (
+          <div className="nodrag nopan mb-2.5 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
+            <span>上游参考或需求已更新，历史结果已保留</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void runExplore(node.id);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-0.5 font-medium text-amber-200 transition hover:bg-amber-500/35"
+            >
+              <RefreshCw className="h-3 w-3" />
+              按新输入重跑
+            </button>
+          </div>
+        )}
         <div
           className={`grid gap-2.5 ${
             (node.directions?.length ?? 0) >= 3 ? "grid-cols-3" : "grid-cols-2"
@@ -150,8 +473,16 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               nodeId={node.id}
               dir={dir}
               idx={i}
-              isBorrow={node.borrowIdx === i}
-              isKeep={node.keepIdx === i}
+              isBorrow={
+                crossMix.color
+                  ? crossMix.color.nodeId === node.id && crossMix.color.dirIdx === i
+                  : node.borrowIdx === i
+              }
+              isKeep={
+                crossMix.layout
+                  ? crossMix.layout.nodeId === node.id && crossMix.layout.dirIdx === i
+                  : node.keepIdx === i
+              }
               parentSelected={Boolean(selected)}
             />
           ))}

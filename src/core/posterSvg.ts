@@ -1,6 +1,20 @@
+import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
+
 export type LayerKey = "bg" | "title" | "sub" | "badge" | "cta";
+export type ExploreMode = "visual" | "poster";
+export type VisualTreatment = "clean" | "glass" | "matte" | "duotone";
+export type IconColorMode = "vivid" | "recolor" | "warm" | "cool";
+export type VisualTarget = "auto" | "subject" | "background" | "both";
 
 export interface ArtworkSpec {
+  mode?: ExploreMode;
+  visualTreatment?: VisualTreatment;
+  visualTarget?: VisualTarget;
+  /** True when `image` was produced by an AI image-edit / image-gen model (render raw without fake filter) */
+  isAiGeneratedImage?: boolean;
+  /** Applied directly to the icon/image pixels via SVG filter (never alters background) */
+  iconColorMode?: IconColorMode;
+  iconTint?: string;
   layout: "hero" | "ticket" | "split" | "grid";
   ratio: string;
   bg: string;
@@ -34,12 +48,19 @@ function escXml(s: string): string {
 }
 
 function contrastInk(hex: string): string {
-  const clean = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#111217";
+  const clean = normalizeHex(hex) || "#111217";
   const r = parseInt(clean.slice(1, 3), 16);
   const g = parseInt(clean.slice(3, 5), 16);
   const b = parseInt(clean.slice(5, 7), 16);
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return lum > 0.58 ? "#14161e" : "#f8fafc";
+  const preferred = lum > 0.58 ? "#14161E" : "#F8FAFC";
+  return ensureContrast(preferred, clean, 4.5).hex;
+}
+
+function safeTextOn(fgHex: string, bgHex: string): string {
+  const fg = normalizeHex(fgHex) || "#F8FAFC";
+  const bg = normalizeHex(bgHex) || "#111217";
+  return ensureContrast(fg, bg, 4.5).hex;
 }
 
 export function dimensionsForRatio(ratio: string): [number, number] {
@@ -52,26 +73,164 @@ export function dimensionsForRatio(ratio: string): [number, number] {
 /**
  * 生成可局部选中（data-layer）且可直接渲染为高清 PNG / SVG 的真实海报矢量图
  */
-export function renderArtworkSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
+export function renderArtworkSvg(
+  spec: ArtworkSpec,
+  selectedLayer?: LayerKey | null,
+  scope?: string,
+): string {
+  const markup = renderSvg(spec, selectedLayer);
+  if (!scope) return markup;
+  const prefix = scope.replace(/[^a-zA-Z0-9_-]/g, "_") + "_";
+  return markup.replace(/( id="|="url\(#)([a-zA-Z0-9_]+)/g, (_, attr, id) => attr + prefix + id);
+}
+
+function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   const [W, H] = dimensionsForRatio(spec.ratio);
-  const bg = spec.layerColors?.bg || spec.bg;
-  const fg = spec.fg || contrastInk(bg);
-  const titleColor = spec.layerColors?.title || fg;
-  const subColor = spec.layerColors?.sub || fg;
-  const badgeColor = spec.layerColors?.badge || spec.accent;
-  const ctaColor = spec.layerColors?.cta || spec.accent;
+  const bg = normalizeHex(spec.layerColors?.bg || spec.bg) || "#12162E";
+  const fg = safeTextOn(spec.fg || contrastInk(bg), bg);
+  const titleColor = spec.layerColors?.title ? safeTextOn(spec.layerColors.title, bg) : fg;
+  const subColor = spec.layerColors?.sub ? safeTextOn(spec.layerColors.sub, bg) : fg;
+  const badgeColor = normalizeHex(spec.layerColors?.badge || spec.accent) || "#8B74FF";
+  const ctaColor = normalizeHex(spec.layerColors?.cta || spec.accent) || "#8B74FF";
   const ctaInk = contrastInk(ctaColor);
   const badgeInk = contrastInk(badgeColor);
 
   const ring = (key: LayerKey) =>
     selectedLayer === key ? ' stroke="#a78bfa" stroke-width="4" stroke-dasharray="10 6"' : "";
 
-  const safeTitle = escXml(spec.title || "创意主视觉");
-  const safeSub = escXml(spec.sub || "Altera Studio · 灵感探索");
-  const safeBadge = escXml(spec.badge || "EDITION 07");
-  const safeCta = escXml(spec.cta || "立即报名");
-  const safeIdea = escXml(spec.idea || "ALTERA STUDIO");
+  const safeTitle = spec.title ? escXml(spec.title.trim()) : "";
+  const safeSub = spec.sub ? escXml(spec.sub.trim()) : "";
+  const safeBadge = spec.badge ? escXml(spec.badge.trim()) : "";
+  const safeCta = spec.cta ? escXml(spec.cta.trim()) : "";
+  const safeIdea = spec.idea ? escXml(spec.idea.trim()) : "";
 
+  // Pure Visual / Icon Mode: NEVER overlay poster title, sub, badge, or CTA button!
+  if (spec.mode === "visual") {
+    // When produced by a real AI image-edit / image-gen model, display cleanly full-bleed without fake filters
+    if (spec.isAiGeneratedImage && spec.image) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <defs><clipPath id="aiFullClip"><rect x="0" y="0" width="${W}" height="${H}" rx="24"/></clipPath></defs>
+  <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="24" fill="#141413"${ring("bg")}/>
+  <image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" clip-path="url(#aiFullClip)"/>
+</svg>`;
+    }
+
+    const treatment: VisualTreatment = spec.visualTreatment || "clean";
+    const target: VisualTarget = spec.visualTarget || "auto";
+    const pad = Math.round(Math.min(W, H) * 0.14);
+    const frameW = W - pad * 2;
+    const frameH = H - pad * 2;
+    const frameRx = Math.round(Math.min(frameW, frameH) * (treatment === "glass" ? 0.24 : 0.18));
+    const accentGlow = normalizeHex(spec.iconTint || spec.accent) || "#8B74FF";
+    const secondary = normalizeHex(spec.colors[1] || spec.accent) || accentGlow;
+
+    // Only apply SVG pixel color filter when targeting subject or both (never when target === "background")
+    const colorMode = target === "background" ? undefined : spec.iconColorMode;
+    let filterDef = "";
+    let filterAttr = "";
+    const filterId = `iconFx_${colorMode || "none"}_${accentGlow.slice(1)}`;
+
+    if (colorMode === "recolor") {
+      const tr = parseInt(accentGlow.slice(1, 3), 16) / 255;
+      const tg = parseInt(accentGlow.slice(3, 5), 16) / 255;
+      const tb = parseInt(accentGlow.slice(5, 7), 16) / 255;
+      const r1 = (0.35 + tr * 0.65).toFixed(3);
+      const g1 = (0.35 + tg * 0.65).toFixed(3);
+      const b1 = (0.35 + tb * 0.65).toFixed(3);
+      const ro = (tr * 0.22).toFixed(3);
+      const go = (tg * 0.22).toFixed(3);
+      const bo = (tb * 0.22).toFixed(3);
+      filterDef = `<filter id="${filterId}" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="
+          ${r1} 0 0 0 ${ro}
+          0 ${g1} 0 0 ${go}
+          0 0 ${b1} 0 ${bo}
+          0 0 0 1 0"/>
+      </filter>`;
+      filterAttr = ` filter="url(#${filterId})"`;
+    } else if (colorMode === "vivid") {
+      filterDef = `<filter id="${filterId}" color-interpolation-filters="sRGB">
+        <feColorMatrix type="saturate" values="1.55"/>
+        <feComponentTransfer>
+          <feFuncR type="linear" slope="1.12" intercept="-0.05"/>
+          <feFuncG type="linear" slope="1.12" intercept="-0.05"/>
+          <feFuncB type="linear" slope="1.12" intercept="-0.05"/>
+        </feComponentTransfer>
+      </filter>`;
+      filterAttr = ` filter="url(#${filterId})"`;
+    } else if (colorMode === "warm") {
+      filterDef = `<filter id="${filterId}" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="
+          1.16 0.04 0 0 0.02
+          0 1.04 0 0 0.01
+          0 0 0.88 0 0
+          0 0 0 1 0"/>
+      </filter>`;
+      filterAttr = ` filter="url(#${filterId})"`;
+    } else if (colorMode === "cool") {
+      filterDef = `<filter id="${filterId}" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="
+          0.90 0 0 0 0
+          0 1.04 0.03 0 0.01
+          0 0.04 1.18 0 0.03
+          0 0 0 1 0"/>
+      </filter>`;
+      filterAttr = ` filter="url(#${filterId})"`;
+    }
+
+    // Keep neutral studio backdrop when targeting subject only
+    const neutralStudioBg =
+      (target === "subject" ||
+        (Boolean(colorMode) && target !== "background" && target !== "both")) &&
+      !spec.layerColors?.bg;
+    const finalBg = neutralStudioBg ? "#161615" : bg;
+
+    const bgDecor =
+      !neutralStudioBg && treatment === "glass"
+        ? `<radialGradient id="visGlow" cx="30%" cy="25%" r="75%">
+             <stop offset="0%" stop-color="${accentGlow}" stop-opacity="0.34"/>
+             <stop offset="60%" stop-color="${secondary}" stop-opacity="0.12"/>
+             <stop offset="100%" stop-color="${finalBg}" stop-opacity="0"/>
+           </radialGradient>
+           <rect x="0" y="0" width="${W}" height="${H}" rx="28" fill="url(#visGlow)"/>`
+        : !neutralStudioBg && treatment === "duotone"
+          ? `<linearGradient id="visDuo" x1="0" y1="0" x2="1" y2="1">
+               <stop offset="0%" stop-color="${accentGlow}" stop-opacity="0.26"/>
+               <stop offset="100%" stop-color="${secondary}" stop-opacity="0.08"/>
+             </linearGradient>
+             <rect x="0" y="0" width="${W}" height="${H}" rx="28" fill="url(#visDuo)"/>`
+          : "";
+
+    const iconFrame = neutralStudioBg
+      ? `<rect x="${pad - 8}" y="${pad - 8}" width="${frameW + 16}" height="${frameH + 16}" rx="${frameRx + 4}" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>`
+      : treatment === "glass"
+        ? `<rect x="${pad - 12}" y="${pad - 12}" width="${frameW + 24}" height="${frameH + 24}" rx="${frameRx + 8}" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>`
+        : treatment === "matte"
+          ? `<rect x="${pad - 10}" y="${pad - 10}" width="${frameW + 20}" height="${frameH + 20}" rx="${frameRx + 6}" fill="${secondary}" fill-opacity="0.22" stroke="${accentGlow}" stroke-opacity="0.38" stroke-width="2"/>`
+          : treatment === "duotone"
+            ? `<rect x="${pad - 8}" y="${pad - 8}" width="${frameW + 16}" height="${frameH + 16}" rx="${frameRx + 4}" fill="none" stroke="${accentGlow}" stroke-opacity="0.55" stroke-width="3"/>`
+            : "";
+
+    const visualBody = spec.image
+      ? `<clipPath id="visClip"><rect x="${pad}" y="${pad}" width="${frameW}" height="${frameH}" rx="${frameRx}"/></clipPath>
+         <image href="${escXml(spec.image)}" x="${pad}" y="${pad}" width="${frameW}" height="${frameH}" preserveAspectRatio="xMidYMid meet" clip-path="url(#visClip)"${filterAttr}/>`
+      : `<rect x="${pad}" y="${pad}" width="${frameW}" height="${frameH}" rx="${frameRx}" fill="${accentGlow}" fill-opacity="0.16" stroke="${accentGlow}" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="10 8"/>`;
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <defs>${filterDef}</defs>
+  <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${finalBg}"${ring("bg")} style="cursor:pointer"/>
+  ${bgDecor}
+  ${iconFrame}
+  ${visualBody}
+</svg>`;
+  }
+
+  const ctaY = H - 108;
+  const titleY = Math.min(
+    ctaY - 84,
+    Math.round(H * { ticket: 0.56, split: 0.42, grid: 0.74, hero: 0.64 }[spec.layout]),
+  );
+  const gridH = Math.min(Math.round(H * 0.48), titleY - 218);
   const imgTag = spec.image
     ? spec.layout === "hero"
       ? `<image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" opacity="0.62"/>
@@ -82,8 +241,8 @@ export function renderArtworkSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | n
         : spec.layout === "ticket"
           ? `<clipPath id="ticketClip"><rect x="44" y="44" width="${W - 88}" height="${Math.round(H * 0.36)}" rx="24"/></clipPath>
              <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${Math.round(H * 0.36)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#ticketClip)"/>`
-          : `<clipPath id="gridClip"><rect x="44" y="136" width="${Math.round(W * 0.54)}" height="${Math.round(H * 0.48)}" rx="24"/></clipPath>
-             <image href="${escXml(spec.image)}" x="44" y="136" width="${Math.round(W * 0.54)}" height="${Math.round(H * 0.48)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
+          : `<clipPath id="gridClip"><rect x="44" y="136" width="${Math.round(W * 0.54)}" height="${gridH}" rx="24"/></clipPath>
+             <image href="${escXml(spec.image)}" x="44" y="136" width="${Math.round(W * 0.54)}" height="${gridH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
     : "";
 
   const isTicket = spec.layout === "ticket";
@@ -91,11 +250,14 @@ export function renderArtworkSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | n
   const isGrid = spec.layout === "grid";
 
   const titleX = isSplit ? 48 : 52;
-  const titleY = isTicket ? Math.round(H * 0.56) : isSplit ? Math.round(H * 0.42) : isGrid ? Math.round(H * 0.74) : Math.round(H * 0.64);
-  const subY = titleY + 56;
+  const subY = titleY + 52;
   const ctaX = 48;
-  const ctaY = H - 108;
   const ctaW = isSplit ? Math.round(W * 0.38) : W - 96;
+  const textWidth = isSplit ? Math.round(W * 0.48) - 72 : W - titleX * 2;
+  const fit = (text: string, width: number, size: number) =>
+    Math.min(size, width / Math.max(1, Array.from(text || "").length));
+  const titleSize = fit(spec.title, textWidth, isSplit ? 54 : 66);
+  const subSize = fit(spec.sub, textWidth, 26);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
   <defs>
@@ -108,26 +270,52 @@ export function renderArtworkSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | n
   <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${bg}"${ring("bg")} style="cursor:pointer"/>
   ${imgTag}
   ${
+    spec.image && spec.layout === "hero" && (safeTitle || safeSub)
+      ? `<rect x="36" y="${titleY - 74}" width="${W - 72}" height="${safeSub ? 138 : 92}" rx="16" fill="${bg}"/>`
+      : ""
+  }
+  ${
     isTicket
       ? `<line x1="44" y1="${Math.round(H * 0.44)}" x2="${W - 44}" y2="${Math.round(H * 0.44)}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
       : ""
   }
   ${
     isGrid
-      ? `<rect x="${Math.round(W * 0.62)}" y="136" width="${Math.round(W * 0.32)}" height="${Math.round(H * 0.22)}" rx="20" fill="${spec.colors[1] || ctaColor}" fill-opacity="0.26"/>
-         <rect x="${Math.round(W * 0.62)}" y="${152 + Math.round(H * 0.22)}" width="${Math.round(W * 0.32)}" height="${Math.round(H * 0.24)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
+      ? `<rect x="${Math.round(W * 0.62)}" y="136" width="${Math.round(W * 0.32)}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${normalizeHex(spec.colors[1] || "") || ctaColor}" fill-opacity="0.26"/>
+         <rect x="${Math.round(W * 0.62)}" y="${152 + Math.round((gridH - 16) / 2)}" width="${Math.round(W * 0.32)}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
       : ""
   }
-  <text x="52" y="88" fill="${fg}" fill-opacity="0.72" font-size="22" font-weight="600" letter-spacing="3" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeIdea}</text>
-  <g data-layer="badge" style="cursor:pointer">
+  ${
+    safeIdea
+      ? `<rect x="116" y="56" width="${Math.min(W - 340, Array.from(spec.idea || "").length * 25 + 24)}" height="44" rx="10" fill="${bg}"/>
+        <text x="128" y="88" fill="${fg}" font-size="${fit(spec.idea || "", W - 400, 22)}" font-weight="600" letter-spacing="3" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeIdea}</text>`
+      : ""
+  }
+  ${
+    safeBadge
+      ? `<g data-layer="badge" style="cursor:pointer">
     <rect x="${W - 210}" y="54" width="158" height="46" rx="23" fill="${badgeColor}"${ring("badge")}/>
-    <text x="${W - 131}" y="84" text-anchor="middle" fill="${badgeInk}" font-size="20" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeBadge}</text>
-  </g>
-  <text data-layer="title" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${isSplit ? 54 : 66}" font-weight="800" letter-spacing="-1.5" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("title")} style="cursor:pointer">${safeTitle}</text>
-  <text data-layer="sub" x="${titleX}" y="${subY}" fill="${subColor}" fill-opacity="0.82" font-size="26" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("sub")} style="cursor:pointer">${safeSub}</text>
-  <g data-layer="cta" style="cursor:pointer">
+    <text x="${W - 131}" y="84" text-anchor="middle" fill="${badgeInk}" font-size="${fit(spec.badge, 140, 20)}" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeBadge}</text>
+  </g>`
+      : ""
+  }
+  ${
+    safeTitle
+      ? `<text data-layer="title" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" letter-spacing="-1.5" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("title")} style="cursor:pointer">${safeTitle}</text>`
+      : ""
+  }
+  ${
+    safeSub
+      ? `<text data-layer="sub" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
+      : ""
+  }
+  ${
+    safeCta
+      ? `<g data-layer="cta" style="cursor:pointer">
     <rect x="${ctaX}" y="${ctaY}" width="${ctaW}" height="68" rx="34" fill="${ctaColor}"${ring("cta")}/>
-    <text x="${ctaX + ctaW / 2}" y="${ctaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="26" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeCta}</text>
-  </g>
+    <text x="${ctaX + ctaW / 2}" y="${ctaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="${fit(spec.cta, ctaW - 30, 26)}" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif">${safeCta}</text>
+  </g>`
+      : ""
+  }
 </svg>`;
 }

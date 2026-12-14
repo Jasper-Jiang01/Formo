@@ -41,9 +41,9 @@ export const AI_PRESETS: AiPreset[] = [
     label: "硅基流动 SiliconFlow",
     badge: "国内直连",
     baseUrl: "https://api.siliconflow.cn/v1",
-    defaultModel: "Qwen/Qwen2.5-VL-72B-Instruct",
-    defaultImageModel: "black-forest-labs/FLUX.1-schnell",
-    hint: "国内直连速度快，一个 Key 同时支持视觉拆解与 FLUX 生图",
+    defaultModel: "Qwen/Qwen3-VL-32B-Instruct",
+    defaultImageModel: "Qwen/Qwen-Image-Edit-2509",
+    hint: "国内直连速度快，支持 Qwen3-VL 看图规划 + Qwen-Image-Edit 原图级像素修复",
   },
   {
     id: "dashscope",
@@ -92,15 +92,38 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   baseUrl: "https://api.siliconflow.cn/v1",
   apiKey: "",
   rememberKey: false,
-  model: "Qwen/Qwen2.5-VL-72B-Instruct",
-  imageModel: "",
+  model: "Qwen/Qwen3-VL-32B-Instruct",
+  imageModel: "Qwen/Qwen-Image-Edit-2509",
 };
+
+export function isLocalBaseUrl(baseUrl: string): boolean {
+  try {
+    const { hostname } = new URL(baseUrl.trim());
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "0.0.0.0" ||
+      hostname === "[::1]" ||
+      hostname.endsWith(".local") ||
+      /^192\.168\./.test(hostname) ||
+      /^10\./.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function needsApiKey(cfg: AiConfig): boolean {
+  return cfg.enabled && !isLocalBaseUrl(cfg.baseUrl) && !cfg.apiKey.trim();
+}
 
 export function loadAiConfig(): AiConfig {
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<AiConfig>) : {};
-    const sessionKey = sessionStorage.getItem(SESSION_KEY) || "";
+    const key = sessionStorage.getItem(SESSION_KEY);
+    const session = key?.startsWith("{") ? JSON.parse(key) : null;
+    const sessionKey = session?.baseUrl === parsed.baseUrl ? session?.apiKey || "" : "";
     return {
       ...DEFAULT_AI_CONFIG,
       ...parsed,
@@ -111,17 +134,22 @@ export function loadAiConfig(): AiConfig {
   }
 }
 
-export function saveAiConfig(cfg: AiConfig): void {
+export function saveAiConfig(cfg: AiConfig): boolean {
   try {
     const toPersist: AiConfig = {
       ...cfg,
       apiKey: cfg.rememberKey ? cfg.apiKey : "",
     };
     localStorage.setItem(CONFIG_KEY, JSON.stringify(toPersist));
-    if (cfg.apiKey) sessionStorage.setItem(SESSION_KEY, cfg.apiKey);
+    if (cfg.apiKey)
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }),
+      );
     else sessionStorage.removeItem(SESSION_KEY);
+    return true;
   } catch {
-    // ignore storage quota errors
+    return false;
   }
 }
 
@@ -147,18 +175,19 @@ async function postProxy(
   endpointPath: string,
   body: Record<string, unknown>,
   timeoutMs = 35000,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch("/api/ai-proxy", {
       method: "POST",
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        baseUrl: cfg.baseUrl,
+        baseUrl: cfg.baseUrl.trim(),
         endpointPath,
-        apiKey: cfg.apiKey,
+        apiKey: cfg.apiKey.trim(),
         body,
       }),
     });
@@ -174,6 +203,7 @@ async function postProxy(
         (typeof json.error === "string"
           ? json.error
           : (json.error as { message?: string } | undefined)?.message) ||
+        (typeof json.message === "string" ? json.message : undefined) ||
         `HTTP ${res.status}`;
       throw new Error(msg);
     }
@@ -220,12 +250,59 @@ export interface VlmDecomposeResult {
   moodTags?: string[];
 }
 
+export interface AiCallOutcome<T> {
+  data: T | null;
+  error?: string;
+}
+
+/**
+ * 将高分辨率 PNG dataURL 压缩为 <= 768px 的 JPEG，避免国产 VLM 接口因体积过大超时或报 400
+ */
+const pendingImages = new WeakMap<AbortSignal, Map<string, Promise<string>>>();
+function compressForVlm(src: string, signal?: AbortSignal) {
+  if (!signal) return encodeImage(src);
+  const cache = pendingImages.get(signal) ?? new Map<string, Promise<string>>();
+  pendingImages.set(signal, cache);
+  if (!cache.has(src)) cache.set(src, encodeImage(src));
+  return cache.get(src)!;
+}
+
+async function encodeImage(src: string): Promise<string> {
+  if (typeof document === "undefined") return src;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = "anonymous";
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("图片加载失败"));
+      el.src = src;
+    });
+    const maxEdge = 768;
+    const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 512) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || 512) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("画布不可用");
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } catch {
+    throw new Error("参考图压缩失败，已停止发送");
+  }
+}
+
 export async function analyzeImageWithVlm(
   dataUrl: string,
   cfg: AiConfig,
-): Promise<VlmDecomposeResult | null> {
-  if (!cfg.enabled || !cfg.baseUrl || !cfg.model) return null;
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<VlmDecomposeResult>> {
+  if (!cfg.enabled) return { data: null };
+  if (!cfg.baseUrl.trim() || !cfg.model.trim())
+    return { data: null, error: "请填写模型名称和接口地址" };
   try {
+    const compactImage = await compressForVlm(dataUrl);
     const data = await postProxy(
       cfg,
       "/chat/completions",
@@ -243,32 +320,40 @@ export async function analyzeImageWithVlm(
             role: "user",
             content: [
               { type: "text", text: "请拆解这张参考图的色系氛围、构图骨架和情绪材质标签。" },
-              { type: "image_url", image_url: { url: dataUrl } },
+              { type: "image_url", image_url: { url: compactImage } },
             ],
           },
         ],
       },
-      25000,
+      30000,
+      signal,
     );
-    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]
-      ?.message?.content;
-    if (!content) return null;
+    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
+      ?.content;
+    if (!content) return { data: null, error: "视觉模型未返回内容" };
     const obj = extractJsonObject(content);
-    if (!obj) return null;
+    if (!obj) return { data: null, error: "视觉模型返回非 JSON 格式" };
     const validLayouts = ["大图沉浸", "票面分区", "杂志分栏", "模块网格"];
     const layouts = Array.isArray(obj.layouts)
       ? obj.layouts.filter((x): x is string => typeof x === "string" && validLayouts.includes(x))
       : undefined;
     const moodTags = Array.isArray(obj.moodTags)
-      ? obj.moodTags.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 4)
+      ? obj.moodTags
+          .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          .slice(0, 4)
       : undefined;
     return {
-      paletteName: typeof obj.paletteName === "string" ? obj.paletteName.slice(0, 10) : undefined,
-      layouts: layouts?.length ? layouts : undefined,
-      moodTags: moodTags?.length ? moodTags : undefined,
+      data: {
+        paletteName: typeof obj.paletteName === "string" ? obj.paletteName.slice(0, 10) : undefined,
+        layouts: layouts?.length ? layouts : undefined,
+        moodTags: moodTags?.length ? moodTags : undefined,
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "视觉模型调用失败",
+    };
   }
 }
 
@@ -281,102 +366,195 @@ export interface AiDirectionProposal {
   cta: string;
   idea: string;
   layout: "hero" | "ticket" | "split" | "grid";
+  visualTreatment?: "clean" | "glass" | "matte" | "duotone";
+  target?: "subject" | "background" | "both";
+  imagePrompt?: string;
   accent?: string;
 }
 
 export async function generateDirectionsWithAi(
   input: {
+    mode?: "visual" | "poster";
+    visualTarget?: "auto" | "subject" | "background" | "both";
+    referenceImages?: string[];
     briefTitle: string;
     briefText: string;
     idea: string;
     note: string;
     moodTags: string[];
     paletteName: string;
+    lockedFacts?: { title?: string; sub?: string; badge?: string; cta?: string };
   },
   count: number,
   cfg: AiConfig,
-): Promise<AiDirectionProposal[] | null> {
-  if (!cfg.enabled || !cfg.baseUrl || !cfg.model) return null;
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<AiDirectionProposal[]>> {
+  if (!cfg.enabled) return { data: null };
+  if (!cfg.baseUrl.trim() || !cfg.model.trim())
+    return { data: null, error: "请填写模型名称和接口地址" };
+  const isVisual = input.mode === "visual";
+  const targetHint =
+    input.visualTarget === "subject"
+      ? "【作用范围：仅修改前景主体/图标，严格保持背景不变】"
+      : input.visualTarget === "background"
+        ? "【作用范围：仅修改背景与环境光影，严格保持前景主体/图标原样不变】"
+        : input.visualTarget === "both"
+          ? "【作用范围：主体与背景整体融合调色与重塑】"
+          : "【作用范围：请根据用户需求自动判断 target 为 subject / background / both】";
+
+  const lockedLines: string[] = [];
+  if (!isVisual) {
+    if (input.lockedFacts?.title) lockedLines.push(`标题=${input.lockedFacts.title}`);
+    if (input.lockedFacts?.sub) lockedLines.push(`时间地点=${input.lockedFacts.sub}`);
+    if (input.lockedFacts?.badge) lockedLines.push(`角标=${input.lockedFacts.badge}`);
+    if (input.lockedFacts?.cta) lockedLines.push(`按钮=${input.lockedFacts.cta}`);
+  }
+
+  const systemPrompt = isVisual
+    ? '你是资深视觉与图标修图总监。先仔细观察用户附带的参考图（如有），再针对修图/改色/视觉探索任务输出彼此有实质差异的视觉方案（严禁输出海报文案或按钮）。只返回合法 JSON：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文修改理由","target":"subject|background|both","visualTreatment":"clean|glass|matte|duotone","imagePrompt":"一段精准的英文图像编辑指令（用于 Qwen-Image-Edit，明确说明基于原图保留什么、修改什么，绝不添加任何文字）"}]}'
+    : '你是中文创意总监。先观察参考图（如有），再针对同一需求输出彼此有实质差异的设计方向，只返回合法 JSON：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文设计理由","title":"简短主标题","sub":"副标题或时间地点","badge":"简短角标","cta":"按钮词","idea":"情绪关键词","layout":"hero|ticket|split|grid"}]}。若用户提供了【已锁定事实】，必须原样保留，严禁改写或遗漏。';
+
+  const userText = isVisual
+    ? `请为以下纯视觉/修图任务生成 ${count} 个差异显著的方案（严禁包含任何海报文字）：\n${targetHint}\n任务：${input.briefTitle}\n具体要求：${input.briefText}\n色系参考：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n补充说明：${input.note || "保持原图结构清晰，精准落实修改意图"}`
+    : `请生成 ${count} 个差异显著的设计方向（layout 必须各不相同）。\n主题：${input.briefTitle}\n需求：${input.briefText}\n切入点：${input.idea}\n色系：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n额外要求：${input.note || "拉开构图与氛围差异"}${lockedLines.length ? `\n【已锁定事实，必须原样保留】：${lockedLines.join("；")}` : ""}`;
+
   try {
+    // Attach compressed upstream reference images so VLM actually SEES the user's image!
+    const refUrls = (input.referenceImages || []).filter(Boolean).slice(0, 2);
+    let userContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }> =
+      userText;
+    if (refUrls.length > 0) {
+      const compressed = await Promise.all(refUrls.map((u) => compressForVlm(u, signal)));
+      userContent = [
+        { type: "text", text: userText },
+        ...compressed.map((url) => ({ type: "image_url", image_url: { url } })),
+      ];
+    }
+
     const data = await postProxy(
       cfg,
       "/chat/completions",
       {
         model: cfg.model,
         temperature: 0.65,
-        max_tokens: 680,
+        max_tokens: 900,
         messages: [
-          {
-            role: "system",
-            content:
-              '你是中文创意总监。针对同一需求输出彼此有实质差异的设计方向，只返回合法 JSON：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文设计理由","title":"简短主标题","sub":"副标题或时间地点","badge":"简短角标","cta":"按钮词","idea":"情绪关键词","layout":"hero|ticket|split|grid","accent":"#六位十六进制色"}]}',
-          },
-          {
-            role: "user",
-            content: `请生成 ${count} 个差异显著的设计方向。\n主题：${input.briefTitle}\n需求：${input.briefText}\n切入点：${input.idea}\n色系：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n额外要求：${input.note || "拉开构图与氛围差异"}`,
-          },
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userContent },
         ],
       },
-      30000,
+      35000,
+      signal,
     );
-    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]
-      ?.message?.content;
-    if (!content) return null;
+    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
+      ?.content;
+    if (!content) return { data: null, error: "模型未返回内容" };
     const obj = extractJsonObject(content);
     const arr = obj?.directions;
-    if (!Array.isArray(arr) || !arr.length) return null;
+    if (!Array.isArray(arr) || !arr.length)
+      return { data: null, error: "模型返回格式不符合方向 JSON" };
+    if (
+      arr.length < count ||
+      arr
+        .slice(0, count)
+        .some(
+          (item) =>
+            !item ||
+            typeof item !== "object" ||
+            ![item.concept, item.title, item.imagePrompt, item.rationale].some(
+              (x) => typeof x === "string" && x.trim(),
+            ),
+        )
+    ) {
+      return { data: null, error: "模型返回的有效方向不足" };
+    }
     const validLayouts = new Set(["hero", "ticket", "split", "grid"]);
-    return arr.slice(0, count).map((item, i) => {
-      const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
-      const lay =
-        typeof rec.layout === "string" && validLayouts.has(rec.layout)
-          ? (rec.layout as AiDirectionProposal["layout"])
-          : (["hero", "ticket", "split", "grid"][i % 4] as AiDirectionProposal["layout"]);
-      return {
-        concept: typeof rec.concept === "string" ? rec.concept.slice(0, 12) : `方向 ${i + 1}`,
-        rationale:
-          typeof rec.rationale === "string"
-            ? rec.rationale.slice(0, 36)
-            : "基于当前需求与参考基因推演",
-        title: typeof rec.title === "string" ? rec.title.slice(0, 18) : input.briefTitle,
-        sub: typeof rec.sub === "string" ? rec.sub.slice(0, 30) : input.briefText.slice(0, 26),
-        badge: typeof rec.badge === "string" ? rec.badge.slice(0, 10) : `NO. 0${i + 7}`,
-        cta: typeof rec.cta === "string" ? rec.cta.slice(0, 10) : "立即报名",
-        idea: typeof rec.idea === "string" ? rec.idea.slice(0, 12) : input.idea,
-        layout: lay,
-        accent:
-          typeof rec.accent === "string" && /^#[0-9a-f]{6}$/i.test(rec.accent)
-            ? rec.accent
-            : undefined,
-      };
-    });
-  } catch {
-    return null;
+    const validTreatments = new Set(["clean", "glass", "matte", "duotone"]);
+    const validTargets = new Set(["subject", "background", "both"]);
+    return {
+      data: arr.slice(0, count).map((item, i) => {
+        const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+        const lay =
+          typeof rec.layout === "string" && validLayouts.has(rec.layout)
+            ? (rec.layout as AiDirectionProposal["layout"])
+            : (["hero", "ticket", "split", "grid"][i % 4] as AiDirectionProposal["layout"]);
+        const treat =
+          typeof rec.visualTreatment === "string" && validTreatments.has(rec.visualTreatment)
+            ? (rec.visualTreatment as AiDirectionProposal["visualTreatment"])
+            : (["clean", "glass", "matte", "duotone"][
+                i % 4
+              ] as AiDirectionProposal["visualTreatment"]);
+        const target =
+          typeof rec.target === "string" && validTargets.has(rec.target)
+            ? (rec.target as AiDirectionProposal["target"])
+            : undefined;
+        return {
+          concept: typeof rec.concept === "string" ? rec.concept.slice(0, 12) : `方向 ${i + 1}`,
+          rationale:
+            typeof rec.rationale === "string"
+              ? rec.rationale.slice(0, 36)
+              : "基于当前需求与参考基因推演",
+          title: typeof rec.title === "string" ? rec.title.slice(0, 18) : input.briefTitle,
+          sub: typeof rec.sub === "string" ? rec.sub.slice(0, 30) : input.briefText.slice(0, 26),
+          badge: typeof rec.badge === "string" ? rec.badge.slice(0, 10) : "",
+          cta: typeof rec.cta === "string" ? rec.cta.slice(0, 10) : "",
+          idea: typeof rec.idea === "string" ? rec.idea.slice(0, 12) : input.idea,
+          layout: lay,
+          visualTreatment: treat,
+          target,
+          imagePrompt:
+            typeof rec.imagePrompt === "string" ? rec.imagePrompt.slice(0, 420) : undefined,
+          accent:
+            typeof rec.accent === "string" && /^#[0-9a-f]{6}$/i.test(rec.accent)
+              ? rec.accent
+              : undefined,
+        };
+      }),
+    };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "创意模型调用失败",
+    };
   }
 }
 
+/**
+ * 真实图像生成 / 原图级图像编辑（支持硅基流动 Qwen/Qwen-Image-Edit-2509 图生图编辑与标准 /images/generations）
+ */
 export async function generateImageWithAi(
   prompt: string,
   cfg: AiConfig,
-): Promise<string | null> {
-  if (!cfg.enabled || !cfg.baseUrl || !cfg.imageModel) return null;
+  sourceImage?: string,
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<string>> {
+  if (!cfg.enabled || !cfg.baseUrl || !cfg.imageModel) return { data: null };
   try {
-    const data = await postProxy(
-      cfg,
-      "/images/generations",
-      {
-        model: cfg.imageModel,
-        prompt,
-        size: "768x1024",
-        response_format: "b64_json",
-      },
-      45000,
-    );
-    const first = (data.data as { b64_json?: string; url?: string }[] | undefined)?.[0];
-    if (first?.b64_json) return `data:image/png;base64,${first.b64_json}`;
-    if (first?.url) return first.url;
-    return null;
-  } catch {
-    return null;
+    const payload: Record<string, unknown> = {
+      model: cfg.imageModel,
+      prompt,
+      negative_prompt: "text, words, letters, watermark, signature, blurry, distorted, low quality",
+      batch_size: 1,
+    };
+    if (sourceImage) {
+      payload.image = await compressForVlm(sourceImage, signal);
+    } else {
+      payload.image_size = "1024x1024";
+    }
+
+    const data = await postProxy(cfg, "/images/generations", payload, 120000, signal);
+
+    // Support both SiliconFlow format (`images: [{ url }]`) and OpenAI format (`data: [{ b64_json | url }]`)
+    const sfImages = data.images as { url?: string; b64_json?: string }[] | undefined;
+    const oaiData = data.data as { b64_json?: string; url?: string }[] | undefined;
+    const first = sfImages?.[0] || oaiData?.[0];
+    if (first?.b64_json) return { data: `data:image/png;base64,${first.b64_json}` };
+    if (first?.url) return { data: first.url };
+    return { data: null, error: "生图接口未返回图片 URL 或 base64" };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "图像编辑/生图模型调用失败",
+    };
   }
 }

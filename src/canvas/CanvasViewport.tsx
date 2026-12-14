@@ -7,13 +7,15 @@ import {
   useReactFlow,
   type Connection,
   type EdgeTypes,
+  type FinalConnectionState,
   type IsValidConnection,
+  type OnConnectStartParams,
   type OnEdgesChange,
   type OnNodesChange,
   type Viewport,
 } from "@xyflow/react";
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
-import { AUX_KINDS, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
+import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
 import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
 import { NODE_TYPES } from "@/nodes/registry.ts";
@@ -35,26 +37,46 @@ export function CanvasViewport() {
   const connectNodes = useCanvasStore((s) => s.connectNodes);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
   const addNode = useCanvasStore((s) => s.addNode);
+  const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
   const setViewportState = useCanvasStore((s) => s.setViewportState);
 
   const { screenToFlowPosition } = useReactFlow();
   const contextPosRef = useRef<{ x: number; y: number } | null>(null);
+  const connectingFromRef = useRef<number | null>(null);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
+  const [dropMenu, setDropMenu] = useState<{
+    fromId: number;
+    fromKind: Kind;
+    screenX: number;
+    screenY: number;
+    flowX: number;
+    flowY: number;
+    options: Kind[];
+  } | null>(null);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
+  // Dragging one card must not replace every other card's React Flow data.
+  const nodeCache = useMemo(() => new WeakMap<(typeof nodes)[number], AlteraFlowNode>(), []);
   const rfNodes = useMemo<AlteraFlowNode[]>(
     () =>
-      nodes.map((n) => ({
-        id: String(n.id),
-        type: n.kind,
-        position: { x: n.x, y: n.y },
-        selected: selectedSet.has(n.id),
-        data: { node: n },
-      })),
-    [nodes, selectedSet],
+      nodes.map((n) => {
+        const cached = nodeCache.get(n);
+        const selected = selectedSet.has(n.id);
+        if (cached && cached.selected === selected) return cached;
+        const item: AlteraFlowNode = {
+          id: String(n.id),
+          type: n.kind,
+          position: { x: n.x, y: n.y },
+          selected,
+          data: cached?.data ?? { node: n },
+        };
+        nodeCache.set(n, item);
+        return item;
+      }),
+    [nodes, selectedSet, nodeCache],
   );
 
   const rfEdges = useMemo<AlteraFlowEdge[]>(
@@ -136,10 +158,56 @@ export function CanvasViewport() {
 
   const handleConnect = useCallback(
     (conn: Connection) => {
+      connectingFromRef.current = null;
+      setDropMenu(null);
       if (!conn.source || !conn.target) return;
       connectNodes(Number(conn.source), Number(conn.target));
     },
     [connectNodes],
+  );
+
+  const handleConnectStart = useCallback(
+    (_event: globalThis.MouseEvent | TouchEvent, params: OnConnectStartParams) => {
+      if (params.handleType === "source" && params.nodeId) {
+        connectingFromRef.current = Number(params.nodeId);
+      } else {
+        connectingFromRef.current = null;
+      }
+      setDropMenu(null);
+    },
+    [],
+  );
+
+  const handleConnectEnd = useCallback(
+    (event: globalThis.MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
+      const fromId = connectingFromRef.current;
+      connectingFromRef.current = null;
+      if (connectionState.isValid || fromId === null) return;
+      const fromNode = useCanvasStore.getState().nodes.find((n) => n.id === fromId);
+      if (!fromNode) return;
+      const options = compatibleDownstream(fromNode.kind);
+      if (!options.length) return;
+
+      const clientX =
+        "changedTouches" in event && event.changedTouches[0]
+          ? event.changedTouches[0].clientX
+          : (event as globalThis.MouseEvent).clientX;
+      const clientY =
+        "changedTouches" in event && event.changedTouches[0]
+          ? event.changedTouches[0].clientY
+          : (event as globalThis.MouseEvent).clientY;
+      const flowPos = screenToFlowPosition({ x: clientX, y: clientY });
+      setDropMenu({
+        fromId,
+        fromKind: fromNode.kind,
+        screenX: Math.min(window.innerWidth - 220, Math.max(16, clientX)),
+        screenY: Math.min(window.innerHeight - 240, Math.max(16, clientY)),
+        flowX: Math.round(flowPos.x),
+        flowY: Math.round(flowPos.y - 40),
+        options,
+      });
+    },
+    [screenToFlowPosition],
   );
 
   const isValidConnection = useCallback<IsValidConnection<AlteraFlowEdge>>(
@@ -160,6 +228,7 @@ export function CanvasViewport() {
 
   const handlePaneClick = useCallback(() => {
     toggleDrawer(false);
+    setDropMenu(null);
   }, [toggleDrawer]);
 
   const handleContextMenu = useCallback(
@@ -183,7 +252,9 @@ export function CanvasViewport() {
 
   const handleDoubleClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest("[data-node-card], .react-flow__node, .react-flow__edge")) {
+      if (
+        (e.target as HTMLElement).closest("[data-node-card], .react-flow__node, .react-flow__edge")
+      ) {
         return;
       }
       const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
@@ -211,6 +282,8 @@ export function CanvasViewport() {
             onEdgesChange={handleEdgesChange}
             onNodeDragStart={pushUndoSnapshot}
             onConnect={handleConnect}
+            onConnectStart={handleConnectStart}
+            onConnectEnd={handleConnectEnd}
             isValidConnection={isValidConnection}
             onMove={handleMove}
             onPaneClick={handlePaneClick}
@@ -234,6 +307,39 @@ export function CanvasViewport() {
               color="var(--al-dot)"
             />
           </ReactFlow>
+
+          {/* FLORA-style Drag-Wire-to-Empty-Space Quick Create Menu */}
+          {dropMenu && (
+            <div
+              style={{ left: dropMenu.screenX, top: dropMenu.screenY }}
+              className="altera-glass fixed z-50 min-w-[200px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-2.5 py-1 text-[10.5px] font-medium text-muted">
+                从「{NODE_META[dropMenu.fromKind].label}」延展下游
+              </div>
+              {dropMenu.options.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    addNodeConnected(dropMenu.fromId, k, dropMenu.flowX, dropMenu.flowY);
+                    setDropMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-accent/18 hover:text-ink"
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ background: NODE_META[k].color }}
+                  />
+                  <span className="font-medium">{NODE_META[k].label}</span>
+                  <span className="ml-auto truncate text-[10.5px] text-muted">
+                    {k === "generate" && dropMenu.fromKind === "generate" ? "子分支" : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </main>
       </ContextMenu.Trigger>
 
@@ -248,10 +354,7 @@ export function CanvasViewport() {
               onSelect={() => handleAddAtContext(k)}
               className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ background: NODE_META[k].color }}
-              />
+              <span className="h-2 w-2 rounded-full" style={{ background: NODE_META[k].color }} />
               {NODE_META[k].label}
             </ContextMenu.Item>
           ))}
@@ -265,10 +368,7 @@ export function CanvasViewport() {
               onSelect={() => handleAddAtContext(k)}
               className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ background: NODE_META[k].color }}
-              />
+              <span className="h-2 w-2 rounded-full" style={{ background: NODE_META[k].color }} />
               {NODE_META[k].label}
             </ContextMenu.Item>
           ))}

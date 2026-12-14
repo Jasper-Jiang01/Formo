@@ -111,11 +111,26 @@ export function NodeFrame({
       {/* STATE 1 (Default): Minimal Floating Label above card */}
       <div className="mb-1.5 flex cursor-grab items-center justify-between px-1 active:cursor-grabbing">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: meta.color }} />
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              node.status === "running" ? "animate-pulse" : ""
+            }`}
+            style={{ background: meta.color }}
+          />
           <span className="truncate text-[11.5px] font-medium text-muted group-hover:text-ink-2">
             {meta.label}
             {subtitle ? ` · ${subtitle}` : ""}
           </span>
+          {node.status === "running" && (
+            <span className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent-bright">
+              推演中…
+            </span>
+          )}
+          {node.stale && node.status !== "running" && (
+            <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
+              待更新
+            </span>
+          )}
         </div>
 
         {/* STATE 2 (Hover): subtle ... menu button appears */}

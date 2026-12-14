@@ -1,13 +1,20 @@
 import { Sparkles, Upload } from "lucide-react";
 import { memo } from "react";
+import { BORROW_DIMENSION_META, type BorrowDimension } from "@core/types.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const ALL_DIMS: BorrowDimension[] = ["palette", "composition", "texture", "mood"];
 
 export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const decomposeAsset = useCanvasStore((s) => s.decomposeAsset);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
+  const toggleAssetDimension = useCanvasStore((s) => s.toggleAssetDimension);
+  const updateNode = useCanvasStore((s) => s.updateNode);
+  const activeDims = node.dimensions ?? ["palette", "composition", "mood"];
+  const isMainImage = node.role === "作为主图";
 
   const toolbarActions = (
     <>
@@ -61,15 +68,65 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       toolbarActions={toolbarActions}
       footer={footer}
       onQuickExtend={() => void decomposeAsset(node.id)}
-      quickExtendTitle="拆解为 3 张基因卡"
+      quickExtendTitle="拆解为配色 + 情绪板"
     >
       {node.image ? (
-        <img
-          src={node.image}
-          alt={node.name || "参考图"}
-          draggable={false}
-          className="block h-[168px] w-full object-cover"
-        />
+        <div>
+          <img
+            src={node.image}
+            alt={node.name || "参考图"}
+            draggable={false}
+            className="block h-[160px] w-full object-cover"
+          />
+          {/* Role quick toggle + 4-Dimension Explicit Borrow Toggles */}
+          <div className="nodrag nopan space-y-1.5 border-t border-line bg-well/70 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] text-muted">用途</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateNode(
+                    node.id,
+                    { role: isMainImage ? "只作参考" : "作为主图" },
+                    isMainImage ? "已切换为「只作参考」（原图不入稿）" : "已切换为「作为主图」（原图将进入探索画面）",
+                  );
+                }}
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                  isMainImage
+                    ? "border-jade/50 bg-jade/15 text-jade"
+                    : "border-line bg-surface text-ink-2 hover:border-line-strong"
+                }`}
+              >
+                {isMainImage ? "作为主图（点击切参考）" : "只作参考（点击设主图）"}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-0.5 text-[10px] text-muted">借用</span>
+              {ALL_DIMS.map((dim) => {
+                const on = activeDims.includes(dim);
+                return (
+                  <button
+                    key={dim}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleAssetDimension(node.id, dim);
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium transition ${
+                      on
+                        ? "border-accent-bright/50 bg-accent/18 text-accent-bright"
+                        : "border-line bg-surface text-muted hover:text-ink"
+                    }`}
+                  >
+                    {on ? "✓ " : ""}
+                    {BORROW_DIMENSION_META[dim].short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       ) : (
         <label
           onClick={(e) => e.stopPropagation()}

@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Box,
+  Download,
   FileText,
   Hand,
   Image,
@@ -9,8 +10,11 @@ import {
   MousePointer2,
   Palette,
   Pencil,
+  Play,
   Plus,
   Sparkles,
+  Upload,
+  Wand2,
   X,
 } from "lucide-react";
 import { AUX_KINDS, CORE_KINDS, NODE_META } from "@core/graph.ts";
@@ -31,8 +35,14 @@ const KIND_ICON: Record<Kind, typeof Image> = {
 
 export function LeftRail() {
   const drawerOpen = useCanvasStore((s) => s.drawerOpen);
+  const drawerTab = useCanvasStore((s) => s.drawerTab);
+  const techniques = useCanvasStore((s) => s.techniques);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
+  const setDrawerTab = useCanvasStore((s) => s.setDrawerTab);
   const addNode = useCanvasStore((s) => s.addNode);
+  const applyTechnique = useCanvasStore((s) => s.applyTechnique);
+  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+  const importRecipeFile = useCanvasStore((s) => s.importRecipeFile);
   const exportRecipe = useCanvasStore((s) => s.exportRecipe);
   const toolMode = useCanvasStore((s) => s.toolMode);
   const setToolMode = useCanvasStore((s) => s.setToolMode);
@@ -78,10 +88,14 @@ export function LeftRail() {
       <nav className="altera-glass fixed top-1/2 left-2.5 z-20 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-[20px] border border-line p-1">
         <Tooltip label="添加节点" side="right">
           <button
-            onClick={() => toggleDrawer()}
+            onClick={() =>
+              drawerOpen && drawerTab === "nodes"
+                ? toggleDrawer(false)
+                : toggleDrawer(true, "nodes")
+            }
             aria-label="添加节点"
             className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition ${
-              drawerOpen
+              drawerOpen && drawerTab === "nodes"
                 ? "bg-primary text-primary-foreground ring-2 ring-primary/30"
                 : "bg-primary text-primary-foreground hover:opacity-90"
             }`}
@@ -100,13 +114,31 @@ export function LeftRail() {
           </button>
         </Tooltip>
 
-        <Tooltip label="新增情绪板" side="right">
+        <Tooltip label="新增容器情绪板" side="right">
           <button
             onClick={() => addNode("style")}
             aria-label="新增情绪板"
             className="grid h-10 w-10 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
           >
             <Sparkles className="h-[18px] w-[18px]" />
+          </button>
+        </Tooltip>
+
+        <Tooltip label="我的技法卡 (Techniques)" side="right">
+          <button
+            onClick={() =>
+              drawerOpen && drawerTab === "techniques"
+                ? toggleDrawer(false)
+                : toggleDrawer(true, "techniques")
+            }
+            aria-label="技法卡"
+            className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+              drawerOpen && drawerTab === "techniques"
+                ? "bg-fill-selected text-accent-bright"
+                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+            }`}
+          >
+            <Wand2 className="h-[18px] w-[18px]" />
           </button>
         </Tooltip>
 
@@ -153,22 +185,126 @@ export function LeftRail() {
         </Tooltip>
       </nav>
 
-      {/* Floating Node Picker Popover */}
+      {/* Floating Node & Techniques Picker Popover */}
       {drawerOpen && (
-        <aside className="altera-glass fixed top-1/2 left-[66px] z-30 max-h-[74vh] w-[272px] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-[13.5px] font-medium text-ink">添加节点</h2>
+        <aside className="altera-glass fixed top-1/2 left-[66px] z-30 max-h-[76vh] w-[292px] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 rounded-xl bg-well p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setDrawerTab("nodes")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  drawerTab === "nodes"
+                    ? "bg-surface-2 text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                添加节点
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerTab("techniques")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  drawerTab === "techniques"
+                    ? "bg-surface-2 text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                技法卡 ({techniques.length})
+              </button>
+            </div>
             <button
               onClick={() => toggleDrawer(false)}
-              aria-label="关闭节点面板"
+              aria-label="关闭面板"
               className="grid h-7 w-7 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {renderGroup("核心节点", CORE_KINDS)}
-          {renderGroup("辅助节点", AUX_KINDS)}
+          {drawerTab === "nodes" ? (
+            <>
+              {renderGroup("核心节点", CORE_KINDS)}
+              {renderGroup("辅助节点", AUX_KINDS)}
+              <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
+                提示：画幅与排版骨架已内置在「探索」节点内；从任意节点右侧拖线松手可快捷创建兼容下游。
+              </div>
+            </>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => saveCurrentAsTechnique()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/15 px-2.5 py-1.5 text-xs font-medium text-accent-bright transition hover:bg-accent/25"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  收藏当前探索
+                </button>
+                <Tooltip label="导入 .altera.json 配方" side="top">
+                  <label className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink">
+                    <Upload className="h-3.5 w-3.5" />
+                    <input
+                      type="file"
+                      accept=".json,.altera.json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void importRecipeFile(f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </Tooltip>
+                <Tooltip label="导出脱敏 .altera.json" side="top">
+                  <button
+                    type="button"
+                    onClick={exportRecipe}
+                    aria-label="导出配方文件"
+                    className="grid h-8 w-8 place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              </div>
+
+              {techniques.map((tech) => (
+                <div
+                  key={tech.id}
+                  className="rounded-xl border border-line bg-well/80 p-2.5 transition hover:border-line-strong"
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-ink">{tech.name}</span>
+                    <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted">
+                      {tech.badge}
+                    </span>
+                  </div>
+                  <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">
+                    {tech.description}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      {tech.colors.slice(0, 5).map((c) => (
+                        <span
+                          key={c}
+                          className="h-3 w-3 rounded-full border border-white/15"
+                          style={{ background: c }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => applyTechnique(tech.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+                    >
+                      <Play className="h-2.5 w-2.5 fill-current" />
+                      一键套用
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </aside>
       )}
     </>

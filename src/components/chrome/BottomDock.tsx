@@ -1,6 +1,6 @@
 import { useReactFlow } from "@xyflow/react";
 import { ArrowUp, Minus, Moon, Plus, Sparkles, Sun } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
@@ -116,6 +116,8 @@ function CanvasMinimap({
 export function BottomDock({ onFit }: BottomDockProps) {
   const { zoomIn, zoomOut } = useReactFlow();
   const [phrase, setPhrase] = useState("");
+  const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const scale = useCanvasStore((s) => s.scale);
   const pan = useCanvasStore((s) => s.pan);
   const theme = useCanvasStore((s) => s.theme);
@@ -124,7 +126,16 @@ export function BottomDock({ onFit }: BottomDockProps) {
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const nodes = useCanvasStore((s) => s.nodes);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
   const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
+  const exportReviewBoard = useCanvasStore((s) => s.exportReviewBoard);
+  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+
+  useEffect(() => {
+    if (promptFocusTick > 0) {
+      inputRef.current?.focus();
+    }
+  }, [promptFocusTick]);
 
   const selectedNode =
     selectedIds.length === 1 ? nodes.find((n) => n.id === selectedIds[0]) : undefined;
@@ -179,42 +190,75 @@ export function BottomDock({ onFit }: BottomDockProps) {
         </button>
       </div>
 
-      {/* Bottom Center: FLORA-styled Floating Prompt Pill */}
-      <form
-        onSubmit={handleSubmit}
-        className="altera-glass fixed bottom-2.5 left-1/2 z-20 flex w-[min(440px,40vw)] -translate-x-1/2 items-center gap-2 rounded-[20px] border border-line p-1.5 transition focus-within:border-accent-bright"
-      >
-        {selectedNode ? (
-          <span
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11.5px] font-medium"
-            style={{
-              background: `color-mix(in srgb, ${NODE_META[selectedNode.kind].color} 15%, transparent)`,
-              color: NODE_META[selectedNode.kind].color,
-            }}
-          >
-            <Sparkles className="h-3 w-3" />
-            {NODE_META[selectedNode.kind].label}
-          </span>
-        ) : (
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl text-ink-2">
-            <Sparkles className="h-3.5 w-3.5" />
-          </span>
+      {/* Bottom Center: FLORA-styled Floating Prompt Pill + Quick Action Chips */}
+      <div className="fixed bottom-2.5 left-1/2 z-20 flex w-[min(460px,42vw)] -translate-x-1/2 flex-col items-center gap-1.5">
+        {focused && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => quickExploreFromPrompt("换个比喻，拉开构图与阅读顺序差距")}
+              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
+            >
+              ✦ 换个比喻再探索
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void exportReviewBoard()}
+              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
+            >
+              ↗ 导出评审对比长图
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => saveCurrentAsTechnique()}
+              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
+            >
+              ★ 存为技法卡
+            </button>
+          </div>
         )}
-        <input
-          value={phrase}
-          onChange={(e) => setPhrase(e.target.value)}
-          placeholder={placeholder}
-          className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted focus:outline-none"
-        />
-        {!phrase && <kbd className="altera-kbd hidden xl:inline-flex">↵</kbd>}
-        <button
-          type="submit"
-          aria-label="发送指令"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground transition hover:opacity-90"
+        <form
+          onSubmit={handleSubmit}
+          className="altera-glass flex w-full items-center gap-2 rounded-[20px] border border-line p-1.5 transition focus-within:border-accent-bright"
         >
-          <ArrowUp className="h-4 w-4" />
-        </button>
-      </form>
+          {selectedNode ? (
+            <span
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11.5px] font-medium"
+              style={{
+                background: `color-mix(in srgb, ${NODE_META[selectedNode.kind].color} 15%, transparent)`,
+                color: NODE_META[selectedNode.kind].color,
+              }}
+            >
+              <Sparkles className="h-3 w-3" />
+              {NODE_META[selectedNode.kind].label}
+            </span>
+          ) : (
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl text-ink-2">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+          )}
+          <input
+            ref={inputRef}
+            value={phrase}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onChange={(e) => setPhrase(e.target.value)}
+            placeholder={placeholder}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted focus:outline-none"
+          />
+          {!phrase && <kbd className="altera-kbd hidden xl:inline-flex">⌘/</kbd>}
+          <button
+            type="submit"
+            aria-label="发送指令"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground transition hover:opacity-90"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        </form>
+      </div>
 
       {/* Bottom Right: FLORA-style Compact Zoom Pill */}
       <div className="altera-glass fixed right-2.5 bottom-2.5 z-20 flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">

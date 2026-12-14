@@ -1,7 +1,13 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { CheckCircle2, Cpu, Eye, EyeOff, Loader2, PlugZap, X, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AI_PRESETS, testAiConnection, type AiConfig, type AiPreset } from "@core/aiClient.ts";
+import {
+  AI_PRESETS,
+  isLocalBaseUrl,
+  testAiConnection,
+  type AiConfig,
+  type AiPreset,
+} from "@core/aiClient.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export function ModelSettingsDialog() {
@@ -17,6 +23,7 @@ export function ModelSettingsDialog() {
 
   useEffect(() => {
     if (settingsOpen) {
+      setShowKey(false);
       setDraft(aiConfig);
       setTestResult(null);
     }
@@ -25,6 +32,7 @@ export function ModelSettingsDialog() {
   const applyPreset = (preset: AiPreset) => {
     setDraft((d) => ({
       ...d,
+      apiKey: d.baseUrl === preset.baseUrl ? d.apiKey : "",
       provider: preset.id,
       baseUrl: preset.baseUrl,
       model: preset.defaultModel,
@@ -64,7 +72,7 @@ export function ModelSettingsDialog() {
                   BYOK 模型与视觉拆解配置
                 </Dialog.Title>
                 <Dialog.Description className="text-[11.5px] text-muted">
-                  自带 Key 或本机 Ollama，不经过任何第三方服务器；关闭时自动降级为纯本地算法。
+                  启用后会将所选参考图和需求发往配置的服务。切换地址会清空密钥。
                 </Dialog.Description>
               </div>
             </div>
@@ -143,7 +151,10 @@ export function ModelSettingsDialog() {
               </label>
               <input
                 value={draft.baseUrl}
-                onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                onChange={(e) => {
+                  setTestResult(null);
+                  setDraft({ ...draft, baseUrl: e.target.value, apiKey: "" });
+                }}
                 placeholder="https://api.siliconflow.cn/v1"
                 className="w-full rounded-xl border border-line bg-well px-3 py-2 font-mono text-xs text-ink focus:border-accent-bright focus:outline-none"
               />
@@ -162,7 +173,7 @@ export function ModelSettingsDialog() {
                     onChange={(e) => setDraft({ ...draft, rememberKey: e.target.checked })}
                     className="rounded border-line-strong"
                   />
-                  记住在本机浏览器（默认仅本次会话）
+                  记住在本机浏览器（取消则仅本次会话有效）
                 </label>
               </div>
               <div className="relative">
@@ -183,6 +194,12 @@ export function ModelSettingsDialog() {
                   {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
+              {draft.enabled && !isLocalBaseUrl(draft.baseUrl) && !draft.apiKey.trim() && (
+                <p className="mt-1.5 text-[11px] text-amber-400">
+                  当前为云端接口且尚未填写 API Key（若未在本地 .env.local
+                  配置对应环境变量，调用时会报错；零成本体验可切换为本地 Ollama）
+                </p>
+              )}
             </div>
 
             {/* Models */}

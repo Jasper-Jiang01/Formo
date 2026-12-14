@@ -10,10 +10,10 @@ import {
   type ArtworkSpec,
   type LayerKey,
 } from "@core/posterSvg.ts";
-import type { CanvasNode, DirectionItem } from "@core/types.ts";
+import type { CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const ROLES = ["作为主图", "Logo", "已有原稿", "仅参考特征"];
+const ROLES = ["只作参考", "作为主图", "Logo", "已有原稿"];
 const LAYOUT_OPTIONS = ["大图沉浸", "票面分区", "杂志分栏", "模块网格"];
 const RATIO_OPTIONS = ["3:4", "1:1", "16:9", "9:16"];
 const STRENGTH_OPTIONS = ["轻微借鉴", "适中融合", "高度贴合"];
@@ -42,12 +42,13 @@ const COLOR_WORDS: Record<string, string> = {
 
 export function NodeEditDialog() {
   const editingNodeId = useCanvasStore((s) => s.editingNodeId);
-  const nodes = useCanvasStore((s) => s.nodes);
+  const node = useCanvasStore(
+    (s) => s.pendingEdit || s.nodes.find((n) => n.id === s.editingNodeId),
+  );
   const closeEditor = useCanvasStore((s) => s.closeEditor);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const showToast = useCanvasStore((s) => s.showToast);
 
-  const node = nodes.find((n) => n.id === editingNodeId) ?? null;
   const [draft, setDraft] = useState<CanvasNode | null>(null);
   const [selectedLayer, setSelectedLayer] = useState<LayerKey>("cta");
   const [localCmd, setLocalCmd] = useState("");
@@ -56,7 +57,7 @@ export function NodeEditDialog() {
 
   useEffect(() => {
     setDraft(node ? structuredClone(node) : null);
-    setSelectedLayer("cta");
+    setSelectedLayer(node?.artwork?.mode === "visual" ? "bg" : "cta");
     setLocalCmd("");
     setNewTag("");
     setNewIdea("");
@@ -92,7 +93,10 @@ export function NodeEditDialog() {
           d
             ? {
                 ...d,
-                images: [analyzed.dataUrl, ...(d.images || []).filter((x) => x !== analyzed.dataUrl)].slice(0, 4),
+                images: [
+                  analyzed.dataUrl,
+                  ...(d.images || []).filter((x) => x !== analyzed.dataUrl),
+                ].slice(0, 4),
               }
             : d,
         );
@@ -136,7 +140,10 @@ export function NodeEditDialog() {
     let changed = false;
 
     if (hexMatch || wordColor) {
-      nextArt.layerColors = { ...(nextArt.layerColors || {}), [selectedLayer]: hexMatch || wordColor! };
+      nextArt.layerColors = {
+        ...(nextArt.layerColors || {}),
+        [selectedLayer]: hexMatch || wordColor!,
+      };
       changed = true;
     }
     if (quotedText && selectedLayer !== "bg") {
@@ -147,7 +154,11 @@ export function NodeEditDialog() {
       showToast("未识别颜色或引号内文字，如：把按钮改成橙色，或「立即预约」");
       return;
     }
-    setDraft({ ...draft, artwork: nextArt, reason: `局部调整「${LAYER_LABELS[selectedLayer]}」：${phrase}` });
+    setDraft({
+      ...draft,
+      artwork: nextArt,
+      reason: `局部调整「${LAYER_LABELS[selectedLayer]}」：${phrase}`,
+    });
     setLocalCmd("");
     showToast(`已仅修改「${LAYER_LABELS[selectedLayer]}」，其他区域保持不变`);
   };
@@ -161,40 +172,13 @@ export function NodeEditDialog() {
   };
 
   const handleSave = () => {
-    updateNode(draft.id, draft, `已保存「${meta.label}」节点修改`);
+    const { note, ratio, layouts, directionCount } = draft;
+    const patch = draft.kind === "generate" ? { note, ratio, layouts, directionCount } : draft;
+    updateNode(draft.id, patch, `已保存「${meta.label}」节点修改`);
     closeEditor();
   };
 
-  const setDirectionCount = (count: number) => {
-    const current = draft.directions || [];
-    const baseArt: ArtworkSpec = current[0]?.artwork || {
-      layout: "hero",
-      ratio: "3:4",
-      bg: "#12162E",
-      fg: "#F5F7FF",
-      accent: "#8B74FF",
-      colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"],
-      image: "/moon.png",
-      title: "月球漫游",
-      sub: "12 月 19 日 19:30 · 佘山天文台",
-      badge: "NO. 07",
-      cta: "立即报名",
-    };
-    const layouts: ArtworkSpec["layout"][] = ["hero", "ticket", "split", "grid"];
-    const names = ["氛围沉浸", "票面秩序", "杂志分栏", "模块网格"];
-    const next: DirectionItem[] = Array.from({ length: count }, (_, i) => {
-      if (current[i]) return current[i]!;
-      return {
-        id: `dir-${draft.id}-${i}-${Date.now()}`,
-        label: "ABCD"[i] || "A",
-        concept: names[i % 4]!,
-        rationale: `基于当前画布灵感生成的「${names[i % 4]}」方案`,
-        artwork: { ...structuredClone(baseArt), layout: layouts[i % 4]! },
-      };
-    });
-    setDraft({ ...draft, directions: next, source: `${count} 个差异方向` });
-  };
-
+  const setDirectionCount = (directionCount: number) => setDraft({ ...draft, directionCount });
   const isSplitEdit = draft.kind === "edit" && Boolean(draft.artwork);
 
   return (
@@ -209,10 +193,7 @@ export function NodeEditDialog() {
           {/* Header */}
           <div className="mb-5 flex items-center justify-between border-b border-line pb-4">
             <div className="flex items-center gap-2.5">
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ background: meta.color }}
-              />
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: meta.color }} />
               <Dialog.Title className="text-base font-semibold text-ink">
                 {isSplitEdit
                   ? `局部编辑 · 当前选中「${LAYER_LABELS[selectedLayer]}」`
@@ -234,10 +215,27 @@ export function NodeEditDialog() {
             {draft.kind === "brief" && (
               <>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">项目 / 活动标题</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    项目 / 活动标题
+                  </label>
                   <input
                     value={draft.title || ""}
-                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                    onChange={(e) => {
+                      const nextTitle = e.target.value;
+                      const syncedLocked =
+                        draft.lockedFacts && draft.lockedFacts.title === (draft.title || "")
+                          ? { ...draft.lockedFacts, title: nextTitle }
+                          : draft.lockedFacts;
+                      const lockedCount = syncedLocked
+                        ? Object.values(syncedLocked).filter((v) => v?.trim()).length
+                        : draft.lockedCount;
+                      setDraft({
+                        ...draft,
+                        title: nextTitle,
+                        lockedFacts: syncedLocked,
+                        lockedCount,
+                      });
+                    }}
                     className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
                   />
                 </div>
@@ -249,6 +247,79 @@ export function NodeEditDialog() {
                     onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                     className="w-full resize-y rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
                   />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-2">
+                      <Lock className="h-3 w-3 text-accent-bright" />
+                      已锁定事实（AI 探索时必须原样保留，留空表示不锁定）
+                    </label>
+                    {Object.values(draft.lockedFacts || {}).some((v) => v?.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            lockedFacts: { title: "", sub: "", badge: "", cta: "" },
+                            lockedCount: 0,
+                          })
+                        }
+                        className="rounded-md px-1.5 py-0.5 text-[11px] text-muted transition hover:bg-surface-2 hover:text-rose-400"
+                      >
+                        一键清空
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      value={draft.lockedFacts?.title || ""}
+                      onChange={(e) => {
+                        const lockedFacts = { ...(draft.lockedFacts || {}), title: e.target.value };
+                        const lockedCount = Object.values(lockedFacts).filter((v) =>
+                          v?.trim(),
+                        ).length;
+                        setDraft({ ...draft, lockedFacts, lockedCount });
+                      }}
+                      placeholder="锁定活动标题（如：月球漫游）"
+                      className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                    <input
+                      value={draft.lockedFacts?.sub || ""}
+                      onChange={(e) => {
+                        const lockedFacts = { ...(draft.lockedFacts || {}), sub: e.target.value };
+                        const lockedCount = Object.values(lockedFacts).filter((v) =>
+                          v?.trim(),
+                        ).length;
+                        setDraft({ ...draft, lockedFacts, lockedCount });
+                      }}
+                      placeholder="锁定时间地点"
+                      className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                    <input
+                      value={draft.lockedFacts?.badge || ""}
+                      onChange={(e) => {
+                        const lockedFacts = { ...(draft.lockedFacts || {}), badge: e.target.value };
+                        const lockedCount = Object.values(lockedFacts).filter((v) =>
+                          v?.trim(),
+                        ).length;
+                        setDraft({ ...draft, lockedFacts, lockedCount });
+                      }}
+                      placeholder="锁定期号 / 角标（如：NO. 07）"
+                      className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                    <input
+                      value={draft.lockedFacts?.cta || ""}
+                      onChange={(e) => {
+                        const lockedFacts = { ...(draft.lockedFacts || {}), cta: e.target.value };
+                        const lockedCount = Object.values(lockedFacts).filter((v) =>
+                          v?.trim(),
+                        ).length;
+                        setDraft({ ...draft, lockedFacts, lockedCount });
+                      }}
+                      placeholder="锁定按钮文案（如：立即报名）"
+                      className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-ink-2">
@@ -324,7 +395,9 @@ export function NodeEditDialog() {
                   <span className="text-xs text-muted">自动提取 5 色阶 OKLab 色彩基因</span>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">参考图名称</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    参考图名称
+                  </label>
                   <input
                     value={draft.name || ""}
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -513,7 +586,9 @@ export function NodeEditDialog() {
             {draft.kind === "style" && (
               <>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">情绪板名称</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    情绪板名称
+                  </label>
                   <input
                     value={draft.name || ""}
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -605,7 +680,9 @@ export function NodeEditDialog() {
             {draft.kind === "generate" && (
               <>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">探索方向数量</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    探索方向数量
+                  </label>
                   <div className="grid grid-cols-4 gap-2">
                     {[1, 2, 3, 4].map((cnt) => (
                       <button
@@ -613,7 +690,7 @@ export function NodeEditDialog() {
                         type="button"
                         onClick={() => setDirectionCount(cnt)}
                         className={`rounded-lg border py-2 text-xs font-semibold transition ${
-                          (draft.directions?.length ?? 0) === cnt
+                          (draft.directionCount || draft.directions?.length || 3) === cnt
                             ? "border-accent-bright bg-accent/25 text-white"
                             : "border-line bg-well text-muted hover:text-white"
                         }`}
@@ -621,6 +698,60 @@ export function NodeEditDialog() {
                         {cnt} 个方向
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    画幅比例（内置于探索）
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {RATIO_OPTIONS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, ratio: r })}
+                        className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                          (draft.ratio || "3:4") === r
+                            ? "border-accent-bright bg-accent/25 text-white"
+                            : "border-line bg-well text-muted hover:text-white"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                    构图骨架锁定（可多选，分给不同方向）
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {LAYOUT_OPTIONS.map((opt) => {
+                      const cur = draft.layouts || ["大图沉浸", "票面分区", "杂志分栏"];
+                      const active = cur.includes(opt);
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? cur.length > 1
+                                ? cur.filter((x) => x !== opt)
+                                : cur
+                              : [...cur, opt];
+                            setDraft({ ...draft, layouts: next });
+                          }}
+                          className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                            active
+                              ? "border-accent-bright bg-accent/20 text-white"
+                              : "border-line bg-well text-muted hover:text-white"
+                          }`}
+                        >
+                          {active ? "✓ " : ""}
+                          {opt}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <div>
@@ -647,112 +778,127 @@ export function NodeEditDialog() {
                     onClick={handleSvgClick}
                     className="overflow-hidden rounded-xl border border-line-strong bg-well p-2"
                     dangerouslySetInnerHTML={{
-                      __html: renderArtworkSvg(draft.artwork, selectedLayer).replace(
+                      __html: renderArtworkSvg(draft.artwork, selectedLayer, "dialog").replace(
                         "<svg ",
                         '<svg style="width:100%;max-height:54vh;height:auto;display:block;margin:0 auto" ',
                       ),
                     }}
                   />
                   <p className="mt-2 text-center text-[11.5px] text-muted">
-                    点击左侧画布任意区域（标题、按钮、背景、角标）即可精准局部修改
+                    {draft.artwork.mode === "visual"
+                      ? "纯视觉稿不叠加文字"
+                      : "点击标题、按钮、背景或角标进行局部修改"}
                   </p>
                 </div>
 
                 {/* Right: Selected Layer Inspector */}
                 <div className="space-y-4">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-                      选择要局部修改的图层
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ALL_LAYERS.map((layer) => (
-                        <button
-                          key={layer}
-                          type="button"
-                          onClick={() => setSelectedLayer(layer)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                            selectedLayer === layer
-                              ? "border-accent-bright bg-accent/25 text-white"
-                              : "border-line bg-well text-muted hover:text-white"
-                          }`}
-                        >
-                          {LAYER_LABELS[layer]}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {selectedLayer !== "bg" && (
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-                        {LAYER_LABELS[selectedLayer]}文案
-                      </label>
-                      <input
-                        value={draft.artwork[selectedLayer] || ""}
-                        onChange={(e) =>
-                          updateArtwork({ [selectedLayer]: e.target.value } as Partial<ArtworkSpec>)
-                        }
-                        className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-                      {LAYER_LABELS[selectedLayer]}颜色（仅改此图层）
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={getLayerColor(draft.artwork, selectedLayer)}
-                        onChange={(e) => setLayerColor(selectedLayer, e.target.value)}
-                        className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-well p-0.5"
-                      />
-                      <div className="flex flex-1 gap-1.5">
-                        {(draft.artwork.colors || []).slice(0, 5).map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            onClick={() => setLayerColor(selectedLayer, c)}
-                            style={{ background: c }}
-                            title={c}
-                            className="h-8 flex-1 rounded-md border border-white/15 transition hover:scale-105"
-                          />
-                        ))}
+                  {draft.artwork.isAiGeneratedImage ? (
+                    <p className="text-muted">
+                      AI 合成图可直接导出。调整画面请返回探索节点修改要求后重新生图。
+                    </p>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                          选择要局部修改的图层
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ALL_LAYERS.filter(
+                            (layer) => draft.artwork?.mode !== "visual" || layer === "bg",
+                          ).map((layer) => (
+                            <button
+                              key={layer}
+                              type="button"
+                              onClick={() => setSelectedLayer(layer)}
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                                selectedLayer === layer
+                                  ? "border-accent-bright bg-accent/25 text-white"
+                                  : "border-line bg-well text-muted hover:text-white"
+                              }`}
+                            >
+                              {LAYER_LABELS[layer]}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  </div>
 
+                      {selectedLayer !== "bg" && (
+                        <div>
+                          <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                            {LAYER_LABELS[selectedLayer]}文案
+                          </label>
+                          <input
+                            value={draft.artwork[selectedLayer] || ""}
+                            onChange={(e) =>
+                              updateArtwork({
+                                [selectedLayer]: e.target.value,
+                              } as Partial<ArtworkSpec>)
+                            }
+                            className="w-full rounded-xl border border-line bg-well px-3 py-2 text-sm text-white focus:border-accent-bright focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                          {LAYER_LABELS[selectedLayer]}颜色（仅改此图层）
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={getLayerColor(draft.artwork, selectedLayer)}
+                            onChange={(e) => setLayerColor(selectedLayer, e.target.value)}
+                            className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-well p-0.5"
+                          />
+                          <div className="flex flex-1 gap-1.5">
+                            {(draft.artwork.colors || []).slice(0, 5).map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setLayerColor(selectedLayer, c)}
+                                style={{ background: c }}
+                                title={c}
+                                className="h-8 flex-1 rounded-md border border-white/15 transition hover:scale-105"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
+                          一句话局部微调（仅作用于「{LAYER_LABELS[selectedLayer]}」）
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            value={localCmd}
+                            onChange={(e) => setLocalCmd(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                applyLocalInstruction();
+                              }
+                            }}
+                            placeholder="如：改成橙色 / 改成「立即预约」"
+                            className="flex-1 rounded-xl border border-line bg-well px-3 py-2 text-xs text-white focus:border-accent-bright focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={applyLocalInstruction}
+                            className="inline-flex items-center gap-1 rounded-xl border border-accent-bright/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-[#e0d8ff] hover:bg-accent/35 hover:text-white"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            应用
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-                      一句话局部微调（仅作用于「{LAYER_LABELS[selectedLayer]}」）
+                      设计 / 修改说明
                     </label>
-                    <div className="flex gap-2">
-                      <input
-                        value={localCmd}
-                        onChange={(e) => setLocalCmd(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            applyLocalInstruction();
-                          }
-                        }}
-                        placeholder='如：改成橙色 / 改成「立即预约」'
-                        className="flex-1 rounded-xl border border-line bg-well px-3 py-2 text-xs text-white focus:border-accent-bright focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={applyLocalInstruction}
-                        className="inline-flex items-center gap-1 rounded-xl border border-accent-bright/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-[#e0d8ff] hover:bg-accent/35 hover:text-white"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        应用
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-ink-2">设计 / 修改说明</label>
                     <input
                       value={draft.reason || ""}
                       onChange={(e) => setDraft({ ...draft, reason: e.target.value })}
@@ -776,7 +922,9 @@ export function NodeEditDialog() {
                         draft.artwork!,
                         draft.artwork!.title || "altera-design",
                         2,
-                      ).then(() => showToast("已导出 2× 高清 PNG 图片"))
+                      )
+                        .then(() => showToast("已导出 2× 高清 PNG 图片"))
+                        .catch((err) => showToast(err.message || "导出失败"))
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/22 hover:text-white"
                   >
@@ -789,7 +937,9 @@ export function NodeEditDialog() {
                       void exportArtworkAsSvg(
                         draft.artwork!,
                         draft.artwork!.title || "altera-design",
-                      ).then(() => showToast("已导出矢量 SVG 文件"))
+                      )
+                        .then(() => showToast("已导出矢量 SVG 文件"))
+                        .catch((err) => showToast(err.message || "导出失败"))
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-xs font-medium text-ink-2 transition hover:text-white"
                   >

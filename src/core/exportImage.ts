@@ -1,4 +1,5 @@
 import { dimensionsForRatio, renderArtworkSvg, type ArtworkSpec } from "./posterSvg.ts";
+import type { DirectionItem } from "./types.ts";
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -18,7 +19,9 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
   if (!spec.image || spec.image.startsWith("data:")) return spec;
   try {
     const res = await fetch(spec.image);
+    if (!res.ok) throw new Error("图片不可用");
     const blob = await res.blob();
+    if (!blob.type.startsWith("image/")) throw new Error("图片格式无效");
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () =>
@@ -26,13 +29,19 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
       reader.onerror = () => reject(new Error("读取失败"));
       reader.readAsDataURL(blob);
     });
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
     return { ...spec, image: dataUrl };
   } catch {
-    return spec;
+    throw new Error("素材读取失败，已停止导出。请检查图片链接是否失效或重新上传");
   }
 }
 
-export async function exportArtworkAsSvg(spec: ArtworkSpec, baseName = "altera-design"): Promise<void> {
+export async function exportArtworkAsSvg(
+  spec: ArtworkSpec,
+  baseName = "altera-design",
+): Promise<void> {
   const inlined = await ensureInlineImage(spec);
   const svgMarkup = renderArtworkSvg(inlined, null);
   const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
@@ -67,13 +76,164 @@ export async function exportArtworkAsPng(
     ctx.drawImage(img, 0, 0, W, H);
 
     const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("PNG 编码失败"))),
-        "image/png",
-      );
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG 编码失败"))), "image/png");
     });
     triggerDownload(pngBlob, `${baseName}.png`);
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
+}
+
+export function exportPaletteJson(name: string, colors: string[], lockColor?: string): void {
+  const payload = {
+    schema: "altera.palette.v1",
+    name,
+    lockColor: lockColor || colors[0] || "",
+    colors,
+    exportedAt: new Date().toISOString(),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const slug = name.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "altera-palette";
+  triggerDownload(blob, `${slug}.palette.json`);
+}
+
+function escapeXml(str: string): string {
+  return str
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+/**
+ * 导出「评审对比长图」：左侧到右侧并排展示多个差异方向 + 概念名 + 设计理由 + 克制的 Explored with Altera 标识
+ */
+export async function exportReviewPosterPng(
+  projectName: string,
+  directions: DirectionItem[],
+): Promise<void> {
+  if (!directions.length) throw new Error("暂无可导出的对比方向");
+  const count = Math.min(4, directions.length);
+  const cols = directions.slice(0, count);
+  const cardW = 300;
+  const cardH = 400;
+  const gap = 28;
+  const padX = 48;
+  const headerH = 104;
+  const metaH = 108;
+  const footerH = 56;
+  const totalW = padX * 2 + count * cardW + (count - 1) * gap;
+  const totalH = headerH + cardH + metaH + footerH;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = totalW * 2;
+  canvas.height = totalH * 2;
+  const ctx = canvas.getContext("2d")!;
+  ctx.scale(2, 2);
+
+  // FLORA Warm Sand Dark backdrop
+  ctx.fillStyle = "#090908";
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Subtle dot grid
+  ctx.fillStyle = "rgba(253, 248, 236, 0.08)";
+  for (let gx = 20; gx < totalW; gx += 24) {
+    for (let gy = 20; gy < totalH; gy += 24) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Header
+  ctx.fillStyle = "#eeeeec";
+  ctx.font = '600 22px "Inter", "PingFang SC", sans-serif';
+  ctx.fillText(`${projectName} · 设计方向评审对比`, padX, 50);
+
+  ctx.fillStyle = "#7c7b74";
+  ctx.font = '400 13px "Inter", "PingFang SC", sans-serif';
+  ctx.fillText(`共 ${count} 个差异化探索方向 · 保留概念、构图与色彩来源`, padX, 76);
+
+  // Draw each direction card
+  for (let i = 0; i < cols.length; i++) {
+    const dir = cols[i]!;
+    const x = padX + i * (cardW + gap);
+    const y = headerH;
+
+    // Card frame
+    ctx.fillStyle = "#191918";
+    ctx.strokeStyle = "rgba(250, 250, 242, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, cardW, cardH + metaH - 12, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Render SVG into image
+    const inlined = await ensureInlineImage(dir.artwork);
+    const svgMarkup = renderArtworkSvg(inlined, null);
+    const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("方向渲染失败"));
+        el.src = svgUrl;
+      });
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x + 10, y + 10, cardW - 20, cardH - 20, 12);
+      ctx.clip();
+      const [w, h] = dimensionsForRatio(inlined.ratio);
+      const scale = Math.min((cardW - 20) / w, (cardH - 20) / h);
+      ctx.drawImage(
+        img,
+        x + (cardW - w * scale) / 2,
+        y + (cardH - h * scale) / 2,
+        w * scale,
+        h * scale,
+      );
+      ctx.restore();
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+
+    // Label & concept
+    ctx.fillStyle = "#eeeeec";
+    ctx.font = '600 14px "Inter", "PingFang SC", sans-serif';
+    ctx.fillText(`${escapeXml(dir.label)} · ${dir.concept}`, x + 16, y + cardH + 22);
+
+    // Rationale (wrap 2 lines)
+    ctx.fillStyle = "#b5b3ad";
+    ctx.font = '400 12px "Inter", "PingFang SC", sans-serif';
+    const text = dir.rationale || "";
+    const line1 = text.slice(0, 22);
+    const line2 = text.slice(22, 44) + (text.length > 44 ? "…" : "");
+    ctx.fillText(line1, x + 16, y + cardH + 46);
+    if (line2) ctx.fillText(line2, x + 16, y + cardH + 64);
+
+    // Swatch dots
+    (dir.artwork.colors || []).slice(0, 5).forEach((hex, ci) => {
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.arc(x + 22 + ci * 18, y + cardH + 82, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.2)";
+      ctx.stroke();
+    });
+  }
+
+  // Subtle footer watermark
+  ctx.fillStyle = "#7c7b74";
+  ctx.font = '500 12px "Inter", "PingFang SC", sans-serif';
+  ctx.fillText("Explored with Altera · 可编辑、可解释的设计方向探索画布", padX, totalH - 22);
+
+  const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("评审图编码失败"))), "image/png");
+  });
+  const slug = projectName.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "altera";
+  triggerDownload(pngBlob, `${slug}-review-board.png`);
 }

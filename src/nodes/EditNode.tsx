@@ -59,16 +59,14 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
           title="点击打开局部编辑"
           className="nodrag nopan cursor-pointer"
           dangerouslySetInnerHTML={{
-            __html: renderArtworkSvg(node.artwork, null).replace(
+            __html: renderArtworkSvg(node.artwork, null, `edit-${node.id}`).replace(
               "<svg ",
               '<svg style="width:100%;height:auto;display:block" ',
             ),
           }}
         />
       ) : (
-        <div className="grid h-44 place-items-center bg-well text-xs text-muted">
-          等待采用方向
-        </div>
+        <div className="grid h-44 place-items-center bg-well text-xs text-muted">等待采用方向</div>
       )}
     </NodeFrame>
   );

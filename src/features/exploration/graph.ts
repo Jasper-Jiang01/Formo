@@ -20,6 +20,11 @@ export const inputs: Record<Kind, Kind[]> = {
   edit: ["asset", "generate"],
   export: ["generate", "edit"],
 };
+export function inputLimit(from: Kind, to: Kind) {
+  if (from === "asset" && to === "style") return 4;
+  if (from === "asset" && to === "generate") return Infinity;
+  return 1;
+}
 export function connection(nodes: NodeRef[], edges: Wire[], from: number, to: number) {
   const a = nodes.find((n) => n.id === from),
     b = nodes.find((n) => n.id === to);
@@ -36,9 +41,9 @@ export function connection(nodes: NodeRef[], edges: Wire[], from: number, to: nu
         (n) => n.id === e.from && (n.kind === a.kind || b.kind === "edit" || b.kind === "export"),
       ),
   );
-  if (b.kind === "style" && incoming.length >= 4) return { error: "风格最多引用 4 张图" };
-  const multi = a.kind === "asset" && (b.kind === "generate" || b.kind === "style");
-  return { replace: multi ? undefined : incoming[0] };
+  const limit = inputLimit(a.kind, b.kind);
+  if (limit > 1 && incoming.length >= limit) return { error: "风格最多引用 4 张图" };
+  return { replace: limit > 1 ? undefined : incoming[0] };
 }
 export function downstream(edges: Wire[], from: number) {
   const found = new Set([from]);
@@ -55,6 +60,7 @@ export function template(
     layouts?: number[];
     ratio?: number;
     strength?: number;
+    mode?: "poster" | "visual";
     count?: number;
     format?: number;
     mult?: number;
@@ -63,19 +69,22 @@ export function template(
 ) {
   const ids = new Set(nodes.map((n) => n.id));
   return {
-    nodes: nodes.map(({ id, kind, x, y, role, layouts, ratio, strength, count, format, mult }) => ({
-      id,
-      kind,
-      x,
-      y,
-      role,
-      layouts,
-      ratio,
-      strength,
-      count,
-      format,
-      mult,
-    })),
+    nodes: nodes.map(
+      ({ id, kind, x, y, role, layouts, ratio, strength, mode, count, format, mult }) => ({
+        id,
+        kind,
+        x,
+        y,
+        role,
+        layouts,
+        ratio,
+        strength,
+        mode,
+        count,
+        format,
+        mult,
+      }),
+    ),
     edges: edges
       .filter((e) => ids.has(e.from) && ids.has(e.to))
       .map(({ from, to }) => ({ from, to })),
