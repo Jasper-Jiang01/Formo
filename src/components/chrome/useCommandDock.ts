@@ -1,0 +1,540 @@
+import { contentNodes } from "@/store/positions.ts";
+import {
+  buildCostConfirmation,
+  detectAmbiguousScope,
+  extractFirstQuotedText,
+  getScopePresentation,
+  parsePairMixIntent,
+  requestedColor,
+  resolveCommandScope,
+  type AmbiguousScopePrompt,
+  type CommandChipActionId,
+  type CostConfirmationSpec,
+} from "@core/commandBar.ts";
+import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
+import { getGroupMembers } from "@core/moodboard.ts";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCanvasStore } from "@/store/canvasStore.ts";
+
+export function useCommandDock() {
+  const [choice, setChoice] = useState<TaskChoice>("auto");
+  const [phrase, setPhrase] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [costConfirm, setCostConfirm] = useState<CostConfirmationSpec | null>(null);
+  const [ambiguousPrompt, setAmbiguousPrompt] = useState<AmbiguousScopePrompt | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const aiConfig = useCanvasStore((s) => s.aiConfig);
+  const mode = useCanvasStore((s) => s.serviceMode);
+  const nodes = useCanvasStore((s) => contentNodes(s.nodes));
+  const edges = useCanvasStore((s) => s.edges);
+  const running = nodes.some((n) => n.status === "running");
+  const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const selectedDirections = useCanvasStore((s) => s.selectedDirections);
+  const selectedLayer = useCanvasStore((s) => s.selectedLayer);
+  const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
+
+  const selectNode = useCanvasStore((s) => s.selectNode);
+  const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
+  const selectDirectionTarget = useCanvasStore((s) => s.selectDirectionTarget);
+  const selectLayerTarget = useCanvasStore((s) => s.selectLayerTarget);
+  const clearSubSelection = useCanvasStore((s) => s.clearSubSelection);
+  const clearCommandScope = useCanvasStore((s) => s.clearCommandScope);
+  const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
+  const applyLayerCommand = useCanvasStore((s) => s.applyLayerCommand);
+  const applyDirectionColorCommand = useCanvasStore((s) => s.applyDirectionColorCommand);
+  const applyBriefCommand = useCanvasStore((s) => s.applyBriefCommand);
+  const organizeBrief = useCanvasStore((s) => s.organizeBrief);
+  const openEditor = useCanvasStore((s) => s.openEditor);
+  const openImageEdit = useCanvasStore((s) => s.openImageEdit);
+  const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
+  const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
+  const ungroupMoodboard = useCanvasStore((s) => s.ungroupMoodboard);
+  const connectMoodboardToExplore = useCanvasStore((s) => s.connectMoodboardToExplore);
+  const branchPaletteDirections = useCanvasStore((s) => s.branchPaletteDirections);
+  const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
+  const branchDirection = useCanvasStore((s) => s.branchDirection);
+  const setMixSelection = useCanvasStore((s) => s.setMixSelection);
+  const exportReviewBoard = useCanvasStore((s) => s.exportReviewBoard);
+  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+  const showToast = useCanvasStore((s) => s.showToast);
+
+  useEffect(() => {
+    if (promptFocusTick > 0) {
+      inputRef.current?.focus();
+    }
+  }, [promptFocusTick]);
+
+  const scope = useMemo(
+    () =>
+      resolveCommandScope({
+        nodes,
+        selectedIds,
+        selectedDirections,
+        selectedLayer,
+      }),
+    [nodes, selectedIds, selectedDirections, selectedLayer],
+  );
+  const presentation = useMemo(() => getScopePresentation(scope), [scope]);
+  const isStaleLayer = scope.kind === "layer" && scope.stale;
+
+  // Clear pending confirmation cards if selection scope changes underneath
+  const scopeKey = useMemo(() => {
+    if (scope.kind === "none") return "none";
+    if (scope.kind === "layer") return `layer:${scope.nodeId}:${scope.directionId ?? ""}:${scope.layer}`;
+    if (scope.kind === "direction") return `dir:${scope.nodeId}:${scope.directionId}`;
+    if (scope.kind === "directions")
+      return `dirs:${scope.items.map((i) => `${i.nodeId}:${i.directionId}`).join(",")}`;
+    if (scope.kind === "assets") return `assets:${scope.nodeIds.join(",")}`;
+    return `${scope.kind}:${scope.nodeId}`;
+  }, [scope]);
+
+  useEffect(() => {
+    setCostConfirm(null);
+    setAmbiguousPrompt(null);
+  }, [scopeKey]);
+
+  const selectedNode =
+    selectedIds.length === 1 ? nodes.find((n) => n.id === selectedIds[0]) : undefined;
+  const singleImage = Boolean(selectedNode?.image || selectedNode?.artwork?.image);
+  const taskLabels = {
+    auto: "自动",
+    edit: "精准修图",
+    visual: "视觉生成",
+    poster: "海报设计",
+    style: "风格探索",
+  };
+  const predicted = phrase.trim() ? resolveTask(phrase, choice, singleImage) : choice;
+
+  const clearSubmitted = () => {
+    setPhrase("");
+    setChoice("auto");
+    setCostConfirm(null);
+    setAmbiguousPrompt(null);
+  };
+
+  const executeConfirmedCost = (spec: CostConfirmationSpec) => {
+    setCostConfirm(null);
+    if (scope.kind === "style") {
+      if (spec.phrase === "使用当前情绪板整组探索") {
+        connectMoodboardToExplore(scope.nodeId);
+        clearSubmitted();
+        return;
+      }
+      quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted);
+      if (contentNodes(useCanvasStore.getState().nodes) !== nodes) clearSubmitted();
+      return;
+    }
+    quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted);
+    if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
+      clearSubmitted();
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isStaleLayer) return;
+
+    if (costConfirm) {
+      executeConfirmedCost(costConfirm);
+      return;
+    }
+
+    const clean = phrase.trim();
+    if (!clean) return;
+
+    if (scope.kind === "layer") {
+      const res = applyLayerCommand(
+        scope.nodeId,
+        scope.directionId,
+        scope.layer,
+        scope.fingerprint,
+        clean,
+      );
+      if (res.ok) clearSubmitted();
+      return;
+    }
+
+    if (scope.kind === "brief") {
+      void applyBriefCommand(scope.nodeId, clean);
+      clearSubmitted();
+      return;
+    }
+
+    if (scope.kind === "palette") {
+      branchPaletteDirections(scope.nodeId, clean, 2);
+      clearSubmitted();
+      return;
+    }
+
+    if (scope.kind === "directions") {
+      const mix = parsePairMixIntent(clean, scope.items);
+      if (mix) {
+        const cItem = scope.items[mix.colorIdx]!;
+        const lItem = scope.items[mix.layoutIdx]!;
+        setMixSelection(cItem.nodeId, "borrow", cItem.dirIdx);
+        setMixSelection(lItem.nodeId, "keep", lItem.dirIdx);
+        showToast(`已预选「借 ${cItem.label} 配色，留 ${lItem.label} 版式」，请在右侧预览后组合`);
+        clearSubmitted();
+        return;
+      }
+      const singlePick = clean.match(/(?:只看|选择?|只要)\s*(?:方向\s*)?([A-Za-z])/i)?.[1];
+      if (singlePick) {
+        const found = scope.items.find((i) => i.label.toUpperCase() === singlePick.toUpperCase());
+        if (found) {
+          selectDirectionTarget(found.nodeId, found.directionId, false);
+          clearSubmitted();
+          return;
+        }
+      }
+      showToast("可描述如「借 A 配色，留 B 版式」或点击上方快捷操作");
+      return;
+    }
+
+    if (scope.kind === "asset") {
+      if (/提取配色|取色|提取色板|色板/.test(clean) && !/探索|生成|海报/.test(clean)) {
+        extractPaletteFromAsset(scope.nodeId);
+        clearSubmitted();
+        return;
+      }
+      const task = resolveTask(clean, choice, Boolean(selectedNode?.image));
+      if (task === "edit") {
+        quickExploreFromPrompt(clean, choice, clearSubmitted);
+        if (useCanvasStore.getState().imageEdit) clearSubmitted();
+        return;
+      }
+    }
+
+    if (scope.kind === "assets") {
+      if (/创建情绪板|情绪板|合并|打组|归组/.test(clean) && !/探索|生成/.test(clean)) {
+        createMoodboardFromAssets(scope.nodeIds);
+        clearSubmitted();
+        return;
+      }
+    }
+
+    if (scope.kind === "direction") {
+      const poster = nodes.find((n) => n.id === scope.nodeId)?.directions?.[scope.dirIdx];
+      if (poster?.artwork.mode === "visual" && poster.artwork.image) {
+        openImageEdit(scope.nodeId, clean, scope.directionId);
+        clearSubmitted();
+        return;
+      }
+      if (poster && /^(?:请)?(?:只改|仅改|换个|换一版|试新|调整|更换)(?:配色|颜色|构图|材质|风格|创意概念)[。！!]?$/.test(clean)) {
+        const axis = /配色|颜色/.test(clean) ? "palette" : /构图/.test(clean) ? "composition" :
+          /材质/.test(clean) ? "texture" : /风格/.test(clean) ? "style" : "concept";
+        branchDirection(scope.nodeId, scope.dirIdx, axis);
+        clearSubmitted();
+        return;
+      }
+      const ambiguous = detectAmbiguousScope(clean, scope, nodes);
+      if (ambiguous) {
+        setAmbiguousPrompt(ambiguous);
+        return;
+      }
+      const explicit = requestedColor(clean) || extractFirstQuotedText(clean);
+      const targetNode = nodes.find((n) => n.id === scope.nodeId);
+      const targetDir =
+        targetNode?.kind === "generate"
+          ? targetNode.directions?.[scope.dirIdx]
+          : undefined;
+      const art = targetDir?.artwork ?? targetNode?.artwork;
+      const named = clean.match(/按钮|标题|副标题|时间地点|角标|底色/);
+      if (named && explicit && art?.mode !== "visual") {
+        const layerKey = /按钮/.test(named[0])
+          ? "cta"
+          : /副标题|时间地点/.test(named[0])
+            ? "sub"
+            : /标题/.test(named[0])
+              ? "title"
+              : /角标/.test(named[0])
+                ? "badge"
+                : "bg";
+        selectLayerTarget(scope.nodeId, scope.isEditNode ? undefined : scope.directionId, layerKey);
+        const currentLayer = useCanvasStore.getState().selectedLayer;
+        if (currentLayer) {
+          const res = applyLayerCommand(
+            currentLayer.nodeId,
+            currentLayer.directionId,
+            currentLayer.layer,
+            currentLayer.fingerprint,
+            clean,
+          );
+          if (res.ok) clearSubmitted();
+        }
+        return;
+      }
+      if (targetDir) {
+        if (/^(继续探索|继续发散)$/.test(clean)) {
+          branchDirection(scope.nodeId, scope.dirIdx);
+          clearSubmitted();
+        } else {
+          showToast("请选择具体图层，或输入「只改配色」「只改构图」等单项指令");
+        }
+        return;
+      }
+    }
+
+    // Cloud runs show the actual route, photos and cost in the store approval.
+    const preview = aiConfig.enabled && scope.kind !== "direction"
+      ? null : buildCostConfirmation(clean, scope, nodes, aiConfig, choice);
+    if (preview) {
+      setCostConfirm(preview);
+      return;
+    }
+
+    quickExploreFromPrompt(clean, choice, clearSubmitted);
+    if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
+      clearSubmitted();
+    }
+  };
+
+  const handleChipClick = (chipId: CommandChipActionId) => {
+    switch (chipId) {
+      case "global.remetaphor":
+        setCostConfirm(
+          buildCostConfirmation(
+            "换个比喻，拉开构图与阅读顺序差距",
+            scope,
+            nodes,
+            aiConfig,
+            "auto",
+          ),
+        );
+        return;
+      case "global.reviewBoard":
+        void exportReviewBoard();
+        return;
+      case "global.saveTechnique":
+        saveCurrentAsTechnique();
+        return;
+      case "brief.organize":
+        if (scope.kind === "brief") void organizeBrief(scope.nodeId);
+        return;
+      case "brief.checkLocks":
+        if (scope.kind === "brief") {
+          const brief = nodes.find((n) => n.id === scope.nodeId);
+          const factItems = Object.values(brief?.lockedFacts || {}).filter(Boolean);
+          const snippetItems = brief?.lockedSnippets || [];
+          const allLocked = [...factItems, ...snippetItems];
+          if (allLocked.length) {
+            showToast(`已锁定 ${allLocked.length} 项必留内容：${allLocked.slice(0, 3).join("、")}`);
+          } else {
+            openEditor(scope.nodeId);
+            showToast("暂无必留项，可在编辑框中勾选或锁定关键文案");
+          }
+        }
+        return;
+      case "asset.extractPalette":
+        if (scope.kind === "asset") extractPaletteFromAsset(scope.nodeId);
+        return;
+      case "asset.multiSelectHint":
+        if (scope.kind === "asset") {
+          const looseAssets = nodes.filter((n) => n.kind === "asset" && !n.groupId);
+          if (looseAssets.length >= 2) {
+            setSelectedIds(looseAssets.map((n) => n.id));
+          } else {
+            showToast("按住 Shift 点击更多参考图，或导入多张图片后框选创建情绪板");
+          }
+        }
+        return;
+      case "assets.createMoodboard":
+        if (scope.kind === "assets") createMoodboardFromAssets(scope.nodeIds);
+        return;
+      case "assets.clear":
+        clearCommandScope();
+        return;
+      case "style.pickImageColor":
+        if (scope.kind === "style") {
+          const members = getGroupMembers(nodes, scope.nodeId);
+          if (members.length) {
+            selectNode(members[0]!.id);
+            showToast(`已选中「${members[0]!.name || "参考图"}」，可直接提取独立色板`);
+          } else {
+            showToast("请在情绪板中添加参考图后再取色");
+          }
+        }
+        return;
+      case "style.exploreGroup":
+        if (scope.kind === "style") {
+          const preview = buildCostConfirmation(
+            "使用当前情绪板整组探索",
+            scope,
+            nodes,
+            aiConfig,
+            "auto",
+          );
+          if (preview) setCostConfirm(preview);
+          else connectMoodboardToExplore(scope.nodeId);
+        }
+        return;
+      case "style.ungroup":
+        if (scope.kind === "style") ungroupMoodboard(scope.nodeId);
+        return;
+      case "palette.branchTwo":
+        if (scope.kind === "palette") {
+          branchPaletteDirections(scope.nodeId, "保留主色，试两组新配色", 2);
+        }
+        return;
+      case "palette.viewSource":
+        if (scope.kind === "palette") {
+          const ref = nodes.find((n) => n.id === scope.nodeId)?.sourceRef;
+          if (ref && !ref.detached && nodes.some((n) => n.id === ref.nodeId && n.kind === ref.kind)) {
+            selectNode(ref.nodeId);
+            showToast(ref.label ? "已定位来源节点，原方向 " + ref.label + " v" + ref.version : "已定位来源节点");
+            return;
+          }
+          const upstreamEdge = edges.find((e) => e.to === scope.nodeId);
+          const sourceAsset = upstreamEdge
+            ? nodes.find((n) => n.id === upstreamEdge.from && n.kind === "asset")
+            : undefined;
+          if (sourceAsset) {
+            selectNode(sourceAsset.id);
+            showToast(`已定位到原参考图「${sourceAsset.name || "参考图"}」`);
+          } else {
+            showToast("当前色板为独立资产块，暂无上游原图");
+          }
+        }
+        return;
+      case "generate.bold":
+        if (scope.kind === "generate") {
+          updateGenerateConstraint(scope.nodeId, { divergence: "bold" });
+          if (nodes.find((n) => n.id === scope.nodeId)?.branchBase) {
+            void useCanvasStore.getState().runExplore(scope.nodeId);
+            return;
+          }
+          const preview = buildCostConfirmation(
+            "大胆发散，拉开构图与视觉张力差距",
+            scope,
+            nodes,
+            aiConfig,
+            "auto",
+          );
+          if (preview) setCostConfirm(preview);
+        }
+        return;
+      case "generate.viewDirections":
+        if (scope.kind === "generate") {
+          const gen = nodes.find((n) => n.id === scope.nodeId);
+          if (gen?.directions?.length) {
+            selectDirectionTarget(gen.id, gen.directions[0]!.id, false);
+          } else {
+            showToast("当前探索尚未生成方向，输入想法即可开始");
+          }
+        }
+        return;
+      case "direction.continueExplore":
+        if (scope.kind === "direction") {
+          if (scope.isEditNode) {
+            openEditor(scope.nodeId);
+            return;
+          }
+          branchDirection(scope.nodeId, scope.dirIdx);
+        }
+        return;
+      case "direction.tryColor":
+        if (scope.kind === "direction") {
+          if (scope.isEditNode) applyDirectionColorCommand(scope.nodeId, undefined, "试新配色");
+          else branchDirection(scope.nodeId, scope.dirIdx, "palette");
+        }
+        return;
+      case "direction.localEdit":
+        if (scope.kind === "direction") {
+          const node = nodes.find((n) => n.id === scope.nodeId);
+          const dir =
+            node?.kind === "generate" && !scope.isEditNode
+              ? node.directions?.[scope.dirIdx]
+              : undefined;
+          const art = dir?.artwork ?? node?.artwork;
+          if (art?.mode === "visual" && art.image) {
+            openImageEdit(scope.nodeId, "", scope.isEditNode ? undefined : scope.directionId);
+            return;
+          }
+          const defaultLayer = art?.cta ? "cta" : art?.title ? "title" : "bg";
+          selectLayerTarget(
+            scope.nodeId,
+            scope.isEditNode ? undefined : scope.directionId,
+            defaultLayer,
+          );
+          inputRef.current?.focus();
+        }
+        return;
+      case "direction.combine":
+        if (scope.kind === "direction") {
+          const node = nodes.find((n) => n.id === scope.nodeId);
+          const other = node?.directions?.find((d) => d.id !== scope.directionId);
+          if (other) {
+            selectDirectionTarget(scope.nodeId, other.id, true);
+          } else {
+            showToast("需要至少 2 个方向才能组合对比");
+          }
+        }
+        return;
+      case "directions.mixFirstTwo":
+        if (scope.kind === "directions" && scope.items.length >= 2) {
+          const a = scope.items[0]!;
+          const b = scope.items[1]!;
+          setMixSelection(a.nodeId, "borrow", a.dirIdx);
+          setMixSelection(b.nodeId, "keep", b.dirIdx);
+          showToast(`已选中「借 ${a.label} 配色，留 ${b.label} 版式」，请在右侧混搭预览确认`);
+        }
+        return;
+      case "directions.focusSecond":
+        if (scope.kind === "directions" && scope.items.length >= 2) {
+          const b = scope.items[1]!;
+          selectDirectionTarget(b.nodeId, b.directionId, false);
+        }
+        return;
+      case "layer.coral":
+        if (scope.kind === "layer") {
+          applyLayerCommand(
+            scope.nodeId,
+            scope.directionId,
+            scope.layer,
+            scope.fingerprint,
+            "改成珊瑚红",
+          );
+        }
+        return;
+      case "layer.exit":
+        if (scope.kind === "layer") {
+          if (scope.directionId) {
+            selectDirectionTarget(scope.nodeId, scope.directionId, false);
+          } else {
+            clearSubSelection();
+          }
+        }
+        return;
+    }
+  };
+
+  const showModeSelect =
+    !costConfirm &&
+    !ambiguousPrompt &&
+    !isStaleLayer &&
+    (scope.kind === "none" || scope.kind === "asset" || scope.kind === "generate");
+
+  const showQuickChips =
+    !costConfirm &&
+    !ambiguousPrompt &&
+    !isStaleLayer &&
+    !phrase.trim() &&
+    presentation.chips.length > 0 &&
+    (scope.kind !== "none" || focused);
+
+  const formBorderClass =
+    costConfirm || ambiguousPrompt || isStaleLayer
+      ? "border-[#8e70de]"
+      : presentation.variant === "layer"
+        ? "border-[#31d1e9]"
+        : "border-line focus-within:border-accent-bright";
+
+  return {
+    choice, setChoice, phrase, setPhrase, focused,
+    setFocused, costConfirm, setCostConfirm, ambiguousPrompt, setAmbiguousPrompt,
+    inputRef, aiConfig, mode, running,
+    selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
+    presentation, isStaleLayer, taskLabels, predicted, clearSubmitted,
+    handleSubmit, handleChipClick, showModeSelect, showQuickChips, formBorderClass,
+  };
+}

@@ -1,268 +1,292 @@
+import {
+  extractFirstQuotedText,
+  getScopePresentation,
+  requestedColor,
+  type CommandChip,
+} from "@core/commandBar.ts";
+import { type TaskChoice } from "@core/imageTask.ts";
 import { qualityNames, type Quality } from "@core/platform.ts";
-import { useReactFlow } from "@xyflow/react";
-import { ArrowUp, Minus, Moon, Plus, Sparkles, Sun } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
-import { NODE_META } from "@core/graph.ts";
-import type { CanvasNode } from "@core/types.ts";
-import { Tooltip } from "@/components/ui/Tooltip.tsx";
+import {
+  ArrowUp,
+  FileText,
+  GitBranch,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Link2Off,
+  Lock,
+  MousePointerClick,
+  Palette,
+  Pencil,
+  Pipette,
+  Sparkles,
+  Ungroup,
+  X,
+} from "lucide-react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import { CanvasControls } from "./CanvasControls.tsx";
+import { useCommandDock } from "./useCommandDock.ts";
 
 interface BottomDockProps {
   onFit: () => void;
 }
 
-function JadeFlowerIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="h-3.5 w-3.5 text-jade">
-      <circle cx="8" cy="4.2" r="2.2" fill="currentColor" />
-      <circle cx="11.8" cy="8" r="2.2" fill="currentColor" opacity="0.82" />
-      <circle cx="8" cy="11.8" r="2.2" fill="currentColor" />
-      <circle cx="4.2" cy="8" r="2.2" fill="currentColor" opacity="0.82" />
-    </svg>
-  );
+function ScopeIcon({ kind }: { kind: NonNullable<ReturnType<typeof getScopePresentation>["pillIcon"]> }) {
+  const cls =
+    kind === "layer"
+      ? "h-3.5 w-3.5 shrink-0 text-[#31d1e9]"
+      : "h-3.5 w-3.5 shrink-0 text-[#60dcd6]";
+  switch (kind) {
+    case "brief":
+      return <FileText className={cls} />;
+    case "image":
+      return <ImageIcon className={cls} />;
+    case "multi":
+    case "style":
+      return <LayoutGrid className={cls} />;
+    case "palette":
+      return <Palette className={cls} />;
+    case "explore":
+      return <Sparkles className={cls} />;
+    case "direction":
+      return <Layers className={cls} />;
+    case "layer":
+      return <Lock className={cls} />;
+    case "stale":
+      return <Link2Off className={cls} />;
+  }
 }
 
-function CanvasMinimap({
-  nodes,
-  selectedIds,
-  pan,
-  scale,
-  onFit,
-}: {
-  nodes: CanvasNode[];
-  selectedIds: number[];
-  pan: [number, number];
-  scale: number;
-  onFit: () => void;
-}) {
-  const mapW = 164;
-  const mapH = 92;
-  const pad = 120;
-
-  let minX = 0;
-  let minY = 0;
-  let maxX = 1200;
-  let maxY = 800;
-
-  if (nodes.length > 0) {
-    minX = Math.min(...nodes.map((n) => n.x)) - pad;
-    minY = Math.min(...nodes.map((n) => n.y)) - pad;
-    maxX = Math.max(...nodes.map((n) => n.x + n.width)) + pad;
-    maxY = Math.max(...nodes.map((n) => n.y + 240)) + pad;
+function ChipIcon({ kind }: { kind: CommandChip["icon"] }) {
+  const cls = "h-3 w-3 shrink-0 text-ink-2";
+  switch (kind) {
+    case "sparkles":
+      return <Sparkles className={cls} />;
+    case "lock":
+      return <Lock className={cls} />;
+    case "pipette":
+      return <Pipette className={cls} />;
+    case "grid":
+      return <LayoutGrid className={cls} />;
+    case "x":
+      return <X className={cls} />;
+    case "pencil":
+      return <Pencil className={cls} />;
+    case "ungroup":
+      return <Ungroup className={cls} />;
+    case "palette":
+      return <Palette className={cls} />;
+    case "image":
+      return <ImageIcon className={cls} />;
+    case "gitBranch":
+      return <GitBranch className={cls} />;
+    case "layers":
+      return <Layers className={cls} />;
   }
-
-  const worldW = Math.max(400, maxX - minX);
-  const worldH = Math.max(300, maxY - minY);
-  const ratio = Math.min((mapW - 12) / worldW, (mapH - 12) / worldH);
-  const offsetX = (mapW - worldW * ratio) / 2;
-  const offsetY = (mapH - worldH * ratio) / 2;
-
-  const toMapX = (wx: number) => offsetX + (wx - minX) * ratio;
-  const toMapY = (wy: number) => offsetY + (wy - minY) * ratio;
-
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 900;
-  const viewX = toMapX(-pan[0] / scale);
-  const viewY = toMapY(-pan[1] / scale);
-  const viewW = (vw / scale) * ratio;
-  const viewH = (vh / scale) * ratio;
-
-  const selectedSet = new Set(selectedIds);
-
-  return (
-    <Tooltip label="点击适应画布全景 (F)" side="top">
-      <button
-        type="button"
-        onClick={onFit}
-        aria-label="画布小地图，点击适应视野"
-        className="altera-glass hidden h-[94px] w-[166px] overflow-hidden rounded-2xl border border-line p-0 transition hover:border-line-strong lg:block"
-      >
-        <svg viewBox={`0 0 ${mapW} ${mapH}`} className="h-full w-full">
-          {nodes.map((n) => {
-            const x = toMapX(n.x);
-            const y = toMapY(n.y);
-            const w = Math.max(8, n.width * ratio);
-            const h = Math.max(6, (n.kind === "generate" || n.kind === "edit" ? 240 : 160) * ratio);
-            const isSel = selectedSet.has(n.id);
-            return (
-              <rect
-                key={n.id}
-                x={x}
-                y={y}
-                width={w}
-                height={h}
-                rx={2.5}
-                fill={isSel ? "rgba(35, 175, 208, 0.25)" : "rgba(250, 250, 242, 0.08)"}
-                stroke={isSel ? "#23afd0" : "rgba(250, 250, 242, 0.22)"}
-                strokeWidth={isSel ? 1.2 : 0.75}
-              />
-            );
-          })}
-          <rect
-            x={viewX}
-            y={viewY}
-            width={Math.max(12, viewW)}
-            height={Math.max(10, viewH)}
-            rx={3}
-            fill="rgba(250, 250, 242, 0.03)"
-            stroke="rgba(250, 250, 242, 0.35)"
-            strokeWidth={0.9}
-          />
-        </svg>
-      </button>
-    </Tooltip>
-  );
 }
 
 export function BottomDock({ onFit }: BottomDockProps) {
-  const { zoomIn, zoomOut } = useReactFlow();
-  const [choice, setChoice] = useState<TaskChoice>("auto");
-  const [phrase, setPhrase] = useState("");
-  const [focused, setFocused] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const scale = useCanvasStore((s) => s.scale);
-  const pan = useCanvasStore((s) => s.pan);
-  const theme = useCanvasStore((s) => s.theme);
-  const toggleTheme = useCanvasStore((s) => s.toggleTheme);
-  const aiConfig = useCanvasStore((s) => s.aiConfig);
-  const mode = useCanvasStore((s) => s.serviceMode);
+  const {
+    choice, setChoice, phrase, setPhrase, focused,
+    setFocused, costConfirm, setCostConfirm, ambiguousPrompt, setAmbiguousPrompt,
+    inputRef, aiConfig, mode, running,
+    selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
+    presentation, isStaleLayer, taskLabels, predicted, clearSubmitted,
+    handleSubmit, handleChipClick, showModeSelect, showQuickChips, formBorderClass,
+  } = useCommandDock();
   const quality = useCanvasStore((s) => s.quality);
   const setService = useCanvasStore((s) => s.setService);
-  const available = useCanvasStore((s) => s.service?.usage.available);
-  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
-  const nodes = useCanvasStore((s) => s.nodes);
-  const running = nodes.some((n) => n.status === "running");
-  const selectedIds = useCanvasStore((s) => s.selectedIds);
-  const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
-  const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
-  const exportReviewBoard = useCanvasStore((s) => s.exportReviewBoard);
-  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
-
-  useEffect(() => {
-    if (promptFocusTick > 0) {
-      inputRef.current?.focus();
-    }
-  }, [promptFocusTick]);
-
-  const selectedNode =
-    selectedIds.length === 1 ? nodes.find((n) => n.id === selectedIds[0]) : undefined;
-
-  const singleImage = Boolean(selectedNode?.image || selectedNode?.artwork?.image);
-  const taskLabels = {
-    auto: "自动",
-    edit: "精准修图",
-    visual: "视觉生成",
-    poster: "海报设计",
-    style: "风格探索",
-  };
-  const predicted = phrase.trim() ? resolveTask(phrase, choice, singleImage) : choice;
-  const placeholder =
-    choice === "edit" || selectedNode?.kind === "asset" || selectedNode?.artwork?.mode === "visual"
-      ? "如：把杯子改成红色，背景不变"
-      : selectedNode?.kind === "edit"
-        ? "局部微调，如：把按钮改成橙色 / 标题改成「夏日夜航」…"
-        : selectedNode?.kind === "generate"
-          ? "针对「探索」节点补充要求，重新发散 3 个方向…"
-          : "输入你的想法，开启灵感探索…";
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!phrase.trim()) return;
-    const clearSubmitted = () => {
-      setPhrase("");
-      setChoice("auto");
-    };
-    quickExploreFromPrompt(phrase, choice, clearSubmitted);
-    if (useCanvasStore.getState().imageEdit || useCanvasStore.getState().nodes !== nodes)
-      clearSubmitted();
-  };
-
   return (
     <>
-      {/* FLORA-style Bottom-Left: Live Minimap + Theme Toggle + Status Pill */}
-      <div className="fixed bottom-2.5 left-2.5 z-20 flex items-end gap-1.5">
-        <CanvasMinimap
-          nodes={nodes}
-          selectedIds={selectedIds}
-          pan={pan}
-          scale={scale}
-          onFit={onFit}
-        />
-
-        <Tooltip label={theme === "dark" ? "切换浅色模式" : "切换暗色模式"} side="top">
-          <button
-            onClick={toggleTheme}
-            aria-label="切换主题"
-            className="altera-glass grid h-9 w-9 place-items-center rounded-2xl border border-line text-ink-2 transition hover:border-line-strong hover:text-ink"
+      <CanvasControls onFit={onFit} />
+      <div className="fixed bottom-2.5 left-1/2 z-20 flex w-[min(640px,calc(100vw-380px))] min-w-[340px] -translate-x-1/2 flex-col items-center gap-2">
+        {/* Confirmation 3: 选区变化 / 选区已失效 (阻止过期指令写入) */}
+        {isStaleLayer && scope.kind === "layer" && (
+          <div
+            role="alertdialog"
+            aria-label="选区已失效"
+            className="altera-glass w-[min(340px,92vw)] rounded-2xl border border-line-strong p-4 text-left shadow-2xl"
           >
-            {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-        </Tooltip>
-
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="altera-floating-panel hidden h-9 items-center gap-2 rounded-2xl border border-line px-3 text-xs transition hover:border-line-strong sm:inline-flex"
-        >
-          <JadeFlowerIcon />
-          <span className="font-medium text-ink-2 tabular-nums">{nodes.length} 节点</span>
-          <span className="h-3 w-px bg-line" />
-          <span className="font-medium text-jade">
-            {aiConfig.enabled
-              ? mode === "smart"
-                ? "余 " + (available ?? 0) + " 点"
-                : "开发者"
-              : "本机处理"}
-          </span>
-        </button>
-      </div>
-
-      {/* Bottom Center: FLORA-styled Floating Prompt Pill + Quick Action Chips */}
-      <div className="fixed bottom-2.5 left-1/2 z-20 flex w-[min(460px,42vw)] -translate-x-1/2 flex-col items-center gap-1.5">
-        {focused && phrase.trim() && (
-          <span className="altera-floating-panel rounded-full px-3 py-1.5 text-xs text-ink-2">
-            {taskLabels[predicted]}
-            {predicted === "edit" ? " · 预览后另存" : predicted !== "poster" ? " · 不叠加文字" : ""}
-          </span>
-        )}
-        {focused && !phrase && (
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+              <MousePointerClick className="h-4 w-4 shrink-0 text-[#c4adff]" />
+              <span>选区已失效</span>
+            </div>
+            <p className="mt-2.5 text-[13px] leading-relaxed text-ink-2">
+              目标图层已变化，未写入任何修改。重新选中{scope.shortName}后才能继续。
+            </p>
             <button
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => quickExploreFromPrompt("换个比喻，拉开构图与阅读顺序差距")}
-              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
+              onClick={() => selectLayerTarget(scope.nodeId, scope.directionId, scope.layer)}
+              className="mt-4 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-primary text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
             >
-              ✦ 换个比喻再探索
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void exportReviewBoard()}
-              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
-            >
-              ↗ 导出评审对比长图
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => saveCurrentAsTechnique()}
-              className="altera-floating-panel rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-2 transition hover:border-accent-bright hover:text-ink"
-            >
-              ★ 存为技法卡
+              <MousePointerClick className="h-3.5 w-3.5" />
+              重新选择{scope.shortName}
             </button>
           </div>
         )}
+
+        {/* Confirmation 2: 范围不明确 (先选择改局部还是改整稿) */}
+        {!isStaleLayer && ambiguousPrompt && (
+          <div
+            role="dialog"
+            aria-label="选择修改范围"
+            className="altera-glass w-[min(340px,92vw)] rounded-2xl border border-line-strong p-4 text-left shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+                <MousePointerClick className="h-4 w-4 shrink-0 text-[#c4adff]" />
+                <span>{ambiguousPrompt.title}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭范围选择"
+                onClick={() => setAmbiguousPrompt(null)}
+                className="rounded-lg p-1 text-muted transition hover:bg-fill-hover hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="mt-2.5 text-[13.5px] text-ink-2">{ambiguousPrompt.question}</p>
+            <div className="mt-3.5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ambiguousPrompt;
+                  setAmbiguousPrompt(null);
+                  selectLayerTarget(p.nodeId, p.directionId, p.targetLayer);
+                  const hasConcreteEdit =
+                    Boolean(requestedColor(p.phrase)) || Boolean(extractFirstQuotedText(p.phrase));
+                  const nextLayer = useCanvasStore.getState().selectedLayer;
+                  if (hasConcreteEdit && nextLayer) {
+                    const res = applyLayerCommand(
+                      nextLayer.nodeId,
+                      nextLayer.directionId,
+                      nextLayer.layer,
+                      nextLayer.fingerprint,
+                      p.phrase,
+                    );
+                    if (res.ok) clearSubmitted();
+                  } else {
+                    inputRef.current?.focus();
+                  }
+                }}
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[#00a2c7]/20 text-[13px] font-medium text-[#23afd0] transition hover:bg-[#00a2c7]/30"
+              >
+                <MousePointerClick className="h-3.5 w-3.5" />
+                {ambiguousPrompt.layerButtonLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ambiguousPrompt;
+                  setAmbiguousPrompt(null);
+                  applyDirectionColorCommand(p.nodeId, p.directionId, p.phrase);
+                  clearSubmitted();
+                }}
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] border border-line bg-surface-2 text-[13px] font-medium text-ink transition hover:border-line-strong"
+              >
+                <Palette className="h-3.5 w-3.5 text-ink-2" />
+                {ambiguousPrompt.wholeButtonLabel}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 确认操作范围 */}
+        {!isStaleLayer && !ambiguousPrompt && costConfirm && (
+          <div
+            role="dialog"
+            aria-label="确认操作范围"
+            className="altera-glass flex w-full items-center justify-between gap-4 rounded-[18px] border border-line-strong px-4 py-3.5 text-left shadow-2xl"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[14.5px] font-semibold text-ink">
+                <Sparkles className="h-4 w-4 shrink-0 text-[#c4adff]" />
+                <span className="truncate">{costConfirm.title}</span>
+              </div>
+              <p className="mt-1 pl-6 text-[12.5px] text-ink-2">{costConfirm.description}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCostConfirm(null)}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-line bg-surface-2 px-4 text-[13px] font-medium text-ink transition hover:border-line-strong"
+            >
+              取消
+            </button>
+          </div>
+        )}
+
+        {/* Task Prediction Pill when typing in global/asset mode */}
+        {!costConfirm &&
+          !ambiguousPrompt &&
+          !isStaleLayer &&
+          focused &&
+          phrase.trim() &&
+          (scope.kind === "none" || scope.kind === "asset") && (
+            <span className="altera-floating-panel rounded-full border border-line px-3 py-1 text-xs text-ink-2">
+              {taskLabels[predicted]}
+              {predicted === "edit"
+                ? " · 预览后另存"
+                : predicted !== "poster"
+                  ? " · 不叠加文字"
+                  : ""}
+            </span>
+          )}
+
+        {/* Contextual Quick-Action Chips */}
+        {showQuickChips && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {presentation.chips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handleChipClick(chip.id)}
+                className="altera-floating-panel inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+              >
+                <ChipIcon kind={chip.icon} />
+                <span>{chip.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Main Capsule Input Bar */}
         <form
           onSubmit={handleSubmit}
-          className="altera-glass flex w-full items-center gap-2 rounded-[20px] border border-line p-1.5 transition focus-within:border-accent-bright"
+          className={`altera-glass flex w-full items-center gap-2 rounded-full border p-1.5 pl-3.5 transition ${formBorderClass}`}
         >
-          {mode === "smart" && aiConfig.enabled && (
+          <Sparkles className="h-5 w-5 shrink-0 text-[#c4adff]" />
+
+          {presentation.pillLabel && presentation.pillIcon && (
+            <span
+              className={`inline-flex h-8 max-w-[190px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium ${
+                presentation.variant === "layer"
+                  ? "border border-[#29525a] bg-[#172e30] text-[#b2f2ed]"
+                  : "bg-[#242c2b] text-[#eeeeec]"
+              }`}
+            >
+              <ScopeIcon kind={presentation.pillIcon} />
+              <span className="truncate">{presentation.pillLabel}</span>
+              <button
+                type="button"
+                aria-label={`取消范围 · ${presentation.pillLabel}`}
+                onClick={() => {
+                  clearSubmitted();
+                  clearCommandScope();
+                }}
+                className="ml-0.5 rounded-full p-0.5 text-[#b5b3ad] transition hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          )}
+
+          {mode === "smart" && aiConfig.enabled && !costConfirm && (
             <select
               aria-label="生成偏好"
               disabled={running}
-              className="max-w-20 rounded-xl border border-line bg-well px-1 py-1.5 text-xs text-ink-2"
+              className="max-w-20 rounded-xl border border-line bg-well px-1.5 py-1 text-xs text-ink-2"
               value={quality}
               onChange={(e) => setService("smart", e.target.value as Quality)}
             >
@@ -273,77 +297,72 @@ export function BottomDock({ onFit }: BottomDockProps) {
               ))}
             </select>
           )}
-          {mode === "smart" && aiConfig.enabled ? null : selectedNode ? (
-            <span
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11.5px] font-medium"
-              style={{
-                background: `color-mix(in srgb, ${NODE_META[selectedNode.kind].color} 15%, transparent)`,
-                color: NODE_META[selectedNode.kind].color,
-              }}
+
+          {showModeSelect && (
+            <select
+              aria-label="任务模式"
+              className="max-w-20 rounded-xl border border-line bg-well px-1.5 py-1 text-[11.5px] text-ink-2"
+              value={choice}
+              onChange={(e) => setChoice(e.target.value as TaskChoice)}
             >
-              <Sparkles className="h-3 w-3" />
-              {NODE_META[selectedNode.kind].label}
-            </span>
-          ) : (
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl text-ink-2">
-              <Sparkles className="h-3.5 w-3.5" />
-            </span>
+              {Object.entries(taskLabels).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
           )}
-          <select
-            aria-label="任务模式"
-            className="max-w-24 rounded-xl border border-line bg-well px-1 py-1.5 text-xs text-ink-2"
-            value={choice}
-            onChange={(e) => setChoice(e.target.value as TaskChoice)}
-          >
-            {Object.entries(taskLabels).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
+
           <input
             ref={inputRef}
             value={phrase}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            onChange={(e) => setPhrase(e.target.value)}
-            placeholder={placeholder}
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted focus:outline-none"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (costConfirm || ambiguousPrompt) {
+                  e.preventDefault();
+                  setCostConfirm(null);
+                  setAmbiguousPrompt(null);
+                }
+              }
+            }}
+            onChange={(e) => {
+              setPhrase(e.target.value);
+              if (costConfirm) setCostConfirm(null);
+              if (ambiguousPrompt) setAmbiguousPrompt(null);
+            }}
+            placeholder={presentation.placeholder}
+            className="min-w-0 flex-1 truncate bg-transparent pr-1 text-[14px] text-ink placeholder:text-[#969590] focus:outline-none"
           />
-          {!phrase && <kbd className="altera-kbd hidden xl:inline-flex">⌘/</kbd>}
-          <button
-            type="submit"
-            aria-label="发送指令"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground transition hover:opacity-90"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </button>
-        </form>
-      </div>
 
-      {/* Bottom Right: FLORA-style Compact Zoom Pill */}
-      <div className="altera-glass fixed right-2.5 bottom-2.5 z-20 flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
-        <button
-          onClick={() => void zoomOut({ duration: 180 })}
-          aria-label="缩小"
-          className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </button>
-        <button
-          onClick={onFit}
-          title="适应视野"
-          className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          {Math.round(scale * 100)}%
-        </button>
-        <button
-          onClick={() => void zoomIn({ duration: 180 })}
-          aria-label="放大"
-          className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+          {!phrase && !costConfirm && (
+            <kbd className="altera-kbd hidden xl:inline-flex">⌘/</kbd>
+          )}
+
+          {costConfirm ? (
+            <button
+              type="submit"
+              aria-label="确认探索"
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full bg-primary px-5 text-[13.5px] font-semibold text-primary-foreground transition hover:opacity-90"
+            >
+              {costConfirm.confirmLabel}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={isStaleLayer}
+              aria-label="发送指令"
+              className={`grid h-10 w-10 shrink-0 place-items-center rounded-full transition ${
+                isStaleLayer
+                  ? "cursor-not-allowed bg-[#30302f] text-[#969590]"
+                  : "bg-primary text-primary-foreground hover:opacity-90"
+              }`}
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
+          )}
+        </form>
       </div>
     </>
   );

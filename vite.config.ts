@@ -1,3 +1,4 @@
+import { apiPort } from "./server/port.ts";
 import { serializeRequest } from "./server/requestBody.ts";
 import { createPlatform } from "./server/platform.ts";
 import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
@@ -5,7 +6,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
-import { isLocalBaseUrl } from "./src/core/aiClient.ts";
+import { isLocalBaseUrl } from "./src/core/aiConfig.ts";
 import { localVision } from "./server/vision.ts";
 import { resolveEnvApiKey } from "./server/modelKeys.ts";
 
@@ -128,16 +129,16 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
  */
 function alteraAiProxy(env: Record<string, string>): Plugin {
   const middleware = createAiProxyMiddleware(env);
-  const platform = createPlatform(env);
+  const platform = env.ALTERA_USE_API_SERVICE === "1" ? null : createPlatform(env);
   return {
     name: "altera-ai-proxy",
     configureServer(server) {
-      server.middlewares.use("/api/v1", platform);
+      if (platform) server.middlewares.use("/api/v1", platform);
       server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/ai-proxy", middleware);
     },
     configurePreviewServer(server) {
-      server.middlewares.use("/api/v1", platform);
+      if (platform) server.middlewares.use("/api/v1", platform);
       server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/ai-proxy", middleware);
     },
@@ -146,6 +147,9 @@ function alteraAiProxy(env: Record<string, string>): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
+  const proxy = env.ALTERA_USE_API_SERVICE === "1"
+    ? { "/api/v1/": { target: "http://127.0.0.1:" + apiPort(env.ALTERA_API_PORT), changeOrigin: false } }
+    : undefined;
   return {
     plugins: [react(), tailwindcss(), alteraAiProxy(env)],
     publicDir: "public-assets",
@@ -155,7 +159,9 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(import.meta.dirname, "src"),
       },
     },
+    preview: { proxy },
     server: {
+      proxy,
       fs: {
         deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/runtime/**", "**/*.sqlite*"],
       },
@@ -166,6 +172,10 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
       sourcemap: true,
       rolldownOptions: {
+        input: {
+          index: path.resolve(import.meta.dirname, "index.html"),
+          share: path.resolve(import.meta.dirname, "share.html"),
+        },
         output: {
           codeSplitting: {
             groups: [

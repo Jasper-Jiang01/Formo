@@ -1,6 +1,8 @@
+import { selectNodes } from "@/store/graphIndex.ts";
+import { sourceStatus } from "@core/explorationSettings.ts";
 import { Handle, NodeToolbar, Position } from "@xyflow/react";
 import { Check, Copy, MoreHorizontal, Plus, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GENE_KINDS, inputs, NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -10,8 +12,12 @@ interface NodeFrameProps {
   selected: boolean;
   /** Optional subtitle appended to the minimal floating header label */
   subtitle?: string;
+  /** Optional right-side status badge in the floating header above the card */
+  headerRight?: ReactNode;
   /** Node-specific primary actions shown inside the Selected floating toolbar */
   toolbarActions?: ReactNode;
+  /** Completely replaces the default floating toolbar content when provided */
+  customToolbar?: ReactNode;
   /** Optional bottom metadata strip shown when Selected (FLORA state 3) */
   footer?: ReactNode;
   /** Custom action for the right-side hover/selected quick-extend (+) button */
@@ -19,6 +25,8 @@ interface NodeFrameProps {
   quickExtendTitle?: string;
   /** Hide the right-side quick-extend button (e.g. terminal edit/export nodes) */
   hideQuickExtend?: boolean;
+  /** Disable opening the legacy NodeEditDialog on double-click / header menu (for fully inline nodes like Brief) */
+  disableEditDialog?: boolean;
   children: ReactNode;
 }
 
@@ -26,17 +34,74 @@ export function NodeFrame({
   node,
   selected,
   subtitle,
+  headerRight,
   toolbarActions,
+  customToolbar,
   footer,
   onQuickExtend,
   quickExtendTitle = "快捷延展",
   hideQuickExtend = false,
+  disableEditDialog = false,
   children,
 }: NodeFrameProps) {
+  const source = useCanvasStore((s) => node.sourceRef
+    ? sourceStatus(node, selectNodes(s.nodes).byId.get(node.sourceRef.nodeId)) : "");
   const openEditor = useCanvasStore((s) => s.openEditor);
   const toggleGene = useCanvasStore((s) => s.toggleGene);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
+  const selectedCount = useCanvasStore((s) => s.selectedIds.length);
+
+  const [hovered, setHovered] = useState(false);
+  const showToolbar = selectedCount === 1 ? selected : selectedCount === 0 && hovered;
+  const [toolbarMounted, setToolbarMounted] = useState(showToolbar);
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!selected) setHovered(false);
+  }, [selected]);
+
+  const handleEnter = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setHovered(true);
+  };
+
+  const handleLeave = () => {
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
+    leaveTimerRef.current = setTimeout(() => {
+      setHovered(false);
+      leaveTimerRef.current = null;
+    }, 150);
+  };
+
+  useEffect(() => {
+    if (unmountTimerRef.current) {
+      clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+    if (showToolbar) {
+      setToolbarMounted(true);
+    } else if (selectedCount > 0) {
+      // Immediately clear previous node's toolbar when switching selection (e.g. "返回整组")
+      setToolbarMounted(false);
+    } else {
+      unmountTimerRef.current = setTimeout(() => {
+        setToolbarMounted(false);
+        unmountTimerRef.current = null;
+      }, 150);
+    }
+  }, [showToolbar, selectedCount]);
+
+  useEffect(() => {
+    return () => {
+      if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
+      if (unmountTimerRef.current) clearTimeout(unmountTimerRef.current);
+    };
+  }, []);
 
   const meta = NODE_META[node.kind];
   const isGene = GENE_KINDS.has(node.kind);
@@ -47,65 +112,90 @@ export function NodeFrame({
     <section
       data-board-id={node.kind === "style" ? node.id : undefined}
       data-node-card
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
       onDoubleClick={(e) => {
+        if (disableEditDialog) return;
+        if ((e.target as HTMLElement).closest("input, textarea, button, [contenteditable='true']")) {
+          return;
+        }
         e.stopPropagation();
         openEditor(node.id);
       }}
-      style={{ width: node.width }}
+      style={{
+        width:
+          node.kind === "brief"
+            ? Math.max(node.width, 380)
+            : node.kind === "palette"
+              ? Math.max(node.width, 428)
+              : node.kind === "asset"
+                ? Math.max(node.width, 320)
+                : node.width,
+      }}
       className={`group relative transition-opacity duration-200 ${
         node.disabled ? "opacity-45 saturate-50 hover:opacity-75" : ""
       }`}
     >
-      {/* STATE 3 (Selected): React Flow NodeToolbar floating above the node */}
-      <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
-        <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-xl border border-line-strong px-1.5 py-1 text-[11.5px] font-medium text-ink">
-          {toolbarActions}
+      {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with smooth enter & exit transitions */}
+      <NodeToolbar isVisible={toolbarMounted} position={Position.Top} offset={10}>
+        <div
+          onMouseEnter={handleEnter}
+          onMouseLeave={handleLeave}
+          className={showToolbar ? "altera-toolbar-enter" : "altera-toolbar-exit"}
+        >
+          {customToolbar ? (
+            customToolbar
+          ) : (
+            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-xl border border-line-strong px-1.5 py-1 text-[11.5px] font-medium text-ink">
+              {toolbarActions}
 
-          {isGene && (
-            <button
-              type="button"
-              onClick={() => toggleGene(node.id)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
-                node.disabled
-                  ? "text-muted hover:bg-surface-2 hover:text-ink"
-                  : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-              }`}
-            >
-              <Check className="h-3 w-3" />
-              {node.disabled ? "已暂停" : "参与探索"}
-            </button>
+              {isGene && (
+                <button
+                  type="button"
+                  onClick={() => toggleGene(node.id)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
+                    node.disabled
+                      ? "text-muted hover:bg-surface-2 hover:text-ink"
+                      : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                  }`}
+                >
+                  <Check className="h-3 w-3" />
+                  {node.disabled ? "已暂停" : "参与探索"}
+                </button>
+              )}
+
+              {(toolbarActions || isGene) && <span className="mx-0.5 h-3.5 w-px bg-line-strong" />}
+
+              {node.kind !== "export" && !node.branchBase && <button
+                type="button"
+                onClick={() => openEditor(node.id)}
+                aria-label={`编辑「${meta.label}」节点`}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+              >
+                编辑
+              </button>}
+
+              <button
+                type="button"
+                onClick={() => duplicateNode(node.id)}
+                title="复制节点"
+                aria-label="复制节点"
+                className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
+              >
+                <Copy className="h-3 w-3" />
+              </button>
+
+              <button
+                type="button"
+                onClick={deleteSelected}
+                title="删除节点"
+                aria-label="删除节点"
+                className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
           )}
-
-          {(toolbarActions || isGene) && <span className="mx-0.5 h-3.5 w-px bg-line-strong" />}
-
-          <button
-            type="button"
-            onClick={() => openEditor(node.id)}
-            aria-label={`编辑「${meta.label}」节点`}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink"
-          >
-            编辑
-          </button>
-
-          <button
-            type="button"
-            onClick={() => duplicateNode(node.id)}
-            title="复制节点"
-            aria-label="复制节点"
-            className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
-          >
-            <Copy className="h-3 w-3" />
-          </button>
-
-          <button
-            type="button"
-            onClick={deleteSelected}
-            title="删除节点"
-            aria-label="删除节点"
-            className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
         </div>
       </NodeToolbar>
 
@@ -118,7 +208,11 @@ export function NodeFrame({
             }`}
             style={{ background: meta.color }}
           />
-          <span className="truncate text-[11.5px] font-medium text-muted group-hover:text-ink-2">
+          <span
+            className={`truncate text-[11.5px] font-medium tracking-[-0.01em] transition-colors ${
+              selected ? "text-ink" : "text-muted group-hover:text-ink-2"
+            }`}
+          >
             {meta.label}
             {subtitle ? ` · ${subtitle}` : ""}
           </span>
@@ -127,25 +221,31 @@ export function NodeFrame({
               推演中…
             </span>
           )}
-          {node.stale && node.status !== "running" && (
+          {source && <span className="shrink-0 text-[11px] text-ink-2">{source}</span>}
+          {node.stale && node.status !== "running" && node.status !== "error" && (
             <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
               待更新
             </span>
           )}
         </div>
 
-        {/* STATE 2 (Hover): subtle ... menu button appears */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            openEditor(node.id);
-          }}
-          aria-label={`编辑「${meta.label}」节点`}
-          className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-ink"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
+        {/* STATE 2 (Hover): subtle ... menu button or custom headerRight */}
+        <div className="flex shrink-0 items-center gap-1">
+          {headerRight}
+          {!disableEditDialog && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openEditor(node.id);
+              }}
+              aria-label={`编辑「${meta.label}」节点`}
+              className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-ink"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Content-First Minimal Card Body */}
@@ -162,11 +262,11 @@ export function NodeFrame({
         )}
 
         <div
-          className={`altera-card-shadow relative overflow-hidden rounded-2xl border bg-surface transition-[border-color,box-shadow] duration-200 ${
+          className={`altera-node-card relative overflow-hidden rounded-2xl border bg-surface ${
             selected
-              ? "border-accent-bright ring-2 ring-accent/25"
+              ? "altera-node-selected border-accent-bright"
               : "border-line group-hover:border-line-strong"
-          }`}
+          } ${node.status === "running" ? "altera-node-running" : ""}`}
         >
           {children}
         </div>
@@ -193,8 +293,10 @@ export function NodeFrame({
             }}
             title={quickExtendTitle}
             aria-label={quickExtendTitle}
-            className={`nodrag nopan absolute top-1/2 -right-8 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-muted shadow-md transition-all duration-150 hover:scale-110 hover:border-accent-bright hover:bg-accent hover:text-white ${
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            className={`nodrag nopan absolute top-1/2 -right-8 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-muted shadow-md transition-all duration-200 ease-[var(--ease-spring)] hover:scale-110 hover:border-accent-bright hover:bg-accent hover:text-white ${
+              selected
+                ? "scale-100 opacity-100"
+                : "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
             }`}
           >
             <Plus className="h-3.5 w-3.5" />

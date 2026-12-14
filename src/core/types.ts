@@ -24,6 +24,24 @@ export interface TechniqueItem {
   lockColor: string;
 }
 
+export type BriefDocKind = "md" | "pdf" | "txt";
+
+export interface BriefDocument {
+  name: string;
+  ext: BriefDocKind;
+  content: string;
+  charCount?: number;
+  pageCount?: number;
+  status: "ready" | "error";
+  error?: string;
+}
+
+export interface BriefAiSuggestion {
+  text: string;
+  sourceLabel: string;
+  title?: string;
+}
+
 export interface LockedFacts {
   title?: string;
   sub?: string;
@@ -45,6 +63,7 @@ export type ReferenceSettings = Pick<
 >;
 
 export interface CrossMixSlot {
+  lockedColors?: string[];
   detached?: boolean;
   nodeId: number;
   directionId: string;
@@ -60,6 +79,8 @@ export interface CrossMixState {
 }
 
 export interface DirectionItem {
+  // Capture constraints at generation time, even if the live inputs change later.
+  locks?: Pick<CanvasNode, "lockedFacts" | "lockedSnippets" | "lockedColors" | "lockColor">;
   version?: number;
   error?: string;
   id: string;
@@ -78,6 +99,9 @@ export interface CanvasNode {
   x: number;
   y: number;
   width: number;
+  height?: number;
+  groupId?: number;
+  collapsed?: boolean;
   disabled?: boolean;
   stale?: boolean;
   status?: "idle" | "running" | "ready" | "stale" | "error";
@@ -98,11 +122,29 @@ export interface CanvasNode {
   text?: string;
   lockedCount?: number;
   lockedFacts?: LockedFacts;
+  lockedSnippets?: string[];
+  document?: BriefDocument;
+  aiSuggestion?: BriefAiSuggestion;
+  originalText?: string;
+  adoptedSuggestion?: boolean;
+  savedAt?: number;
   idea?: string;
   ideas?: string[];
+  // Local provenance only. Unlike an input edge it never forwards data or changes.
+  sourceRef?: {
+    nodeId: number;
+    kind: "generate" | "palette";
+    directionId?: string;
+    label?: string;
+    version?: number;
+    detached?: boolean;
+    colors?: string[];
+  };
+  branchBase?: DirectionItem;
   // Palette
   colors?: string[];
   lockColor?: string;
+  lockedColors?: string[];
   // Layout
   layouts?: string[];
   ratio?: string;
@@ -115,6 +157,9 @@ export interface CanvasNode {
   mode?: ExploreMode;
   imageTask?: "style" | "visual" | "poster";
   visualTarget?: VisualTarget;
+  exploreDimension?: "smart" | "style" | "composition" | "palette" | "texture" | "concept";
+  divergence?: "faithful" | "balanced" | "bold";
+  avoid?: string;
   runMessage?: string;
   lastRunMeta?: {
     engine: "ai" | "local" | "fallback";

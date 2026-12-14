@@ -1,3 +1,4 @@
+import { ExportNode } from "@/nodes/ExportNode.tsx";
 import type { NodeTypes } from "@xyflow/react";
 import { AssetNode } from "@/nodes/AssetNode.tsx";
 import { BriefNode } from "@/nodes/BriefNode.tsx";
@@ -15,5 +16,5 @@ export const NODE_TYPES: NodeTypes = {
   layout: LayoutNode,
   generate: GenerateNode,
   edit: EditNode,
-  export: EditNode,
+  export: ExportNode,
 };

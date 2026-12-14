@@ -1,3 +1,4 @@
+import { CollectionList } from "./CollectionList.tsx";
 import {
   Bookmark,
   Box,
@@ -18,7 +19,6 @@ import {
   X,
 } from "lucide-react";
 import { useReactFlow } from "@xyflow/react";
-import { useState } from "react";
 import { AUX_KINDS, CORE_KINDS, NODE_META } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
@@ -36,14 +36,10 @@ const KIND_ICON: Record<Kind, typeof Image> = {
 };
 
 export function LeftRail() {
-  const collections = useCanvasStore((s) => s.collections);
-  const restore = useCanvasStore((s) => s.restoreCollection);
-  const remove = useCanvasStore((s) => s.removeCollection);
   const importImages = useCanvasStore((s) => s.importImages);
   const { screenToFlowPosition } = useReactFlow();
   const center = () =>
     screenToFlowPosition({ x: window.innerWidth * 0.35, y: window.innerHeight * 0.28 });
-  const [keyword, setKeyword] = useState("");
   const drawerOpen = useCanvasStore((s) => s.drawerOpen);
   const drawerTab = useCanvasStore((s) => s.drawerTab);
   const techniques = useCanvasStore((s) => s.techniques);
@@ -247,63 +243,7 @@ export function LeftRail() {
                   }}
                 />
               </label>
-              {collections.length > 0 && (
-                <div className="mt-3 rounded-lg bg-well p-2 text-xs">
-                  <p className="mb-2 font-medium text-ink-2">本机收藏 · {collections.length}</p>
-                  <input
-                    value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
-                    placeholder="搜索名称或标签"
-                    className="mb-2 w-full rounded-md bg-surface p-2 text-ink"
-                  />
-                  <div className="max-h-44 overflow-auto">
-                    {collections
-                      .filter((c) =>
-                        [c.name, ...(c.tags || [])]
-                          .join(" ")
-                          .toLowerCase()
-                          .includes(keyword.toLowerCase()),
-                      )
-                      .map((c) => (
-                        <div key={c.id} className="flex items-center gap-2 py-1">
-                          <button
-                            type="button"
-                            title="添加副本到画布"
-                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                            onClick={() => {
-                              const { x, y } = center();
-                              restore(c.id, x, y);
-                            }}
-                          >
-                            <img
-                              loading="lazy"
-                              className="h-10 w-10 rounded-md object-cover"
-                              src={c.items[0]?.image}
-                              alt=""
-                            />
-                            <span className="truncate">
-                              {c.name}
-                              <br />
-                              <span className="text-muted">
-                                {c.board ? "情绪板 · " + c.items.length + " 张" : "参考图"} ·
-                                加入画布
-                              </span>
-                            </span>
-                          </button>
-                          <button
-                            className="text-muted hover:text-ink"
-                            onClick={() => {
-                              if (window.confirm("移除本机收藏？画布上的副本仍保留。"))
-                                remove(c.id);
-                            }}
-                          >
-                            移除
-                          </button>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
+              <CollectionList center={center} />
               {renderGroup("核心节点", CORE_KINDS)}
               {renderGroup("辅助节点", AUX_KINDS)}
               <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">

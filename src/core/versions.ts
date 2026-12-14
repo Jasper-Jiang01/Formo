@@ -5,6 +5,9 @@ type Data = Pick<
   | "artwork"
   | "mode"
   | "note"
+  | "exploreDimension"
+  | "divergence"
+  | "avoid"
   | "ratio"
   | "imageTask"
   | "visualTarget"
@@ -29,6 +32,9 @@ function snapshot(n: CanvasNode, label: string, parent?: number): Revision {
     artwork,
     mode,
     note,
+    exploreDimension,
+    divergence,
+    avoid,
     ratio,
     imageTask,
     visualTarget,
@@ -50,6 +56,9 @@ function snapshot(n: CanvasNode, label: string, parent?: number): Revision {
       artwork,
       mode,
       note,
+      exploreDimension,
+      divergence,
+      avoid,
       ratio,
       imageTask,
       visualTarget,

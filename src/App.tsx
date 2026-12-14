@@ -7,7 +7,8 @@ import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
-import { useCanvasStore } from "@/store/canvasStore.ts";
+import { watchPageLifecycle } from "@/store/autosave.ts";
+import { useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
 
 const PrecisionEditor = lazy(() =>
   import("@/components/nodes/PrecisionEditor.tsx").then((m) => ({ default: m.PrecisionEditor })),
@@ -35,10 +36,13 @@ function WorkspaceShell() {
   const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
   const hydrateFromStorage = useCanvasStore((s) => s.hydrateFromStorage);
   const toast = useCanvasStore((s) => s.toast);
+  const toastAction = useCanvasStore((s) => s.toastAction);
 
   useEffect(() => {
     void hydrateFromStorage();
   }, [hydrateFromStorage]);
+
+  useEffect(() => watchPageLifecycle(workspaceSave), []);
 
   const refreshPlatform = useCanvasStore((s) => s.refreshPlatform);
   useEffect(() => {
@@ -53,7 +57,7 @@ function WorkspaceShell() {
   }, [refreshPlatform]);
 
   const handleFit = useCallback(() => {
-    void fitView({ padding: 0.16, maxZoom: 1, duration: 240 });
+    void fitView({ padding: 0.22, maxZoom: 1, duration: 240 });
   }, [fitView]);
 
   useEffect(() => {
@@ -145,14 +149,26 @@ function WorkspaceShell() {
       {saveError && (
         <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">
           {saveError}
+          <button className="ml-3 text-ink underline" onClick={() => void workspaceSave.retry()}>
+            重试保存
+          </button>
         </div>
       )}
       {toast && (
         <div
           role="status"
-          className="pointer-events-none fixed top-[66px] left-1/2 z-[80] -translate-x-1/2 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
+          className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
         >
-          {toast}
+          <span>{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={toastAction.onClick}
+              className="rounded-full bg-[#eeeeec] px-2.5 py-0.5 text-[11.5px] font-medium text-[#141413] transition hover:opacity-90"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>

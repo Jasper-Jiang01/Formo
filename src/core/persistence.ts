@@ -1,9 +1,20 @@
-import { packWorkspace, writePacked, readPacked, type Collection } from "./assetStorage.ts";
-import { validGraph } from "./recipe.ts";
+import { openDB, type IDBPDatabase } from "idb";
+import { z } from "zod/mini";
+import {
+  packWorkspace,
+  readPacked,
+  readPackedIdb,
+  writePacked,
+  writePackedIdb,
+  type Collection,
+  type PackedWorkspace,
+} from "./assetStorage.ts";
+import { restoreGraph, validGraph } from "./recipe.ts";
 import type { CanvasEdge, CanvasNode, TechniqueItem } from "./types.ts";
 
 export interface PersistedWorkspace {
   schema: "altera.workspace.v1";
+  graphVersion?: 1 | 2;
   projectName: string;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
@@ -17,7 +28,38 @@ const STORE_NAME = "workspace";
 const RECORD_KEY = "current";
 const FALLBACK_KEY = "altera_workspace_fallback_v1";
 
-function openDb(): Promise<IDBDatabase> {
+const persistedWorkspaceSchema = z.object({
+  schema: z.literal("altera.workspace.v1"),
+  graphVersion: z.optional(z.union([z.literal(1), z.literal(2)])),
+  projectName: z.string(),
+  nodes: z.array(z.unknown()),
+  edges: z.array(z.unknown()),
+  techniques: z.array(z.object({ id: z.union([z.string(), z.number()]) })),
+  collections: z.optional(z.array(z.object({
+    name: z.string(),
+    items: z.array(z.object({ image: z.string() })),
+    thumbnail: z.optional(z.string()),
+    tags: z.optional(z.array(z.string())),
+    borrowNote: z.optional(z.string()),
+  }))),
+  savedAt: z.number(),
+});
+
+function hasNativeIndexedDb(): boolean {
+  return typeof indexedDB !== "undefined" && typeof IDBDatabase !== "undefined";
+}
+
+function openIdb(): Promise<IDBPDatabase> {
+  return openDB(DB_NAME, 1, {
+    upgrade(db) {
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    },
+  });
+}
+
+function openLegacyDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB unavailable"));
@@ -44,22 +86,42 @@ export function settledNodes(nodes: CanvasNode[]): CanvasNode[] {
 }
 
 export async function saveWorkspaceToIndexedDb(data: PersistedWorkspace): Promise<void> {
-  let db: IDBDatabase | undefined;
+  if (!validGraph(data.nodes, data.edges, true)) {
+    throw new Error("画布连线无效，已保留上次保存的版本");
+  }
+  let idb: IDBPDatabase | undefined;
+  let legacyDb: IDBDatabase | undefined;
   try {
-    db = await openDb();
-    const { packed, urls } = await packWorkspace(data);
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error("本机数据库保存失败"));
-      writePacked(tx.objectStore(STORE_NAME), RECORD_KEY, packed, urls);
-    });
+    if (hasNativeIndexedDb()) {
+      idb = await openIdb();
+      const { packed, urls } = await packWorkspace(data);
+      const tx = idb.transaction(STORE_NAME, "readwrite");
+      try {
+        await writePackedIdb(tx.objectStore(STORE_NAME), RECORD_KEY, packed, urls);
+        await tx.done;
+      } catch (error) {
+        // A synchronous encoding/clone failure must not commit partial blob deletions.
+        try { tx.abort(); } catch { /* transaction already finished */ }
+        await tx.done.catch(() => undefined);
+        throw error;
+      }
+    } else {
+      legacyDb = await openLegacyDb();
+      const { packed, urls } = await packWorkspace(data);
+      const tx = legacyDb.transaction(STORE_NAME, "readwrite");
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error("本机数据库保存失败"));
+        writePacked(tx.objectStore(STORE_NAME), RECORD_KEY, packed, urls);
+      });
+    }
   } catch {
     // Propagate quota errors when neither storage backend can save the current revision.
     localStorage.setItem(FALLBACK_KEY, JSON.stringify(data));
     return;
   } finally {
-    db?.close();
+    idb?.close();
+    legacyDb?.close();
   }
   try {
     const previous = localStorage.getItem(FALLBACK_KEY);
@@ -70,79 +132,124 @@ export async function saveWorkspaceToIndexedDb(data: PersistedWorkspace): Promis
   }
 }
 
-function validRecord(data: PersistedWorkspace | null): data is PersistedWorkspace {
-  return (
-    data?.schema === "altera.workspace.v1" &&
-    Number.isFinite(data.savedAt) &&
-    validGraph(data.nodes, data.edges, true) &&
-    Array.isArray(data.techniques) &&
-    (data.collections === undefined ||
-      (Array.isArray(data.collections) &&
-        data.collections.every(
-          (c) =>
-            c &&
-            typeof c.name === "string" &&
-            Array.isArray(c.items) &&
-            c.items.every((i) => typeof i?.image === "string"),
-        )))
-  );
+function restoreRecord(data: PersistedWorkspace | null): PersistedWorkspace | null {
+  if (!data || !persistedWorkspaceSchema.safeParse(data).success) return null;
+  if (data.graphVersion === 2)
+    return validGraph(data.nodes, data.edges, true) ? data : null;
+  return migrateGraphV1(data);
+}
+
+function migrateGraphV1(data: PersistedWorkspace): PersistedWorkspace | null {
+  const graph = restoreGraph(data.nodes, data.edges, true);
+  if (!graph) return null;
+  // Early workspaces linked a branch to its live parent. Recover only the exact
+  // revision. An unresolved branch stays viewable, but cannot silently rebase.
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const nodes = graph.nodes.map((node) => {
+    const ref = node.sourceRef;
+    if (node.kind !== "generate" || node.branchBase || ref?.kind !== "generate" ||
+        ref.detached || !ref.directionId) return node;
+    const parent = byId.get(ref.nodeId);
+    if (parent?.kind !== "generate") return node;
+    const match = (dir: NonNullable<CanvasNode["directions"]>[number]) =>
+      dir.id === ref.directionId && (dir.version ?? 1) === (ref.version ?? 1);
+    const base = parent.directions?.find(match) ??
+      parent.versions?.flatMap((row) => row.data.directions ?? []).find(match);
+    return base ? { ...node, branchBase: structuredClone(base) } : node;
+  });
+  const edges = graph.edges.filter(({ from, to }) => {
+    const target = byId.get(to);
+    return !(target?.kind === "generate" && target.sourceRef?.kind === "generate" &&
+      target.sourceRef.nodeId === from && byId.get(from)?.kind === "generate");
+  });
+  return { ...data, graphVersion: 2, nodes, edges };
 }
 
 export async function loadWorkspaceFromIndexedDb(): Promise<PersistedWorkspace | null> {
-  let db: IDBDatabase | undefined;
+  let idb: IDBPDatabase | undefined;
+  let legacyDb: IDBDatabase | undefined;
   let primary: PersistedWorkspace | null = null;
   let backup: PersistedWorkspace | null = null;
   let failed = false;
   try {
-    db = await openDb();
-    const tx = db.transaction(STORE_NAME, "readonly");
-    primary = await new Promise((resolve, reject) => {
-      const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
-      req.onsuccess = () => {
-        if (req.result?.schema !== "altera.assets.v1") return resolve(req.result ?? null);
-        try {
-          resolve(readPacked(tx.objectStore(STORE_NAME), req.result));
-        } catch (error) {
-          reject(error);
-        }
+    if (hasNativeIndexedDb()) {
+      idb = await openIdb();
+      const tx = idb.transaction(STORE_NAME, "readonly");
+      const store = tx.objectStore(STORE_NAME);
+      const read = async () => {
+        const raw: PersistedWorkspace | PackedWorkspace | undefined = await store.get(RECORD_KEY);
+        if (raw === undefined) return null;
+        if (!raw) throw new Error("工作区记录无效");
+        return raw.schema === "altera.assets.v1" ? readPackedIdb(store, raw) : raw;
       };
-      req.onerror = tx.onabort = () => reject(new Error("读取画布失败"));
-    });
+      [primary] = await Promise.all([read(), tx.done]);
+    } else {
+      legacyDb = await openLegacyDb();
+      const tx = legacyDb.transaction(STORE_NAME, "readonly");
+      primary = await new Promise((resolve, reject) => {
+        const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
+        req.onsuccess = () => {
+          if (req.result?.schema !== "altera.assets.v1") return resolve(req.result ?? null);
+          try {
+            resolve(readPacked(tx.objectStore(STORE_NAME), req.result));
+          } catch (error) {
+            reject(error);
+          }
+        };
+        req.onerror = tx.onabort = () => reject(new Error("读取画布失败"));
+      });
+    }
   } catch {
     failed = typeof indexedDB !== "undefined";
   } finally {
-    db?.close();
+    idb?.close();
+    legacyDb?.close();
   }
   try {
     const raw = localStorage.getItem(FALLBACK_KEY);
-    if (raw) {
+    if (raw !== null) {
       try {
         backup = JSON.parse(raw);
+        if (!backup) failed = true;
       } catch {
         failed = true;
       }
     }
   } catch {
-    failed ||= !db;
+    failed ||= !idb && !legacyDb;
   }
-  const latest = [primary, backup].filter(validRecord).sort((a, b) => b.savedAt - a.savedAt)[0];
+  const latest = [primary, backup]
+    .map((record) => {
+      // A malformed legacy branch must not block a healthy alternate record.
+      try { return restoreRecord(record); }
+      catch { failed = true; return null; }
+    })
+    .filter((record): record is PersistedWorkspace => !!record)
+    .sort((a, b) => b.savedAt - a.savedAt)[0];
   if (latest) return latest;
   if (primary || backup || failed) throw new Error("无法恢复本机画布，已暂停自动保存以保护原稿");
   return null;
 }
 
 export async function clearWorkspaceInIndexedDb(): Promise<void> {
-  let db: IDBDatabase | undefined;
+  let idb: IDBPDatabase | undefined;
+  let legacyDb: IDBDatabase | undefined;
   try {
-    db = await openDb();
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error);
-      tx.objectStore(STORE_NAME).clear();
-    });
+    if (hasNativeIndexedDb()) {
+      idb = await openIdb();
+      await idb.clear(STORE_NAME);
+    } else {
+      legacyDb = await openLegacyDb();
+      const tx = legacyDb.transaction(STORE_NAME, "readwrite");
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error);
+        tx.objectStore(STORE_NAME).clear();
+      });
+    }
   } finally {
-    db?.close();
+    idb?.close();
+    legacyDb?.close();
   }
   localStorage.removeItem(FALLBACK_KEY);
 }

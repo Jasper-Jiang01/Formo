@@ -1,5 +1,3 @@
-import { quantizeRgbaToSwatches } from "../features/exploration/imagePalette.ts";
-
 export interface AnalyzedImage {
   dataUrl: string;
   name: string;
@@ -45,7 +43,9 @@ export async function analyzeImageSource(
 ): Promise<AnalyzedImage> {
   const rawUrl = typeof source === "string" ? source : await fileToDataUrl(source);
   const name = typeof source === "string" ? fallbackName : source.name;
-  const img = await loadImage(rawUrl);
+  const [img, { quantizeRgbaToSwatches }] = await Promise.all([
+    loadImage(rawUrl), import("../features/exploration/imagePalette.ts"),
+  ]);
 
   // Keep editing detail and alpha. Only the palette sampler needs a thumbnail.
   const maxEdge = 4096;

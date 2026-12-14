@@ -1,3 +1,4 @@
+import { posterGeometry, type LayoutVariant, type PosterLayout } from "../features/exploration/posterLayouts.ts";
 import { fitLine, titleLines, fontFamily } from "./typography.ts";
 import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
 
@@ -19,8 +20,10 @@ export interface ArtworkSpec {
   /** Applied directly to the icon/image pixels via SVG filter (never alters background) */
   iconColorMode?: IconColorMode;
   iconTint?: string;
+  texture?: "dots" | "linen" | "lines" | "mesh";
   typography?: "balanced" | "display" | "compact";
-  layout: "hero" | "ticket" | "split" | "grid";
+  layout: PosterLayout;
+  layoutVariant?: LayoutVariant;
   ratio: string;
   bg: string;
   fg: string;
@@ -69,6 +72,7 @@ function safeTextOn(fgHex: string, bgHex: string): string {
 }
 
 export function dimensionsForRatio(ratio: string): [number, number] {
+  if (ratio === "4:5") return [720, 900];
   if (ratio === "1:1") return [720, 720];
   if (ratio === "16:9") return [960, 540];
   if (ratio === "9:16") return [640, 1136];
@@ -111,7 +115,7 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   const badgeInk = contrastInk(badgeColor);
 
   const ring = (key: LayerKey) =>
-    selectedLayer === key ? ' stroke="#a78bfa" stroke-width="4" stroke-dasharray="10 6"' : "";
+    selectedLayer === key ? ' stroke="#31d1e9" stroke-width="4"' : "";
 
   const safeTitle = spec.title ? escXml(spec.title.trim()) : "";
   const safeSub = spec.sub ? escXml(spec.sub.trim()) : "";
@@ -238,43 +242,37 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
 </svg>`;
   }
 
+  const texture = spec.texture;
+  const pattern = texture === "dots" ? '<circle cx="3" cy="3" r="1.6" fill="currentColor"/>' :
+    texture === "linen" ? '<path d="M0 2H12M2 0V12" stroke="currentColor"/>' :
+    texture === "lines" ? '<path d="M0 12L12 0" stroke="currentColor"/>' :
+    '<path d="M0 12L12 0M0 0L12 12" stroke="currentColor"/>';
   const display = spec.typography === "display";
   const compact = spec.typography === "compact";
-  const ctaY = H - 108;
-  const titleY = Math.min(
-    ctaY - 84,
-    Math.round(
-      H *
-        ({ ticket: 0.59, split: 0.46, grid: 0.74, hero: 0.64 }[spec.layout] +
-          (display ? 0.055 : compact ? 0.025 : 0)),
-    ),
-  );
-  const gridH = Math.min(Math.round(H * 0.48), titleY - (H < 600 ? 223 : 272));
+  const {
+    titleX, titleY, textWidth, anchor, top, ctaX, ctaY, ctaW,
+    gridX, gridW, gridH, tileX, tileW, ticketH, splitX, splitW,
+  } = posterGeometry(W, H, spec.layout, spec.layoutVariant, spec.typography);
   const imgTag = spec.image
     ? spec.layout === "hero"
       ? `<image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" opacity="0.62"/>
          <rect x="0" y="0" width="${W}" height="${H}" fill="url(#heroGrad)"/>`
       : spec.layout === "split"
-        ? `<clipPath id="splitClip"><rect x="${Math.round(W * 0.48)}" y="44" width="${Math.round(W * 0.46)}" height="${H - 170}" rx="26"/></clipPath>
-           <image href="${escXml(spec.image)}" x="${Math.round(W * 0.48)}" y="44" width="${Math.round(W * 0.46)}" height="${H - 170}" preserveAspectRatio="xMidYMid slice" clip-path="url(#splitClip)"/>`
+        ? `<clipPath id="splitClip"><rect x="${splitX}" y="44" width="${splitW}" height="${H - 170}" rx="26"/></clipPath>
+           <image href="${escXml(spec.image)}" x="${splitX}" y="44" width="${splitW}" height="${H - 170}" preserveAspectRatio="xMidYMid slice" clip-path="url(#splitClip)"/>`
         : spec.layout === "ticket"
-          ? `<clipPath id="ticketClip"><rect x="44" y="44" width="${W - 88}" height="${Math.round(H * 0.36)}" rx="24"/></clipPath>
-             <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${Math.round(H * 0.36)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#ticketClip)"/>`
-          : `<clipPath id="gridClip"><rect x="44" y="136" width="${Math.round(W * 0.54)}" height="${gridH}" rx="24"/></clipPath>
-             <image href="${escXml(spec.image)}" x="44" y="136" width="${Math.round(W * 0.54)}" height="${gridH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
+          ? `<clipPath id="ticketClip"><rect x="44" y="44" width="${W - 88}" height="${ticketH}" rx="24"/></clipPath>
+             <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${ticketH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#ticketClip)"/>`
+          : `<clipPath id="gridClip"><rect x="${gridX}" y="136" width="${gridW}" height="${gridH}" rx="24"/></clipPath>
+             <image href="${escXml(spec.image)}" x="${gridX}" y="136" width="${gridW}" height="${gridH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
     : "";
 
   const isTicket = spec.layout === "ticket";
   const isSplit = spec.layout === "split";
   const isGrid = spec.layout === "grid";
 
-  const titleX = isSplit ? 48 : 52;
   const subY = titleY + 52;
-  const ctaX = 48;
-  const ctaW = isSplit ? Math.round(W * 0.38) : compact ? Math.round(W * 0.53) : W - 96;
-  const textWidth = isSplit ? Math.round(W * 0.48) - 72 : W - titleX * 2;
   const fit = fitLine;
-  const top = isTicket ? Math.round(H * 0.36) + 56 : isGrid ? gridH + 146 : 118;
   const heading = titleLines(
     spec.title || "",
     textWidth,
@@ -304,7 +302,9 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   </defs>
   <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${bg}"${ring("bg")} style="cursor:pointer"/>
   ${imgTag}
-  ${compact && !isSplit ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${ctaY + 34}" y2="${ctaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
+  ${texture ? `<defs><pattern id="texture" width="12" height="12" patternUnits="userSpaceOnUse" color="${fg}">${pattern}</pattern></defs>
+  <rect width="${W}" height="${H}" rx="28" opacity="0.14" fill="url(#texture)" pointer-events="none"/>` : ""}
+  ${compact && !isSplit && ctaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${ctaY + 34}" y2="${ctaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
     spec.image && spec.layout === "hero" && (safeTitle || safeSub)
       ? `<rect x="36" y="${backingTop}" width="${W - 72}" height="${(safeSub ? subY + 14 : titleY + 20) - backingTop}" rx="16" fill="${bg}"/>`
@@ -312,13 +312,13 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   }
   ${
     isTicket
-      ? `<line x1="44" y1="${Math.round(H * 0.36) + 50}" x2="${W - 44}" y2="${Math.round(H * 0.36) + 50}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
+      ? `<line x1="44" y1="${ticketH + 50}" x2="${W - 44}" y2="${ticketH + 50}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
       : ""
   }
   ${
     isGrid
-      ? `<rect x="${Math.round(W * 0.62)}" y="136" width="${Math.round(W * 0.32)}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${normalizeHex(spec.colors[1] || "") || ctaColor}" fill-opacity="0.26"/>
-         <rect x="${Math.round(W * 0.62)}" y="${152 + Math.round((gridH - 16) / 2)}" width="${Math.round(W * 0.32)}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
+      ? `<rect x="${tileX}" y="136" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${normalizeHex(spec.colors[1] || "") || ctaColor}" fill-opacity="0.26"/>
+         <rect x="${tileX}" y="${152 + Math.round((gridH - 16) / 2)}" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
       : ""
   }
   ${
@@ -337,12 +337,12 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   }
   ${
     safeTitle
-      ? `<text data-layer="title" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" xml:space="preserve" font-family="${fontFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
+      ? `<text data-layer="title" text-anchor="${anchor}" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" xml:space="preserve" font-family="${fontFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
       : ""
   }
   ${
     safeSub
-      ? `<text data-layer="sub" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
+      ? `<text data-layer="sub" text-anchor="${anchor}" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
       : ""
   }
   ${

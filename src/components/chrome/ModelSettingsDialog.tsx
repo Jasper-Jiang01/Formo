@@ -52,6 +52,8 @@ export function ModelSettingsDialog() {
   };
 
   const handleTest = async () => {
+    if (!isLocalBaseUrl(draft.baseUrl) &&
+        !window.confirm("将向 " + draft.baseUrl + " 发送一次测试请求，服务商可能收费。是否继续？")) return;
     setTesting(true);
     setTestResult(null);
     const res = await testAiConnection(draft);

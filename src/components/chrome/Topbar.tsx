@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from "react";
 import { qualityNames, modeNames } from "@core/platform.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
@@ -12,13 +13,15 @@ import {
   Palette,
   Redo2,
   RotateCcw,
+  Share2,
   Undo2,
 } from "lucide-react";
-import { useState } from "react";
 import { chooseNode } from "@/store/graphHelpers.ts";
-import { needsApiKey } from "@core/aiClient.ts";
+import { needsApiKey } from "@core/aiConfig.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const PublishDialog = lazy(() => import("./PublishDialog.tsx"));
 
 interface TopbarProps {
   onFit: () => void;
@@ -36,7 +39,9 @@ function BrandEmblem() {
 }
 
 export function Topbar({ onFit }: TopbarProps) {
-  const [exportOpen, setExportOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const exportOpen = useCanvasStore((s) => s.exportOpen);
+  const setExportOpen = useCanvasStore((s) => s.setExportOpen);
   const projectName = useCanvasStore((s) => s.projectName);
 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
@@ -165,6 +170,21 @@ export function Topbar({ onFit }: TopbarProps) {
             <ChevronDown className="h-3.5 w-3.5 text-muted" />
           </button>
         </Tooltip>
+
+        <button
+          type="button"
+          onClick={() => setSharing(true)}
+          aria-label="分享只读示例"
+          className="inline-flex h-9 items-center gap-1.5 rounded-2xl px-3 text-[13px] text-ink hover:bg-fill-hover"
+        >
+          <Share2 className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">分享</span>
+        </button>
+        {sharing && (
+          <Suspense fallback={<span role="status" className="text-xs">加载中…</span>}>
+            <PublishDialog onClose={() => setSharing(false)} />
+          </Suspense>
+        )}
 
         <Popover.Root open={exportOpen} onOpenChange={setExportOpen}>
           <Popover.Trigger asChild>

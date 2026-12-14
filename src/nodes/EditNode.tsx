@@ -1,8 +1,9 @@
+import { selectNodes } from "@/store/graphIndex.ts";
 import { Download, Pencil } from "lucide-react";
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import { sourceLabel, sameDirection } from "@core/directions.ts";
 import { memo } from "react";
-import { renderArtworkSvg } from "@core/posterSvg.ts";
+import { renderArtworkSvg, type LayerKey } from "@core/posterSvg.ts";
 import { VersionList, QualityNote } from "@/components/nodes/VersionList.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -12,6 +13,10 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
   const { node } = data;
   const openEditor = useCanvasStore((s) => s.openEditor);
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
+  const selectedLayer = useCanvasStore((s) => s.selectedLayer);
+  const selectLayerTarget = useCanvasStore((s) => s.selectLayerTarget);
+  const activeLayer =
+    selectedLayer?.nodeId === node.id && !selectedLayer.directionId ? selectedLayer.layer : null;
 
   const selectDirection = useCanvasStore((s) => s.selectEditDirection);
   const link = node.editLink;
@@ -25,7 +30,7 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       : undefined;
   const sourceId = link?.sourceId ?? (single && !single.detached ? single.nodeId : undefined);
   const source = useCanvasStore((s) =>
-    sourceId === undefined ? undefined : s.nodes.find((n) => n.id === sourceId),
+    sourceId === undefined ? undefined : selectNodes(s.nodes).byId.get(sourceId),
   );
   const options = link && source?.kind === "generate" ? source.directions : undefined;
   const sourceChanged =
@@ -152,13 +157,22 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       {node.artwork ? (
         <div
           onClick={(e) => {
+            if (selected && node.artwork?.mode !== "visual") {
+              const el = (e.target as HTMLElement).closest("[data-layer]") as HTMLElement | null;
+              const key = el?.dataset.layer as LayerKey | undefined;
+              if (key) {
+                e.stopPropagation();
+                selectLayerTarget(node.id, undefined, key);
+                return;
+              }
+            }
             e.stopPropagation();
             openEditor(node.id);
           }}
-          title="点击打开局部编辑"
+          title={selected && node.artwork.mode !== "visual" ? "点击图层锁定局部修改，或点工具栏「局部编辑」" : "点击打开局部编辑"}
           className="nodrag nopan cursor-pointer"
           dangerouslySetInnerHTML={{
-            __html: renderArtworkSvg(node.artwork, null, `edit-${node.id}`).replace(
+            __html: renderArtworkSvg(node.artwork, activeLayer, `edit-${node.id}`).replace(
               "<svg ",
               '<svg style="width:100%;height:auto;display:block" ',
             ),

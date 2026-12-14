@@ -1,36 +1,66 @@
+import { contentNodes } from "./positions.ts";
+import { indexNodes, indexEdges, selectNodes, selectEdges } from "./graphIndex.ts";
 import { needsVisual, noText } from "@core/imageTask.ts";
-import type { ExploreMode } from "@core/posterSvg.ts";
+import { computeCollisionFreePositions } from "../features/exploration/placement.ts";
+import type { ArtworkSpec, ExploreMode } from "@core/posterSvg.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 
 /**
- * 严格沿入边向上追溯所有已连接且未暂停的上游节点（不偷取画布上未连线的其他节点）
+ * 仅收集直接输入和情绪板中的素材。历史来源、间接需求和取样图不参与生成。
  */
 export function collectUpstreamNodes(
   nodes: CanvasNode[],
   edges: CanvasEdge[],
   targetId: number,
+  indexed?: { nodes: ReturnType<typeof indexNodes>; edges: ReturnType<typeof indexEdges> },
 ): CanvasNode[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const incoming = new Map<number, number[]>();
-  for (const { from, to } of edges) {
-    const parents = incoming.get(to) ?? [];
-    parents.push(from);
-    incoming.set(to, parents);
-  }
+  const { byId, members } = indexed?.nodes ?? indexNodes(nodes);
+  const { incoming } = indexed?.edges ?? indexEdges(edges);
   const visited = new Set<number>([targetId]);
   const queue: number[] = [targetId];
   const result: CanvasNode[] = [];
   for (const cur of queue) {
-    for (const id of incoming.get(cur) ?? []) {
+    for (const { from: id } of incoming.get(cur) ?? []) {
       if (visited.has(id)) continue;
-      visited.add(id);
       const src = byId.get(id);
-      if (!src || src.disabled) continue;
+      if (!src || src.disabled || (cur !== targetId && src.kind !== "asset")) continue;
+      visited.add(id);
       result.push(src);
-      queue.push(src.id);
+      if (src.kind === "style") {
+        queue.push(src.id);
+        for (const member of members.get(src.id) ?? []) {
+          if (!member.disabled && !visited.has(member.id)) {
+            visited.add(member.id);
+            result.push(member);
+          }
+        }
+      }
     }
   }
   return result;
+}
+
+// Per-card selector. Repeated pan, hover and toast updates leave the graph intact.
+export function createInputSelector(targetId: number) {
+  let previous: { nodes: CanvasNode[]; edges: CanvasEdge[]; inputs: CanvasNode[] } | undefined;
+  return ({ nodes, edges }: { nodes: CanvasNode[]; edges: CanvasEdge[] }) => {
+    nodes = contentNodes(nodes);
+    if (previous && nodes === previous.nodes && edges === previous.edges) return previous.inputs;
+    const inputs = collectUpstreamNodes(nodes, edges, targetId, {
+      nodes: selectNodes(nodes), edges: selectEdges(edges),
+    });
+    previous = { nodes, edges, inputs };
+    return inputs;
+  };
+}
+
+export function inputConflict(upstream: CanvasNode[]) {
+  if (upstream.some((n) => n.kind === "generate"))
+    return "旧探索连线没有指定版本，请断开连线并从具体方向创建分支";
+  const targets = upstream.filter((n) => n.kind === "asset" && n.image &&
+    (n.role === "已有原稿" || n.role === "作为主图"));
+  if (targets.length > 1) return "有多个主图或原稿，请仅保留一张作为主图，其他改为只作参考";
+  return undefined;
 }
 
 export function isIconColorRepairIntent(brief?: CanvasNode, gen?: CanvasNode): boolean {
@@ -78,12 +108,25 @@ export function chooseNode(
 }
 
 // Rough on-canvas height. Image cards grow with their ratio; text cards stay compact.
-export function estimatedHeight(n: CanvasNode) {
+export function estimatedHeight(n: Pick<CanvasNode, "kind" | "height" | "artwork" | "analyzedRatio" | "width">) {
   if (n.kind === "generate") return 520;
+  if (n.kind === "style" && n.height) return n.height;
   const ratio = n.artwork?.ratio || n.analyzedRatio || (n.kind === "asset" ? "1:1" : "");
   const [w, h] = ratio.split(":").map(Number);
   const media = w && h ? (n.width * h) / w : 0;
-  return Math.max(n.kind === "edit" || n.kind === "asset" ? 260 : 200, media + 140);
+  return Math.max(n.kind === "edit" || n.kind === "asset" ? 300 : 260, media + 140);
+}
+
+// Use the same rectangle search as the original branch engine, with card heights
+// estimated from the rendered media ratio until React Flow measures the new node.
+export function editPosition(nodes: CanvasNode[], anchor: CanvasNode, artwork: ArtworkSpec) {
+  const rect = (node: CanvasNode) => ({
+    x: node.x, y: node.y, width: node.width, height: estimatedHeight(node),
+  });
+  const width = 280;
+  const height = estimatedHeight({ kind: "edit", width, artwork });
+  const [position] = computeCollisionFreePositions(rect(anchor), nodes.map(rect), 1, [{ width, height }]);
+  return { ...position!, width };
 }
 
 // First free spot below (x, y) that does not cover an existing card.

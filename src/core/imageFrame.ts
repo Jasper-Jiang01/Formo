@@ -1,6 +1,6 @@
 import { loadBitmap, raster } from "./pixelEdit.ts";
 export type FrameMode = "original" | "crop" | "extend";
-const ratios = { "16:9": [16, 9], "9:16": [9, 16], "3:4": [3, 4], "1:1": [1, 1] } as const;
+const ratios = { "16:9": [16, 9], "9:16": [9, 16], "3:4": [3, 4], "1:1": [1, 1], "4:5": [4, 5] } as const;
 export function frameSize(
   w: number,
   h: number,

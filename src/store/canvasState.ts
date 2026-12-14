@@ -1,0 +1,251 @@
+import type { AssetRepository } from "@core/assetRepository.ts";
+import { type Capabilities, type Quality, type ServiceMode } from "@core/platform.ts";
+import { type AiConfig } from "@core/aiClient.ts";
+import {
+  type ArtworkSpec,
+  type ExploreMode,
+  type LayerKey,
+  type VisualTarget,
+} from "@core/posterSvg.ts";
+import { type SelectedDirectionRef, type SelectedLayerRef } from "@core/commandBar.ts";
+import type {
+  BorrowDimension,
+  CanvasEdge,
+  CanvasNode,
+  CrossMixState,
+  DirectionItem,
+  Kind,
+  TechniqueItem,
+} from "@core/types.ts";
+import { type Snapshot } from "./initialGraph.ts";
+import type { Collection } from "@core/assetStorage.ts";
+import { type DropTarget, type ImageInput, type ReferencePhoto } from "@core/references.ts";
+import { type EditScope, type EditSession, type TaskChoice } from "@core/imageTask.ts";
+import { type BriefPolishStyle } from "@core/briefDocument.ts";
+import { type QualityReport } from "@core/imageQuality.ts";
+
+export interface CanvasState {
+  viewVersion: (id: number, version: number) => void;
+  imageEdit: EditSession | null;
+  openImageEdit: (
+    sourceId: number,
+    instruction?: string,
+    directionId?: string,
+    scope?: EditScope,
+  ) => void;
+  closeImageEdit: () => void;
+  saveImageEdit: (
+    session: EditSession,
+    image: string,
+    size: [number, number],
+    remote: boolean,
+    quality?: QualityReport,
+  ) => void;
+  approval: {
+    id: number;
+    photos: ReferencePhoto[];
+    model: string;
+    estimate?: number;
+    fullImage?: boolean;
+    attachment?: string;
+    resolve: (allow: boolean, chosen?: number[]) => void;
+  } | null;
+  projectName: string;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  selectedIds: number[];
+  pan: [number, number];
+  scale: number;
+  drawerOpen: boolean;
+  drawerTab: "nodes" | "techniques";
+  techniques: TechniqueItem[];
+  collections: Collection[];
+  assets: AssetRepository;
+  saveCollection: (id: number) => void;
+  removeCollection: (id: string) => void;
+  restoreCollection: (id: string, x: number, y: number) => void;
+  crossMix: CrossMixState;
+  hydrated: boolean;
+  loading: boolean;
+  promptFocusTick: number;
+  editingNodeId: number | null;
+  pendingEdit: (CanvasNode & { parentId: number }) | null;
+  saveError: string | null;
+  settingsOpen: boolean;
+  exportOpen: boolean;
+  setExportOpen: (open: boolean) => void;
+  aiConfig: AiConfig;
+  developerConfig: AiConfig;
+  serviceMode: ServiceMode;
+  quality: Quality;
+  service?: Capabilities;
+  serviceError?: string;
+  refreshPlatform: () => Promise<void>;
+  setService: (mode: ServiceMode, quality: Quality, dev?: AiConfig) => void;
+  theme: "dark" | "light";
+  toolMode: "select" | "pan";
+  toast: string | null;
+  toastAction: { label: string; onClick: () => void } | null;
+  renamingNodeId: number | null;
+  selectedDirections: SelectedDirectionRef[];
+  selectedLayer: SelectedLayerRef | null;
+  past: Snapshot[];
+  future: Snapshot[];
+
+  selectNode: (id: number | null, multi?: boolean) => void;
+  setSelectedIds: (ids: number[]) => void;
+  selectDirectionTarget: (nodeId: number, directionId: string, multi?: boolean) => void;
+  selectLayerTarget: (nodeId: number, directionId: string | undefined, layer: LayerKey) => void;
+  clearSubSelection: () => void;
+  clearCommandScope: () => void;
+  applyLayerCommand: (
+    nodeId: number,
+    directionId: string | undefined,
+    layer: LayerKey,
+    expectedFingerprint: string,
+    phrase: string,
+  ) => { ok: boolean; stale?: boolean };
+  applyDirectionColorCommand: (
+    nodeId: number,
+    directionId: string | undefined,
+    phrase: string,
+  ) => boolean;
+  applyBriefCommand: (briefId: number, phrase: string) => Promise<void>;
+  setRenamingNodeId: (id: number | null) => void;
+  createMoodboardFromAssets: (assetIds: number[], defaultName?: string) => number | null;
+  toggleMoodboardCollapse: (boardId: number) => void;
+  ungroupMoodboard: (boardId: number) => void;
+  connectMoodboardToExplore: (boardId: number) => void;
+  openEditor: (id: number) => void;
+  closeEditor: () => void;
+  setSettingsOpen: (open: boolean) => void;
+  updateAiConfig: (cfg: AiConfig) => void;
+  updateNode: (id: number, patch: Partial<CanvasNode>, toastMsg?: string) => void;
+  duplicateNode: (id: number) => void;
+  toggleTheme: () => void;
+  setToolMode: (mode: "select" | "pan") => void;
+  moveNode: (id: number, x: number, y: number) => void;
+  moveNodesBatch: (updates: Array<{ id: number; x: number; y: number }>) => void;
+  pushUndoSnapshot: () => void;
+  connectNodes: (fromId: number, toId: number) => boolean;
+  selectEditDirection: (id: number, label: string) => void;
+  removeEdge: (fromId: number, toId: number) => void;
+  setPan: (pan: [number, number]) => void;
+  setViewportState: (pan: [number, number], scale: number) => void;
+  zoomBy: (factor: number) => void;
+  fitView: (vw: number, vh: number) => void;
+  toggleDrawer: (open?: boolean, tab?: "nodes" | "techniques") => void;
+  setDrawerTab: (tab: "nodes" | "techniques") => void;
+  focusPromptBar: () => void;
+  showToast: (msg: string) => void;
+
+  uploadAssetImage: (nodeId: number, file: File) => Promise<void>;
+  toggleAssetDimension: (nodeId: number, dim: BorrowDimension) => void;
+  extractPaletteFromAsset: (assetId: number, colors?: string[], lockColor?: string) => void;
+  updateAssetPalette: (assetId: number, colors: string[], lockColor?: string) => void;
+  applyAssetImageTransform: (
+    assetId: number,
+    nextDataUrl: string,
+    label: string,
+    ratioLabel?: string,
+  ) => Promise<void>;
+  startExploreFromAsset: (assetId: number) => void;
+  updatePaletteColors: (
+    id: number,
+    patch: { name?: string; colors?: string[]; lockColor?: string; lockedColors?: string[] },
+    toastMsg?: string,
+  ) => void;
+  shufflePaletteNode: (id: number) => void;
+  branchPaletteDirections: (id: number, instruction: string, count: number) => void;
+  applyPaletteToExplore: (id: number) => void;
+  importImages: (files: File[], target: DropTarget) => Promise<void>;
+  insertImages: (images: ImageInput[], target: DropTarget, failed?: string[]) => void;
+  toggleGene: (id: number) => void;
+  selectIdea: (id: number, idea: string) => void;
+  updateBriefText: (id: number, text: string) => void;
+  setBriefFact: (id: number, key: keyof NonNullable<CanvasNode["lockedFacts"]>, value?: string) => void;
+  attachBriefDocument: (id: number, file: File) => Promise<void>;
+  removeBriefDocument: (id: number) => void;
+  organizeBrief: (id: number) => Promise<void>;
+  adoptBriefSuggestion: (id: number) => void;
+  dismissBriefSuggestion: (id: number) => void;
+  restoreBriefOriginal: (id: number) => void;
+  lockBriefSnippet: (id: number, snippet: string) => void;
+  unlockBriefSnippet: (id: number, snippet: string) => void;
+  polishBrief: (id: number, style?: BriefPolishStyle, snippet?: string) => Promise<void>;
+  startExploreFromBrief: (id: number) => void;
+  setMixSelection: (id: number, kind: "borrow" | "keep", idx: number) => void;
+  clearCrossMix: () => void;
+  composeCrossBranchMix: () => void;
+  retryDirectionSlot: (genNodeId: number, dirIdx: number) => Promise<void>;
+  inlineEditDirectionTitle: (genNodeId: number, dirIdx: number, nextTitle: string) => void;
+  updateGenerateConstraint: (
+    nodeId: number,
+    patch: {
+      typography?: ArtworkSpec["typography"];
+      mode?: ExploreMode;
+      visualTarget?: VisualTarget;
+      frameMode?: CanvasNode["frameMode"];
+      ratio?: string;
+      layouts?: string[];
+      note?: string;
+      exploreDimension?: CanvasNode["exploreDimension"];
+      divergence?: CanvasNode["divergence"];
+      avoid?: string;
+      directionCount?: number;
+    },
+  ) => void;
+  cancelExplore: (nodeId: number) => void;
+  extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
+  promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
+  decomposeAsset: (id: number) => Promise<void>;
+  runExplore: (
+    nodeId: number,
+    automatic?: boolean,
+    pending?: Snapshot & { selectedIds: number[]; onAccepted?: () => void },
+  ) => Promise<void>;
+  adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
+  branchDirection: (nodeId: number, dirIdx: number, axis?: CanvasNode["exploreDimension"], position?: { x: number; y: number }) => void;
+  review: DirectionItem[] | null;
+  closeReview: () => void;
+  exportNodeImage: (
+    nodeId: number,
+    format: "png" | "svg" | "copy",
+    index?: number,
+  ) => Promise<void>;
+  exportReviewBoard: (genNodeId?: number) => Promise<void>;
+  exportPalette: (nodeId?: number) => void;
+  addNode: (kind: Kind, x?: number, y?: number) => number;
+  addNodeConnected: (fromId: number, kind: Kind, x: number, y: number) => number;
+  applyTechnique: (techniqueId: string) => void;
+  saveCurrentAsTechnique: (genNodeId?: number) => void;
+  importRecipeFile: (file: File) => Promise<void>;
+  hydrateFromStorage: () => Promise<void>;
+  quickExploreFromPrompt: (phrase: string, choice?: TaskChoice, onAccepted?: () => void) => void;
+  deleteSelected: () => void;
+  undo: () => void;
+  redo: () => void;
+  exportRecipe: () => void;
+  resetExample: () => void;
+}
+
+// Shared lifetime and atomic commits belong to the store. Action modules never
+// create additional stores, history stacks, timers, or approval queues.
+export interface ActionContext {
+  get: () => CanvasState;
+  set: (patch: Partial<CanvasState> | ((s: CanvasState) => Partial<CanvasState>)) => void;
+  pushHistory: (beforeRun?: CanvasNode) => Partial<CanvasState>;
+  notify: (message: string, action?: { label: string; onClick: () => void }) => void;
+  begin: (id: number) => AbortSignal;
+  cancel: (id: number) => void;
+  jobs: Map<number, AbortController>;
+  fileReads: Map<number, symbol>;
+  getRevision: () => number;
+  approve: (
+    photos: ReferencePhoto[], signal: AbortSignal, model: string,
+    estimate?: number, fullImage?: boolean, attachment?: string,
+  ) => Promise<ReferencePhoto[] | null>;
+  exploreTarget: (id: number) => CanvasEdge | null | undefined;
+  afterQuickConnect: (id: number) => void;
+  scheduleDownstreamExplore: (ids: number[], autoRefresh?: boolean) => void;
+}

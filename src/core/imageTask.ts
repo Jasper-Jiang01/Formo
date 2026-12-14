@@ -144,6 +144,21 @@ export function requestedColor(text: string) {
   const clauses = splitActions(withoutQuotes(text)).filter(
     (c) => !/(?:不要|不用|别|禁止)(?:改|换|变)|颜色保持不变/.test(c),
   );
+  const compoundColors: Record<string, string> = {
+    珊瑚红: "#FF6B5B",
+    天蓝: "#38BDF8",
+    深蓝: "#1D4ED8",
+    湖蓝: "#06B6D4",
+    荧光绿: "#A3E635",
+    薄荷绿: "#34D399",
+    金黄: "#F59E0B",
+    米白: "#FFF3DE",
+    奶白: "#FAF8F5",
+    炭黑: "#18181B",
+    玫红: "#EC4899",
+    薰衣草紫: "#C4B5FD",
+    月夜紫: "#6247EF",
+  };
   const colors: Record<string, string> = {
     橙: "#FF7749",
     橘: "#FF7749",
@@ -157,18 +172,22 @@ export function requestedColor(text: string) {
     白: "#FFFFFF",
     黑: "#111217",
   };
-  const value = (token: string) => (token.startsWith("#") ? token : colors[token[0]!]);
+  const compoundPattern = Object.keys(compoundColors).join("|");
+  const destRegex = new RegExp(
+    `(?:改成|变成|变为|改为|换成|调成|换为|换到|变到|设为|改|换|变|用|涂成|为|→|->)\\s*(#[\\da-f]{6}\\b|${compoundPattern}|[橙橘紫蓝青绿红粉黄白黑]色?)`,
+    "i",
+  );
+  const tailRegex = new RegExp(`(${compoundPattern}|[橙橘紫蓝青绿红粉黄白黑]色?)$`);
+  const value = (token: string) =>
+    token.startsWith("#") ? token : (compoundColors[token] ?? colors[token[0]!]);
   // Give a destination priority over the description of the original object.
   for (const clause of clauses) {
-    const hit = clause.match(
-      /(?:改成|变成|变为|改为|换成|调成|换为|换到|变到|设为|改|换|变|用|涂成|为|→|->)\s*(#[\da-f]{6}\b|[橙橘紫蓝青绿红粉黄白黑]色?)/i,
-    );
+    const hit = clause.match(destRegex);
     if (hit) return value(hit[1]!);
   }
   for (const clause of clauses) {
     if (/保持|不变|不动|别碰|保留|锁定|不要修改|调亮|亮度|提亮|对比|饱和/.test(clause)) continue;
-    const token =
-      clause.match(/#[\da-f]{6}\b/i)?.[0] ?? clause.match(/([橙橘紫蓝青绿红粉黄白黑]色?)$/)?.[1];
+    const token = clause.match(/#[\da-f]{6}\b/i)?.[0] ?? clause.match(tailRegex)?.[1];
     if (token) return value(token);
   }
 }

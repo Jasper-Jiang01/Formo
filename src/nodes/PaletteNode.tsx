@@ -1,25 +1,591 @@
-import { Lock } from "lucide-react";
-import { memo } from "react";
+import { selectEdges } from "@/store/graphIndex.ts";
+import * as Popover from "@radix-ui/react-popover";
+import {
+  Bookmark,
+  ChevronDown,
+  Copy,
+  Link2,
+  Lock,
+  MoreHorizontal,
+  PaintBucket,
+  Palette,
+  Plus,
+  Shuffle,
+  Sparkles,
+  Star,
+  Trash2,
+} from "lucide-react";
+import { lazy, memo, useState } from "react";
+import {
+  BUILTIN_PALETTES,
+  isLightHex,
+  suggestAddedColor,
+  type PalettePreset,
+} from "@core/paletteTools.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
+import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const PaletteColorEditorPanel = lazy(() => import("./PalettePanels.tsx").then((m) => ({ default: m.PaletteColorEditorPanel })));
+const PaletteLibraryPanel = lazy(() => import("./PalettePanels.tsx").then((m) => ({ default: m.PaletteLibraryPanel })));
+const PaletteSwatchMenuPanel = lazy(() => import("./PalettePanels.tsx").then((m) => ({ default: m.PaletteSwatchMenuPanel })));
+
+type PaletteSidePanel = "editor" | "menu" | "library" | null;
+
+const SAVED_PALETTES_KEY = "altera.savedPalettes.v1";
+
+function loadSavedPalettes(): PalettePreset[] {
+  try {
+    const raw = localStorage.getItem(SAVED_PALETTES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PalettePreset[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const updatePaletteColors = useCanvasStore((s) => s.updatePaletteColors);
+  const shufflePaletteNode = useCanvasStore((s) => s.shufflePaletteNode);
+  const branchPaletteDirections = useCanvasStore((s) => s.branchPaletteDirections);
+  const applyPaletteToExplore = useCanvasStore((s) => s.applyPaletteToExplore);
+  const duplicateNode = useCanvasStore((s) => s.duplicateNode);
+  const deleteSelected = useCanvasStore((s) => s.deleteSelected);
+  const showToast = useCanvasStore((s) => s.showToast);
+
+  const colors = node.colors || [];
+  const lockedColors = (node.lockedColors || []).map((c) => c.toUpperCase());
+  const primaryHex = (node.lockColor || "").toUpperCase();
+
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [sidePanel, setSidePanel] = useState<PaletteSidePanel>(null);
+  const [aiMode, setAiMode] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [branchCount, setBranchCount] = useState(3);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [savedPresets, setSavedPresets] = useState<PalettePreset[]>(() => loadSavedPalettes());
+
+  const safeIdx = colors.length > 0 ? Math.min(activeIdx, colors.length - 1) : 0;
+  const activeHex = (colors[safeIdx] || "").toUpperCase();
+  const isActivePrimary = Boolean(activeHex && primaryHex === activeHex);
+  const isActiveLocked = Boolean(activeHex && lockedColors.includes(activeHex));
+  const linkedFromAsset = useCanvasStore((s) => selectEdges(s.edges).incoming.has(node.id));
+
+  const toggleLockForHex = (hex: string) => {
+    const upper = hex.toUpperCase();
+    const exists = lockedColors.includes(upper);
+    const next = exists ? lockedColors.filter((c) => c !== upper) : [...lockedColors, upper];
+    updatePaletteColors(
+      node.id,
+      { lockedColors: next },
+      exists ? `已解锁 ${upper}` : `已锁定 ${upper}（换一组时保持不变）`,
+    );
+  };
+
+  const setPrimaryForHex = (hex: string) => {
+    const upper = hex.toUpperCase();
+    updatePaletteColors(node.id, { lockColor: upper }, `已将 ${upper} 设为主色`);
+  };
+
+  const handleCopyHex = (hex: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(hex);
+    }
+    showToast(`已复制色值 ${hex}`);
+  };
+
+  const handleAddColor = (insertAt?: number) => {
+    if (colors.length >= 8) {
+      showToast("最多支持 8 个色块");
+      return;
+    }
+    const nextHex = suggestAddedColor(colors);
+    const nextColors = [...colors];
+    const targetIdx = insertAt !== undefined ? insertAt : nextColors.length;
+    nextColors.splice(targetIdx, 0, nextHex);
+    updatePaletteColors(
+      node.id,
+      {
+        colors: nextColors,
+        lockColor: primaryHex || nextHex,
+        name: node.name || "自定义色板",
+      },
+      `已添加颜色 ${nextHex}`,
+    );
+    setActiveIdx(targetIdx);
+    setSidePanel("editor");
+  };
+
+  const handleDeleteAt = (idx: number) => {
+    if (colors.length <= 1) {
+      showToast("至少保留一个颜色");
+      return;
+    }
+    const removed = colors[idx]!.toUpperCase();
+    const nextColors = colors.filter((_, i) => i !== idx);
+    const nextLocked = lockedColors.filter((c) => c !== removed);
+    const nextPrimary = primaryHex === removed ? nextColors[0] || "" : primaryHex;
+    updatePaletteColors(
+      node.id,
+      { colors: nextColors, lockedColors: nextLocked, lockColor: nextPrimary },
+      `已删除 ${removed}`,
+    );
+    setActiveIdx(Math.max(0, idx - 1));
+    setSidePanel(null);
+  };
+
+  const handleApplyColorEdit = (nextHex: string, lockAfterEdit: boolean) => {
+    const oldHex = colors[safeIdx]?.toUpperCase();
+    const nextColors = colors.map((c, i) => (i === safeIdx ? nextHex : c));
+    let nextLocked = lockedColors.map((c) => (c === oldHex ? nextHex : c));
+    if (lockAfterEdit && !nextLocked.includes(nextHex)) {
+      nextLocked = [...nextLocked, nextHex];
+    }
+    const nextPrimary = primaryHex === oldHex ? nextHex : primaryHex;
+    updatePaletteColors(
+      node.id,
+      { colors: nextColors, lockedColors: nextLocked, lockColor: nextPrimary },
+      `已更新色块为 ${nextHex}`,
+    );
+    setSidePanel(null);
+  };
+
+  const handleSaveToFavorites = () => {
+    if (!colors.length) return;
+    const nextPreset: PalettePreset = {
+      id: `saved-${Date.now()}`,
+      name: node.name || "收藏色板",
+      colors: [...colors],
+      lockColor: primaryHex || colors[0]!,
+    };
+    const next = [nextPreset, ...savedPresets].slice(0, 12);
+    setSavedPresets(next);
+    try {
+      localStorage.setItem(SAVED_PALETTES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+    showToast(`已收藏色板「${nextPreset.name}」`);
+  };
+
+  const handleSelectPreset = (preset: PalettePreset) => {
+    updatePaletteColors(
+      node.id,
+      {
+        name: preset.name,
+        colors: [...preset.colors],
+        lockColor: preset.lockColor,
+        lockedColors: [],
+      },
+      `已应用色板「${preset.name}」`,
+    );
+    setActiveIdx(Math.max(0, preset.colors.indexOf(preset.lockColor)));
+    setSidePanel(null);
+    setAiMode(false);
+  };
+
+  const headerRight = (
+    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-muted">
+      {linkedFromAsset ? (
+        <>
+          <Link2 className="h-3 w-3" />
+          来自参考图
+        </>
+      ) : (
+        <>
+          <Palette className="h-3 w-3" />
+          独立色板
+        </>
+      )}
+    </span>
+  );
+
+  const customToolbar = (
+    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
+      <button
+        type="button"
+        onClick={() => setSidePanel((p) => (p === "library" ? null : "library"))}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+          sidePanel === "library"
+            ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+            : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+        }`}
+      >
+        <Palette className="h-3.5 w-3.5" />
+        色板库
+      </button>
+
+      <button
+        type="button"
+        disabled={colors.length === 0}
+        onClick={() => shufflePaletteNode(node.id)}
+        className="inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-40"
+      >
+        <Shuffle className="h-3.5 w-3.5" />
+        换一组
+      </button>
+
+      <button
+        type="button"
+        disabled={colors.length === 0}
+        onClick={() => {
+          setSidePanel(null);
+          setAiMode((v) => !v);
+        }}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition disabled:opacity-40 ${
+          aiMode
+            ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+            : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+        }`}
+      >
+        <Sparkles className="h-3.5 w-3.5" />
+        AI 配色
+      </button>
+
+      <button
+        type="button"
+        onClick={() => handleAddColor()}
+        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+      >
+        <Plus className="h-3.5 w-3.5" />
+        加色
+      </button>
+
+      <span className="mx-1 h-4 w-px bg-line" />
+
+      <button
+        type="button"
+        title="收藏色板"
+        aria-label="收藏色板"
+        onClick={handleSaveToFavorites}
+        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+      >
+        <Bookmark className="h-3.5 w-3.5" />
+      </button>
+
+      <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label="更多操作"
+            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            sideOffset={8}
+            align="end"
+            className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                duplicateNode(node.id);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+            >
+              <Copy className="h-3.5 w-3.5 text-muted" />
+              复制节点
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                deleteSelected();
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400 transition hover:bg-rose-500/15"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              删除节点
+            </button>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  );
 
   return (
-    <NodeFrame node={node} selected={Boolean(selected)} subtitle={node.name}>
-      <div className="flex h-[68px] overflow-hidden">
-        {(node.colors || []).map((c) => (
-          <div
-            key={c}
-            className="grid flex-1 place-items-center transition-[flex-grow] duration-200 hover:flex-[1.35]"
-            style={{ background: c }}
-            title={c}
-          >
-            {node.lockColor === c && <Lock className="h-3 w-3 text-white drop-shadow" />}
+    <div className="relative">
+      <NodeFrame
+        node={node}
+        selected={Boolean(selected)}
+        subtitle={node.name}
+        headerRight={headerRight}
+        customToolbar={customToolbar}
+        disableEditDialog
+        onQuickExtend={() => applyPaletteToExplore(node.id)}
+        quickExtendTitle="将此配色应用到探索"
+      >
+        {/* STATE 04.04.00: Empty Palette */}
+        {colors.length === 0 ? (
+          <div className="p-3.5">
+            <div className="flex h-[184px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-well/60 px-4 text-center">
+              <Palette className="mb-2.5 h-6 w-6 text-[#f472b6]" />
+              <div className="text-[14px] font-medium text-ink">从一个颜色开始</div>
+              <div className="mt-1 text-[11.5px] text-muted">
+                手动添加颜色，或使用现成的色板
+              </div>
+              <div className="nodrag nopan mt-4 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAddColor()}
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加颜色
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidePanel("library")}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  选择内置色板
+                </button>
+              </div>
+            </div>
           </div>
-        ))}
-      </div>
-    </NodeFrame>
+        ) : (
+          <div className="p-3.5">
+            {/* Connected Swatch Strip */}
+            <div
+              className={`nodrag nopan flex overflow-hidden rounded-xl border border-line ${
+                aiMode ? "h-[74px]" : "h-[112px]"
+              }`}
+            >
+              {colors.map((rawHex, idx) => {
+                const hex = rawHex.toUpperCase();
+                const isPrimary = primaryHex === hex;
+                const isLocked = lockedColors.includes(hex);
+                const isActive = idx === safeIdx && !aiMode;
+                const light = isLightHex(hex);
+                const fgClass = light ? "text-[#191918]" : "text-white";
+                return (
+                  <button
+                    key={`${hex}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setActiveIdx(idx);
+                      if (sidePanel === "menu") setSidePanel("menu");
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setActiveIdx(idx);
+                      setSidePanel("menu");
+                    }}
+                    style={{ background: hex }}
+                    className={`relative flex flex-1 flex-col items-center justify-between px-1 py-2 transition-[flex-grow] duration-200 hover:flex-[1.18] ${fgClass} ${
+                      isActive ? "ring-2 ring-inset ring-white/90" : ""
+                    }`}
+                  >
+                    <div className="flex flex-col items-center gap-1">
+                      {isPrimary && (
+                        <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-medium opacity-95">
+                          <Star className="h-2.5 w-2.5" />
+                          主色
+                        </span>
+                      )}
+                      {isLocked && <Lock className="h-3 w-3 opacity-90" />}
+                    </div>
+
+                    {!aiMode && (
+                      <span className="font-mono text-[10px] font-medium opacity-90">
+                        {hex}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* STATE 04.04.10: Inline AI Palette Branching Composer */}
+            {aiMode ? (
+              <div className="nodrag nopan mt-3.5 space-y-3">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                  <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
+                  AI 配色
+                </div>
+                <textarea
+                  rows={3}
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  placeholder="保留品牌紫，试试更克制的配色。减少高饱和色，让信息层级更清楚。"
+                  className="w-full resize-none rounded-xl border border-line bg-well p-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-accent-bright focus:outline-none"
+                />
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span className="inline-flex items-center gap-1.5 text-accent-bright">
+                    <Lock className="h-3 w-3" />
+                    保留 {lockedColors[0] || primaryHex || colors[0]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBranchCount((c) => (c >= 3 ? 1 : c + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                  >
+                    <span>{branchCount} 个方向</span>
+                    <ChevronDown className="h-3 w-3 text-muted" />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between border-t border-line pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setAiMode(false)}
+                    className="rounded-lg px-2.5 py-1.5 text-[12px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      branchPaletteDirections(node.id, aiPrompt, branchCount);
+                      setAiMode(false);
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    生成配色分支
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* STATE 04.04.02: Active Swatch Action Bar */
+              <>
+                <div className="nodrag nopan mt-3 flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSidePanel((p) => (p === "editor" ? null : "editor"))}
+                      title="点击编辑当前颜色"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-well px-2.5 font-mono text-[11.5px] text-ink transition hover:border-line-strong"
+                    >
+                      <span
+                        className="h-3.5 w-3.5 rounded border border-white/20"
+                        style={{ background: activeHex }}
+                      />
+                      {activeHex}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPrimaryForHex(activeHex)}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 text-[11.5px] font-medium transition ${
+                        isActivePrimary
+                          ? "border-accent-bright/50 bg-accent/18 text-accent-bright"
+                          : "border-transparent text-ink-2 hover:bg-fill-hover hover:text-ink"
+                      }`}
+                    >
+                      <Star className="h-3 w-3 shrink-0" />
+                      {isActivePrimary ? "主色" : "设主色"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleLockForHex(activeHex)}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[11.5px] transition ${
+                        isActiveLocked
+                          ? "border-accent-bright/50 bg-accent/18 text-accent-bright"
+                          : "border-transparent text-ink-2 hover:bg-fill-hover hover:text-ink"
+                      }`}
+                    >
+                      <Lock className="h-3 w-3 shrink-0" />
+                      锁定
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyHex(activeHex)}
+                      title="复制色值"
+                      aria-label="复制色值"
+                      className="grid h-8 w-7 shrink-0 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => applyPaletteToExplore(node.id)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
+                  >
+                    <PaintBucket className="h-3.5 w-3.5 shrink-0" />
+                    应用到画稿
+                  </button>
+                </div>
+
+                <div className="mt-2 flex items-center justify-between px-0.5 text-[11px] text-muted">
+                  <span>
+                    {colors.length} 色
+                    {lockedColors.length > 0 ? ` · 已锁定 ${lockedColors.length} 色` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSidePanel((p) => (p === "menu" ? null : "menu"))}
+                    className="nodrag nopan text-[11px] text-muted transition hover:text-ink"
+                  >
+                    色块菜单
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </NodeFrame>
+
+      {/* Right-Hand Floating Side Panels */}
+      {sidePanel && (
+        <DeferredPanel key={sidePanel} onClose={() => setSidePanel(null)}>
+          {sidePanel === "editor" && activeHex && (
+            <PaletteColorEditorPanel
+              initialHex={activeHex}
+              onApply={handleApplyColorEdit}
+              onClose={() => setSidePanel(null)}
+            />
+          )}
+
+          {sidePanel === "menu" && activeHex && (
+            <PaletteSwatchMenuPanel
+              hex={activeHex}
+              isPrimary={isActivePrimary}
+              isLocked={isActiveLocked}
+              canAdd={colors.length < 8}
+              canDelete={colors.length > 1}
+              onSetPrimary={() => {
+                setPrimaryForHex(activeHex);
+                setSidePanel(null);
+              }}
+              onEdit={() => setSidePanel("editor")}
+              onToggleLock={() => {
+                toggleLockForHex(activeHex);
+                setSidePanel(null);
+              }}
+              onCopy={() => {
+                handleCopyHex(activeHex);
+                setSidePanel(null);
+              }}
+              onInsertRight={() => handleAddColor(safeIdx + 1)}
+              onDelete={() => handleDeleteAt(safeIdx)}
+              onClose={() => setSidePanel(null)}
+            />
+          )}
+
+          {sidePanel === "library" && (
+            <PaletteLibraryPanel
+              savedPresets={savedPresets}
+              onSelectPreset={handleSelectPreset}
+              onClose={() => setSidePanel(null)}
+            />
+          )}
+        </DeferredPanel>
+      )}
+    </div>
   );
 });
+
+export { BUILTIN_PALETTES };

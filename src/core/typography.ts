@@ -11,6 +11,9 @@ function widthAt100(text: string, weight: number) {
   }
   return Array.from(text).reduce((n, c) => n + (/[\x00-\x7f]/.test(c) ? 65 : 100), 0);
 }
+export function measuredWidth(text: string, size: number, weight = 700) {
+  return widthAt100(text, weight) * size / 100;
+}
 export function fitLine(text: string, width: number, size: number, weight = 700) {
   return Math.min(
     size,

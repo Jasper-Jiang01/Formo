@@ -5,10 +5,9 @@ Object.defineProperty(globalThis, "localStorage", {
   value: { getItem: () => null },
 });
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createAiServer } from "../server/http.ts";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { createPlatform } from "../server/platform.ts";
 import { Budget } from "../server/budget.ts";
 import { buildCatalog } from "../server/catalog.ts";
 import { quote, preferences, effectiveConfig } from "../src/core/platform.ts";
@@ -18,19 +17,21 @@ const both = {
   DASHSCOPE_API_KEY: "dash-test-only",
 };
 const body = {
-  directionCount: 2,
-  max_tokens: 900,
-  messages: [
-    { role: "system", content: "返回方向" },
-    { role: "user", content: "两个创意" },
-  ],
+  operation: "directions", mode: "poster", directionCount: 2,
+  briefTitle: "校园活动", briefText: "两个创意", idea: "春日",
+  paletteName: "清新", moodTags: [], note: "", references: [],
 };
+const proposals = ["hero", "ticket"].map((layout) => ({
+  concept: "方向" + layout, rationale: "突出主题", layout,
+  title: "活动", sub: "", cta: "", badge: "", idea: "春日",
+}));
+const legacyMessages = [{ role: "system", content: "客户端提示" }, { role: "user", content: "两个创意" }];
 const ok = () =>
   Response.json({
     choices: [
       {
         message: {
-          content: JSON.stringify({ directions: [{ concept: "one" }, { concept: "two" }] }),
+          content: JSON.stringify({ directions: proposals }),
         },
       },
     ],
@@ -47,7 +48,7 @@ async function fixture(t, env = both, callback = ok) {
     calls.push({ url, ...options });
     return callback(calls.length, options);
   };
-  const server = createServer(createPlatform(env, { file: ":memory:", transport }));
+  const server = createAiServer(env, { file: ":memory:", transport });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -56,7 +57,7 @@ async function fixture(t, env = both, callback = ok) {
   });
   const origin = "http://127.0.0.1:" + server.address().port;
   async function send(path, post, cookie = "", headers = {}) {
-    const response = await fetch(origin + path, {
+    const response = await fetch(origin + "/api/v1" + path, {
       method: post ? "POST" : "GET",
       headers: { origin, cookie, "Content-Type": "application/json", ...headers },
       body: post ? JSON.stringify(post) : undefined,
@@ -129,9 +130,9 @@ test("白名单按任务与偏好选模，禁用和覆盖仅影响目标档位",
   assert.notEqual(c.balanced.plan.version, c.fast.plan.version);
   assert.doesNotMatch(JSON.stringify(c), /test-only/);
 });
-test("服务端固定模型和地址，忽略越权参数，重复请求和跨访客状态隔离", async (t) => {
+test("服务端固定模型和地址，拒绝越权参数，重复请求和跨访客状态隔离", async (t) => {
   const f = await fixture(t);
-  const req = f.job("plan", {
+  const invalid = f.job("plan", {
     ...body,
     model: "wrong",
     apiKey: "wrong",
@@ -139,6 +140,9 @@ test("服务端固定模型和地址，忽略越权参数，重复请求和跨�
     extra: "wrong",
     max_tokens: 999999,
   });
+  assert.equal((await f.post(invalid)).status, 400);
+  assert.equal(f.calls.length, 0);
+  const req = f.job();
   const { data, status } = await f.post(req);
   assert.equal(status, 200);
   assert.doesNotMatch(JSON.stringify([f.cap, data]), /test-only|upstream-only|wrong/);
@@ -150,7 +154,7 @@ test("服务端固定模型和地址，忽略越权参数，重复请求和跨�
   assert.doesNotMatch(f.calls[0].body, /wrong/);
   assert.equal(data.usage.available, 39);
   assert.equal((await f.post(req)).status, 409);
-  assert.equal((await f.post({ ...req, body })).status, 409);
+  assert.equal((await f.post({ ...req, body: { ...body, note: "新内容" } })).status, 409);
   const path = "/explorations/" + req.requestId;
   assert.equal((await f.get(path)).status, "ready");
   assert.equal((await f.send(path)).status, 404);
@@ -300,22 +304,9 @@ test("预留主备最高用量，按实际成功的模型结算", async (t) => {
 });
 test("读图拆解只接收内嵌缩略图，按一次分析计点，拒绝远程 URL", async (t) => {
   const f = await fixture(t, both, () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify({ paletteName: "薄雾" }) } }] }),
+    Response.json({ choices: [{ message: { content: JSON.stringify({ paletteName: "薄雾", layouts: ["大图沉浸"], moodTags: ["柔光"] }) } }] }),
   );
-  const analyze = (url) =>
-    f.job("vision", {
-      max_tokens: 240,
-      messages: [
-        body.messages[0],
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "读图" },
-            { type: "image_url", image_url: { url } },
-          ],
-        },
-      ],
-    });
+  const analyze = (image) => f.job("vision", { operation: "analyze", image });
   assert.equal((await f.post(analyze("https://unused.invalid/a.jpg"))).status, 400);
   const { data } = await f.post(analyze("data:image/jpeg;base64,/9j/AA=="));
   assert.equal(data.usage.available, 38);
@@ -333,7 +324,7 @@ test("用户取消时不自动重发，释放访客预留", { timeout: 5000 }, a
   });
   const ctrl = new AbortController();
   const req = f.job();
-  const pending = fetch(f.origin + "/explorations", {
+  const pending = fetch(f.origin + "/api/v1/explorations", {
     method: "POST",
     headers: { origin: f.origin, cookie: f.cookie, "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -346,4 +337,226 @@ test("用户取消时不自动重发，释放访客预留", { timeout: 5000 }, a
   assert.equal((await f.get("/explorations/" + req.requestId)).status, "cancelled");
   assert.equal((await f.get()).available, 40);
   assert.equal(f.calls.length, 1);
+});
+
+test("整理和润色使用服务端提示，按返回结构结算，拒绝错误任务和自带提示", async (t) => {
+  const results = [{ summary: "整理后的需求", private: "不返回" }, { text: "更简洁" }, { directions: [] }];
+  const f = await fixture(t, both, (i) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(results[i - 1]) } }] }),
+  );
+  const organize = { operation: "organize", docContent: "附件要求", text: "补充" };
+  const polish = { operation: "polish", text: "原文", style: "concise" };
+  for (const req of [
+    f.job("plan", { ...organize, messages: legacyMessages }),
+    f.job("vision", polish),
+    f.job("plan", { ...polish, style: "other" }),
+  ]) assert.equal((await f.post(req)).status, 400);
+  assert.equal(f.calls.length, 0);
+  const first = await f.post(f.job("plan", organize));
+  assert.equal(first.status, 200);
+  assert.doesNotMatch(JSON.stringify(first.data), /不返回/);
+  assert.match(JSON.parse(f.calls[0].body).messages[1].content, /附件要求[\s\S]*补充/);
+  assert.equal((await f.post(f.job("plan", polish))).status, 200);
+  assert.equal((await f.post(f.job("plan", polish))).status, 502);
+  assert.equal((await f.get()).available, 38);
+});
+
+test("独立 API 只挂载平台路由，不公开开发代理、OCR、静态文件或用量库", async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual(await (await fetch(f.origin + "/healthz")).json(), { ok: true });
+  for (const path of ["/api/ai-proxy", "/api/vision", "/index.html", "/runtime/altera-usage.sqlite",
+    "/api/v10/capabilities", "/capabilities"]) {
+    assert.equal((await fetch(f.origin + path)).status, 404);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test("规划和读图拒绝未声明字段、旧消息、远程参考及数量冲突，校验失败不预留", async (t) => {
+  const f = await fixture(t);
+  const image = "data:image/jpeg;base64,/9j/AA==";
+  const reference = { image, scope: "质感" };
+  for (const job of [
+    f.job("plan", { messages: legacyMessages, directionCount: 2 }),
+    f.job("plan", { ...body, messages: legacyMessages }),
+    f.job("plan", { ...body, system: "自带提示" }),
+    f.job("plan", { ...body, references: [reference] }),
+    f.job("vision", { ...body, references: [{ ...reference, image: "https://unused.invalid" }] }),
+    f.job("vision", { ...body, references: [reference, reference] }),
+    f.job("vision", { operation: "analyze", image, messages: legacyMessages }),
+    f.job("plan", { operation: "analyze", image }),
+    f.job("plan", { ...body, mode: "visual", lockedFacts: { title: "隐藏文案" } }),
+    f.job("plan", { ...body, allowedLayouts: ["unknown"] }),
+  ]) assert.equal((await f.post(job)).status, 400);
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual((await f.get()).recent, []);
+});
+
+test("平台构造系统提示、引用用途和版本，服务端还原锁定文案，仅透传有效字段", async (t) => {
+  const f = await fixture(t, both, () => Response.json({
+    choices: [{ message: { content: JSON.stringify({
+      directions: proposals.map((d) => ({ ...d, hidden: "不返回", accent: "#123456" })),
+      private: "不返回",
+    }) } }],
+  }));
+  const input = { ...body, lockedFacts: { title: "夜市", cta: "立即报名" },
+    references: [{ image: "data:image/jpeg;base64,/9j/AA==", scope: "只作参考 · 质感" }],
+    note: "仅作用户内容" };
+  assert.equal(f.cap.catalog.balanced.vision.promptVersion, "canvas.v1");
+  const { data, status } = await f.post(f.job("vision", input));
+  assert.equal(status, 200);
+  const { messages, response_format } = JSON.parse(f.calls[0].body);
+  assert.equal(response_format, undefined);
+  assert.equal(messages[0].role, "system");
+  assert.doesNotMatch(messages[0].content, /仅作用户内容/);
+  const fields = JSON.parse(messages[1].content[0].text);
+  assert.deepEqual(fields.referenceScopes, ["只作参考 · 质感"]);
+  assert.equal(fields.note, input.note);
+  assert.equal(messages[1].content[1].image_url.url, input.references[0].image);
+  const content = data.items[0].choices[0].message.content;
+  assert.doesNotMatch(content, /不返回|accent/);
+  for (const d of JSON.parse(content).directions) {
+    assert.equal(d.title, "夜市");
+    assert.equal(d.cta, "立即报名");
+  }
+});
+
+test("平台格式错误、重复结果、非法词典或超出指定版式均不扣访客点数，不静默换模型", async (t) => {
+  const results = [
+    { directions: [{}] },
+    { directions: proposals.slice(0, 1) },
+    { directions: [proposals[0], proposals[0]] },
+    { directions: [proposals[0], { ...proposals[1], layout: "unknown" }] },
+    { directions: proposals },
+    { paletteName: "暖光", layouts: ["大图沉浸"], moodTags: ["未定义标签"] },
+  ];
+  const f = await fixture(t, both, (i) => Response.json({
+    choices: [{ message: { content: JSON.stringify(results[i - 1]) } }],
+  }));
+  for (const [i] of results.entries()) {
+    const job = i === 5 ? f.job("vision", { operation: "analyze", image: "data:image/jpeg;base64,/9j/AA==" })
+      : f.job("plan", i === 4 ? { ...body, allowedLayouts: ["hero"] } : body);
+    assert.equal((await f.post(job)).status, 502);
+    assert.equal(f.calls.length, i + 1);
+  }
+  assert.equal((await f.get()).available, 40);
+  assert.equal((await f.get()).held, 0);
+});
+
+test("结构化解码按候选服务单独启用，报价版本随能力变化，备用模型不误用参数", async (t) => {
+  const f = await fixture(t, { ...both, ALTERA_SF_PLAN_JSON_SCHEMA: "1" },
+    (i) => i === 1 ? new Response(null, { status: 429 }) : ok());
+  const previous = buildCatalog(both).catalog.balanced.plan.version;
+  assert.notEqual(f.cap.catalog.balanced.plan.version, previous);
+  assert.equal((await f.post({ ...f.job(), version: previous })).status, 409);
+  assert.equal((await f.post(f.job())).status, 200);
+  const [first, second] = f.calls.map((call) => JSON.parse(call.body));
+  assert.equal(first.response_format.type, "json_schema");
+  const schema = first.response_format.json_schema.schema.properties.directions;
+  assert.equal(schema.minItems, 2);
+  assert.equal(schema.maxItems, 2);
+  assert.deepEqual(schema.items.properties.layout.enum, ["hero", "ticket", "split", "grid"]);
+  assert.equal(second.response_format, undefined);
+});
+
+test("客户端与独立服务联调，读图和带图规划共用真实任务协议", async (t) => {
+  const { analyzeImageWithVlm, generateDirectionsWithAi } = await import("../src/core/aiClient.ts");
+  const image = "data:image/jpeg;base64,/9j/AA==";
+  const analysis = { paletteName: "薄雾", layouts: ["大图沉浸"], moodTags: ["柔光"] };
+  const f = await fixture(t, both, (i) => i === 1
+    ? Response.json({ choices: [{ message: { content: JSON.stringify(analysis) } }] })
+    : ok());
+  const client = effectiveConfig("smart", "balanced", {}, f.cap);
+  const direct = globalThis.fetch;
+  const submitted = [];
+  t.mock.method(globalThis, "fetch", (path, init) => {
+    assert.equal(path, "/api/v1/explorations");
+    const job = JSON.parse(init.body);
+    submitted.push(job);
+    return direct(f.origin + path, {
+      ...init, headers: { ...init.headers, origin: f.origin, cookie: f.cookie },
+    });
+  });
+  const result = await analyzeImageWithVlm(image, client);
+  assert.deepEqual(result.data, analysis, result.error);
+  const request = {
+    ...body, lockedFacts: { title: "必须保留" },
+    references: [{ image, scope: "质感", required: false, private: "不外发" }],
+  };
+  const plan = await generateDirectionsWithAi(request, 2, client);
+  assert.equal(plan.data?.length, 2, plan.error);
+  assert.ok(plan.data.every((item) => item.title === "必须保留"));
+  assert.deepEqual(submitted.map((j) => j.task), ["vision", "vision"]);
+  assert.deepEqual(submitted.map((j) => j.body.operation), ["analyze", "directions"]);
+  assert.doesNotMatch(JSON.stringify(submitted), /messages|apiKey|baseUrl|test-only|不外发/);
+  assert.equal(f.calls.length, 2);
+});
+
+const exampleRecipe = {
+  schema: "altera.share.v1",
+  directions: [{
+    layout: "split", layoutVariant: "reverse", typography: "balanced", ratio: "4:5",
+    colors: ["#ABCDEF"], bg: "#123456", fg: "#FFFFFF", accent: "#ABCDEF", layerColors: {},
+  }],
+  references: [{ dimensions: ["palette"], colors: ["#ABCDEF"], layouts: [], moods: [] }],
+};
+test("无模型也可发布和访问脱敏示例，访客不能管理链接，撤销立即生效", async (t) => {
+  const f = await fixture(t, {});
+  const author = await f.send("/shares");
+  const guest = await f.send("/shares");
+  assert.ok(author.cookie && guest.cookie && author.cookie !== guest.cookie);
+  const created = await f.send("/shares", exampleRecipe, author.cookie);
+  assert.equal(created.status, 201);
+  assert.match(created.data.id, /^[a-f0-9]{32}$/);
+  assert.ok(created.data.expiresAt > Date.now());
+  const path = "/shares/" + created.data.id;
+  const read = await f.send(path);
+  assert.deepEqual(read.data, { ...created.data, recipe: exampleRecipe });
+  assert.deepEqual((await f.send("/shares", null, guest.cookie)).data, []);
+  assert.deepEqual((await f.send("/shares", null, author.cookie)).data, [created.data]);
+  assert.equal((await f.send(path + "/revoke", {}, guest.cookie)).status, 404);
+  assert.equal((await f.send(path, exampleRecipe, author.cookie)).status, 404);
+  assert.equal((await f.send(path + "/revoke", {}, author.cookie)).status, 200);
+  assert.equal((await f.send(path)).status, 404);
+  assert.deepEqual((await f.send("/shares", null, author.cookie)).data, []);
+  assert.equal(f.calls.length, 0);
+});
+
+test("分享 API 双重白名单、同源检查、大小上限和过期清理不消耗试用点数", async (t) => {
+  const f = await fixture(t);
+  const offer = (recipe, headers) => f.send("/shares", recipe, f.cookie, headers);
+  assert.equal((await offer(exampleRecipe, { origin: "https://other.invalid" })).status, 403);
+  for (const patch of [{ title: "私密" }, { image: "/moon.png" }, { layerColors: { title: "url(test)" } },
+    { layoutVariant: "unknown" }, { colors: ["#123456", "私密"] }]) {
+    const directions = [{ ...exampleRecipe.directions[0], ...patch }];
+    assert.equal((await offer({ ...exampleRecipe, directions })).status, 400);
+  }
+  assert.equal((await offer({ ...exampleRecipe, apiKey: "fixture" })).status, 400);
+  assert.equal((await offer({ ...exampleRecipe, data: "a".repeat(17000) })).status, 413);
+  assert.equal((await offer({ ...exampleRecipe, directions: [] })).status, 400);
+  assert.deepEqual((await f.send("/shares", null, f.cookie)).data, []);
+  const { data } = await offer(exampleRecipe);
+  const now = Date.now;
+  try {
+    Date.now = () => data.expiresAt + 1;
+    assert.equal((await f.send("/shares/" + data.id)).status, 404);
+  } finally { Date.now = now; }
+  assert.equal((await f.send("/shares/" + data.id)).status, 404);
+  assert.equal((await f.get()).available, f.cap.usage.available);
+  assert.equal(f.calls.length, 0);
+});
+
+test("分享数量按会话限制，撤销立即释放名额", async (t) => {
+  const f = await fixture(t, {});
+  const { cookie } = await f.send("/shares");
+  const publish = () => f.send("/shares", exampleRecipe, cookie);
+  const first = await publish();
+  assert.equal(first.status, 201);
+  for (let i = 1; i < 30; i++) assert.equal((await publish()).status, 201);
+  assert.equal((await publish()).status, 429);
+  const visitor = await f.send("/shares");
+  assert.equal((await f.send("/shares", exampleRecipe, visitor.cookie)).status, 201);
+  assert.equal((await f.send("/shares/" + first.data.id + "/revoke", {}, cookie)).status, 200);
+  assert.equal((await publish()).status, 201);
+  assert.equal((await f.send("/shares", null, cookie)).data.length, 30);
+  assert.equal(f.calls.length, 0);
 });

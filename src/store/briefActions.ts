@@ -1,0 +1,330 @@
+import type { ActionContext, CanvasState } from "./canvasState.ts";
+import { quote } from "@core/platform.ts";
+import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
+import type { CanvasNode } from "@core/types.ts";
+import { briefFields } from "@core/briefFacts.ts";
+import {
+  formatBriefSourceLabel,
+  organizeBriefLocally,
+  parseBriefFile,
+  polishBriefLocally,
+} from "@core/briefDocument.ts";
+
+type Actions = Pick<CanvasState,
+  | "applyBriefCommand"
+  | "selectIdea"
+  | "updateBriefText"
+  | "setBriefFact"
+  | "attachBriefDocument"
+  | "removeBriefDocument"
+  | "organizeBrief"
+  | "adoptBriefSuggestion"
+  | "dismissBriefSuggestion"
+  | "restoreBriefOriginal"
+  | "lockBriefSnippet"
+  | "unlockBriefSnippet"
+  | "polishBrief"
+  | "startExploreFromBrief"
+>;
+
+export function createBriefActions(context: ActionContext): Actions {
+  const {
+    get, set, pushHistory, notify, begin, cancel,
+    jobs, fileReads, approve, exploreTarget, scheduleDownstreamExplore,
+  } = context;
+  const commitBrief = (id: number, patch: Partial<CanvasNode>, typing = false) => {
+    const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+    if (!target) return;
+    cancel(id);
+    const next = { ...target, aiSuggestion: undefined, ...patch, status: "ready" as const };
+    set((state) => ({
+      ...(typing ? {} : pushHistory()),
+      nodes: state.nodes.map((n) => n === target ? { ...next, ...briefFields(next) } : n),
+    }));
+    scheduleDownstreamExplore([id], !typing);
+  };
+
+  const requestBrief = async (target: CanvasNode, action: "整理" | "润色") => {
+    const cfg = get().aiConfig;
+    const signal = begin(target.id);
+    try {
+      const price = cfg.platform ? quote(cfg.platform, "plan") : undefined;
+      if (typeof document !== "undefined" &&
+          !(await approve(
+            [], signal, "需求" + action + " · " + (price?.label ?? cfg.model), price?.cost,
+            false, action === "整理" && target.document?.status === "ready" ? target.document.name : undefined,
+          ))) {
+        if (!signal.aborted) jobs.delete(target.id);
+        return;
+      }
+      if (signal.aborted) return;
+      const client = loadedModelClient ?? await loadModelClient();
+      if (signal.aborted) return;
+      set((state) => ({
+        nodes: state.nodes.map((n) => n.id === target.id ? { ...n, status: "running" } : n),
+      }));
+      return { signal, cfg, client };
+    } catch (error) {
+      if (!signal.aborted) {
+        jobs.delete(target.id);
+        notify((error as Error).message);
+      }
+    }
+  };
+
+  return {
+    applyBriefCommand: async (briefId, phrase) => {
+      const clean = phrase.trim();
+      if (!clean) return;
+      const target = get().nodes.find((n) => n.id === briefId && n.kind === "brief");
+      if (!target) return;
+      if (/整理|提炼|摘要|梳理|结构/.test(clean)) {
+        await get().organizeBrief(briefId);
+        return;
+      }
+      if (/润色|改写|精简|生动|专业|扩写|口语/.test(clean)) {
+        const style = /生动|画面|故事/.test(clean)
+          ? "vivid"
+          : /结构|分点|清晰/.test(clean)
+            ? "structured"
+            : "concise";
+        await get().polishBrief(briefId, style);
+        return;
+      }
+      const nextText = target.text?.trim() ? `${target.text.trim()}\n补充要求：${clean}` : clean;
+      get().updateBriefText(briefId, nextText);
+      await get().organizeBrief(briefId);
+    },
+    selectIdea: (id, idea) => {
+      const target = get().nodes.find((n) => n.id === id);
+      if (!target) return;
+      const nextIdea = target.idea === idea ? "" : idea;
+      set((s) => ({
+        ...pushHistory(),
+        nodes: s.nodes.map((n) => (n.id === id ? { ...n, idea: nextIdea } : n)),
+      }));
+      notify(
+        nextIdea ? `已选用创意切入点「${nextIdea}」，已更新输入` : "已取消创意切入点，已更新输入",
+      );
+      scheduleDownstreamExplore([id]);
+    },
+
+    updateBriefText: (id, text) => commitBrief(id, { text }, true),
+
+    setBriefFact: (id, key, value) => {
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      const facts = { ...target.lockedFacts };
+      if (value?.trim()) facts[key] = value.trim();
+      else delete facts[key];
+      commitBrief(id, { lockedFacts: Object.keys(facts).length ? facts : undefined });
+    },
+
+    attachBriefDocument: async (id, file) => {
+      if (!get().nodes.some((n) => n.id === id && n.kind === "brief")) return;
+      const token = Symbol();
+      fileReads.set(id, token);
+      cancel(id);
+      scheduleDownstreamExplore([id], false);
+      const doc = await parseBriefFile(file);
+      if (fileReads.get(id) !== token) return;
+      fileReads.delete(id);
+      commitBrief(id, { document: doc });
+      if (doc.status === "error") notify("文档「" + doc.name + "」" + doc.error);
+      else notify("已读取文档「" + doc.name + "」");
+    },
+
+    removeBriefDocument: (id) => {
+      fileReads.delete(id);
+      commitBrief(id, { document: undefined });
+    },
+
+    organizeBrief: async (id) => {
+      const { nodes, aiConfig } = get();
+      const target = nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      if (fileReads.has(id)) return notify("文档读取中，请稍后再试");
+      const hasDoc = target.document?.status === "ready";
+      const hasText = Boolean(target.text?.trim());
+      if (!hasDoc && !hasText) {
+        notify("请先输入关键词或添加需求文档");
+        return;
+      }
+
+      if (aiConfig.enabled) {
+        const job = await requestBrief(target, "整理");
+        if (!job || job.signal.aborted) return;
+        const res = await job.client.organizeBriefWithAi(job.cfg, {
+          text: target.text,
+          docContent: hasDoc ? target.document?.content : undefined,
+          docName: target.document?.name,
+          lockedSnippets: target.lockedSnippets,
+        }, job.signal);
+        if (job.signal.aborted) return;
+        jobs.delete(id);
+        if (!res.data) {
+          set((s) => ({
+            nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "error" } : n)),
+          }));
+          notify(`AI 整理失败：${res.error || "请检查模型配置"}`);
+          return;
+        }
+        set((s) => ({
+          nodes: s.nodes.map((n) =>
+            n.id === id
+              ? {
+                  ...n,
+                  status: "ready",
+                  aiSuggestion: {
+                    text: res.data!.summary,
+                    title: res.data!.title,
+                    sourceLabel: formatBriefSourceLabel(target.document, target.text),
+                  },
+                }
+              : n,
+          ),
+        }));
+        notify("已生成 AI 整理建议，确认后可采用");
+        return;
+      }
+
+      const local = organizeBriefLocally(target.text, target.document, target.lockedSnippets);
+      set((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                status: "ready",
+                aiSuggestion: local,
+              }
+            : n,
+        ),
+      }));
+      notify("已生成整理建议（本机模式）");
+    },
+
+    adoptBriefSuggestion: (id) => {
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target?.aiSuggestion) return;
+      commitBrief(id, {
+        originalText: target.originalText ?? target.text ?? "",
+        text: target.aiSuggestion.text,
+        adoptedSuggestion: true,
+      });
+      notify("已采用整理建议");
+    },
+
+    dismissBriefSuggestion: (id) => {
+      set((s) => ({
+        nodes: s.nodes.map((n) => (n.id === id ? { ...n, aiSuggestion: undefined } : n)),
+      }));
+    },
+
+    restoreBriefOriginal: (id) => {
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target || target.originalText === undefined) return;
+      commitBrief(id, {
+        text: target.originalText,
+        originalText: undefined,
+        adoptedSuggestion: false,
+      });
+      notify("已恢复原文");
+    },
+
+    lockBriefSnippet: (id, snippet) => {
+      const clean = snippet.trim();
+      if (!clean) return;
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      const existing = target.lockedSnippets || [];
+      if (existing.includes(clean)) {
+        notify("该片段已在锁定列表中");
+        return;
+      }
+      commitBrief(id, { lockedSnippets: [...existing, clean] });
+      notify(`已锁定原文「${clean.slice(0, 16)}」`);
+    },
+
+    unlockBriefSnippet: (id, snippet) => {
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      commitBrief(id, { lockedSnippets: (target.lockedSnippets || []).filter((s) => s !== snippet) });
+    },
+
+    polishBrief: async (id, style = "concise", snippet) => {
+      const { nodes, aiConfig } = get();
+      const target = nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target?.text?.trim()) {
+        notify("请先输入需求文字再润色");
+        return;
+      }
+      if (fileReads.has(id)) return notify("文档读取中，请稍后再试");
+      let text: string;
+      if (aiConfig.enabled) {
+        const job = await requestBrief(target, "润色");
+        if (!job || job.signal.aborted) return;
+        const res = await job.client.polishBriefWithAi(job.cfg, {
+          text: target.text, snippet, style,
+        }, job.signal);
+        if (job.signal.aborted) return;
+        jobs.delete(id);
+        if (!res.data) {
+          set((s) => ({
+            nodes: s.nodes.map((n) => n.id === id ? { ...n, status: "error" } : n),
+          }));
+          return notify("AI 润色失败：" + (res.error || "请检查模型配置"));
+        }
+        text = res.data.text;
+      } else {
+        text = polishBriefLocally(target.text, style, snippet);
+      }
+      commitBrief(id, {
+        originalText: target.originalText ?? target.text,
+        text, adoptedSuggestion: true,
+      });
+      notify(aiConfig.enabled ? "已完成润色" : "已完成润色（本机模式）");
+    },
+
+    startExploreFromBrief: (id) => {
+      const { nodes } = get();
+      const target = nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      if (fileReads.has(id)) return notify("文档读取中，请稍后再试");
+      const hasDoc = target.document?.status === "ready";
+      const hasText = Boolean(target.text?.trim());
+      if (!hasDoc && !hasText) {
+        notify("请先输入关键词或添加需求文档");
+        return;
+      }
+
+      const existingEdge = exploreTarget(id);
+      if (existingEdge === null) return;
+      if (existingEdge) {
+        set({ selectedIds: [existingEdge.to] });
+        void get().runExplore(existingEdge.to);
+        return;
+      }
+
+      const genId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const genNode: CanvasNode = {
+        id: genId,
+        kind: "generate",
+        x: target.x + target.width + 90,
+        y: target.y,
+        width: 668,
+        source: "待探索",
+        status: "idle",
+        directions: [],
+        borrowIdx: 0,
+        keepIdx: 0,
+      };
+      set((s) => ({
+        ...pushHistory(),
+        nodes: [...s.nodes, genNode],
+        edges: [...s.edges, { from: id, to: genId }],
+        selectedIds: [genId],
+      }));
+      void get().runExplore(genId);
+    },
+  };
+}

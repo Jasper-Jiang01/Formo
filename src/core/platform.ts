@@ -1,4 +1,4 @@
-import type { AiConfig } from "./aiClient.ts";
+import type { AiConfig } from "./aiConfig.ts";
 
 export const qualityNames = { fast: "快速", balanced: "均衡", high: "高质量" } as const;
 export const taskNames = {
@@ -19,6 +19,7 @@ export type Offer = {
   backup?: string;
   units: number;
   version: string;
+  promptVersion?: string;
 };
 export type Catalog = Record<Quality, Partial<Record<CloudTask, Offer>>>;
 export type Usage = {

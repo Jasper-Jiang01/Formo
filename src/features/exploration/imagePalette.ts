@@ -1,12 +1,13 @@
 /**
  * 参考图氛围提取与映射引擎 (Reference Image Palette Engine)
  *
- * 1. 纯算法 OKLab 色彩聚类（零外部依赖、零视觉模型费用），从像素数组抽取 5–6 个具代表性的主色；
+ * 1. 基于 quantize (MMCQ 中位切分算法) + OKLab 感知空间去重聚类，从像素数组抽取 5–6 个具代表性的主色；
  * 2. 自动基于同一张参考图生成两套对比鲜明且对比度合格的设计方案：
  *    - 「参考图 · 轻盈浅调」
  *    - 「参考图 · 浓郁深调」
  */
 
+import quantize from 'quantize';
 import type { ColorProposal, PaletteSnapshot, ReferenceSwatch } from './types.ts';
 import {
   hexToOklch,
@@ -17,16 +18,15 @@ import {
 import { mapSnapshotToTheme } from './presets.ts';
 
 /**
- * 从 RGBA 像素数组（如 Canvas ImageData.data）中做感知空间去重聚类，
+ * 从 RGBA 像素数组（如 Canvas ImageData.data）中做 MMCQ 中位切分聚类与 OKLab 感知去重，
  * 产出按视觉权重排序的 5–6 个主色。
  */
 export function quantizeRgbaToSwatches(
   rgba: Uint8ClampedArray | number[],
   maxColors = 6
 ): ReferenceSwatch[] {
-  // 先量化到 24-level 粗桶聚合，兼顾速度与精度
-  const bucketMap = new Map<string, { r: number; g: number; b: number; count: number }>();
-  let totalValid = 0;
+  const pixels: [number, number, number][] = [];
+  const exactCounts = new Map<string, number>();
 
   for (let i = 0; i + 3 < rgba.length; i += 4) {
     const a = rgba[i + 3]!;
@@ -34,36 +34,42 @@ export function quantizeRgbaToSwatches(
     const r = rgba[i]!;
     const g = rgba[i + 1]!;
     const b = rgba[i + 2]!;
-    const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
-    const entry = bucketMap.get(key);
-    if (entry) {
-      entry.r += r;
-      entry.g += g;
-      entry.b += b;
-      entry.count += 1;
-    } else {
-      bucketMap.set(key, { r, g, b, count: 1 });
-    }
-    totalValid += 1;
+    pixels.push([r, g, b]);
+    const hex = rgbToHex({ r, g, b });
+    exactCounts.set(hex, (exactCounts.get(hex) ?? 0) + 1);
   }
 
+  const totalValid = pixels.length;
   if (totalValid === 0) {
     throw new Error('参考图中未提取到有效不透明像素');
   }
 
-  // 计算每桶均值 Hex，并按像素占比与轻微彩度加权排序（防止纯灰白淹没强调色）
-  const candidates = [...bucketMap.values()]
-    .map((b) => {
-      const hex = rgbToHex({
-        r: b.r / b.count,
-        g: b.g / b.count,
-        b: b.b / b.count,
-      });
-      const weight = b.count / totalValid;
+  // 极少像素或极少唯一色时直接使用精确计数，避免 MMCQ 在超小样本下过早合并
+  let candidates: { hex: string; weight: number; score: number }[];
+  if (exactCounts.size <= Math.max(maxColors, 8) || totalValid < 16) {
+    candidates = [...exactCounts.entries()].map(([hex, count]) => {
+      const weight = count / totalValid;
       const { C } = hexToOklch(hex);
       return { hex, weight, score: weight * (1 + C * 2.4) };
-    })
-    .sort((a, b) => b.score - a.score);
+    });
+  } else {
+    const colorMap = quantize(pixels, Math.min(24, Math.max(maxColors * 3, 12)));
+    const boxes = colorMap
+      ? colorMap.vboxes.map(({ color, vbox }) => ({
+          color,
+          count: Math.max(1, vbox.count()),
+        }))
+      : [];
+    const boxTotal = boxes.reduce((sum, entry) => sum + entry.count, 0) || totalValid;
+    candidates = boxes.map(({ color, count }) => {
+      const hex = rgbToHex({ r: color[0], g: color[1], b: color[2] });
+      const weight = count / boxTotal;
+      const { C } = hexToOklch(hex);
+      return { hex, weight, score: weight * (1 + C * 2.4) };
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
 
   // OKLab 最小距离过滤，确保抽出的色板互不重复
   const picked: ReferenceSwatch[] = [];

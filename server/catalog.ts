@@ -15,6 +15,7 @@ export interface Candidate {
   model: string;
   provider: string;
   units: number;
+  jsonSchema: boolean;
 }
 export type Plan = { offer: Offer; primary: Candidate; backup?: Candidate };
 const providers = {
@@ -59,7 +60,9 @@ function candidate(
     task === "plan" ? 1 : task === "vision" ? 2 : 5,
   );
   if (!units) return;
-  return { url: service.url, key, model, provider: service.name, units };
+  const jsonSchema = (task === "plan" || task === "vision") &&
+    (env[slot + "_JSON_SCHEMA"] ?? env[prefix + "_JSON_SCHEMA"]) === "1";
+  return { url: service.url, key, model, provider: service.name, units, jsonSchema };
 }
 export function buildCatalog(env: Env) {
   const catalog = defaultCatalog();
@@ -75,11 +78,13 @@ export function buildCatalog(env: Env) {
       const { model, provider } = primary;
       const alt = backup && backup.provider + " / " + backup.model;
       const units = Math.max(primary.units, backup?.units ?? 0);
+      const promptVersion = task === "plan" || task === "vision" ? "canvas.v1" : undefined;
       const version = createHash("sha256")
-        .update(JSON.stringify([quality, task, provider, model, alt, primary.units, backup?.units]))
+        .update(JSON.stringify([quality, task, provider, model, alt, primary.units, backup?.units,
+          promptVersion, primary.jsonSchema, backup?.jsonSchema]))
         .digest("hex")
         .slice(0, 20);
-      const offer = { model, provider, units, backup: alt, version };
+      const offer = { model, provider, units, backup: alt, version, promptVersion };
       catalog[quality][task] = offer;
       plans.set(version, { offer, primary, backup });
     }

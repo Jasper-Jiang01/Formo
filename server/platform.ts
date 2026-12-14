@@ -1,7 +1,9 @@
+import { ShareRepository } from "./shares.ts";
+import { prepareChat, responseFormat, validatedContent, type ChatPlan } from "./prompts/v1.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Connect } from "vite";
+import type { RequestListener } from "node:http";
 import { type CloudTask, type Quality } from "../src/core/platform.ts";
 import { buildCatalog, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
@@ -13,61 +15,11 @@ function valid(condition: unknown, message = "请求参数无效"): asserts cond
 const isText = (s: unknown, max: number): s is string =>
   typeof s === "string" && s.length <= max && !!s.trim();
 const png = (v: unknown) => typeof v === "string" && /^data:image\/png;base64,[\w+/]+=*$/.test(v);
-function prepare(task: CloudTask, input: Dict, quality: Quality) {
+function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string; bodies: Dict[]; chat?: ChatPlan } {
   valid(input && typeof input === "object" && !Array.isArray(input));
-  const chat = task === "plan" || task === "vision";
-  if (chat) {
-    const { messages: m } = input;
-    valid(
-      Array.isArray(m) &&
-        m.length === 2 &&
-        m[0]?.role === "system" &&
-        m[1]?.role === "user" &&
-        isText(m[0].content, 6000),
-    );
-    const user = m[1].content;
-    valid(
-      input.max_tokens === 240
-        ? task === "vision" && Array.isArray(user)
-        : Number.isInteger(input.directionCount) &&
-            Number(input.directionCount) >= 1 &&
-            Number(input.directionCount) <= 4,
-    );
-    valid(
-      isText(user, 12000) ||
-        (task === "vision" &&
-          Array.isArray(user) &&
-          user.length <= 12 &&
-          user.length > 1 &&
-          user[0]?.type === "text" &&
-          isText(user[0].text, 12000) &&
-          user
-            .slice(1)
-            .every(
-              (part) =>
-                part?.type === "image_url" &&
-                typeof part.image_url?.url === "string" &&
-                /^data:image\/jpeg;base64,[\w+/]+=*$/.test(part.image_url.url),
-            )),
-    );
-    const content =
-      typeof user === "string"
-        ? user
-        : [
-            { type: "text", text: user[0].text },
-            ...user
-              .slice(1)
-              .map((part) => ({ type: "image_url", image_url: { url: part.image_url.url } })),
-          ];
-    const body: Dict = {
-      messages: [
-        { role: "system", content: m[0].content },
-        { role: "user", content },
-      ],
-      temperature: input.max_tokens === 240 ? 0.35 : 0.65,
-      max_tokens: input.max_tokens === 240 ? 240 : quality === "high" ? 1400 : 900,
-    };
-    return { path: "/chat/completions", bodies: [body] };
+  if (task === "plan" || task === "vision") {
+    const chat = prepareChat(task, input, quality);
+    return { path: "/chat/completions", chat, bodies: [chat.payload] };
   }
   const multipart = task === "mask" || task === "extend";
   const { image, mask, image_size: size } = input;
@@ -99,33 +51,12 @@ function prepare(task: CloudTask, input: Dict, quality: Quality) {
   return { path: multipart ? "/images/edits" : "/images/generations", bodies };
 }
 // Only return the fields the canvas consumes. Never forward arbitrary provider errors or metadata.
-function output(raw: Dict, chat: boolean, analysis: boolean, count: number) {
+function output(raw: Dict, chat?: ChatPlan) {
   if (chat) {
     const content = (raw.choices as { message?: { content?: string } }[])?.[0]?.message?.content;
     if (!isText(content, 40000)) return;
-    let obj;
-    try {
-      obj = JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1));
-    } catch {
-      return;
-    }
-    const tags = (v: unknown) => Array.isArray(v) && v.some((t) => isText(t, 128));
-    if (
-      analysis
-        ? !(isText(obj?.paletteName, 128) || tags(obj?.layouts) || tags(obj?.moodTags))
-        : !Array.isArray(obj?.directions) ||
-          obj.directions.length < count ||
-          obj.directions
-            .slice(0, count)
-            .some(
-              (d: Dict) =>
-                ![d?.concept, d?.title, d?.imagePrompt, d?.rationale].some((val) =>
-                  isText(val, 4000),
-                ),
-            )
-    )
-      return;
-    return { choices: [{ message: { content } }] };
+    const checked = validatedContent(chat, content);
+    return checked ? { choices: [{ message: { content: checked } }] } : undefined;
   }
   const image = ((raw.images ?? raw.data) as { url?: string; b64_json?: string }[])?.[0];
   if (
@@ -147,10 +78,11 @@ function storagePath() {
 export function createPlatform(
   env: Record<string, string>,
   options: { file?: string; transport?: typeof fetch } = {},
-): Connect.NextHandleFunction {
+): RequestListener {
   const { catalog, plans } = buildCatalog(env);
   const transport = options.transport ?? fetch;
   let tracker: Budget | undefined;
+  let shares: ShareRepository | undefined;
   return async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/json");
@@ -172,7 +104,8 @@ export function createPlatform(
           (!req.headers.origin || !req.headers["content-type"]?.startsWith("application/json")))
       )
         throw new Rejected(403, "请从画布发起请求");
-      if (!plans.size) {
+      const sharing = url === "/shares" || url.startsWith("/shares/");
+      if (!plans.size && !sharing) {
         const usage = { limit: 0, available: 0, held: 0, resetsAt: "", recent: [] };
         if (!post && url === "/capabilities") return send(200, { catalog, usage, maxTask: 0 });
         if (!post && url === "/usage") return send(200, usage);
@@ -183,6 +116,10 @@ export function createPlatform(
         req.headers.cookie?.match(/(?:^|;\s*)altera_guest=([^;]+)/)?.[1],
       );
       if (cookie) res.setHeader("Set-Cookie", cookie);
+      if (sharing) {
+        shares ??= new ShareRepository(budget.db);
+        return send(post && url === "/shares" ? 201 : 200, await shares.handle(req, url, user));
+      }
       if (!post) {
         if (url === "/capabilities")
           return send(200, { catalog, usage: budget.usage(user), maxTask: budget.maxTask });
@@ -223,7 +160,8 @@ export function createPlatform(
       );
       const { requestId: id, version, task, quality, body } = request;
       const plan = plans.get(version);
-      if (!plan || !Object.hasOwn(catalog, quality) || catalog[quality][task]?.version !== version)
+      if (!plan || !Object.hasOwn(catalog, quality) || !Object.hasOwn(catalog[quality], task) ||
+          catalog[quality][task]?.version !== version)
         throw new Rejected(409, "平台能力已变化，请刷新后重试");
       const work = prepare(task, body, quality);
       const count = work.bodies.length;
@@ -250,7 +188,9 @@ export function createPlatform(
             "Content-Type": "application/json",
             Authorization: "Bearer " + candidate.key,
           };
-        const data = serializeRequest(work.path, { ...payload, model: candidate.model }, headers);
+        const format = candidate.jsonSchema && work.chat
+          ? { response_format: responseFormat(work.chat.schema) } : {};
+        const data = serializeRequest(work.path, { ...payload, ...format, model: candidate.model }, headers);
         let status = 0,
           raw: Dict = {};
         spend += candidate.units;
@@ -268,12 +208,7 @@ export function createPlatform(
           status = response.status;
           if (response.ok) raw = (await response.json()) || {};
           else await response.body?.cancel();
-          const result = output(
-            raw,
-            work.path === "/chat/completions",
-            payload.max_tokens === 240,
-            Number(body.directionCount ?? 1),
-          );
+          const result = output(raw, work.chat);
           return { result, status, model: candidate.model, units: candidate.units };
         } finally {
           budget.attempt(

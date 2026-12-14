@@ -1,4 +1,4 @@
-import type { LockedFacts } from "./types.ts";
+import type { CanvasNode, LockedFacts } from "./types.ts";
 
 // Pull only facts the user actually wrote. Unknown fields stay empty; never invent years or places.
 const stop = "[^，,。；;！!？?\\n「」“”\"【】]";
@@ -46,4 +46,30 @@ export function briefSummary(text: string) {
     .replace(/^(?:请|帮我|给我|麻烦)?(?:做|设计|生成|画|出|来|制作)(?:一|几|两|[0-9])?(?:张|个|份|版|套)?/, "")
     .trim();
   return (core || first).slice(0, 14);
+}
+
+// Keep editable inputs separate from confirmed locks. Recompute suggestions from
+// the current text and attachment rather than accumulating facts on each key.
+export function briefContent(brief: CanvasNode) {
+  return [brief.text?.trim(), brief.document?.status === "ready" ? brief.document.content : ""]
+    .filter(Boolean).join("\n");
+}
+
+export function briefFields(brief: CanvasNode) {
+  const facts = extractBriefFacts(briefContent(brief));
+  const locks = Object.values(brief.lockedFacts ?? {}).filter((v) => v?.trim());
+  return {
+    title: brief.lockedFacts?.title || facts.title || briefSummary(brief.text || "") ||
+      (brief.document?.status === "ready" ? brief.document.name.replace(/\.[^.]+$/, "") : ""),
+    lockedCount: locks.length + (brief.lockedSnippets?.length ?? 0),
+    savedAt: Date.now(),
+  };
+}
+
+export function explorationBrief(brief?: CanvasNode) {
+  if (!brief) return;
+  const text = briefContent(brief);
+  const required = brief.lockedSnippets?.length
+    ? "必须保留的原文：" + brief.lockedSnippets.join("；") : "";
+  return { ...brief, text: [text, required].filter(Boolean).join("\n") };
 }

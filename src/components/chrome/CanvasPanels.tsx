@@ -2,7 +2,7 @@ import { exportReviewPosterPng } from "@core/exportImage.ts";
 import type { DirectionItem } from "@core/types.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useId, useMemo, useState } from "react";
-import { sourceLabel, mixArtwork } from "@core/directions.ts";
+import { sourceLabel, planArtworkMix } from "@core/directions.ts";
 import { renderArtworkSvg, type ArtworkSpec } from "@core/posterSvg.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
@@ -28,7 +28,7 @@ export function ImageApproval() {
   });
   if (!approval) return null;
   const excluded = omitted.forApproval === approval.id ? omitted.indexes : [];
-  const { photos, model, resolve, estimate, fullImage } = approval;
+  const { photos, model, resolve, estimate, fullImage, attachment } = approval;
   const selected = photos.length - excluded.length;
   const over = estimate !== undefined && available !== undefined && estimate > available;
   const upload = selected
@@ -47,14 +47,16 @@ export function ImageApproval() {
         <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/70" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,480px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl">
           <Dialog.Title className="text-base font-semibold text-ink">
-            {selected ? "确认发送 " + selected + " 张图片" : "确认本次生成"}
+            {selected ? "确认发送 " + selected + " 张图片" : "确认使用模型"}
           </Dialog.Title>
           <Dialog.Description className="my-2 break-all text-xs leading-relaxed text-ink-2">
             {baseUrl} · {model}
+            {attachment && <><br />本次任务会使用附件「{attachment}」的正文，请确认可发送给模型。</>}
             <br />
             {estimate !== undefined
               ? (available !== undefined ? "今日剩余 " + available + " 点。" : "") + upload
-              : "读图规划发送缩略图。执行图像编辑时另发送高分辨率主图。模型服务可能收费，取消勾选仍保留本机分析结果。"}
+              : upload + "模型服务可能收费，费用以服务商账单为准。" +
+                (selected ? "执行图像编辑时另发送高分辨率主图。" : "")}
           </Dialog.Description>
           {over && (
             <p className="mb-3 text-xs text-amber-500">
@@ -105,7 +107,7 @@ export function ImageApproval() {
               }
             >
               {!photos.length
-                ? "确认生成"
+                ? "确认发送"
                 : excluded.length === photos.length
                   ? "仅发送任务信息"
                   : "确认发送"}
@@ -123,7 +125,8 @@ export function MixPanel() {
   const apply = useCanvasStore((s) => s.composeCrossBranchMix);
   const [pct, setPct] = useState(60);
   const [gray, setGray] = useState(false);
-  const result = useMemo(() => layout && color && mixArtwork(layout, color), [layout, color]);
+  const plan = useMemo(() => layout && color && planArtworkMix(layout, color), [layout, color]);
+  const result = plan?.artwork;
   if (!layout && !color) return null;
   const valid =
     layout && color && result && !layout.artwork.isAiGeneratedImage && !layout.artwork.nativeSize;
@@ -188,8 +191,11 @@ export function MixPanel() {
           <p className="mt-3 leading-relaxed text-ink-2">
             保留版式稿的文字、位置与主图。已锁定本次来源版本，换版后需重新点选。
           </p>
+          {plan?.blocked && <p role="alert" className="mt-2 text-rose-400">{plan.blocked}</p>}
+          {plan?.note && <p className="mt-2 text-jade">{plan.note}</p>}
           <button
-            className="mt-3 w-full rounded-xl bg-primary py-2 font-medium text-primary-foreground"
+            disabled={!!plan?.blocked}
+            className="mt-3 w-full rounded-xl bg-primary py-2 font-medium text-primary-foreground disabled:opacity-50"
             onClick={apply}
           >
             确认生成组合稿 D

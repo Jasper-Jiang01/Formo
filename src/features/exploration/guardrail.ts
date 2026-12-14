@@ -6,12 +6,46 @@
  * 3) 对所有绑定父背景的 text 色桶执行 WCAG 4.5:1 自动微调兜底。
  */
 
-import type { ColorProposal, PaletteSnapshot } from './types.ts';
+import type { ColorProposal, PaletteSnapshot, SemanticColorToken } from './types.ts';
 import { ensureContrast, normalizeHex, oklabDistance } from './colorUtils.ts';
 
 export interface GuardrailOptions {
   minTextContrast?: number;
   minDirectionDistance?: number;
+}
+
+export const MIN_DIRECTION_DISTANCE = 0.08;
+
+export function meanColorDistance(keys: string[], a: Record<string, string>, b: Record<string, string>) {
+  const total = keys.reduce((sum, key) => sum + oklabDistance(a[key]!, b[key]!), 0);
+  return total / Math.max(1, keys.length);
+}
+
+// Both the palette engine and the canvas supply role-to-background bindings.
+export function repairTokenContrast(
+  tokens: Pick<SemanticColorToken, 'id' | 'role' | 'on'>[],
+  colors: Record<string, string>,
+  minRatio = 4.5,
+  fixed: ReadonlySet<string> = new Set(),
+) {
+  const tokenMap = { ...colors };
+  const canvas = tokens.find((t) => t.role === 'canvas_bg');
+  const fallback = canvas ? tokenMap[canvas.id]! : '#FFFFFF';
+  let contrastFixes = 0;
+  const conflicts: string[] = [];
+  for (const token of tokens) {
+    if (token.role !== 'text') continue;
+    const bg = (token.on ? tokenMap[token.on] : undefined) ?? fallback;
+    const result = ensureContrast(tokenMap[token.id]!, bg, minRatio);
+    if (!result.adjusted) continue;
+    if (fixed.has(token.id)) {
+      conflicts.push(token.id);
+      continue;
+    }
+    tokenMap[token.id] = result.hex;
+    contrastFixes++;
+  }
+  return { tokenMap, contrastFixes, conflicts };
 }
 
 export function validateAndRepairProposals(
@@ -20,7 +54,7 @@ export function validateAndRepairProposals(
   options: GuardrailOptions = {}
 ): [ColorProposal, ColorProposal] {
   const minTextContrast = options.minTextContrast ?? 4.5;
-  const minDirectionDistance = options.minDirectionDistance ?? 0.08;
+  const minDirectionDistance = options.minDirectionDistance ?? MIN_DIRECTION_DISTANCE;
 
   const repaired = proposals.map((proposal, index): ColorProposal => {
     const cleanMap: Record<string, string> = {};
@@ -37,31 +71,8 @@ export function validateAndRepairProposals(
       cleanMap[token.id] = norm;
     }
 
-    // 找到画布主背景作为无显式父背景文字的兜底参考
-    const canvasBgToken = snapshot.tokens.find((t) => t.role === 'canvas_bg');
-    const fallbackBgHex = canvasBgToken ? cleanMap[canvasBgToken.id]! : '#FFFFFF';
-
-    // 2) WCAG 4.5:1 对比度护栏：逐一校验所有 text 色桶相对其真实父背景的可读性
-    let contrastFixes = 0;
-    for (const token of snapshot.tokens) {
-      if (token.role !== 'text') continue;
-      const bgHex = (token.on ? cleanMap[token.on] : undefined) ?? fallbackBgHex;
-      const { hex: safeHex, adjusted } = ensureContrast(
-        cleanMap[token.id]!,
-        bgHex,
-        minTextContrast
-      );
-      if (adjusted) {
-        cleanMap[token.id] = safeHex;
-        contrastFixes += 1;
-      }
-    }
-
-    return {
-      ...proposal,
-      tokenMap: cleanMap,
-      contrastFixes,
-    };
+    const { tokenMap, contrastFixes } = repairTokenContrast(snapshot.tokens, cleanMap, minTextContrast);
+    return { ...proposal, tokenMap, contrastFixes };
   }) as [ColorProposal, ColorProposal];
 
   // 3) 检查两版方向是否实质雷同（重点对比底色、表面、强调色）
@@ -70,14 +81,9 @@ export function validateAndRepairProposals(
   );
   const tokensToCompare = keyTokens.length > 0 ? keyTokens : snapshot.tokens;
 
-  let totalDistance = 0;
-  for (const t of tokensToCompare) {
-    totalDistance += oklabDistance(
-      repaired[0].tokenMap[t.id]!,
-      repaired[1].tokenMap[t.id]!
-    );
-  }
-  const avgDistance = totalDistance / Math.max(1, tokensToCompare.length);
+  const avgDistance = meanColorDistance(
+    tokensToCompare.map((t) => t.id), repaired[0].tokenMap, repaired[1].tokenMap
+  );
 
   if (avgDistance < minDirectionDistance) {
     throw new Error('生成的两套配色方向过于接近，已拦截，请重新生成或补充更具体的对比描述');

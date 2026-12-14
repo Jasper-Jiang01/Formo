@@ -77,6 +77,7 @@ function previewReason(
   if (!dir?.artwork) return label ? "方向 " + label + " 暂不可用，请切换方向" : "等待探索生成方向";
   if (dir.error) return "本次生成失败，保留上次方向";
   if (source.status === "running") return "正在生成，暂时显示上一版";
+  if (source.status === "error") return "上游生成失败，保留上次预览";
   if (source.stale) return "上游待更新，保留当前预览";
   return "跟随方向 " + dir.label + " · v" + (dir.version ?? 1);
 }
@@ -114,7 +115,7 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
           : dir?.artwork
         : undefined;
     const artwork = art ?? (same || !src ? n.artwork : undefined);
-    const unavailable = !art || src?.stale || src?.status === "running" || !!dir?.error;
+    const unavailable = !art || src?.stale || src?.status === "running" || src?.status === "error" || !!dir?.error;
     const stale = !!(artwork && unavailable);
     const reason = previewReason(src, n, dir, label);
     const editLink = {

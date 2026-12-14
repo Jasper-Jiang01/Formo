@@ -1,7 +1,16 @@
 /**
- * 色彩工具库（零外部依赖）
+ * 色彩工具库（基于 culori 感知色彩空间）
  * 提供 Hex 规范化、WCAG 2.1 对比度计算、OKLab/OKLCH 感知空间转换与自动对比度护栏
  */
+import {
+  clampChroma,
+  converter,
+  differenceEuclidean,
+  formatHex,
+  parse,
+  wcagContrast,
+  wcagLuminance,
+} from 'culori';
 
 export interface RGB {
   r: number; // 0..255
@@ -21,6 +30,11 @@ export interface OKLCH {
   H: number; // 0..360
 }
 
+const toRgb = converter('rgb');
+const toOklab = converter('oklab');
+const toOklch = converter('oklch');
+const oklabDiff = differenceEuclidean('oklab');
+
 export function normalizeHex(input: string): string | null {
   if (typeof input !== 'string') return null;
   const trimmed = input.trim().replace(/^#/, '');
@@ -37,117 +51,92 @@ export function normalizeHex(input: string): string | null {
   return null;
 }
 
-export function hexToRgb(hex: string): RGB {
+function requireHex(hex: string): string {
   const norm = normalizeHex(hex);
   if (!norm) {
     throw new Error(`Invalid hex color: ${hex}`);
   }
-  const value = parseInt(norm.slice(1), 16);
+  return norm;
+}
+
+export function hexToRgb(hex: string): RGB {
+  const norm = requireHex(hex);
+  const parsed = toRgb(parse(norm));
+  if (!parsed) {
+    throw new Error(`Invalid hex color: ${hex}`);
+  }
   return {
-    r: (value >> 16) & 0xff,
-    g: (value >> 8) & 0xff,
-    b: value & 0xff,
+    r: Math.round(Math.max(0, Math.min(1, parsed.r)) * 255),
+    g: Math.round(Math.max(0, Math.min(1, parsed.g)) * 255),
+    b: Math.round(Math.max(0, Math.min(1, parsed.b)) * 255),
   };
 }
 
 export function rgbToHex({ r, g, b }: RGB): string {
-  const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
-  const toHex = (n: number) => clampByte(n).toString(16).padStart(2, '0');
-  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
-}
-
-function srgbChannelToLinear(c255: number): number {
-  const c = c255 / 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
-function linearChannelToSrgb(c: number): number {
-  const clamped = Math.max(0, Math.min(1, c));
-  const s = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
-  return Math.round(s * 255);
+  const clamp01 = (n: number) => Math.max(0, Math.min(255, Math.round(n))) / 255;
+  return (
+    formatHex({
+      mode: 'rgb',
+      r: clamp01(r),
+      g: clamp01(g),
+      b: clamp01(b),
+    }) || '#000000'
+  ).toUpperCase();
 }
 
 /** WCAG 2.1 相对亮度 (0..1) */
 export function relativeLuminance(hex: string): number {
-  const { r, g, b } = hexToRgb(hex);
-  const R = srgbChannelToLinear(r);
-  const G = srgbChannelToLinear(g);
-  const B = srgbChannelToLinear(b);
-  return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  return wcagLuminance(requireHex(hex));
 }
 
 /** WCAG 2.1 对比度 (1..21) */
 export function contrastRatio(hexA: string, hexB: string): number {
-  const l1 = relativeLuminance(hexA);
-  const l2 = relativeLuminance(hexB);
-  const lighter = Math.max(l1, l2);
-  const darker = Math.min(l1, l2);
-  return (lighter + 0.05) / (darker + 0.05);
+  return wcagContrast(requireHex(hexA), requireHex(hexB));
 }
 
-/** sRGB -> OKLab（Björn Ottosson 标准矩阵） */
+/** sRGB -> OKLab */
 export function hexToOklab(hex: string): OKLab {
-  const { r, g, b } = hexToRgb(hex);
-  const lr = srgbChannelToLinear(r);
-  const lg = srgbChannelToLinear(g);
-  const lb = srgbChannelToLinear(b);
-
-  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-
+  const lab = toOklab(requireHex(hex));
   return {
-    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    L: lab?.l ?? 0,
+    a: lab?.a ?? 0,
+    b: lab?.b ?? 0,
   };
 }
 
 export function oklabToHex(lab: OKLab): string {
-  const l_ = lab.L + 0.3963377774 * lab.a + 0.2158037573 * lab.b;
-  const m_ = lab.L - 0.1055613458 * lab.a - 0.0638541728 * lab.b;
-  const s_ = lab.L - 0.0894841775 * lab.a - 1.291485548 * lab.b;
-
-  const l = l_ * l_ * l_;
-  const m = m_ * m_ * m_;
-  const s = s_ * s_ * s_;
-
-  const lr = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-  const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-  const lb = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
-
-  return rgbToHex({
-    r: linearChannelToSrgb(lr),
-    g: linearChannelToSrgb(lg),
-    b: linearChannelToSrgb(lb),
-  });
+  const safe = clampChroma(
+    { mode: 'oklab', l: Math.max(0, Math.min(1, lab.L)), a: lab.a, b: lab.b },
+    'oklab'
+  );
+  return (formatHex(safe) || '#000000').toUpperCase();
 }
 
 export function hexToOklch(hex: string): OKLCH {
-  const { L, a, b } = hexToOklab(hex);
-  const C = Math.sqrt(a * a + b * b);
-  let H = (Math.atan2(b, a) * 180) / Math.PI;
-  if (H < 0) H += 360;
-  return { L, C, H };
+  const lch = toOklch(requireHex(hex));
+  return {
+    L: lch?.l ?? 0,
+    C: lch?.c ?? 0,
+    H: lch?.h ?? 0,
+  };
 }
 
 export function oklchToHex({ L, C, H }: OKLCH): string {
-  const rad = (H * Math.PI) / 180;
-  return oklabToHex({
-    L: Math.max(0, Math.min(1, L)),
-    a: C * Math.cos(rad),
-    b: C * Math.sin(rad),
-  });
+  const safe = clampChroma(
+    {
+      mode: 'oklch',
+      l: Math.max(0, Math.min(1, L)),
+      c: Math.max(0, C),
+      h: ((H % 360) + 360) % 360,
+    },
+    'oklch'
+  );
+  return (formatHex(safe) || '#000000').toUpperCase();
 }
 
 /** OKLab 欧氏感知距离（通常 > 0.08 即人眼清晰可辨不同方向） */
 export function oklabDistance(hexA: string, hexB: string): number {
-  const a = hexToOklab(hexA);
-  const b = hexToOklab(hexB);
-  const dL = a.L - b.L;
-  const da = a.a - b.a;
-  const db = a.b - b.b;
-  return Math.sqrt(dL * dL + da * da + db * db);
+  return oklabDiff(requireHex(hexA), requireHex(hexB));
 }
 
 /** 在 OKLCH 空间中微调亮度（用于构造多级表面阶梯） */

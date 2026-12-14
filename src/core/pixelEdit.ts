@@ -1,3 +1,4 @@
+import { getStroke } from "perfect-freehand";
 import { requestedColor, protectedIn, splitActions } from "./imageTask.ts";
 
 export interface Adjustments {
@@ -42,18 +43,32 @@ export type Stroke = { erase?: boolean; size: number; points: [number, number][]
 export function paintMask(ctx: CanvasRenderingContext2D, stroke: Stroke) {
   const start = stroke.points[0];
   if (!start) return;
+  const outline = getStroke(stroke.points, {
+    size: stroke.size,
+    thinning: 0,
+    smoothing: 0.5,
+    streamline: 0.5,
+    simulatePressure: false,
+  });
   ctx.save();
   ctx.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
-  ctx.fillStyle = ctx.strokeStyle = "#40BCE8";
-  ctx.lineJoin = ctx.lineCap = "round";
-  ctx.lineWidth = stroke.size;
-  ctx.beginPath();
-  ctx.arc(start[0], start[1], stroke.size / 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(...start);
-  for (const point of stroke.points) ctx.lineTo(...point);
-  ctx.stroke();
+  ctx.fillStyle = "#40BCE8";
+  if (outline.length < 3) {
+    ctx.beginPath();
+    ctx.arc(start[0], start[1], stroke.size / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    const first = outline[0]!;
+    ctx.moveTo(first[0], first[1]);
+    for (let i = 0; i < outline.length; i++) {
+      const p0 = outline[i]!;
+      const p1 = outline[(i + 1) % outline.length]!;
+      ctx.quadraticCurveTo(p0[0], p0[1], (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 

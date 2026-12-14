@@ -14,7 +14,10 @@ export interface AlteraEdgeData extends Record<string, unknown> {
   to: number;
   paused: boolean;
   active: boolean;
+  /** Downstream node is generating — animate data flow along the wire */
+  flowing?: boolean;
   originLabel?: string;
+  groupLabel?: string;
 }
 
 export type AlteraFlowEdge = Edge<AlteraEdgeData>;
@@ -42,22 +45,23 @@ export function AlteraEdge({
   });
 
   const paused = Boolean(data?.paused);
-  const active = !paused && Boolean(data?.active || selected);
+  const flowing = !paused && Boolean(data?.flowing);
+  const active = !paused && Boolean(data?.active || selected || flowing);
 
   return (
     <>
       <BaseEdge
         id={id}
         path={edgePath}
-        className={`altera-wire ${active ? "altera-wire-active" : ""}`}
+        className={`altera-wire ${active ? "altera-wire-active" : ""} ${flowing ? "altera-wire-flow" : ""}`}
         style={{
           stroke: paused
             ? "var(--al-wire-idle)"
             : active
               ? "var(--al-wire-active)"
               : "var(--al-wire-idle)",
-          strokeWidth: active ? 2.4 : 1.75,
-          strokeDasharray: paused ? "5 5" : undefined,
+          strokeWidth: active ? 2.2 : 1.6,
+          strokeDasharray: paused ? "5 5" : flowing ? "6 6" : undefined,
           opacity: paused ? 0.35 : active ? 1 : 0.72,
         }}
       />
@@ -76,7 +80,7 @@ export function AlteraEdge({
                 maxZoom: 1,
               });
             }}
-            className="pointer-events-auto nodrag nopan absolute rounded-lg border border-accent/30 bg-surface px-2 py-1 text-xs text-accent-bright"
+            className="pointer-events-auto nodrag nopan absolute rounded-full border border-accent/30 bg-surface px-2.5 py-0.5 text-[11px] font-medium text-accent-bright shadow-[var(--al-shadow-float)] transition hover:border-accent-bright"
             style={{
               transform:
                 "translate(-50%,-100%) translate(" + labelX + "px," + (labelY - 14) + "px)",
@@ -84,6 +88,24 @@ export function AlteraEdge({
           >
             {data.originLabel}
           </button>
+        </EdgeLabelRenderer>
+      )}
+      {!selected && data?.groupLabel && !data.originLabel && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: "absolute",
+              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              pointerEvents: "none",
+            }}
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+              active
+                ? "border-accent-bright/45 bg-surface/95 text-ink"
+                : "border-line bg-surface/90 text-ink-2"
+            }`}
+          >
+            {data.groupLabel}
+          </div>
         </EdgeLabelRenderer>
       )}
       {selected && data && !data.originLabel && (

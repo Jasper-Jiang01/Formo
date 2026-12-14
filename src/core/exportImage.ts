@@ -1,3 +1,4 @@
+import { makeBlob } from "./assetStorage.ts";
 import { artworkDimensions, renderArtworkSvg, type ArtworkSpec } from "./posterSvg.ts";
 import type { DirectionItem } from "./types.ts";
 
@@ -77,8 +78,7 @@ export async function exportArtworkAsPng(
     spec.nativeSize &&
     spec.image?.startsWith("data:image/png;base64,")
   ) {
-    const bytes = Uint8Array.from(atob(spec.image.split(",")[1]!), (c) => c.charCodeAt(0));
-    triggerDownload(new Blob([bytes], { type: "image/png" }), baseName + ".png");
+    triggerDownload(makeBlob(spec.image), baseName + ".png");
     return;
   }
   const inlined = await ensureInlineImage(spec);

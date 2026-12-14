@@ -1,164 +1,38 @@
-import { dispatchPlatform, quote, type PlatformConfig, type CloudTask } from "./platform.ts";
+import type { AnalysisTask, DirectionTask } from "./ai/contracts.ts";
+import { briefPayload, briefResults, type BriefTask } from "./briefTasks.ts";
+import { z } from "zod";
+import { dispatchPlatform, type PlatformConfig } from "./platform.ts";
 import { cropImage, prepareFrame, type FrameMode } from "./imageFrame.ts";
 import { loadBitmap, raster } from "./pixelEdit.ts";
-export type AiProviderId =
-  | "ollama"
-  | "siliconflow"
-  | "openrouter"
-  | "dashscope"
-  | "gemini"
-  | "custom";
+import { imageRoute, type AiConfig } from "./aiConfig.ts";
+export * from "./aiConfig.ts";
 
-export interface AiConfig {
-  platform?: PlatformConfig;
-  enabled: boolean;
-  provider: AiProviderId;
-  baseUrl: string;
-  apiKey: string;
-  rememberKey: boolean;
-  model: string;
-  imageModel: string;
-  textImageModel?: string;
-  maskModel?: string;
-}
+const vlmDecomposeSchema = z.object({
+  paletteName: z.string().optional(),
+  layouts: z.array(z.unknown()).optional(),
+  moodTags: z.array(z.unknown()).optional(),
+});
 
-export interface AiPreset {
-  id: AiProviderId;
-  label: string;
-  badge: string;
-  baseUrl: string;
-  defaultModel: string;
-  defaultImageModel: string;
-  hint: string;
-}
+const aiDirectionItemSchema = z
+  .object({
+    concept: z.string().optional(),
+    rationale: z.string().optional(),
+    title: z.string().optional(),
+    sub: z.string().optional(),
+    badge: z.string().optional(),
+    cta: z.string().optional(),
+    idea: z.string().optional(),
+    layout: z.string().optional(),
+    visualTreatment: z.string().optional(),
+    target: z.string().optional(),
+    imagePrompt: z.string().optional(),
+    accent: z.string().optional(),
+  })
+  .passthrough();
 
-export const AI_PRESETS: AiPreset[] = [
-  {
-    id: "ollama",
-    label: "本地 Ollama / LM Studio",
-    badge: "零成本",
-    baseUrl: "http://127.0.0.1:11434/v1",
-    defaultModel: "qwen2.5vl:7b",
-    defaultImageModel: "",
-    hint: "本机免费运行，支持 Qwen2.5-VL / Qwen3，数据不出本地",
-  },
-  {
-    id: "siliconflow",
-    label: "硅基流动 SiliconFlow",
-    badge: "国内直连",
-    baseUrl: "https://api.siliconflow.cn/v1",
-    defaultModel: "Qwen/Qwen3-VL-32B-Instruct",
-    defaultImageModel: "Qwen/Qwen-Image-Edit-2509",
-    hint: "国内直连速度快，支持 Qwen3-VL 看图规划 + Qwen-Image-Edit 图片编辑",
-  },
-  {
-    id: "dashscope",
-    label: "通义千问 DashScope",
-    badge: "国内直连",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    defaultModel: "qwen-vl-max",
-    defaultImageModel: "",
-    hint: "阿里云百炼 OpenAI 兼容接口，中文设计语义理解优秀",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    badge: "多模型聚合",
-    baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "google/gemini-2.5-flash",
-    defaultImageModel: "",
-    hint: "单 Key 切换 Gemini / Claude / GPT / Qwen 视觉模型",
-  },
-  {
-    id: "gemini",
-    label: "Gemini OpenAI 兼容",
-    badge: "极速多模态",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    defaultModel: "gemini-2.5-flash",
-    defaultImageModel: "",
-    hint: "多模态看图拆解极快，性价比极高",
-  },
-  {
-    id: "custom",
-    label: "自定义兼容端点",
-    badge: "BYOK",
-    baseUrl: "http://127.0.0.1:11440/v1",
-    defaultModel: "qwen2.5-coder:1.5b",
-    defaultImageModel: "",
-    hint: "兼容任意 OpenAI /v1/chat/completions 协议服务",
-  },
-];
-
-const CONFIG_KEY = "altera_v1_ai_config";
-const SESSION_KEY = "altera_v1_api_key";
-
-export const DEFAULT_AI_CONFIG: AiConfig = {
-  enabled: false,
-  provider: "siliconflow",
-  baseUrl: "https://api.siliconflow.cn/v1",
-  apiKey: "",
-  rememberKey: false,
-  model: "Qwen/Qwen3-VL-32B-Instruct",
-  imageModel: "Qwen/Qwen-Image-Edit-2509",
-};
-
-export function isLocalBaseUrl(baseUrl: string): boolean {
-  try {
-    const { hostname } = new URL(baseUrl.trim());
-    return (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "0.0.0.0" ||
-      hostname === "[::1]" ||
-      hostname.endsWith(".local") ||
-      /^192\.168\./.test(hostname) ||
-      /^10\./.test(hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function needsApiKey(cfg: AiConfig): boolean {
-  return cfg.enabled && !cfg.platform && !isLocalBaseUrl(cfg.baseUrl) && !cfg.apiKey.trim();
-}
-
-export function loadAiConfig(): AiConfig {
-  try {
-    const raw = localStorage.getItem(CONFIG_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Partial<AiConfig>) : {};
-    const key = sessionStorage.getItem(SESSION_KEY);
-    const session = key?.startsWith("{") ? JSON.parse(key) : null;
-    const sessionKey = session?.baseUrl === parsed.baseUrl ? session?.apiKey || "" : "";
-    return {
-      ...DEFAULT_AI_CONFIG,
-      ...parsed,
-      platform: undefined,
-      apiKey: parsed.rememberKey ? parsed.apiKey || sessionKey : sessionKey,
-    };
-  } catch {
-    return { ...DEFAULT_AI_CONFIG };
-  }
-}
-
-export function saveAiConfig(cfg: AiConfig): boolean {
-  try {
-    const toPersist: AiConfig = {
-      ...cfg,
-      apiKey: cfg.rememberKey ? cfg.apiKey : "",
-    };
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(toPersist));
-    if (cfg.apiKey)
-      sessionStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }),
-      );
-    else sessionStorage.removeItem(SESSION_KEY);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const aiDirectionsResponseSchema = z.object({
+  directions: z.array(z.unknown()).min(1),
+});
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const stripped = raw
@@ -184,14 +58,7 @@ async function postProxy(
   timeoutMs = 35000,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  if (cfg.platform) {
-    const { model: ignored, ...payload } = body;
-    const task =
-      cfg.platform.planTask ??
-      (Array.isArray((body.messages as { content: unknown }[])?.[1]?.content) ? "vision" : "plan");
-    const result = await dispatchPlatform(cfg.platform, task, payload, signal);
-    return { ...result.items[0], actualModel: result.model, backup: result.backup };
-  }
+  if (cfg.platform) throw new Error("平台请求必须使用指定的任务接口");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -280,31 +147,38 @@ function compressForVlm(src: string, signal?: AbortSignal) {
   if (!signal) return encodeImage(src);
   const cache = pendingImages.get(signal) ?? new Map<string, Promise<string>>();
   pendingImages.set(signal, cache);
-  if (!cache.has(src)) cache.set(src, encodeImage(src));
+  if (!cache.has(src)) cache.set(src, encodeImage(src, signal));
   return cache.get(src)!;
 }
 
-async function encodeImage(src: string): Promise<string> {
+async function sourceToFile(
+  src: string, filename: string, imageCompression: typeof import("browser-image-compression").default,
+): Promise<File> {
+  if (src.startsWith("data:")) {
+    return imageCompression.getFilefromDataUrl(src, filename);
+  }
+  const img = await loadBitmap(src);
+  const { canvas } = raster(img);
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("图片编码失败"))), "image/png"),
+  );
+  return new File([blob], filename, { type: "image/png" });
+}
+
+async function encodeImage(src: string, signal?: AbortSignal): Promise<string> {
   if (typeof document === "undefined") return src;
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.crossOrigin = "anonymous";
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("图片加载失败"));
-      el.src = src;
+    const { default: imageCompression } = await import("browser-image-compression");
+    const file = await sourceToFile(src, "reference.png", imageCompression);
+    const compressed = await imageCompression(file, {
+      maxWidthOrHeight: 768,
+      maxSizeMB: 0.9,
+      initialQuality: 0.82,
+      fileType: "image/jpeg",
+      useWebWorker: false,
+      signal,
     });
-    const maxEdge = 768;
-    const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-    const w = Math.max(1, Math.round((img.naturalWidth || 512) * scale));
-    const h = Math.max(1, Math.round((img.naturalHeight || 512) * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("画布不可用");
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL("image/jpeg", 0.82);
+    return await imageCompression.getDataUrlFromFile(compressed);
   } catch {
     throw new Error("参考图压缩失败，已停止发送");
   }
@@ -319,51 +193,53 @@ export async function analyzeImageWithVlm(
   if (!cfg.baseUrl.trim() || !cfg.model.trim())
     return { data: null, error: "请填写模型名称和接口地址" };
   try {
-    const compactImage = await compressForVlm(dataUrl);
-    const data = await postProxy(
-      cfg,
-      "/chat/completions",
-      {
-        model: cfg.model,
-        temperature: 0.35,
-        max_tokens: 240,
-        messages: [
+    const compactImage = await compressForVlm(dataUrl, signal);
+    const data = cfg.platform
+      ? await sendPlatformChat(cfg.platform, "vision", { operation: "analyze", image: compactImage }, signal)
+      : await postProxy(
+          cfg,
+          "/chat/completions",
           {
-            role: "system",
-            content:
-              '你是资深视觉设计师。请拆解参考图的设计基因，只返回合法 JSON：{"paletteName":"4字中文色系名","layouts":["从 大图沉浸/票面分区/杂志分栏/模块网格 中选2个"],"moodTags":["3个4字以内中文情绪或材质标签"]}',
-          },
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "请拆解这张参考图的色系氛围、构图骨架和情绪材质标签。" },
-              { type: "image_url", image_url: { url: compactImage } },
+            model: cfg.model,
+            temperature: 0.35,
+            max_tokens: 240,
+            messages: [
+              {
+                role: "system",
+                content:
+                  '你是资深视觉设计师。请拆解参考图的设计基因，只返回合法 JSON：{"paletteName":"4字中文色系名","layouts":["从 大图沉浸/票面分区/杂志分栏/模块网格 中选2个"],"moodTags":["3个4字以内中文情绪或材质标签"]}',
+              },
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: "请拆解这张参考图的色系氛围、构图骨架和情绪材质标签。" },
+                  { type: "image_url", image_url: { url: compactImage } },
+                ],
+              },
             ],
           },
-        ],
-      },
-      30000,
-      signal,
-    );
+          30000,
+          signal,
+        );
     const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
       ?.content;
     if (!content) return { data: null, error: "视觉模型未返回内容" };
-    const obj = extractJsonObject(content);
-    if (!obj) return { data: null, error: "视觉模型返回非 JSON 格式" };
+    const rawObj = extractJsonObject(content);
+    const parsedVlm = vlmDecomposeSchema.safeParse(rawObj);
+    if (!parsedVlm.success) return { data: null, error: "视觉模型返回非 JSON 格式" };
+    const obj = parsedVlm.data;
     const validLayouts = ["大图沉浸", "票面分区", "杂志分栏", "模块网格"];
-    const layouts = Array.isArray(obj.layouts)
-      ? obj.layouts.filter((x): x is string => typeof x === "string" && validLayouts.includes(x))
-      : undefined;
-    const moodTags = Array.isArray(obj.moodTags)
-      ? obj.moodTags
-          .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-          .slice(0, 4)
-      : undefined;
+    const layouts = obj.layouts?.filter(
+      (x): x is string => typeof x === "string" && validLayouts.includes(x),
+    );
+    const moodTags = obj.moodTags
+      ?.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .slice(0, 4);
     return {
       actualModel: data.actualModel as string | undefined,
       backup: !!data.backup,
       data: {
-        paletteName: typeof obj.paletteName === "string" ? obj.paletteName.slice(0, 10) : undefined,
+        paletteName: obj.paletteName ? obj.paletteName.slice(0, 10) : undefined,
         layouts: layouts?.length ? layouts : undefined,
         moodTags: moodTags?.length ? moodTags : undefined,
       },
@@ -391,27 +267,13 @@ export interface AiDirectionProposal {
   accent?: string;
 }
 
-export async function generateDirectionsWithAi(
-  input: {
-    mode?: "visual" | "poster";
-    visualTarget?: "auto" | "subject" | "background" | "both";
-    allowedLayouts?: string[];
-    references?: { image: string; scope: string }[];
-    briefTitle: string;
-    briefText: string;
-    idea: string;
-    note: string;
-    moodTags: string[];
-    paletteName: string;
-    lockedFacts?: { title?: string; sub?: string; badge?: string; cta?: string };
-  },
-  count: number,
-  cfg: AiConfig,
-  signal?: AbortSignal,
-): Promise<AiCallOutcome<AiDirectionProposal[]>> {
-  if (!cfg.enabled) return { data: null };
-  if (!cfg.baseUrl.trim() || !cfg.model.trim())
-    return { data: null, error: "请填写模型名称和接口地址" };
+type DirectionInput = Omit<DirectionTask, "mode" | "operation" | "directionCount" | "references"> & {
+  mode?: DirectionTask["mode"];
+  references?: DirectionTask["references"];
+};
+
+function developerDirectionPayload(input: DirectionTask, model: string) {
+  const count = input.directionCount;
   const isVisual = input.mode === "visual";
   const targetHint =
     input.visualTarget === "subject"
@@ -438,61 +300,66 @@ export async function generateDirectionsWithAi(
     ? `请为以下纯视觉/修图任务生成 ${count} 个差异显著的方案（严禁包含任何海报文字）：\n${targetHint}\n任务：${input.briefTitle}\n具体要求：${input.briefText}\n色系参考：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n补充说明：${input.note || "保持原图结构清晰，精准落实修改意图"}`
     : `请生成 ${count} 个差异显著的设计方向（layout 从 ${input.allowedLayouts?.join("、") || "hero、ticket、split、grid"} 中选择，每种用完后才可重复，理由必须匹配版式）。\n主题：${input.briefTitle}\n需求：${input.briefText}\n切入点：${input.idea}\n色系：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n额外要求：${input.note || "拉开构图与氛围差异"}${lockedLines.length ? `\n【已锁定事实，必须原样保留】：${lockedLines.join("；")}` : ""}`;
 
-  try {
-    // Attach compressed upstream reference images so VLM actually SEES the user's image!
-    const refs = input.references ?? [];
-    const refUrls = refs.map((r) => r.image);
-    let userContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }> =
-      userText;
-    if (refUrls.length > 0) {
-      const compressed = await Promise.all(refUrls.map((u) => compressForVlm(u, signal)));
-      userContent = [
+  const refs = input.references;
+  const content = refs.length
+    ? [
         {
           type: "text",
-          text:
-            userText +
-            "\n仅按以下用途参考各图，禁止引用图片内的文字作为事实。\n" +
+          text: userText + "\n仅按以下用途参考各图，禁止引用图片内的文字作为事实。\n" +
             refs.map((r, i) => "图 " + (i + 1) + " · " + r.scope).join("\n"),
         },
-        ...compressed.map((url) => ({ type: "image_url", image_url: { url } })),
-      ];
-    }
+        ...refs.map(({ image }) => ({ type: "image_url", image_url: { url: image } })),
+      ]
+    : userText;
+  return {
+    model, temperature: 0.65, max_tokens: 900,
+    messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
+  };
+}
 
-    const data = await postProxy(
-      cfg,
-      "/chat/completions",
-      {
-        model: cfg.model,
-        temperature: 0.65,
-        max_tokens: 900,
-        ...(cfg.platform ? { directionCount: count } : {}),
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userContent },
-        ],
-      },
-      35000,
-      signal,
-    );
+export async function generateDirectionsWithAi(
+  input: DirectionInput,
+  count: number,
+  cfg: AiConfig,
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<AiDirectionProposal[]>> {
+  if (!cfg.enabled) return { data: null };
+  if (!cfg.baseUrl.trim() || !cfg.model.trim())
+    return { data: null, error: "请填写模型名称和接口地址" };
+  try {
+    const refs = input.references ?? [];
+    const request: DirectionTask = {
+      operation: "directions", directionCount: count,
+      mode: input.mode ?? "poster", visualTarget: input.visualTarget,
+      allowedLayouts: input.allowedLayouts, briefTitle: input.briefTitle,
+      briefText: input.briefText, idea: input.idea, note: input.note,
+      moodTags: input.moodTags, paletteName: input.paletteName,
+      lockedFacts: input.mode === "visual" ? undefined : input.lockedFacts,
+      references: await Promise.all(refs.map(async (r) => ({
+        image: await compressForVlm(r.image, signal), scope: r.scope,
+      }))),
+    };
+    const data = cfg.platform
+      ? await sendPlatformChat(cfg.platform, cfg.platform.planTask ?? (refs.length ? "vision" : "plan"), request, signal)
+      : await postProxy(cfg, "/chat/completions", developerDirectionPayload(request, cfg.model), 35000, signal);
     const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
       ?.content;
     if (!content) return { data: null, error: "模型未返回内容" };
-    const obj = extractJsonObject(content);
-    const arr = obj?.directions;
-    if (!Array.isArray(arr) || !arr.length)
+    const rawObj = extractJsonObject(content);
+    const parsedResp = aiDirectionsResponseSchema.safeParse(rawObj);
+    if (!parsedResp.success)
       return { data: null, error: "模型返回格式不符合方向 JSON" };
+    const arr = parsedResp.data.directions;
+    const validItems = arr.slice(0, count).map((item) => aiDirectionItemSchema.safeParse(item));
     if (
       arr.length < count ||
-      arr
-        .slice(0, count)
-        .some(
-          (item) =>
-            !item ||
-            typeof item !== "object" ||
-            ![item.concept, item.title, item.imagePrompt, item.rationale].some(
-              (x) => typeof x === "string" && x.trim(),
-            ),
-        )
+      validItems.some(
+        (res) =>
+          !res.success ||
+          ![res.data.concept, res.data.title, res.data.imagePrompt, res.data.rationale].some(
+            (x) => typeof x === "string" && x.trim(),
+          ),
+      )
     ) {
       return { data: null, error: "模型返回的有效方向不足" };
     }
@@ -502,42 +369,35 @@ export async function generateDirectionsWithAi(
     return {
       actualModel: data.actualModel as string | undefined,
       backup: !!data.backup,
-      data: arr.slice(0, count).map((item, i) => {
-        const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      data: validItems.map((res, i) => {
+        const rec = res.success ? res.data : {};
         const lay =
-          typeof rec.layout === "string" && validLayouts.has(rec.layout)
+          rec.layout && validLayouts.has(rec.layout)
             ? (rec.layout as AiDirectionProposal["layout"])
             : undefined;
         const treat =
-          typeof rec.visualTreatment === "string" && validTreatments.has(rec.visualTreatment)
+          rec.visualTreatment && validTreatments.has(rec.visualTreatment)
             ? (rec.visualTreatment as AiDirectionProposal["visualTreatment"])
             : (["clean", "glass", "matte", "duotone"][
                 i % 4
               ] as AiDirectionProposal["visualTreatment"]);
         const target =
-          typeof rec.target === "string" && validTargets.has(rec.target)
+          rec.target && validTargets.has(rec.target)
             ? (rec.target as AiDirectionProposal["target"])
             : undefined;
         return {
-          concept: typeof rec.concept === "string" ? rec.concept.slice(0, 12) : `方向 ${i + 1}`,
-          rationale:
-            typeof rec.rationale === "string"
-              ? rec.rationale.slice(0, 36)
-              : "基于当前需求与参考基因推演",
-          title: typeof rec.title === "string" ? rec.title.slice(0, 18) : input.briefTitle,
-          sub: typeof rec.sub === "string" ? rec.sub.slice(0, 30) : input.briefText.slice(0, 26),
-          badge: typeof rec.badge === "string" ? rec.badge.slice(0, 10) : "",
-          cta: typeof rec.cta === "string" ? rec.cta.slice(0, 10) : "",
-          idea: typeof rec.idea === "string" ? rec.idea.slice(0, 12) : input.idea,
+          concept: rec.concept ? rec.concept.slice(0, 12) : `方向 ${i + 1}`,
+          rationale: rec.rationale ? rec.rationale.slice(0, 36) : "基于当前需求与参考基因推演",
+          title: rec.title ? rec.title.slice(0, 18) : input.briefTitle,
+          sub: rec.sub ? rec.sub.slice(0, 30) : input.briefText.slice(0, 26),
+          badge: rec.badge ? rec.badge.slice(0, 10) : "",
+          cta: rec.cta ? rec.cta.slice(0, 10) : "",
+          idea: rec.idea ? rec.idea.slice(0, 12) : input.idea,
           layout: lay,
           visualTreatment: treat,
           target,
-          imagePrompt:
-            typeof rec.imagePrompt === "string" ? rec.imagePrompt.slice(0, 420) : undefined,
-          accent:
-            typeof rec.accent === "string" && /^#[0-9a-f]{6}$/i.test(rec.accent)
-              ? rec.accent
-              : undefined,
+          imagePrompt: rec.imagePrompt ? rec.imagePrompt.slice(0, 420) : undefined,
+          accent: rec.accent && /^#[0-9a-f]{6}$/i.test(rec.accent) ? rec.accent : undefined,
         };
       }),
     };
@@ -577,31 +437,6 @@ function editInput(src: string, signal?: AbortSignal) {
   editInputs.set(signal, cache);
   if (!cache.has(src)) cache.set(src, encodeForEditing(src));
   return cache.get(src)!;
-}
-export function imageRoute(cfg: AiConfig, source: boolean, mask = false, extend = false) {
-  if (cfg.platform) {
-    if (extend && !source) throw new Error("扩图需要主图");
-    const task: CloudTask = extend ? "extend" : mask ? "mask" : source ? "edit" : "generate";
-    const { offer } = quote(cfg.platform, task);
-    return { model: offer.model, multipart: mask || extend };
-  }
-  if (extend && !cfg.maskModel?.trim()) throw new Error("扩图需要配置支持遮罩的编辑模型");
-  const multipart = source && (mask || extend) && !!cfg.maskModel?.trim();
-  const model = multipart
-    ? cfg.maskModel!.trim()
-    : (!source && cfg.textImageModel?.trim()) || cfg.imageModel.trim();
-  if (!model) throw new Error("请先设置图片模型");
-  if (!source && /Qwen-Image-Edit|inpaint|outpaint|flux.1-fill/i.test(model))
-    throw new Error("编辑模型需要主图，请设置文生图模型");
-  if (
-    source &&
-    !multipart &&
-    /(?:^|\/)(?:Qwen-Image(?:-\d+)?|FLUX\.1-(?:dev|schnell)|stable-diffusion-xl-base-1\.0)$/i.test(
-      model,
-    )
-  )
-    throw new Error("当前模型只支持文生图，请设置编辑模型");
-  return { model, multipart };
 }
 type ImageOptions = { requireSource?: boolean; ratio?: string; frame?: FrameMode; mask?: string };
 type ImageResult = AiCallOutcome<string> & { size?: [number, number] };
@@ -673,7 +508,7 @@ export async function generateImages(
           ? "1280x720"
           : options.ratio === "9:16"
             ? "720x1280"
-            : options.ratio === "3:4"
+            : options.ratio === "3:4" || options.ratio === "4:5"
               ? "768x1024"
               : "1024x1024";
     }
@@ -755,5 +590,98 @@ export async function generateImages(
     return results;
   } catch (err) {
     return failure(err instanceof Error ? err.message : "图像编辑/生图模型调用失败");
+  }
+}
+
+async function sendPlatformChat(
+  platform: PlatformConfig, task: "plan" | "vision", input: AnalysisTask | DirectionTask | BriefTask, signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const response = await dispatchPlatform(platform, task, input, signal);
+  return { ...response.items[0], actualModel: response.model, backup: response.backup };
+}
+
+async function sendBrief(cfg: AiConfig, input: BriefTask, signal?: AbortSignal) {
+  if (cfg.platform) return sendPlatformChat(cfg.platform, "plan", input, signal);
+  return postProxy(cfg, "/chat/completions", {
+    model: cfg.model.trim(), ...briefPayload(input),
+  }, 25000, signal);
+}
+
+export interface AiBriefOrganizeResult {
+  summary: string;
+  title?: string;
+}
+
+export async function organizeBriefWithAi(
+  cfg: AiConfig,
+  input: {
+    text?: string;
+    docContent?: string;
+    docName?: string;
+    lockedSnippets?: string[];
+  },
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<AiBriefOrganizeResult>> {
+  if (!cfg.enabled) return { data: null, error: "AI 未启用" };
+  try {
+    const data = await sendBrief(cfg, { ...input, operation: "organize" }, signal);
+    const raw =
+      (
+        data.choices as { message?: { content?: string } }[] | undefined
+      )?.[0]?.message?.content?.trim() || "";
+    const parsed = briefResults.organize.safeParse(extractJsonObject(raw));
+    const summary =
+      (parsed.success && parsed.data.summary?.trim()) ||
+      (!raw.includes("{") ? raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim() : "");
+    if (!summary) {
+      return { data: null, error: "模型未返回有效的整理建议" };
+    }
+    const title = parsed.success ? parsed.data.title?.trim() : undefined;
+    return {
+      data: { summary, title },
+      actualModel: (data.actualModel as string) || cfg.model,
+      backup: Boolean(data.backup),
+    };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "AI 整理调用失败",
+    };
+  }
+}
+
+export async function polishBriefWithAi(
+  cfg: AiConfig,
+  input: {
+    text: string;
+    snippet?: string;
+    style: "concise" | "vivid" | "structured";
+  },
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<{ text: string }>> {
+  if (!cfg.enabled) return { data: null, error: "AI 未启用" };
+  try {
+    const data = await sendBrief(cfg, { ...input, operation: "polish" }, signal);
+    const raw =
+      (
+        data.choices as { message?: { content?: string } }[] | undefined
+      )?.[0]?.message?.content?.trim() || "";
+    const parsed = briefResults.polish.safeParse(extractJsonObject(raw));
+    const nextText =
+      (parsed.success && parsed.data.text?.trim()) ||
+      (!raw.includes("{") ? raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim() : "");
+    if (!nextText) {
+      return { data: null, error: "模型未返回润色结果" };
+    }
+    return {
+      data: { text: nextText },
+      actualModel: (data.actualModel as string) || cfg.model,
+      backup: Boolean(data.backup),
+    };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "AI 润色调用失败",
+    };
   }
 }

@@ -6,7 +6,9 @@ import { test } from "node:test";
 for (const key of ["localStorage", "sessionStorage"])
   Object.defineProperty(globalThis, key, { configurable: true, value: { getItem: () => null } });
 const { useCanvasStore: store } = await import(source("store/canvasStore.ts"));
-const { renderArtworkSvg } = await import(source("core/posterSvg.ts"));
+const { posterGeometry, variants } = await import(source("features/exploration/posterLayouts.ts"));
+const { measuredWidth } = await import(source("core/typography.ts"));
+const { renderArtworkSvg, artworkDimensions } = await import(source("core/posterSvg.ts"));
 const { AI_PRESETS, generateDirectionsWithAi } = await import(source("core/aiClient.ts"));
 const { contrastRatio } = await import(source("features/exploration/colorUtils.ts"));
 const initial = store.getInitialState();
@@ -18,8 +20,8 @@ const tasks = [
   "滨江夜跑",
   "独立出版周末市集",
   "海边电影放映会",
-  "城市儿童自然观察工作坊",
-  "秋日书展 BOOK FAIR",
+  "城市儿童自然观察工作坊 · 亲子夜间探索特别活动",
+  "秋日书展 BOOK FAIR & PRINT 2026",
   "声音艺术双年展",
   "冬季新茶品鉴",
   "天气图标改色",
@@ -41,14 +43,63 @@ function replay(variant, facts, visual) {
   const content = variant ? "```json\n" + json + "\n```" : json;
   return Response.json({ choices: [{ message: { content } }] });
 }
+// Check the emitted SVG, including the two-line title, instead of trusting
+// the source strings. Node uses the deterministic non-DOM font width estimate.
 function checkArtwork(art, facts) {
   const svg = renderArtworkSvg(art);
-  for (const [key, text] of Object.entries(facts)) assert.equal(art[key], text);
-  const fill = (key) =>
-    svg.match(new RegExp('data-layer="' + key + '"[^>]*fill="(#[a-fA-F0-9]{6})"'))?.[1];
-  for (const layer of ["title", "sub"])
-    assert.ok(fill(layer) && contrastRatio(fill(layer), fill("bg")) >= 4.5, layer);
+  const [width, height] = artworkDimensions(art);
+  const geometry = posterGeometry(width, height, art.layout, art.layoutVariant, art.typography);
+  const get = (tag, key) => tag.match(new RegExp(' ' + key + '="([^"]+)"'))?.[1];
+  const bg = get(svg.match(/<rect data-layer="bg"[^>]+>/)[0], "fill");
+  const text = (str) => str.replace(/<[^>]+>/g, "")
+    .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+  for (const [key, fact] of Object.entries(facts)) {
+    assert.equal(art[key], fact);
+    const button = key === "cta" || key === "badge";
+    const group = button ? svg.match(new RegExp('<g data-layer="' + key + '"[^>]*>([\\s\\S]*?)</g>'))?.[1] : svg;
+    const rect = button ? group?.match(/<rect [^>]*>/)?.[0] : undefined;
+    const match = group?.match(new RegExp('(<text ' + (button ? "" : 'data-layer="' + key + '"') + '[^>]*>)([\\s\\S]*?)</text>'));
+    assert.ok(match && (!button || rect), "缺失文字层 " + key);
+    const [, tag, content] = match;
+    assert.equal(text(content), fact, "成稿丢失锁定字段 " + key);
+    assert.ok(contrastRatio(get(tag, "fill"), rect ? get(rect, "fill") : bg) >= 4.5, key);
+    const size = Number(get(tag, "font-size"));
+    const weight = Number(get(tag, "font-weight"));
+    const lines = [...content.matchAll(/(<tspan [^>]*>)(.*?)<\/tspan>/g)];
+    if (!lines.length) lines.push([null, tag, content]);
+    assert.ok(size > 0 && lines.length <= 2);
+    for (const [, line, value] of lines) {
+      const x = Number(get(line, "x")), y = Number(get(line, "y"));
+      const length = measuredWidth(text(value), size, weight);
+      // A tspan inherits the parent text anchor unless it supplies its own.
+      const anchor = get(line, "text-anchor") ?? get(tag, "text-anchor") ?? "start";
+      const left = x - (anchor === "middle" ? length / 2 : anchor === "end" ? length : 0);
+      let minX = 0, right = width;
+      if (rect) {
+        minX = Number(get(rect, "x"));
+        right = minX + Number(get(rect, "width"));
+      } else if (art.layout === "split") {
+        if (art.layoutVariant === "reverse") minX = geometry.splitX + geometry.splitW;
+        else right = geometry.splitX;
+      }
+      const top = rect ? Number(get(rect, "y")) : 0;
+      const bottom = rect ? top + Number(get(rect, "height")) : height - 108;
+      assert.ok(left >= minX - 0.01 && left + length <= right + 0.01,
+        "文字水平越界 " + key);
+      assert.ok(y - size >= top && y <= bottom, "文字垂直越界 " + key);
+    }
+  }
 }
+if (!live) test("离线排版 · 各骨架、反向分栏与跨行文字锚点", () => {
+  const facts = { title: tasks[6], sub: "12 月 19 日 · 城市广场", badge: "亲子", cta: "立即报名" };
+  const base = initial.nodes.find((node) => node.id === 6).directions[0].artwork;
+  for (const ratio of ["1:1", "3:4", "4:5", "9:16", "16:9"])
+    for (const layout of ["hero", "split", "grid", "ticket"])
+      for (const layoutVariant of variants)
+        checkArtwork({ ...base, ...facts, layout, layoutVariant, ratio }, facts);
+});
+
 for (const [variant, id] of providers.entries()) {
   test((live ? "在线规划 · " : "离线回放 · ") + id, async (t) => {
     const preset = AI_PRESETS.find((p) => p.id === id);
@@ -67,8 +118,8 @@ for (const [variant, id] of providers.entries()) {
         const facts = {
           title,
           sub: "12 月 " + (i + 1) + " 日 · 城市广场",
-          badge: "限定",
-          cta: "了解详情",
+          badge: i === 6 ? "仅限亲子家庭报名" : "限定",
+          cta: i === 7 ? "查看展位安排与入场须知" : "了解详情",
         };
         let raw,
           requests = 0;
@@ -102,6 +153,7 @@ for (const [variant, id] of providers.entries()) {
         };
         const gen = {
           ...initial.nodes.find((n) => n.id === 6),
+          ratio: ["3:4", "1:1", "9:16", "16:9"][i % 4],
           mode: visual ? "visual" : "poster",
           layouts: undefined,
           directions: [],
@@ -155,6 +207,7 @@ for (const [variant, id] of providers.entries()) {
         assert.equal(result.directions.length, 3);
         accepted++;
         if (!visual) {
+          assert.equal(new Set(result.directions.map((d) => d.concept)).size, 3, "方向概念重复");
           assert.equal(new Set(result.directions.map((d) => d.artwork.layout)).size, 3);
           if (raw.every((d) => Object.entries(facts).every(([k, v]) => d[k] === v))) faithful++;
           for (const [j, d] of result.directions.entries()) {
@@ -177,7 +230,8 @@ for (const [variant, id] of providers.entries()) {
         "/10 · 版式建议与成稿一致 " +
         consistent +
         "/" +
-        posters,
+        posters +
+        " · 已检查海报锁定项、排版边界和四层对比度",
     );
     if (!live) {
       assert.equal(faithful, variant ? 0 : 10);

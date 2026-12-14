@@ -5,6 +5,7 @@ import {
   ReactFlow,
   SelectionMode,
   useReactFlow,
+  useReactFlowStoreApi,
   type Connection,
   type EdgeTypes,
   type FinalConnectionState,
@@ -14,8 +15,12 @@ import {
   type OnNodesChange,
   type Viewport,
 } from "@xyflow/react";
+import { LayoutGrid, X } from "lucide-react";
 import { useEffect, useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
+import { computeGroupBounds } from "@core/moodboard.ts";
+import { indexNodes } from "@/store/graphIndex.ts";
+import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
 import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
 import { NODE_TYPES } from "@/nodes/registry.ts";
@@ -30,6 +35,8 @@ export function CanvasViewport() {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const pan = useCanvasStore((s) => s.selectedIds.length >= 2 ? s.pan : null);
+  const scale = useCanvasStore((s) => s.selectedIds.length >= 2 ? s.scale : null);
   const toolMode = useCanvasStore((s) => s.toolMode);
   const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
   const moveNodesBatch = useCanvasStore((s) => s.moveNodesBatch);
@@ -38,10 +45,12 @@ export function CanvasViewport() {
   const removeEdge = useCanvasStore((s) => s.removeEdge);
   const addNode = useCanvasStore((s) => s.addNode);
   const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
+  const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
   const setViewportState = useCanvasStore((s) => s.setViewportState);
 
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition } = useReactFlow();
+  const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
@@ -85,34 +94,87 @@ export function CanvasViewport() {
   } | null>(null);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const content = contentNodes(nodes);
+  const { byId: nodeById, members, collapsed: collapsedGroupIds } = useMemo(
+    () => indexNodes(content), [content],
+  );
+
+  // Multi-selected ungrouped reference images eligible for creating a moodboard
+  const selectedAssetNodes = useMemo(
+    () =>
+      selectedSet.size < 2 ? [] : nodes.filter(
+        (n) =>
+          n.kind === "asset" &&
+          selectedSet.has(n.id) &&
+          !n.groupId &&
+          !collapsedGroupIds.has(n.groupId ?? -1),
+      ),
+    [nodes, selectedSet, collapsedGroupIds],
+  );
+
+  // Screen-space anchor for the multi-select floating toolbar (`04.03.01`)
+  const multiSelectBarPos = useMemo(() => {
+    if (selectedAssetNodes.length < 2) return null;
+    // Depend on pan & scale so the floating bar tracks viewport pan/zoom smoothly
+    void pan;
+    void scale;
+    const bounds = computeGroupBounds(selectedAssetNodes);
+    const topCenter = flowToScreenPosition({
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + 42,
+    });
+    return {
+      x: Math.max(220, Math.min(window.innerWidth - 220, topCenter.x)),
+      y: Math.max(76, Math.min(window.innerHeight - 130, topCenter.y - 22)),
+    };
+  }, [selectedAssetNodes, flowToScreenPosition, pan, scale]);
+
+  // Clear React Flow's internal marquee selection box when selection drops below 2 items
+  // (e.g. after creating a moodboard or clicking "取消") so it never blocks pointer events.
+  useEffect(() => {
+    if (selectedAssetNodes.length < 2 && optionsStore.getState().nodesSelectionActive) {
+      optionsStore.setState({ nodesSelectionActive: false });
+    }
+  }, [selectedAssetNodes.length, selectedIds, optionsStore]);
 
   // Dragging one card must not replace every other card's React Flow data.
   const nodeCache = useMemo(() => new WeakMap<(typeof nodes)[number], AlteraFlowNode>(), []);
-  const rfNodes = useMemo<AlteraFlowNode[]>(
-    () =>
-      nodes.map((n) => {
-        const cached = nodeCache.get(n);
-        const selected = selectedSet.has(n.id);
-        if (cached && cached.selected === selected) return cached;
-        const item: AlteraFlowNode = {
-          id: String(n.id),
-          type: n.kind,
-          position: { x: n.x, y: n.y },
-          selected,
-          data: cached?.data ?? { node: n },
-        };
-        nodeCache.set(n, item);
-        return item;
-      }),
-    [nodes, selectedSet, nodeCache],
-  );
+  const rfNodes = useMemo<AlteraFlowNode[]>(() => {
+    const visible: AlteraFlowNode[] = [];
+    for (const n of nodes) {
+      if (n.groupId && collapsedGroupIds.has(n.groupId)) continue;
+      const selected = selectedSet.has(n.id);
+      const isExpandedGroup = n.kind === "style" && members.has(n.id) && !n.collapsed;
+      const zIndex = isExpandedGroup ? -1 : n.groupId ? (selected ? 14 : 10) : selected ? 4 : 1;
+      const cached = nodeCache.get(n);
+      if (cached && cached.selected === selected && cached.zIndex === zIndex) {
+        visible.push(cached);
+        continue;
+      }
+      const item: AlteraFlowNode = {
+        id: String(n.id),
+        type: n.kind,
+        position: { x: n.x, y: n.y },
+        selected,
+        zIndex,
+        data: cached?.data ?? { node: n },
+      };
+      nodeCache.set(n, item);
+      visible.push(item);
+    }
+    return visible;
+  }, [nodes, selectedSet, collapsedGroupIds, members, nodeCache]);
 
   // Historical origins are rendered separately and never propagate changes to a frozen mix.
   const displayEdges = useMemo(() => {
     const ids = new Set(edges.map((e) => e.from + "->" + e.to));
     const result = [...edges];
-    for (const node of nodes) {
+    for (const node of content) {
+      const ref = node.sourceRef;
+      if (ref && !ref.detached &&
+          nodeById.get(ref.nodeId)?.kind === ref.kind && !ids.has(ref.nodeId + "->" + node.id)) {
+        result.push({ from: ref.nodeId, to: node.id });
+      }
       if (!node.origins) continue;
       for (const src of Object.values(node.origins)) {
         const id = src.nodeId + "->" + node.id;
@@ -122,48 +184,83 @@ export function CanvasViewport() {
       }
     }
     return result;
-  }, [nodes, nodeById, edges]);
+  }, [content, nodeById, edges]);
+  const edgeCache = useMemo(() => new Map<string, AlteraFlowEdge>(), []);
   const rfEdges = useMemo<AlteraFlowEdge[]>(
-    () =>
-      displayEdges.map((e) => {
-        const fromNode = nodeById.get(e.from);
-        const toNode = nodeById.get(e.to);
-        const paused = Boolean(fromNode?.disabled || toNode?.disabled);
-        const active = !paused && (selectedSet.has(e.from) || selectedSet.has(e.to));
-        const origins = toNode?.origins;
-        const single =
-          origins &&
-          origins.layout.nodeId === e.from &&
-          origins.color.nodeId === e.from &&
-          origins.layout.directionId === origins.color.directionId &&
-          origins.layout.version === origins.color.version;
-        const originLabel = single
-          ? "已采用 " + origins.layout.label + " v" + origins.layout.version
-          : origins
-            ? [
-                origins.layout.nodeId === e.from
-                  ? "版式 " + origins.layout.label + " v" + origins.layout.version
-                  : "",
-                origins.color.nodeId === e.from
-                  ? "配色 " + origins.color.label + " v" + origins.color.version
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : undefined;
-        const id = `${e.from}->${e.to}`;
-        return {
-          id,
-          source: String(e.from),
-          target: String(e.to),
-          type: "altera",
-          selected: !originLabel && selectedEdgeIds.has(id),
-          deletable: !originLabel,
-          selectable: !originLabel,
-          data: { from: e.from, to: e.to, paused, active, originLabel },
-        };
-      }),
-    [displayEdges, nodeById, selectedSet, selectedEdgeIds],
+    () => {
+      const visible = new Set<string>();
+      const projected = displayEdges
+        .filter((e) => {
+          const fromNode = nodeById.get(e.from);
+          const toNode = nodeById.get(e.to);
+          if (fromNode?.groupId && collapsedGroupIds.has(fromNode.groupId)) return false;
+          if (toNode?.groupId && collapsedGroupIds.has(toNode.groupId)) return false;
+          return true;
+        })
+        .map((e) => {
+          const fromNode = nodeById.get(e.from);
+          const toNode = nodeById.get(e.to);
+          const paused = Boolean(fromNode?.disabled || toNode?.disabled);
+          const active = !paused && (selectedSet.has(e.from) || selectedSet.has(e.to));
+          const flowing = !paused && toNode?.status === "running";
+          const origins = toNode?.origins;
+          const single =
+            origins &&
+            origins.layout.nodeId === e.from &&
+            origins.color.nodeId === e.from &&
+            origins.layout.directionId === origins.color.directionId &&
+            origins.layout.version === origins.color.version;
+          const ref = toNode?.sourceRef;
+          const originLabel = ref && !ref.detached && ref.nodeId === e.from
+            ? ref.label ? "来源 " + ref.label + " v" + ref.version : "来源快照"
+            : single
+            ? "已采用 " + origins.layout.label + " v" + origins.layout.version
+            : origins
+              ? [
+                  origins.layout.nodeId === e.from
+                    ? "版式 " + origins.layout.label + " v" + origins.layout.version
+                    : "",
+                  origins.color.nodeId === e.from
+                    ? "配色 " + origins.color.label + " v" + origins.color.version
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : undefined;
+          const groupMembersCount =
+            fromNode?.kind === "style" ? members.get(fromNode.id)?.length ?? 0 : 0;
+          const groupLabel =
+            fromNode?.kind === "style" && (groupMembersCount > 0 || fromNode.images?.length)
+              ? "整组"
+              : fromNode?.kind === "asset" && fromNode.groupId && toNode?.kind === "palette"
+                ? "只借这一张"
+                : undefined;
+          const id = `${e.from}->${e.to}`;
+          visible.add(id);
+          const selected = !originLabel && selectedEdgeIds.has(id);
+          const cached = edgeCache.get(id);
+          const old = cached?.data;
+          if (cached && old && old.paused === paused && old.active === active &&
+              old.flowing === flowing && old.originLabel === originLabel &&
+              old.groupLabel === groupLabel && cached.selected === selected)
+            return cached;
+          const edge: AlteraFlowEdge = {
+            id,
+            source: String(e.from),
+            target: String(e.to),
+            type: "altera",
+            selected,
+            deletable: !originLabel,
+            selectable: !originLabel,
+            data: { from: e.from, to: e.to, paused, active, flowing, originLabel, groupLabel },
+          };
+          edgeCache.set(id, edge);
+          return edge;
+        });
+      for (const id of edgeCache.keys()) if (!visible.has(id)) edgeCache.delete(id);
+      return projected;
+    },
+    [displayEdges, members, nodeById, collapsedGroupIds, selectedSet, selectedEdgeIds, edgeCache],
   );
 
   const handleNodesChange = useCallback<OnNodesChange<AlteraFlowNode>>(
@@ -280,10 +377,11 @@ export function CanvasViewport() {
   const isValidConnection = useCallback<IsValidConnection<AlteraFlowEdge>>(
     (conn) => {
       if (!conn.source || !conn.target) return false;
+      const { nodes, edges } = useCanvasStore.getState();
       const result = connection(nodes, edges, Number(conn.source), Number(conn.target));
       return !("error" in result && result.error);
     },
-    [nodes, edges],
+    [],
   );
 
   const handleMove = useCallback(
@@ -369,13 +467,15 @@ export function CanvasViewport() {
             onMove={handleMove}
             onPaneClick={handlePaneClick}
             fitView
-            fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
+            fitViewOptions={{ padding: 0.22, maxZoom: 1 }}
             minZoom={0.25}
             maxZoom={2.2}
             panOnScroll
             panOnDrag={toolMode === "pan" ? true : [1, 2]}
             selectionOnDrag={toolMode === "select"}
             selectionMode={SelectionMode.Partial}
+            multiSelectionKeyCode={["Shift", "Meta", "Control"]}
+            elevateNodesOnSelect={false}
             zoomOnDoubleClick={false}
             deleteKeyCode={null}
             onlyRenderVisibleElements
@@ -388,6 +488,41 @@ export function CanvasViewport() {
               color="var(--al-dot)"
             />
           </ReactFlow>
+
+          {/* Multi-select floating toolbar for grouping reference images into a Moodboard (`04.03.01`) */}
+          {multiSelectBarPos && selectedAssetNodes.length >= 2 && (
+            <div
+              style={{ left: multiSelectBarPos.x, top: multiSelectBarPos.y }}
+              className="altera-glass altera-toolbar-enter fixed z-40 flex h-12 -translate-x-1/2 -translate-y-full items-center gap-1 rounded-[14px] border border-line-strong px-2 text-xs text-ink shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  optionsStore.setState({ nodesSelectionActive: false });
+                  createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
+                }}
+                className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                创建情绪板
+              </button>
+              <span className="inline-flex h-[34px] items-center px-2.5 text-[12.5px] text-ink-2">
+                已选 {selectedAssetNodes.length} 张
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  optionsStore.setState({ nodesSelectionActive: false });
+                  setSelectedIds([]);
+                }}
+                className="inline-flex h-[34px] items-center gap-1 rounded-[9px] px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+                取消
+              </button>
+            </div>
+          )}
 
           {/* FLORA-style Drag-Wire-to-Empty-Space Quick Create Menu */}
           {dropMenu && (
@@ -425,34 +560,71 @@ export function CanvasViewport() {
       </ContextMenu.Trigger>
 
       <ContextMenu.Portal>
-        <ContextMenu.Content className="altera-glass z-50 min-w-[188px] rounded-xl border border-line-strong p-1.5 text-xs text-ink">
-          <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
-            核心节点
-          </ContextMenu.Label>
-          {CORE_KINDS.map((k) => (
-            <ContextMenu.Item
-              key={k}
-              onSelect={() => handleAddAtContext(k)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
-            >
-              <span className="h-2 w-2 rounded-full" style={{ background: NODE_META[k].color }} />
-              {NODE_META[k].label}
-            </ContextMenu.Item>
-          ))}
-          <ContextMenu.Separator className="my-1 h-px bg-line" />
-          <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
-            辅助节点
-          </ContextMenu.Label>
-          {AUX_KINDS.map((k) => (
-            <ContextMenu.Item
-              key={k}
-              onSelect={() => handleAddAtContext(k)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
-            >
-              <span className="h-2 w-2 rounded-full" style={{ background: NODE_META[k].color }} />
-              {NODE_META[k].label}
-            </ContextMenu.Item>
-          ))}
+        <ContextMenu.Content className="altera-glass z-50 min-w-[220px] rounded-xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl">
+          {selectedAssetNodes.length >= 2 ? (
+            <>
+              <ContextMenu.Label className="px-2.5 py-1.5 text-[12px] font-normal text-ink-2">
+                已选中 {selectedAssetNodes.length} 张参考图
+              </ContextMenu.Label>
+              <ContextMenu.Separator className="my-1 h-px bg-line" />
+              <ContextMenu.Item
+                onSelect={() => {
+                  optionsStore.setState({ nodesSelectionActive: false });
+                  createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
+                }}
+                className="flex cursor-pointer items-center gap-2 rounded-[9px] bg-accent/20 px-2.5 py-2 text-[13px] font-medium text-accent-bright outline-none transition hover:bg-accent/30"
+              >
+                <LayoutGrid className="h-4 w-4" />
+                创建情绪板
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                onSelect={() => {
+                  optionsStore.setState({ nodesSelectionActive: false });
+                  setSelectedIds([]);
+                }}
+                className="mt-0.5 flex cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-2 text-[13px] text-ink-2 outline-none transition hover:bg-fill-hover hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+                取消选择
+              </ContextMenu.Item>
+            </>
+          ) : (
+            <>
+              <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
+                核心节点
+              </ContextMenu.Label>
+              {CORE_KINDS.map((k) => (
+                <ContextMenu.Item
+                  key={k}
+                  onSelect={() => handleAddAtContext(k)}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ background: NODE_META[k].color }}
+                  />
+                  {NODE_META[k].label}
+                </ContextMenu.Item>
+              ))}
+              <ContextMenu.Separator className="my-1 h-px bg-line" />
+              <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
+                辅助节点
+              </ContextMenu.Label>
+              {AUX_KINDS.map((k) => (
+                <ContextMenu.Item
+                  key={k}
+                  onSelect={() => handleAddAtContext(k)}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ background: NODE_META[k].color }}
+                  />
+                  {NODE_META[k].label}
+                </ContextMenu.Item>
+              ))}
+            </>
+          )}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>
