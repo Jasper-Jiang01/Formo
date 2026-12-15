@@ -15,6 +15,13 @@ import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
 import { getGroupMembers } from "@core/moodboard.ts";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import type { DockChatMessage } from "./ChatHistoryDrawer.tsx";
+
+export interface AttachedDockImage {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
 
 export function useCommandDock() {
   const [choice, setChoice] = useState<TaskChoice>("auto");
@@ -22,7 +29,11 @@ export function useCommandDock() {
   const [focused, setFocused] = useState(false);
   const [costConfirm, setCostConfirm] = useState<CostConfirmationSpec | null>(null);
   const [ambiguousPrompt, setAmbiguousPrompt] = useState<AmbiguousScopePrompt | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<DockChatMessage[]>([]);
+  const [attachedImages, setAttachedImages] = useState<AttachedDockImage[]>([]);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const prevRunningRef = useRef(false);
 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const mode = useCanvasStore((s) => s.serviceMode);
@@ -57,7 +68,93 @@ export function useCommandDock() {
   const setMixSelection = useCanvasStore((s) => s.setMixSelection);
   const exportReviewBoard = useCanvasStore((s) => s.exportReviewBoard);
   const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+  const importImages = useCanvasStore((s) => s.importImages);
   const showToast = useCanvasStore((s) => s.showToast);
+
+  useEffect(() => {
+    if (prevRunningRef.current && !running) {
+      const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
+        .reverse()
+        .find((n) => n.kind === "generate");
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.pending
+            ? {
+                ...m,
+                pending: false,
+                text: "已生成新方案并更新到画布。",
+                targetNodeId: m.targetNodeId ?? latestGen?.id,
+                targetLabel: m.targetLabel ?? (latestGen ? "定位到探索节点" : undefined),
+              }
+            : m,
+        ),
+      );
+    }
+    prevRunningRef.current = running;
+  }, [running]);
+
+  const attachImageFiles = (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (!list.length) return;
+    setAttachedImages((prev) => {
+      const remaining = Math.max(0, 4 - prev.length);
+      const next = list.slice(0, remaining).map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      }));
+      return [...prev, ...next];
+    });
+  };
+
+  const removeAttachedImage = (id: string) => {
+    setAttachedImages((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearAttachedImages = () => {
+    setAttachedImages((prev) => {
+      for (const item of prev) URL.revokeObjectURL(item.previewUrl);
+      return [];
+    });
+  };
+
+  const appendChatTurn = (
+    userText: string,
+    assistantText: string,
+    opts?: {
+      attachments?: string[];
+      pending?: boolean;
+      targetNodeId?: number;
+      targetLabel?: string;
+    },
+  ) => {
+    const now = Date.now();
+    setChatMessages((prev) => [
+      ...prev.slice(-24),
+      {
+        id: `u-${now}`,
+        role: "user",
+        text: userText,
+        attachments: opts?.attachments,
+        time: now,
+      },
+      {
+        id: `a-${now + 1}`,
+        role: "assistant",
+        text: assistantText,
+        pending: opts?.pending,
+        targetNodeId: opts?.targetNodeId,
+        targetLabel: opts?.targetLabel,
+        time: now + 1,
+      },
+    ]);
+  };
+
+  const clearChat = () => setChatMessages([]);
 
   useEffect(() => {
     if (promptFocusTick > 0) {
@@ -136,12 +233,36 @@ export function useCommandDock() {
     if (isStaleLayer) return;
 
     if (costConfirm) {
+      appendChatTurn(costConfirm.phrase, "已确认并开始在画布上探索…", { pending: true });
       executeConfirmedCost(costConfirm);
       return;
     }
 
     const clean = phrase.trim();
-    if (!clean) return;
+    const filesToImport = attachedImages.map((item) => item.file);
+    const fileNames = filesToImport.map((f) => f.name);
+    if (!clean && filesToImport.length === 0) return;
+
+    if (filesToImport.length > 0) {
+      clearAttachedImages();
+      const target =
+        scope.kind === "style" ? { boardId: scope.nodeId } : { x: 180, y: 180 };
+      const coldStartMode: TaskChoice = /海报|排版|活动卡/.test(clean) ? "poster" : "visual";
+      void importImages(filesToImport, target).then(() => {
+        if (clean) {
+          quickExploreFromPrompt(clean, coldStartMode, clearSubmitted);
+        }
+      });
+      appendChatTurn(
+        clean || `上传了 ${filesToImport.length} 张参考图`,
+        clean
+          ? "已将参考图加入画布，并自动建好「参考 + 需求 → 探索」链路，正在生成方案…"
+          : "已将参考图放到画布上，你可以继续说说想怎么改。",
+        { attachments: fileNames, pending: Boolean(clean) },
+      );
+      if (!clean) clearSubmitted();
+      return;
+    }
 
     if (scope.kind === "layer") {
       const res = applyLayerCommand(
@@ -151,18 +272,32 @@ export function useCommandDock() {
         scope.fingerprint,
         clean,
       );
-      if (res.ok) clearSubmitted();
+      if (res.ok) {
+        appendChatTurn(clean, `已定向修改「${scope.shortName}」。`, {
+          targetNodeId: scope.nodeId,
+          targetLabel: "定位到该稿件",
+        });
+        clearSubmitted();
+      }
       return;
     }
 
     if (scope.kind === "brief") {
       void applyBriefCommand(scope.nodeId, clean);
+      appendChatTurn(clean, "已按你的指令更新需求节点内容。", {
+        targetNodeId: scope.nodeId,
+        targetLabel: "定位到需求节点",
+      });
       clearSubmitted();
       return;
     }
 
     if (scope.kind === "palette") {
       branchPaletteDirections(scope.nodeId, clean, 2);
+      appendChatTurn(clean, "已基于当前色板在画布上生成 2 个新配色分支。", {
+        targetNodeId: scope.nodeId,
+        targetLabel: "定位到色板节点",
+      });
       clearSubmitted();
       return;
     }
@@ -174,7 +309,9 @@ export function useCommandDock() {
         const lItem = scope.items[mix.layoutIdx]!;
         setMixSelection(cItem.nodeId, "borrow", cItem.dirIdx);
         setMixSelection(lItem.nodeId, "keep", lItem.dirIdx);
-        showToast(`已预选「借 ${cItem.label} 配色，留 ${lItem.label} 版式」，请在右侧预览后组合`);
+        const msg = `已预选「借 ${cItem.label} 配色，留 ${lItem.label} 版式」，请在右侧预览后组合。`;
+        showToast(msg);
+        appendChatTurn(clean, msg, { targetNodeId: cItem.nodeId, targetLabel: "定位到探索节点" });
         clearSubmitted();
         return;
       }
@@ -183,6 +320,10 @@ export function useCommandDock() {
         const found = scope.items.find((i) => i.label.toUpperCase() === singlePick.toUpperCase());
         if (found) {
           selectDirectionTarget(found.nodeId, found.directionId, false);
+          appendChatTurn(clean, `已聚焦到方向 ${found.label}。`, {
+            targetNodeId: found.nodeId,
+            targetLabel: "定位到该方向",
+          });
           clearSubmitted();
           return;
         }
@@ -194,11 +335,19 @@ export function useCommandDock() {
     if (scope.kind === "asset") {
       if (/提取配色|取色|提取色板|色板/.test(clean) && !/探索|生成|海报/.test(clean)) {
         extractPaletteFromAsset(scope.nodeId);
+        appendChatTurn(clean, "已从该参考图提取色板并放到画布上。", {
+          targetNodeId: scope.nodeId,
+          targetLabel: "定位到参考图",
+        });
         clearSubmitted();
         return;
       }
       const task = resolveTask(clean, choice, Boolean(selectedNode?.image));
       if (task === "edit") {
+        appendChatTurn(clean, "已基于所选参考图进入修改流程。", {
+          targetNodeId: scope.nodeId,
+          targetLabel: "定位到参考图",
+        });
         quickExploreFromPrompt(clean, choice, clearSubmitted);
         if (useCanvasStore.getState().imageEdit) clearSubmitted();
         return;
@@ -207,7 +356,11 @@ export function useCommandDock() {
 
     if (scope.kind === "assets") {
       if (/创建情绪板|情绪板|合并|打组|归组/.test(clean) && !/探索|生成/.test(clean)) {
-        createMoodboardFromAssets(scope.nodeIds);
+        const boardId = createMoodboardFromAssets(scope.nodeIds);
+        appendChatTurn(clean, `已将 ${scope.nodeIds.length} 张参考图合并为情绪板。`, {
+          targetNodeId: boardId ?? undefined,
+          targetLabel: "定位到情绪板",
+        });
         clearSubmitted();
         return;
       }
@@ -217,6 +370,10 @@ export function useCommandDock() {
       const poster = nodes.find((n) => n.id === scope.nodeId)?.directions?.[scope.dirIdx];
       if (poster?.artwork.mode === "visual" && poster.artwork.image) {
         openImageEdit(scope.nodeId, clean, scope.directionId);
+        appendChatTurn(clean, "已打开该方向的局部修图视图。", {
+          targetNodeId: scope.nodeId,
+          targetLabel: "定位到该方向",
+        });
         clearSubmitted();
         return;
       }
@@ -224,6 +381,10 @@ export function useCommandDock() {
         const axis = /配色|颜色/.test(clean) ? "palette" : /构图/.test(clean) ? "composition" :
           /材质/.test(clean) ? "texture" : /风格/.test(clean) ? "style" : "concept";
         branchDirection(scope.nodeId, scope.dirIdx, axis);
+        appendChatTurn(clean, "已基于当前方向发散出新的局部探索分支。", {
+          targetNodeId: scope.nodeId,
+          targetLabel: "定位到探索节点",
+        });
         clearSubmitted();
         return;
       }
@@ -260,13 +421,23 @@ export function useCommandDock() {
             currentLayer.fingerprint,
             clean,
           );
-          if (res.ok) clearSubmitted();
+          if (res.ok) {
+            appendChatTurn(clean, `已修改该方向的「${named[0]}」。`, {
+              targetNodeId: scope.nodeId,
+              targetLabel: "定位到该稿件",
+            });
+            clearSubmitted();
+          }
         }
         return;
       }
       if (targetDir) {
         if (/^(继续探索|继续发散)$/.test(clean)) {
           branchDirection(scope.nodeId, scope.dirIdx);
+          appendChatTurn(clean, "已基于当前方向继续发散出新分支。", {
+            targetNodeId: scope.nodeId,
+            targetLabel: "定位到探索节点",
+          });
           clearSubmitted();
         } else {
           showToast("请选择具体图层，或输入「只改配色」「只改构图」等单项指令");
@@ -283,6 +454,17 @@ export function useCommandDock() {
       return;
     }
 
+    appendChatTurn(
+      clean,
+      scope.kind === "generate"
+        ? "已更新本轮探索指令，正在重新生成方向…"
+        : "已为你建好「需求 → 探索」链路，正在生成方向…",
+      {
+        pending: true,
+        targetNodeId: scope.kind === "generate" ? scope.nodeId : undefined,
+        targetLabel: "定位到探索节点",
+      },
+    );
     quickExploreFromPrompt(clean, choice, clearSubmitted);
     if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
       clearSubmitted();
@@ -533,8 +715,10 @@ export function useCommandDock() {
     choice, setChoice, phrase, setPhrase, focused,
     setFocused, costConfirm, setCostConfirm, ambiguousPrompt, setAmbiguousPrompt,
     inputRef, aiConfig, mode, running,
-    selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
+    selectNode, selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
     presentation, isStaleLayer, taskLabels, predicted, clearSubmitted,
     handleSubmit, handleChipClick, showModeSelect, showQuickChips, formBorderClass,
+    chatOpen, setChatOpen, chatMessages, clearChat,
+    attachedImages, attachImageFiles, removeAttachedImage,
   };
 }

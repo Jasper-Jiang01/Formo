@@ -8,6 +8,7 @@ import { planGuestPosters } from "../src/share/guestPlan.ts";
 import { createLocalAssetRepository } from "../src/core/assetRepository.ts";
 import { makeBlob, packWorkspace, unpackWorkspace } from "../src/core/assetStorage.ts";
 import { editableSvg } from "../src/core/exportImage.ts";
+import { buildWorkspaceFromShare, resolveTrajectorySteps } from "../src/core/forkTrajectory.ts";
 const { buildShareSnapshot } = await import(source("store/shareSnapshot.ts"));
 
 test("分享快照只保留白名单结构与已启用的直接参考，不泄露原文、图片、标识或凭据", () => {
@@ -37,7 +38,9 @@ test("分享快照只保留白名单结构与已启用的直接参考，不泄�
   assert.throws(() => buildShareSnapshot(nodes, edges, [6]), /更新/);
   gen.stale = false;
   dir.artwork.mode = "visual";
-  assert.throws(() => buildShareSnapshot(nodes, edges, [6]), /纯图/);
+  const visualRecipe = buildShareSnapshot(nodes, edges, [6]);
+  assert.equal(visualRecipe.mode, "visual");
+  assert.doesNotMatch(JSON.stringify(visualRecipe), /private|moon|示例|月球|天文台|立即报名|apiKey|image|nodeId|\.jpg/);
 });
 
 test("换字不修改分享快照，导出保留可编辑图层并转义用户输入", async () => {
@@ -113,4 +116,24 @@ test("本机资产库支持旧收藏、标签备注检索和独立副本，缩�
   repo.deleteAsset(saved.id);
   assert.deepEqual(repo.listAssets(), [old]);
   assert.equal(repo.updateAssetMeta(saved.id, { name: "失效" }), false);
+});
+
+test("思维轨迹自动提取发散与取舍步骤，并支持一键 Fork 还原为可运行画布骨架", () => {
+  const { nodes, edges } = createInitialGraph();
+  const recipe = buildShareSnapshot(nodes, edges, [6]);
+  const steps = resolveTrajectorySteps(recipe);
+  assert.ok(steps.some((s) => s.stage === "palette"));
+  assert.ok(steps.some((s) => s.stage === "diverge" && s.directionCount === 3));
+  assert.ok(steps.some((s) => s.stage === "converge" && s.borrowedFrom === "A" && s.keptFrom === "B"));
+
+  const forked = buildWorkspaceFromShare(recipe);
+  const brief = forked.nodes.find((n) => n.kind === "brief");
+  const palette = forked.nodes.find((n) => n.kind === "palette");
+  const gen = forked.nodes.find((n) => n.kind === "generate");
+  assert.ok(brief && palette && gen);
+  assert.equal(gen.directionCount, 3);
+  assert.ok(forked.edges.some((e) => e.from === brief.id && e.to === gen.id));
+  assert.ok(forked.edges.some((e) => e.from === palette.id && e.to === gen.id));
+  // 脱敏保证：Fork 后的工作区不含原作者私密文案
+  assert.doesNotMatch(JSON.stringify(forked), /月球|天文台|立即报名/);
 });

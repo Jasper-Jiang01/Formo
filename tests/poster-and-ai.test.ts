@@ -8,14 +8,18 @@ import {
 } from "../src/core/ai/providerAdapters.ts";
 import {
   AI_PRESETS,
+  computeStyleSourceHash,
   DEFAULT_AI_CONFIG,
   extractDirectionsPayload,
   extractJsonObject,
+  extractStyleDnaWithVlm,
   generateDirectionsWithAi,
   generateImageWithAi,
   isLocalBaseUrl,
   needsApiKey,
 } from "../src/core/aiClient.ts";
+import { meanPixelDelta } from "../src/core/imageQuality.ts";
+import { buildCatalog, preferCandidateForIntent } from "../server/catalog.ts";
 
 const baseSpec: ArtworkSpec = {
   mode: "poster",
@@ -450,4 +454,67 @@ test("jsonrepair fixes comments/single-quotes/None and providerAdapters handles 
     globalThis.fetch = originalFetch;
     clearRejectedParamsCache();
   }
+});
+
+test("Style DNA extraction, pixel delta check, and intent-aware edit routing work together", async () => {
+  // 1. Style hash determinism & VLM extraction
+  const h1 = computeStyleSourceHash(["data:image/jpeg;base64,/9j/AAA", "data:image/jpeg;base64,/9j/BBB"]);
+  const h2 = computeStyleSourceHash(["data:image/jpeg;base64,/9j/AAA", "data:image/jpeg;base64,/9j/BBB"]);
+  const h3 = computeStyleSourceHash(["data:image/jpeg;base64,/9j/CCC"]);
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: "Fresh mint-green top gradient with airy white cards and soft orange badges",
+                headerStyle: "Mint green curved gradient",
+                cardStyle: "Clean white 16px rounded cards",
+                buttonStyle: "Soft pill CTA",
+                spacing: "Generous vertical breathing room",
+              }),
+            },
+          },
+        ],
+      })) as typeof fetch;
+
+    const dna = await extractStyleDnaWithVlm(
+      ["data:image/jpeg;base64,/9j/AA=="],
+      { ...DEFAULT_AI_CONFIG, enabled: true, apiKey: "sk-test" },
+    );
+    assert.equal(dna.error, undefined);
+    assert.match(dna.data?.summary || "", /mint-green/i);
+
+    const promptWithDna = imageInstruction("按照情绪版改版页面", "both", true, 0, {
+      styleRefCount: 1,
+      styleDna: dna.data?.summary,
+      multiImageSupported: true,
+    });
+    assert.match(promptWithDna, /Extracted moodboard visual DNA/);
+    assert.match(promptWithDna, /do NOT copy moodboard text/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 2. Local pixel delta check
+  assert.equal(meanPixelDelta(new Uint8ClampedArray([10, 20, 30, 255]), new Uint8ClampedArray([10, 20, 30, 255])), 0);
+  assert.ok(meanPixelDelta(new Uint8ClampedArray([0, 0, 0, 255]), new Uint8ClampedArray([255, 255, 255, 255])) > 0.7);
+
+  // 3. Intent-aware routing: page_style -> Ark Seedream; icon_recolor -> SiliconFlow Qwen-Image-Edit
+  const { catalog, plans } = buildCatalog({
+    ALTERA_PLATFORM_ENABLED: "1",
+    ARK_API_KEY: "ark-test",
+    SILICONFLOW_API_KEY: "sf-test",
+  });
+  const editOffer = catalog.balanced.edit!;
+  const editPlan = plans.get(editOffer.version)!;
+  const pageRoute = preferCandidateForIntent(editPlan, "balanced", "page_style");
+  const iconRoute = preferCandidateForIntent(editPlan, "balanced", "icon_recolor");
+  assert.equal(pageRoute.primary.provider, "火山方舟");
+  assert.equal(iconRoute.primary.provider, "硅基流动");
 });

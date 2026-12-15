@@ -57,6 +57,8 @@ export function CanvasViewport() {
   const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
   const setViewportState = useCanvasStore((s) => s.setViewportState);
+  const setHoveredEdge = useCanvasStore((s) => s.setHoveredEdge);
+  const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
 
   const { screenToFlowPosition, flowToScreenPosition } = useReactFlow();
   const { optionsStore } = useReactFlowStoreApi();
@@ -468,6 +470,12 @@ export function CanvasViewport() {
             edgeTypes={EDGE_TYPES}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
+            onEdgeMouseEnter={(_, edge) => {
+              if (edge.data) {
+                setHoveredEdge({ id: edge.id, from: edge.data.from, to: edge.data.to });
+              }
+            }}
+            onEdgeMouseLeave={(_, edge) => clearHoveredEdge(edge.id)}
             onNodeDragStart={pushUndoSnapshot}
             onConnect={handleConnect}
             onConnectStart={handleConnectStart}

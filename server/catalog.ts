@@ -3,6 +3,7 @@ import {
   defaultCatalog,
   qualityNames,
   taskNames,
+  type EditIntent,
   type Quality,
   type CloudTask,
   type Offer,
@@ -65,7 +66,11 @@ function defaultModel(id: Provider, quality: Quality, task: CloudTask): string |
           ? "doubao-1-5-vision-lite-250315"
           : "doubao-1-5-vision-pro-32k-250115";
       }
-      if (task === "generate" || task === "edit") return "doubao-seedream-4-0-250828";
+      if (task === "generate" || task === "edit") {
+        return quality === "high"
+          ? "doubao-seedream-5-0-pro-260628"
+          : "doubao-seedream-4-0-250828";
+      }
       return undefined;
     case "dash":
       if (task === "plan") {
@@ -87,6 +92,7 @@ function defaultUnits(id: Provider, quality: Quality, task: CloudTask): number {
   if (task === "plan") return isProOverseas ? 3 : 1;
   if (task === "vision") return isProOverseas ? 4 : 2;
   if (id === "or") return quality === "fast" ? 4 : quality === "balanced" ? 6 : 10;
+  if (id === "ark" && quality === "high") return 8;
   return id === "openai" ? 10 : 5;
 }
 function providerOrder(quality: Quality, task: CloudTask): Provider[] {
@@ -106,6 +112,30 @@ function providerOrder(quality: Quality, task: CloudTask): Provider[] {
     ? ["or", "openai", "gemini", "ark", "dash", "sf"]
     : ["openai", "ark", "sf", "dash", "or", "gemini"];
 }
+export function preferCandidateForIntent(
+  plan: Plan,
+  quality: Quality,
+  intent?: EditIntent,
+): { primary: Candidate; backup?: Candidate } {
+  if (!intent || intent === "photo_edit" || !plan.backup) {
+    return { primary: plan.primary, backup: plan.backup };
+  }
+  const order: string[] =
+    intent === "page_style"
+      ? quality === "high"
+        ? ["OpenRouter", "OpenAI", "火山方舟", "硅基流动", "阿里云百炼", "Gemini"]
+        : ["火山方舟", "OpenRouter", "OpenAI", "硅基流动", "阿里云百炼", "Gemini"]
+      : ["硅基流动", "火山方舟", "OpenRouter", "OpenAI", "阿里云百炼", "Gemini"];
+  const rank = (c: Candidate) => {
+    const idx = order.indexOf(c.provider);
+    return idx === -1 ? order.length : idx;
+  };
+  if (rank(plan.backup) < rank(plan.primary) && plan.backup.units <= plan.offer.units) {
+    return { primary: plan.backup, backup: plan.primary };
+  }
+  return { primary: plan.primary, backup: plan.backup };
+}
+
 function candidate(
   env: Env,
   id: Provider,

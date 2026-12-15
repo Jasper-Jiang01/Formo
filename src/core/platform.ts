@@ -12,6 +12,7 @@ export const taskNames = {
 } as const;
 export type Quality = keyof typeof qualityNames;
 export type CloudTask = keyof typeof taskNames;
+export type EditIntent = "page_style" | "icon_recolor" | "photo_edit";
 export const modeNames = { smart: "智能选择", local: "仅本机", developer: "开发者" } as const;
 export type ServiceMode = keyof typeof modeNames;
 export type Offer = {
@@ -42,6 +43,7 @@ export interface Capabilities {
   catalog: Catalog;
   usage: Usage;
   maxTask: number;
+  agentPlan?: boolean;
   tier?: {
     id: SubscriptionTierId;
     label: string;
@@ -53,6 +55,7 @@ export interface PlatformConfig {
   quality: Quality;
   routes: Catalog[Quality];
   maxTask: number;
+  agentPlan?: boolean;
 }
 export const defaultCatalog = (): Catalog => ({ fast: {}, balanced: {}, high: {} });
 const key = "altera_model_preferences_v1";
@@ -99,7 +102,14 @@ export function effectiveConfig(
     textImageModel: routes.generate?.model ?? "",
     maskModel: routes.mask?.model ?? "",
     ...(mode === "smart" && enabled
-      ? { platform: { quality, routes, maxTask: service?.maxTask ?? 0 } }
+      ? {
+          platform: {
+            quality,
+            routes,
+            maxTask: service?.maxTask ?? 0,
+            ...(service?.agentPlan ? { agentPlan: true } : {}),
+          },
+        }
       : {}),
   };
 }
@@ -160,6 +170,76 @@ export async function dispatchPlatform(
     if (!res.ok || !Array.isArray(result.items))
       throw new Error(result.error || "平台没有返回有效结果");
     return result;
+  } finally {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("altera-usage"));
+  }
+}
+
+export interface AgentPlanDirection {
+  concept: string;
+  rationale: string;
+  layout: "hero" | "ticket" | "split" | "grid";
+  editTarget: "icon" | "background" | "full";
+  palette: string[];
+  prompt: string;
+  title?: string;
+  sub?: string;
+  cta?: string;
+  badge?: string;
+}
+
+export interface PlatformAgentPlanResult {
+  result: {
+    plan?: {
+      summary: string;
+      mode: "visual" | "poster";
+      directions: AgentPlanDirection[];
+    };
+    textSummary: string;
+    turns: number;
+    toolCalls: number;
+    stoppedByLimit: boolean;
+    model: string;
+    provider: string;
+  };
+  usage: Usage;
+}
+
+export async function dispatchPlatformAgentPlan(
+  p: PlatformConfig,
+  input: {
+    mode: "visual" | "poster";
+    briefText: string;
+    directionCount?: number;
+    paletteColors?: string[];
+    lockedFacts?: string[];
+    moodTags?: string[];
+    hasReferenceImage?: boolean;
+    maxSteps?: number;
+  },
+  signal?: AbortSignal,
+  requestId = crypto.randomUUID(),
+): Promise<PlatformAgentPlanResult> {
+  const { offer } = quote(p, "plan", 1);
+  const timeout = AbortSignal.timeout(90000);
+  try {
+    const res = await fetch("/api/v1/agent/plan", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        requestId,
+        quality: p.quality,
+        version: offer.version,
+        input,
+      }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.result) {
+      throw new Error(data?.error || "规划服务没有返回有效结果");
+    }
+    return data as PlatformAgentPlanResult;
   } finally {
     if (typeof window !== "undefined") window.dispatchEvent(new Event("altera-usage"));
   }

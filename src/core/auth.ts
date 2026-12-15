@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
 
 export interface AuthUser {
   id: string;
@@ -21,24 +21,25 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(readEnv("VITE_SUPABASE_URL") && readEnv("VITE_SUPABASE_ANON_KEY"));
 }
 
-let cachedClient: SupabaseClient | null | undefined;
+let cachedClientPromise: Promise<SupabaseClient | null> | undefined;
 
-export function getSupabaseClient(): SupabaseClient | null {
-  if (cachedClient !== undefined) return cachedClient;
+export async function getSupabaseClient(): Promise<SupabaseClient | null> {
+  if (cachedClientPromise) return cachedClientPromise;
   const url = readEnv("VITE_SUPABASE_URL");
   const anonKey = readEnv("VITE_SUPABASE_ANON_KEY");
   if (!url || !anonKey) {
-    cachedClient = null;
     return null;
   }
-  cachedClient = createClient(url, anonKey, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  return cachedClient;
+  cachedClientPromise = import("@supabase/supabase-js").then(({ createClient }) =>
+    createClient(url, anonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    }),
+  );
+  return cachedClientPromise;
 }
 
 function mapUser(user: User | null | undefined): AuthUser | null {
@@ -59,32 +60,42 @@ function mapUser(user: User | null | undefined): AuthUser | null {
 }
 
 export async function getAuthSession(): Promise<AuthUser | null> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return null;
   const { data } = await client.auth.getSession();
   return mapUser(data.session?.user);
 }
 
 export async function getAccessToken(): Promise<string | null> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return null;
   const { data } = await client.auth.getSession();
   return data.session?.access_token ?? null;
 }
 
 export function onAuthChange(cb: (user: AuthUser | null) => void): () => void {
-  const client = getSupabaseClient();
-  if (!client) return () => {};
-  const { data } = client.auth.onAuthStateChange((_event, session) => {
-    cb(mapUser(session?.user));
+  if (!isSupabaseConfigured()) return () => {};
+  let disposed = false;
+  let unsubscribe: (() => void) | undefined;
+  void getSupabaseClient().then((client) => {
+    if (disposed || !client) return;
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      cb(mapUser(session?.user));
+    });
+    unsubscribe = () => data.subscription.unsubscribe();
   });
-  return () => data.subscription.unsubscribe();
+  return () => {
+    disposed = true;
+    unsubscribe?.();
+  };
 }
 
 export async function sendEmailOtp(email: string): Promise<{ error?: string }> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) {
-    return { error: "尚未配置 Supabase，请在根目录 .env.local 填入 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY" };
+    return {
+      error: "尚未配置 Supabase，请在根目录 .env.local 填入 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY",
+    };
   }
   const clean = email.trim();
   if (!clean || !clean.includes("@")) return { error: "请输入有效的邮箱地址" };
@@ -101,7 +112,7 @@ export async function verifyEmailOtp(
   email: string,
   token: string,
 ): Promise<{ user?: AuthUser; error?: string }> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) {
     return { error: "尚未配置 Supabase" };
   }
@@ -120,9 +131,11 @@ export async function verifyEmailOtp(
 export async function signInWithOAuthProvider(
   provider: "github" | "google",
 ): Promise<{ error?: string }> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) {
-    return { error: "尚未配置 Supabase，请在根目录 .env.local 配置环境变量后启用第三方登录" };
+    return {
+      error: "尚未配置 Supabase，请在根目录 .env.local 配置环境变量后启用第三方登录",
+    };
   }
   const { error } = await client.auth.signInWithOAuth({
     provider,
@@ -134,7 +147,7 @@ export async function signInWithOAuthProvider(
 }
 
 export async function signOutAuth(): Promise<void> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return;
   await client.auth.signOut();
 }

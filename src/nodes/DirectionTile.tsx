@@ -112,19 +112,6 @@ export const DirectionTile = memo(function DirectionTile({
 }) {
   const setMixSelection = useCanvasStore((s) => s.setMixSelection);
   const branchDirection = useCanvasStore((s) => s.branchDirection);
-  const inlineEditDirectionTitle = useCanvasStore((s) => s.inlineEditDirectionTitle);
-
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(dir.artwork.title);
-
-  const commitTitle = () => {
-    setEditingTitle(false);
-    if (titleDraft.trim() && titleDraft.trim() !== dir.artwork.title) {
-      inlineEditDirectionTitle(nodeId, idx, titleDraft);
-    } else {
-      setTitleDraft(dir.artwork.title);
-    }
-  };
 
   return (
     <div
@@ -140,55 +127,23 @@ export const DirectionTile = memo(function DirectionTile({
           : "border-line hover:border-line-strong"
       }`}
     >
-      {/* Card Header: [A] Concept + Expand Arrow */}
+      {/* Card Header: [A] Badge + Expand Arrow */}
       <div className="mb-2 flex items-center justify-between gap-1.5 px-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectDirection(dir.id, multiSelectMode || e.shiftKey || e.metaKey || e.ctrlKey);
-            }}
-            title={isSelected ? "已选中此方向（可多选组合）" : "点击选中此方向，按住 Shift 多选"}
-            className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-[10.5px] font-semibold transition ${
-              isSelected
-                ? "bg-[#31d1e9]/20 text-[#31d1e9] ring-1 ring-[#31d1e9]/60"
-                : "bg-[#8b74ff]/20 text-[#c4b5fd] hover:bg-[#8b74ff]/30"
-            }`}
-          >
-            {dir.label}
-          </button>
-          {editingTitle ? (
-            <input
-              autoFocus
-              value={titleDraft}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitTitle();
-                if (e.key === "Escape") {
-                  setTitleDraft(dir.artwork.title);
-                  setEditingTitle(false);
-                }
-              }}
-              className="nodrag nopan w-full rounded border border-[#a594ff] bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink focus:outline-none"
-            />
-          ) : (
-            <span
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                if (dir.artwork.mode === "visual") return;
-                setTitleDraft(dir.artwork.title);
-                setEditingTitle(true);
-              }}
-              title="双击可微调标题"
-              className="concept nodrag nopan truncate text-[12.5px] font-medium text-ink"
-            >
-              {dir.concept}
-            </span>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectDirection(dir.id, multiSelectMode || e.shiftKey || e.metaKey || e.ctrlKey);
+          }}
+          title={isSelected ? "已选中此方向（可多选组合）" : "点击选中此方向，按住 Shift 多选"}
+          className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-[10.5px] font-semibold transition ${
+            isSelected
+              ? "bg-[#31d1e9]/20 text-[#31d1e9] ring-1 ring-[#31d1e9]/60"
+              : "bg-[#8b74ff]/20 text-[#c4b5fd] hover:bg-[#8b74ff]/30"
+          }`}
+        >
+          {dir.label}
+        </button>
 
         <button
           type="button"

@@ -1,3 +1,4 @@
+import { ssim } from "ssim.js";
 import { raster, loadBitmap } from "./pixelEdit.ts";
 
 export type QualityReport = {
@@ -6,6 +7,7 @@ export type QualityReport = {
   warnings: string[];
   subjectChange?: number;
   backgroundChange?: number;
+  structureSimilarity?: number;
 };
 function thumbnail(image: HTMLImageElement, edge: number) {
   const factor = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
@@ -189,11 +191,31 @@ export function flatness(sample: Uint8ClampedArray) {
   }
   return visible ? "flat" : "empty";
 }
+export function meanPixelDelta(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  const len = Math.min(a.length, b.length);
+  if (!len) return 0;
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += Math.abs(a[i]! - b[i]!);
+  return sum / (len * 255);
+}
+
+export function computeStructureSimilarity(
+  a: Uint8ClampedArray,
+  b: Uint8ClampedArray,
+  width: number,
+  height: number,
+): number {
+  if (a.length !== width * height * 4 || b.length !== width * height * 4 || width < 8 || height < 8)
+    return 1;
+  const { mssim } = ssim({ data: a, width, height }, { data: b, width, height });
+  return Number.isFinite(mssim) ? Math.max(0, Math.min(1, mssim)) : 1;
+}
+
 export async function checkQuality(
   output: string,
   source: string | undefined,
   signal: AbortSignal,
-  options?: { skipOcr?: boolean },
+  options?: { skipOcr?: boolean; styleImages?: string[] },
 ): Promise<QualityReport> {
   const report: QualityReport = { ocr: "unavailable", added: 0, warnings: [] };
   const [image, original] = await Promise.all([
@@ -210,6 +232,9 @@ export async function checkQuality(
   if (density === "flat") report.warnings.push("画面接近纯色，请检查主体");
   if (original) {
     const before = sample(original);
+    const origDelta = meanPixelDelta(before, after);
+    const origSsim = computeStructureSimilarity(before, after, 128, 128);
+    report.structureSimilarity = Math.round(origSsim * 100);
     try {
       const metrics = changeMetrics(before, after, borderMask(before, 128, 128));
       Object.assign(report, metrics);
@@ -218,7 +243,34 @@ export async function checkQuality(
     } catch {
       report.warnings.push("无法可靠区分前景与背景");
     }
-    if (before.every((v, i) => after[i] === v)) report.warnings.push("与原图几乎相同");
+    if (origSsim < 0.35) {
+      report.warnings.push("原页面结构偏移较大，建议检查排版保留度");
+    }
+    if (before.every((v, i) => after[i] === v)) {
+      report.warnings.push("与原图几乎相同");
+    } else if (origSsim > 0.985 && origDelta < 0.015) {
+      report.warnings.push("整体变化极小，风格迁移偏弱");
+    }
+    if (options?.styleImages?.length) {
+      for (const styleSrc of options.styleImages.slice(0, 3)) {
+        try {
+          const styleImg = await loadBitmap(styleSrc);
+          signal.throwIfAborted();
+          const styleSample = sample(styleImg);
+          const styleDelta = meanPixelDelta(styleSample, after);
+          const styleSsim = computeStructureSimilarity(styleSample, after, 128, 128);
+          if (
+            (styleSsim > 0.72 && origSsim < styleSsim - 0.18) ||
+            (styleDelta < 0.08 && origDelta > styleDelta * 2)
+          ) {
+            report.warnings.push("疑似直接复制了情绪板内容，请检查原页面结构");
+            break;
+          }
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
+    }
   }
   if (options?.skipOcr) return report;
   try {

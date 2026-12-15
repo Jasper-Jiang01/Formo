@@ -1,9 +1,11 @@
 import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { AnimatePresence, domAnimation, LazyMotion, m, MotionConfig } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { getAuthSession, onAuthChange, signOutAuth, type AuthUser } from "@core/auth.ts";
 import {
   createProject,
+  createProjectFromGraph,
   deleteProject,
   duplicateProject,
   listProjects,
@@ -11,15 +13,23 @@ import {
   type ProjectMeta,
   type ProjectTemplate,
 } from "@core/projects.ts";
+import { buildWorkspaceFromShare } from "@core/forkTrajectory.ts";
+import { loadShare } from "@core/shareApi.ts";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
-import { AuthPage } from "@/components/auth/AuthPage.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
-import { WorkspaceHome } from "@/components/workspace/WorkspaceHome.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
+
+// Non-canvas screens are split out of the main bundle.
+const AuthPage = lazy(() =>
+  import("@/components/auth/AuthPage.tsx").then((m) => ({ default: m.AuthPage })),
+);
+const WorkspaceHome = lazy(() =>
+  import("@/components/workspace/WorkspaceHome.tsx").then((m) => ({ default: m.WorkspaceHome })),
+);
 import { useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
 
 const PrecisionEditor = lazy(() =>
@@ -188,23 +198,32 @@ function WorkspaceShell({
           </button>
         </div>
       )}
-      {toast && (
-        <div
-          role="status"
-          className="altera-toast-enter fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
-        >
-          <span>{toast}</span>
-          {toastAction && (
-            <button
-              type="button"
-              onClick={toastAction.onClick}
-              className="rounded-full bg-[#eeeeec] px-2.5 py-0.5 text-[11.5px] font-medium text-[#141413] transition hover:opacity-90"
-            >
-              {toastAction.label}
-            </button>
-          )}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <m.div
+            key={toast}
+            role="status"
+            initial={{ opacity: 0, y: -12, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.7 }}
+            className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
+          >
+            <span>{toast}</span>
+            {toastAction && (
+              <m.button
+                type="button"
+                whileHover={{ scale: 1.04 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={toastAction.onClick}
+                className="rounded-full bg-[#eeeeec] px-2.5 py-0.5 text-[11.5px] font-medium text-[#141413] transition hover:opacity-90"
+              >
+                {toastAction.label}
+              </m.button>
+            )}
+          </m.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -212,12 +231,15 @@ function WorkspaceShell({
 type AppRoute =
   | { view: "workspace" }
   | { view: "auth" }
-  | { view: "canvas"; projectId: string };
+  | { view: "canvas"; projectId: string }
+  | { view: "fork"; shareId: string };
 
 function parseHashRoute(): AppRoute {
   if (typeof window === "undefined") return { view: "workspace" };
   const hash = window.location.hash.replace(/^#/, "");
   if (hash === "/login" || hash === "/auth") return { view: "auth" };
+  const forkMatch = hash.match(/^\/fork\/([a-f0-9]{32})/i);
+  if (forkMatch?.[1]) return { view: "fork", shareId: forkMatch[1] };
   const match = hash.match(/^\/project\/([^/?#]+)/);
   if (match?.[1]) return { view: "canvas", projectId: decodeURIComponent(match[1]) };
   return { view: "workspace" };
@@ -230,7 +252,9 @@ function writeHashRoute(route: AppRoute) {
       ? "#/login"
       : route.view === "canvas"
         ? `#/project/${encodeURIComponent(route.projectId)}`
-        : "#/";
+        : route.view === "fork"
+          ? `#/fork/${route.shareId}`
+          : "#/";
   if (window.location.hash !== target) {
     window.location.hash = target;
   }
@@ -240,6 +264,42 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseHashRoute());
   const [projects, setProjects] = useState<ProjectMeta[]>(() => listProjects());
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [forkError, setForkError] = useState("");
+
+  useEffect(() => {
+    if (route.view !== "fork") return;
+    let cancelled = false;
+    setForkError("");
+    const controller = new AbortController();
+    void loadShare(route.shareId, controller.signal)
+      .then(async (example) => {
+        if (cancelled) return;
+        const { nodes, edges } = buildWorkspaceFromShare(example.recipe);
+        const accent = example.recipe.directions[0]?.accent || "#6247EF";
+        const { meta, projects: next } = await createProjectFromGraph(
+          "Fork 灵感思路",
+          nodes,
+          edges,
+          accent,
+        );
+        if (cancelled) return;
+        setProjects(next);
+        writeHashRoute({ view: "canvas", projectId: meta.id });
+        setRoute({ view: "canvas", projectId: meta.id });
+        useCanvasStore
+          .getState()
+          .showToast("已 Fork 原作者的发散思路！替换你的需求或拖入参考图即可开跑");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setForkError(err instanceof Error ? err.message : "无法读取分享的灵感思路");
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [route]);
 
   useEffect(() => {
     void getAuthSession().then(setUser);
@@ -316,40 +376,66 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <RadixTooltip.Provider>
-        {route.view === "auth" ? (
-          <AuthPage
-            onSuccess={(signedInUser) => {
-              setUser(signedInUser);
-              navigate({ view: "workspace" });
-            }}
-            onContinueLocal={() => navigate({ view: "workspace" })}
-          />
-        ) : route.view === "workspace" ? (
-          <WorkspaceHome
-            projects={projects}
-            user={user}
-            onOpenProject={handleOpenProject}
-            onCreateProject={handleCreateProject}
-            onRenameProject={handleRenameProject}
-            onDuplicateProject={handleDuplicateProject}
-            onDeleteProject={handleDeleteProject}
-            onOpenAuth={() => navigate({ view: "auth" })}
-            onSignOut={handleSignOut}
-          />
-        ) : (
-          <ReactFlowProvider>
-            <WorkspaceShell
-              projectId={route.projectId}
-              projectFallbackName={activeMeta?.name}
-              user={user}
-              onBackToWorkspace={handleBackToWorkspace}
-              onOpenAuth={() => navigate({ view: "auth" })}
-              onSignOut={() => void handleSignOut()}
-            />
-          </ReactFlowProvider>
-        )}
-      </RadixTooltip.Provider>
+      <MotionConfig reducedMotion="user">
+        <LazyMotion features={domAnimation}>
+          <RadixTooltip.Provider>
+            {route.view === "fork" ? (
+              <main className="grid min-h-dvh place-content-center gap-4 bg-canvas px-6 text-center text-ink">
+                <h1 className="text-lg font-semibold">正在 Fork 灵感思考轨迹到你的工作台…</h1>
+                {forkError ? (
+                  <>
+                    <p className="text-sm text-amber-400">{forkError}</p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: "workspace" })}
+                      className="mx-auto rounded-xl border border-line-strong px-4 py-2 text-xs text-ink-2 hover:bg-fill-hover"
+                    >
+                      返回工作台
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-xs text-muted">自动脱敏原图与私密文案，正在构建可复用节点骨架…</p>
+                )}
+              </main>
+            ) : route.view === "auth" ? (
+              <Suspense fallback={null}>
+                <AuthPage
+                  onSuccess={(signedInUser) => {
+                    setUser(signedInUser);
+                    navigate({ view: "workspace" });
+                  }}
+                  onContinueLocal={() => navigate({ view: "workspace" })}
+                />
+              </Suspense>
+            ) : route.view === "workspace" ? (
+              <Suspense fallback={null}>
+                <WorkspaceHome
+                  projects={projects}
+                  user={user}
+                  onOpenProject={handleOpenProject}
+                  onCreateProject={handleCreateProject}
+                  onRenameProject={handleRenameProject}
+                  onDuplicateProject={handleDuplicateProject}
+                  onDeleteProject={handleDeleteProject}
+                  onOpenAuth={() => navigate({ view: "auth" })}
+                  onSignOut={handleSignOut}
+                />
+              </Suspense>
+            ) : (
+              <ReactFlowProvider>
+                <WorkspaceShell
+                  projectId={route.projectId}
+                  projectFallbackName={activeMeta?.name}
+                  user={user}
+                  onBackToWorkspace={handleBackToWorkspace}
+                  onOpenAuth={() => navigate({ view: "auth" })}
+                  onSignOut={() => void handleSignOut()}
+                />
+              </ReactFlowProvider>
+            )}
+          </RadixTooltip.Provider>
+        </LazyMotion>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

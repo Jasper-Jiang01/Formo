@@ -5,13 +5,28 @@ import { buildShareSnapshot } from "@/store/shareSnapshot.ts";
 import { listShares, publishShare, revokeShare, shareUrl } from "@core/shareApi.ts";
 import type { ShareRecord } from "@core/shareContract.ts";
 import { Comparison } from "@/share/Comparison.tsx";
+import { TrajectoryReplay } from "@/share/TrajectoryReplay.tsx";
 import { renderExample, sampleCopy } from "@/share/renderExample.ts";
 
 function preview() {
   const { nodes, edges, selectedIds } = useCanvasStore.getState();
+  let targetIds = selectedIds;
+  if (targetIds.length !== 1) {
+    const fallback = [...nodes]
+      .reverse()
+      .find(
+        (n) =>
+          (n.kind === "generate" && n.directions?.length && !n.stale && n.status !== "running") ||
+          (n.kind === "edit" && n.artwork),
+      );
+    if (fallback) targetIds = [fallback.id];
+  }
   try {
-    const recipe = buildShareSnapshot(nodes, edges, selectedIds);
-    return { recipe, artworks: renderExample(recipe, sampleCopy) };
+    const recipe = buildShareSnapshot(nodes, edges, targetIds);
+    return {
+      recipe,
+      artworks: recipe.mode === "visual" ? undefined : renderExample(recipe, sampleCopy),
+    };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -67,10 +82,17 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
         {["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
           <p className="mb-4 text-xs text-accent-bright">当前地址仅本机可访问。跨设备分享需要部署同一站点和 API。</p>}
         {snapshot.recipe ? <>
-          <Comparison recipe={snapshot.recipe} artworks={snapshot.artworks} />
+          <TrajectoryReplay recipe={snapshot.recipe} />
+          {snapshot.artworks ? (
+            <Comparison recipe={snapshot.recipe} artworks={snapshot.artworks} />
+          ) : (
+            <p className="rounded-xl border border-line bg-well/60 px-4 py-3 text-xs text-ink-2">
+              纯视觉探索仅公开脱敏后的「思考轨迹、配色骨架与发散参数」，你的原图和生成位图不会被上传或公开。访客打开链接后可回放思路并一键 Fork 到自己的画布。
+            </p>
+          )}
           {!published && <button type="button" disabled={busy} onClick={() => void publish()}
             className="mt-5 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
-            确认生成只读链接
+            确认生成思维轨迹链接
           </button>}
         </> : <p className="rounded-xl bg-well p-4 text-sm">{snapshot.error}</p>}
         <p role="status" className="mt-3 text-xs text-jade">{message}</p>

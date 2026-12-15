@@ -4,7 +4,7 @@ import {
   saveWorkspaceToIndexedDb,
   type PersistedWorkspace,
 } from "./persistence.ts";
-import { createInitialGraph, DEFAULT_TECHNIQUES } from "../store/initialGraph.ts";
+import { createInitialGraph, DEFAULT_TECHNIQUES } from "./initialGraph.ts";
 
 export type ProjectTemplate = "blank" | "poster-demo" | "icon-color";
 
@@ -174,6 +174,38 @@ export async function createProject(
     accent: ACCENTS[list.length % ACCENTS.length]!,
   };
   const projects = writeProjects([meta, ...list]);
+  return { meta, projects };
+}
+
+export async function createProjectFromGraph(
+  name: string,
+  nodes: PersistedWorkspace["nodes"],
+  edges: PersistedWorkspace["edges"],
+  accent = "#6247EF",
+): Promise<{ meta: ProjectMeta; projects: ProjectMeta[] }> {
+  const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = Date.now();
+  const cleanName = name.trim() || "Fork 灵感思路";
+  const workspace: PersistedWorkspace = {
+    schema: "altera.workspace.v1",
+    graphVersion: 2,
+    projectName: cleanName,
+    nodes,
+    edges,
+    techniques: structuredClone(DEFAULT_TECHNIQUES),
+    savedAt: now,
+  };
+  await saveWorkspaceToIndexedDb(workspace, id);
+  const meta: ProjectMeta = {
+    id,
+    name: cleanName,
+    template: "blank",
+    createdAt: now,
+    updatedAt: now,
+    nodeCount: nodes.length,
+    accent,
+  };
+  const projects = writeProjects([meta, ...listProjects()]);
   return { meta, projects };
 }
 

@@ -18,6 +18,7 @@ import {
   loadWorkspaceFromIndexedDb,
   saveWorkspaceToIndexedDb,
 } from "@core/persistence.ts";
+import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
 import { updateProjectMeta } from "@core/projects.ts";
 import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
@@ -50,7 +51,8 @@ function snapshotNodes(nodes: CanvasNode[]) {
   const cached = historyNodes.get(nodes);
   if (cached) return cached;
   const base = contentNodes(nodes);
-  const snapshot = historyNodes.get(base) === base ? nodes : settledNodes(nodes);
+  const snapshot =
+    historyNodes.get(base) === base ? nodes : dehydrateHistoryImages(settledNodes(nodes));
   historyNodes.set(nodes, snapshot);
   return snapshot;
 }
@@ -70,7 +72,7 @@ function withBeforeRun(nodes: CanvasNode[], beforeRun?: CanvasNode): CanvasNode[
           : n,
       )
     : nodes;
-  return settledNodes(previous);
+  return dehydrateHistoryImages(settledNodes(previous));
 }
 
 export const useCanvasStore = create<CanvasState>()(
@@ -293,12 +295,16 @@ export const useCanvasStore = create<CanvasState>()(
         toast: null,
         toastAction: null,
         renamingNodeId: null,
+        hoveredEdge: null,
         selectedDirections: [],
         selectedLayer: null,
         past: [],
         future: [],
 
         setRenamingNodeId: (renamingNodeId) => set({ renamingNodeId }),
+        setHoveredEdge: (hoveredEdge) => set({ hoveredEdge }),
+        clearHoveredEdge: (id) =>
+          set((s) => (s.hoveredEdge?.id === id ? { hoveredEdge: null } : s)),
 
 
         setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
@@ -937,7 +943,7 @@ export const useCanvasStore = create<CanvasState>()(
             pendingEdit: null,
             editingNodeId: null,
             crossMix: {},
-            nodes: get().nodes,
+            nodes: rehydrateHistoryImages(get().nodes),
             edges: get().edges,
             selectedIds: [],
             selectedDirections: [],
@@ -956,7 +962,7 @@ export const useCanvasStore = create<CanvasState>()(
             pendingEdit: null,
             editingNodeId: null,
             crossMix: {},
-            nodes: get().nodes,
+            nodes: rehydrateHistoryImages(get().nodes),
             edges: get().edges,
             selectedIds: [],
             selectedDirections: [],

@@ -26,10 +26,25 @@ const direction = z.strictObject({
     badge: hex.optional(), cta: hex.optional(),
   }),
 });
+const trajectoryStep = z.strictObject({
+  stage: z.enum(["reference", "palette", "mood", "diverge", "converge"]),
+  dimensions: z.array(z.enum(["palette", "composition", "texture", "mood"])).max(4).optional(),
+  colors: swatches.optional(),
+  layouts: z.array(z.enum(["hero", "ticket", "split", "grid"])).max(4).optional(),
+  moods: z.array(z.enum(moodVocabulary)).max(4).optional(),
+  directionCount: z.number().int().min(1).max(4).optional(),
+  ratio: z.enum(["1:1", "3:4", "4:5", "16:9", "9:16"]).optional(),
+  exploreDimension: z.enum(["smart", "composition", "palette", "texture", "style", "concept"]).optional(),
+  borrowedFrom: z.enum(["A", "B", "C", "D"]).optional(),
+  keptFrom: z.enum(["A", "B", "C", "D"]).optional(),
+});
+export type TrajectoryStep = z.infer<typeof trajectoryStep>;
 export const shareRecipe = z.strictObject({
   schema: z.literal("altera.share.v1"),
+  mode: z.enum(["poster", "visual"]).optional(),
   directions: z.array(direction).min(1).max(4),
   references: z.array(reference).max(32),
+  steps: z.array(trajectoryStep).max(8).optional(),
 });
 export type ShareRecipe = z.infer<typeof shareRecipe>;
 export const shareRecord = z.strictObject({

@@ -181,7 +181,7 @@ export default defineConfig(({ mode }) => {
             groups: [
               { name: "vendor-react", test: /node_modules\/(react|react-dom|scheduler)/ },
               { name: "vendor-xyflow", test: /node_modules\/(@xyflow|d3-)/ },
-              { name: "vendor-ui", test: /node_modules\/(@radix-ui|lucide-react|zustand)/ },
+              { name: "vendor-ui", test: /node_modules\/(@radix-ui|lucide-react|zustand|motion|framer-motion)/ },
             ],
           },
         },

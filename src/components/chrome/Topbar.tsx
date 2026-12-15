@@ -179,7 +179,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
             className="inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line bg-floating-control px-3 text-[13px] font-normal text-ink transition hover:bg-floating-control-hover"
           >
             <Cpu className="h-3.5 w-3.5 text-ink-2" />
-            <span>{modeNames[mode]}</span>
+            <span>{mode === "local" ? modeNames.local : qualityNames[quality]}</span>
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 needsApiKey(aiConfig)

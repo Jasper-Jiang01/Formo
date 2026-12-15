@@ -1,0 +1,207 @@
+import { inputs, type Kind } from "../features/exploration/graph.ts";
+import type { CanvasNode } from "./types.ts";
+
+export interface NodePromptContext {
+  briefText?: string;
+  paletteName?: string;
+  paletteColors?: string[];
+  lockColor?: string;
+  moodTags?: string[];
+  ratio?: string;
+  layouts?: string[];
+  hasMedia?: boolean;
+}
+
+export interface NodePluginDefinition {
+  kind: Kind;
+  label: string;
+  color: string;
+  tip: string;
+  group: "core" | "aux" | "legacy";
+  inputs: Kind[];
+  isGene?: boolean;
+  /** Whether this node provides meaningful material for an exploration run. */
+  hasExploreContent(node: CanvasNode): boolean;
+  /** Short human-readable summary tag for upstream borrow display. */
+  describeUpstream?(node: CanvasNode): string | null;
+  /** Structured contribution extracted for prompt/planning context. */
+  toPromptContext?(node: CanvasNode): NodePromptContext;
+}
+
+export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
+  asset: {
+    kind: "asset",
+    label: "参考",
+    color: "#14b8a6",
+    tip: "拖入单图，一键拆解可借鉴的视觉基因",
+    group: "core",
+    inputs: inputs.asset,
+    hasExploreContent: (n) => Boolean(n.image),
+    describeUpstream: (n) => (n.image ? `参考:${n.name || "参考图"}` : null),
+    toPromptContext: (n) => ({
+      hasMedia: Boolean(n.image),
+      paletteName: n.analyzedPaletteName,
+      paletteColors: n.analyzedColors,
+      lockColor: n.analyzedLock,
+      moodTags: n.analyzedMoodTags,
+      ratio: n.analyzedRatio,
+      layouts: n.analyzedLayouts,
+    }),
+  },
+  brief: {
+    kind: "brief",
+    label: "需求",
+    color: "#4d8eff",
+    tip: "一句话起步，锁定事实并展开创意切入点",
+    group: "core",
+    inputs: inputs.brief,
+    hasExploreContent: (n) =>
+      Boolean(
+        n.text?.trim() ||
+          n.title?.trim() ||
+          Object.values(n.lockedFacts ?? {}).some((v) => v?.trim()),
+      ),
+    describeUpstream: (n) =>
+      n.title?.trim() || n.text?.trim() ? `需求:${(n.title || n.text || "").slice(0, 12)}` : null,
+    toPromptContext: (n) => ({
+      briefText: [n.title, n.text].filter(Boolean).join(" · ") || undefined,
+    }),
+  },
+  style: {
+    kind: "style",
+    label: "情绪板",
+    color: "#22d3ee",
+    tip: "容器型参考组，直接收纳 1–4 张图提炼风格",
+    group: "core",
+    inputs: inputs.style,
+    isGene: true,
+    hasExploreContent: (n) => Boolean(n.images?.length || n.tags?.length),
+    describeUpstream: (n) => `情绪板:${n.name || "风格"}`,
+    toPromptContext: (n) => ({
+      hasMedia: Boolean(n.images?.length),
+      moodTags: n.tags,
+    }),
+  },
+  generate: {
+    kind: "generate",
+    label: "探索",
+    color: "#8b74ff",
+    tip: "内置画幅与骨架锁定，产出 3 张可独立操作的方向卡",
+    group: "core",
+    inputs: inputs.generate,
+    hasExploreContent: (n) => Boolean(n.note?.trim() || n.directions?.length),
+  },
+  palette: {
+    kind: "palette",
+    label: "配色",
+    color: "#f472b6",
+    tip: "可跨分支复用的色板资产块，支持主色锁定",
+    group: "aux",
+    inputs: inputs.palette,
+    isGene: true,
+    hasExploreContent: (n) => Boolean(n.colors?.length),
+    describeUpstream: (n) => `配色:${n.name || "自定"}`,
+    toPromptContext: (n) => ({
+      paletteName: n.name,
+      paletteColors: n.colors,
+      lockColor: n.lockColor,
+    }),
+  },
+  layout: {
+    kind: "layout",
+    label: "排版",
+    color: "#f59e0b",
+    tip: "兼容旧画布的独立排版节点（新版已内置于探索）",
+    group: "legacy",
+    inputs: inputs.layout,
+    hasExploreContent: (n) => Boolean(n.layouts?.length || n.ratio),
+    toPromptContext: (n) => ({
+      ratio: n.ratio,
+      layouts: n.layouts,
+    }),
+  },
+  edit: {
+    kind: "edit",
+    label: "编辑",
+    color: "#c084fc",
+    tip: "改字换色或局部 AI 修改，保留上游",
+    group: "aux",
+    inputs: inputs.edit,
+    hasExploreContent: (n) => Boolean(n.artwork?.image || n.image),
+    toPromptContext: (n) => ({
+      hasMedia: Boolean(n.artwork?.image || n.image),
+    }),
+  },
+  export: {
+    kind: "export",
+    label: "导出",
+    color: "#fb923c",
+    tip: "兼容旧画布的导出节点",
+    group: "legacy",
+    inputs: inputs.export,
+    hasExploreContent: () => false,
+  },
+};
+
+export function getNodePlugin(kind: Kind): NodePluginDefinition {
+  return NODE_REGISTRY[kind];
+}
+
+export function listNodePlugins(group?: NodePluginDefinition["group"]): NodePluginDefinition[] {
+  const all = Object.values(NODE_REGISTRY);
+  return group ? all.filter((plugin) => plugin.group === group) : all;
+}
+
+export function hasUpstreamContent(upstream: CanvasNode[]): boolean {
+  return upstream.some((node) => {
+    const plugin = NODE_REGISTRY[node.kind];
+    return plugin ? plugin.hasExploreContent(node) : false;
+  });
+}
+
+export function summarizeUpstreamContext(upstream: CanvasNode[]): {
+  descriptions: string[];
+  moodTags: string[];
+  paletteName?: string;
+  paletteColors?: string[];
+  lockColor?: string;
+  ratio?: string;
+  hasMedia: boolean;
+} {
+  const descriptions: string[] = [];
+  const moodSet = new Set<string>();
+  let paletteName: string | undefined;
+  let paletteColors: string[] | undefined;
+  let lockColor: string | undefined;
+  let ratio: string | undefined;
+  let hasMedia = false;
+
+  for (const node of upstream) {
+    const plugin = NODE_REGISTRY[node.kind];
+    if (!plugin) continue;
+    const desc = plugin.describeUpstream?.(node);
+    if (desc) descriptions.push(desc);
+    const ctx = plugin.toPromptContext?.(node);
+    if (!ctx) continue;
+    if (ctx.hasMedia) hasMedia = true;
+    if (ctx.moodTags?.length) {
+      for (const tag of ctx.moodTags) moodSet.add(tag);
+    }
+    if (ctx.paletteColors?.length && !paletteColors) {
+      paletteColors = ctx.paletteColors;
+      paletteName = ctx.paletteName;
+      lockColor = ctx.lockColor;
+    }
+    if (ctx.ratio && !ratio) ratio = ctx.ratio;
+  }
+
+  return {
+    descriptions,
+    moodTags: [...moodSet],
+    paletteName,
+    paletteColors,
+    lockColor,
+    ratio,
+    hasMedia,
+  };
+}

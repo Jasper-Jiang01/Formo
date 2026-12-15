@@ -373,6 +373,7 @@ export interface ImageStyleContext {
   paletteColors?: string[];
   moodTags?: string[];
   styleStrength?: string;
+  styleDna?: string;
   multiImageSupported?: boolean;
 }
 
@@ -408,6 +409,11 @@ export function imageInstruction(
       isStructureChange
         ? `Image 1 is the source page providing the core business content, products, and copy. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard layout and style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Reorganize Image 1's page structure, section hierarchy, card grid/list layout, navigation arrangement, and visual style to follow ${refRange}.`
         : `Image 1 is the source to redesign. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Transfer the visual style, color system, surface materials, card styling, and overall aesthetic from ${refRange} onto Image 1.`,
+    );
+  }
+  if (styleContext?.styleDna?.trim()) {
+    styleLines.push(
+      `Extracted moodboard visual DNA (transfer these aesthetics ONLY; do NOT copy moodboard text, titles, or products): ${styleContext.styleDna.trim()}`,
     );
   }
   if (styleContext?.paletteColors?.length) {

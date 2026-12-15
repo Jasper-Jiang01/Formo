@@ -2,6 +2,7 @@ import { selectNodes } from "@/store/graphIndex.ts";
 import { sourceStatus } from "@core/explorationSettings.ts";
 import { Handle, NodeToolbar, Position } from "@xyflow/react";
 import { Check, Copy, MoreHorizontal, Trash2 } from "lucide-react";
+import { AnimatePresence, m } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { GENE_KINDS, inputs, NODE_META } from "@core/graph.ts";
@@ -56,12 +57,14 @@ export function NodeFrame({
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const selectedCount = useCanvasStore((s) => s.selectedIds.length);
+  const edgeAwakened = useCanvasStore(
+    (s) => s.hoveredEdge?.from === node.id || s.hoveredEdge?.to === node.id,
+  );
 
   const [hovered, setHovered] = useState(false);
   const showToolbar = selectedCount === 1 ? selected : selectedCount === 0 && hovered;
   const [toolbarMounted, setToolbarMounted] = useState(showToolbar);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const unmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!selected) setHovered(false);
@@ -84,27 +87,17 @@ export function NodeFrame({
   };
 
   useEffect(() => {
-    if (unmountTimerRef.current) {
-      clearTimeout(unmountTimerRef.current);
-      unmountTimerRef.current = null;
-    }
     if (showToolbar) {
       setToolbarMounted(true);
     } else if (selectedCount > 0) {
       // Immediately clear previous node's toolbar when switching selection (e.g. "返回整组")
       setToolbarMounted(false);
-    } else {
-      unmountTimerRef.current = setTimeout(() => {
-        setToolbarMounted(false);
-        unmountTimerRef.current = null;
-      }, 150);
     }
   }, [showToolbar, selectedCount]);
 
   useEffect(() => {
     return () => {
       if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
-      if (unmountTimerRef.current) clearTimeout(unmountTimerRef.current);
     };
   }, []);
 
@@ -142,13 +135,19 @@ export function NodeFrame({
         node.disabled ? "opacity-45 saturate-50 hover:opacity-75" : ""
       }`}
     >
-      {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with smooth enter & exit transitions */}
+      {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with spring enter & exit */}
       <NodeToolbar isVisible={toolbarMounted} position={Position.Top} offset={10}>
-        <div
-          onMouseEnter={handleEnter}
-          onMouseLeave={handleLeave}
-          className={showToolbar ? "altera-toolbar-enter" : "altera-toolbar-exit"}
-        >
+        <AnimatePresence onExitComplete={() => setToolbarMounted(false)}>
+          {showToolbar && (
+            <m.div
+              key="node-toolbar"
+              onMouseEnter={handleEnter}
+              onMouseLeave={handleLeave}
+              initial={{ opacity: 0, y: 6, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.95 }}
+              transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.65 }}
+            >
           {customToolbar ? (
             customToolbar
           ) : (
@@ -202,7 +201,9 @@ export function NodeFrame({
               </button>
             </div>
           )}
-        </div>
+            </m.div>
+          )}
+        </AnimatePresence>
       </NodeToolbar>
 
       {/* STATE 1 (Default): Minimal Floating Label above card */}
@@ -262,7 +263,7 @@ export function NodeFrame({
             type="target"
             position={Position.Left}
             className={`altera-handle !-left-1.5 ${
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              selected || edgeAwakened ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           />
         )}
@@ -271,7 +272,9 @@ export function NodeFrame({
           className={`altera-node-card relative overflow-hidden rounded-2xl border bg-surface ${
             selected
               ? "altera-node-selected border-accent-bright"
-              : "border-line group-hover:border-line-strong"
+              : edgeAwakened
+                ? "border-accent-bright/60"
+                : "border-line group-hover:border-line-strong"
           } ${node.status === "running" ? "altera-node-running" : ""}`}
         >
           {children}
@@ -283,7 +286,7 @@ export function NodeFrame({
             type="source"
             position={Position.Right}
             className={`altera-handle !-right-1.5 ${
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              selected || edgeAwakened ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           />
         )}
@@ -291,7 +294,8 @@ export function NodeFrame({
         {/* STATE 2 & 3 (Hover/Selected): Interactive magnetic quick-extend (+) button beside right socket */}
         {!hideQuickExtend && (
           <QuickExtendButton
-            visible={selected}
+            visible={selected || edgeAwakened}
+            awakened={edgeAwakened}
             title={quickExtendTitle}
             onClick={() => {
               if (onQuickExtend) onQuickExtend();
@@ -302,7 +306,19 @@ export function NodeFrame({
       </div>
 
       {/* STATE 3 (Selected): Subtle bottom metadata / swatch strip */}
-      {selected && footer && <div className="altera-fade-in">{footer}</div>}
+      <AnimatePresence>
+        {selected && footer && (
+          <m.div
+            key="node-footer"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.6 }}
+          >
+            {footer}
+          </m.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

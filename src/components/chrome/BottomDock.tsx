@@ -1,20 +1,23 @@
+import { AnimatePresence, m } from "motion/react";
 import {
   extractFirstQuotedText,
   getScopePresentation,
   requestedColor,
   type CommandChip,
 } from "@core/commandBar.ts";
-import { type TaskChoice } from "@core/imageTask.ts";
 import { qualityNames, type Quality } from "@core/platform.ts";
+import { useEffect, useRef } from "react";
 import {
   ArrowUp,
   FileText,
   GitBranch,
   Image as ImageIcon,
+  ImagePlus,
   Layers,
   LayoutGrid,
   Link2Off,
   Lock,
+  MessageSquare,
   MousePointerClick,
   Palette,
   Pencil,
@@ -25,6 +28,7 @@ import {
 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { CanvasControls } from "./CanvasControls.tsx";
+import { ChatHistoryDrawer } from "./ChatHistoryDrawer.tsx";
 import { useCommandDock } from "./useCommandDock.ts";
 
 interface BottomDockProps {
@@ -87,15 +91,25 @@ function ChipIcon({ kind }: { kind: CommandChip["icon"] }) {
 
 export function BottomDock({ onFit }: BottomDockProps) {
   const {
-    choice, setChoice, phrase, setPhrase, focused,
+    phrase, setPhrase, focused,
     setFocused, costConfirm, setCostConfirm, ambiguousPrompt, setAmbiguousPrompt,
     inputRef, aiConfig, mode, running,
-    selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
+    selectNode, selectLayerTarget, clearCommandScope, applyLayerCommand, applyDirectionColorCommand, scope,
     presentation, isStaleLayer, taskLabels, predicted, clearSubmitted,
-    handleSubmit, handleChipClick, showModeSelect, showQuickChips, formBorderClass,
+    handleSubmit, handleChipClick, showQuickChips, formBorderClass,
+    chatOpen, setChatOpen, chatMessages, clearChat,
+    attachedImages, attachImageFiles, removeAttachedImage,
   } = useCommandDock();
   const quality = useCanvasStore((s) => s.quality);
   const setService = useCanvasStore((s) => s.setService);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [phrase, inputRef]);
   return (
     <>
       <CanvasControls onFit={onFit} />
@@ -234,134 +248,284 @@ export function BottomDock({ onFit }: BottomDockProps) {
           )}
 
         {/* Contextual Quick-Action Chips */}
-        {showQuickChips && (
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {presentation.chips.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => handleChipClick(chip.id)}
-                className="altera-floating-panel inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-              >
-                <ChipIcon kind={chip.icon} />
-                <span>{chip.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <AnimatePresence>
+          {showQuickChips && (
+            <m.div
+              key="quick-chips"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.65 }}
+              className="flex flex-wrap items-center justify-center gap-1.5"
+            >
+              {presentation.chips.map((chip, idx) => (
+                <m.button
+                  key={chip.id}
+                  type="button"
+                  initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    type: "spring",
+                    stiffness: 500,
+                    damping: 30,
+                    delay: idx * 0.03,
+                  }}
+                  whileHover={{ y: -2, scale: 1.03 }}
+                  whileTap={{ scale: 0.95 }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleChipClick(chip.id)}
+                  className="altera-floating-panel inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[12px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+                >
+                  <ChipIcon kind={chip.icon} />
+                  <span>{chip.label}</span>
+                </m.button>
+              ))}
+            </m.div>
+          )}
+        </AnimatePresence>
 
-        {/* Main Capsule Input Bar */}
+        {/* Lightweight Collapsible Chat History Drawer */}
+        <AnimatePresence>
+          {chatOpen && !costConfirm && !ambiguousPrompt && !isStaleLayer && (
+            <m.div
+              key="chat-drawer"
+              initial={{ opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={{ type: "spring", stiffness: 460, damping: 32 }}
+              className="w-full"
+            >
+              <ChatHistoryDrawer
+                messages={chatMessages}
+                running={running}
+                onClose={() => setChatOpen(false)}
+                onClear={clearChat}
+                onFocusNode={(nodeId) => {
+                  selectNode(nodeId);
+                  setChatOpen(false);
+                }}
+              />
+            </m.div>
+          )}
+        </AnimatePresence>
+
+        {/* Main Prompt-Kit Style Composer */}
         <form
           onSubmit={handleSubmit}
-          className={`altera-glass flex w-full items-center gap-2 rounded-full border p-1.5 pl-3.5 transition ${formBorderClass}`}
+          className={`altera-glass flex w-full flex-col gap-2 rounded-[22px] border px-3.5 py-2.5 shadow-2xl transition ${formBorderClass}`}
         >
-          <Sparkles className="h-5 w-5 shrink-0 text-[#c4adff]" />
+          {/* Context Row: Scope Pill + Attached Image Thumbnails */}
+          {((presentation.pillLabel && presentation.pillIcon) || attachedImages.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <AnimatePresence>
+                {presentation.pillLabel && presentation.pillIcon && (
+                  <m.span
+                    key={presentation.pillLabel}
+                    initial={{ opacity: 0, scale: 0.88, x: -4 }}
+                    animate={{ opacity: 1, scale: 1, x: 0 }}
+                    exit={{ opacity: 0, scale: 0.88, x: -4 }}
+                    transition={{ type: "spring", stiffness: 520, damping: 30, mass: 0.6 }}
+                    className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium ${
+                      presentation.variant === "layer"
+                        ? "border border-[#29525a] bg-[#172e30] text-[#b2f2ed]"
+                        : "bg-[#242c2b] text-[#eeeeec]"
+                    }`}
+                  >
+                    <ScopeIcon kind={presentation.pillIcon} />
+                    <span className="truncate">{presentation.pillLabel}</span>
+                    <button
+                      type="button"
+                      aria-label={`取消范围 · ${presentation.pillLabel}`}
+                      onClick={() => {
+                        clearSubmitted();
+                        clearCommandScope();
+                      }}
+                      className="ml-0.5 rounded-full p-0.5 text-[#b5b3ad] transition hover:bg-white/10 hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </m.span>
+                )}
 
-          {presentation.pillLabel && presentation.pillIcon && (
-            <span
-              className={`inline-flex h-8 max-w-[190px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium ${
-                presentation.variant === "layer"
-                  ? "border border-[#29525a] bg-[#172e30] text-[#b2f2ed]"
-                  : "bg-[#242c2b] text-[#eeeeec]"
-              }`}
-            >
-              <ScopeIcon kind={presentation.pillIcon} />
-              <span className="truncate">{presentation.pillLabel}</span>
+                {attachedImages.map((img) => (
+                  <m.span
+                    key={img.id}
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.88 }}
+                    transition={{ type: "spring", stiffness: 520, damping: 30 }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-well/80 py-0.5 pl-1 pr-2 text-[11.5px] text-ink-2"
+                  >
+                    <img
+                      src={img.previewUrl}
+                      alt={img.file.name}
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                    <span className="max-w-[110px] truncate">{img.file.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`移除图片 ${img.file.name}`}
+                      onClick={() => removeAttachedImage(img.id)}
+                      className="rounded-full p-0.5 text-muted transition hover:bg-fill-hover hover:text-ink"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </m.span>
+                ))}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {/* Auto-expanding Multi-line Textarea */}
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="mt-1 h-4.5 w-4.5 shrink-0 text-[#c4adff]" />
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={phrase}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                  f.type.startsWith("image/"),
+                );
+                if (files.length > 0) {
+                  e.preventDefault();
+                  attachImageFiles(files);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (costConfirm || ambiguousPrompt) {
+                    e.preventDefault();
+                    setCostConfirm(null);
+                    setAmbiguousPrompt(null);
+                  } else if (chatOpen) {
+                    e.preventDefault();
+                    setChatOpen(false);
+                  }
+                } else if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              onChange={(e) => {
+                setPhrase(e.target.value);
+                if (costConfirm) setCostConfirm(null);
+                if (ambiguousPrompt) setAmbiguousPrompt(null);
+              }}
+              placeholder={presentation.placeholder}
+              className="max-h-32 min-h-[24px] min-w-0 flex-1 resize-none bg-transparent py-0.5 text-[14px] leading-relaxed text-ink placeholder:text-[#969590] focus:outline-none"
+            />
+          </div>
+
+          {/* Composer Action Row */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) attachImageFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
               <button
                 type="button"
-                aria-label={`取消范围 · ${presentation.pillLabel}`}
-                onClick={() => {
-                  clearSubmitted();
-                  clearCommandScope();
-                }}
-                className="ml-0.5 rounded-full p-0.5 text-[#b5b3ad] transition hover:bg-white/10 hover:text-white"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="添加参考图片"
+                title="添加或粘贴参考图片"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
               >
-                <X className="h-3.5 w-3.5" />
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">传图</span>
               </button>
-            </span>
-          )}
 
-          {mode === "smart" && aiConfig.enabled && !costConfirm && (
-            <select
-              aria-label="生成偏好"
-              disabled={running}
-              className="max-w-20 rounded-xl border border-line bg-well px-1.5 py-1 text-xs text-ink-2"
-              value={quality}
-              onChange={(e) => setService("smart", e.target.value as Quality)}
-            >
-              {(Object.keys(qualityNames) as Quality[]).map((q) => (
-                <option key={q} value={q}>
-                  {qualityNames[q]}
-                </option>
-              ))}
-            </select>
-          )}
+              <button
+                type="button"
+                onClick={() => setChatOpen((v) => !v)}
+                aria-label="展开或收起对话记录"
+                title="对话记录"
+                className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] transition ${
+                  chatOpen
+                    ? "bg-[#8b74ff]/20 text-[#c4b5fd]"
+                    : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">对话</span>
+                {chatMessages.length > 0 && (
+                  <span className="rounded-full bg-white/10 px-1.5 text-[10px] tabular-nums">
+                    {chatMessages.length}
+                  </span>
+                )}
+              </button>
 
-          {showModeSelect && (
-            <select
-              aria-label="任务模式"
-              className="max-w-20 rounded-xl border border-line bg-well px-1.5 py-1 text-[11.5px] text-ink-2"
-              value={choice}
-              onChange={(e) => setChoice(e.target.value as TaskChoice)}
-            >
-              {Object.entries(taskLabels).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          )}
+              {mode === "smart" && aiConfig.enabled && !costConfirm && (
+                <select
+                  aria-label="生成偏好"
+                  disabled={running}
+                  className="ml-0.5 h-7 max-w-20 rounded-full border border-line bg-well px-2 text-[11.5px] text-ink-2 transition hover:border-line-strong"
+                  value={quality}
+                  onChange={(e) => setService("smart", e.target.value as Quality)}
+                >
+                  {(Object.keys(qualityNames) as Quality[]).map((q) => (
+                    <option key={q} value={q}>
+                      {qualityNames[q]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
 
-          <input
-            ref={inputRef}
-            value={phrase}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                if (costConfirm || ambiguousPrompt) {
-                  e.preventDefault();
-                  setCostConfirm(null);
-                  setAmbiguousPrompt(null);
-                }
-              }
-            }}
-            onChange={(e) => {
-              setPhrase(e.target.value);
-              if (costConfirm) setCostConfirm(null);
-              if (ambiguousPrompt) setAmbiguousPrompt(null);
-            }}
-            placeholder={presentation.placeholder}
-            className="min-w-0 flex-1 truncate bg-transparent pr-1 text-[14px] text-ink placeholder:text-[#969590] focus:outline-none"
-          />
+            <div className="flex items-center gap-2">
+              {!phrase && attachedImages.length === 0 && !costConfirm && (
+                <kbd className="altera-kbd hidden xl:inline-flex">⌘/</kbd>
+              )}
 
-          {!phrase && !costConfirm && (
-            <kbd className="altera-kbd hidden xl:inline-flex">⌘/</kbd>
-          )}
-
-          {costConfirm ? (
-            <button
-              type="submit"
-              aria-label="确认探索"
-              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full bg-primary px-5 text-[13.5px] font-semibold text-primary-foreground transition hover:opacity-90"
-            >
-              {costConfirm.confirmLabel}
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={isStaleLayer}
-              aria-label="发送指令"
-              className={`grid h-10 w-10 shrink-0 place-items-center rounded-full transition ${
-                isStaleLayer
-                  ? "cursor-not-allowed bg-[#30302f] text-[#969590]"
-                  : "bg-primary text-primary-foreground hover:opacity-90"
-              }`}
-            >
-              <ArrowUp className="h-4 w-4" />
-            </button>
-          )}
+              {costConfirm ? (
+                <m.button
+                  type="submit"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.95 }}
+                  aria-label="确认探索"
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-full bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+                >
+                  {costConfirm.confirmLabel}
+                </m.button>
+              ) : (
+                <m.button
+                  type="submit"
+                  disabled={isStaleLayer || (!phrase.trim() && attachedImages.length === 0)}
+                  whileHover={
+                    isStaleLayer || (!phrase.trim() && attachedImages.length === 0)
+                      ? undefined
+                      : { scale: 1.06 }
+                  }
+                  whileTap={
+                    isStaleLayer || (!phrase.trim() && attachedImages.length === 0)
+                      ? undefined
+                      : { scale: 0.92 }
+                  }
+                  aria-label="发送指令"
+                  className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors ${
+                    isStaleLayer || (!phrase.trim() && attachedImages.length === 0)
+                      ? "cursor-not-allowed bg-[#30302f] text-[#969590]"
+                      : "bg-primary text-primary-foreground hover:opacity-90"
+                  }`}
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </m.button>
+              )}
+            </div>
+          </div>
         </form>
       </div>
     </>

@@ -85,7 +85,9 @@ test("显式风格探索、视觉生成与主图用途相互独立", () => {
   );
 });
 
-const { borderMask, addedText, changeMetrics } = await import(source("core/imageQuality.ts"));
+const { borderMask, addedText, changeMetrics, computeStructureSimilarity } = await import(
+  source("core/imageQuality.ts")
+);
 const { imageRoute } = await import(source("core/aiClient.ts"));
 const { frameSize } = await import(source("core/imageFrame.ts"));
 test("抠图只改选区透明度，本机和模型强度共用合成规则", () => {
@@ -118,6 +120,32 @@ test("独立背景、透明边界、低置信度场景和前后变化", () => {
   for (let i = 0; i < 100; i++) if (!mask[i]) src[4 * i + 3] = 0;
   assert.deepEqual(borderMask(src, 10, 10), mask);
   assert.deepEqual(addedText(["Altera", "限时 优惠"], ["ALTERA", "限时优惠", "SALE!"]), ["sale"]);
+});
+
+test("SSIM 结构相似度能区分“保结构换色”与“结构崩坏”", () => {
+  const w = 16, h = 16;
+  const orig = new Uint8ClampedArray(w * h * 4);
+  const recolored = new Uint8ClampedArray(w * h * 4);
+  const inverted = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const isHeader = y < 5;
+      const isCard = y >= 7 && x >= 2 && x < 14;
+      // Original: red header + white card on light gray
+      orig.set(isHeader ? [230, 50, 80, 255] : isCard ? [255, 255, 255, 255] : [235, 235, 235, 255], i);
+      // Recolored: mint header + white card (same structure, different hue!)
+      recolored.set(isHeader ? [60, 190, 165, 255] : isCard ? [255, 255, 255, 255] : [235, 245, 242, 255], i);
+      // Inverted / broken structure: checkerboard noise
+      const checker = (x + y) % 2 === 0 ? 20 : 240;
+      inverted.set([checker, checker, checker, 255], i);
+    }
+  }
+  assert.ok(computeStructureSimilarity(orig, orig, w, h) > 0.99);
+  const recolorSsim = computeStructureSimilarity(orig, recolored, w, h);
+  const brokenSsim = computeStructureSimilarity(orig, inverted, w, h);
+  assert.ok(recolorSsim > 0.75, `expected high SSIM for recolor, got ${recolorSsim}`);
+  assert.ok(brokenSsim < 0.35, `expected low SSIM for broken structure, got ${brokenSsim}`);
 });
 test("原比例、裁切与扩图尺寸计算，无拉伸或无声截断", () => {
   assert.deepEqual(frameSize(1000, 1000, "16:9", "original"), [1000, 1000]);

@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { limit } from "./catalog.ts";
 import type { CloudTask, Usage } from "../src/core/platform.ts";
+import type { BudgetRepository } from "./storage.ts";
 
 export class Rejected extends Error {
   status: number;
@@ -25,7 +26,7 @@ function day(now: number) {
 }
 // Prices are internal trial units, not currency. Track platform exposure separately
 // from the units deducted for successful user-visible results.
-export class Budget {
+export class Budget implements BudgetRepository {
   db: DatabaseSync;
   maxTask: number;
   global: number;

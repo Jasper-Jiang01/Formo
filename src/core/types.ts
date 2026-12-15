@@ -90,10 +90,20 @@ export interface DirectionItem {
   artwork: ArtworkSpec;
 }
 
+export interface StyleDna {
+  sourceHash: string;
+  summary: string;
+  headerStyle?: string;
+  cardStyle?: string;
+  buttonStyle?: string;
+  spacing?: string;
+}
+
 export interface CanvasNode {
   versions?: import("./versions.ts").Revision[];
   currentVersion?: number;
   frameMode?: import("./imageFrame.ts").FrameMode;
+  styleDna?: StyleDna;
   id: number;
   kind: Kind;
   x: number;

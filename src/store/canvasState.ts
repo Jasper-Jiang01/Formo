@@ -88,6 +88,7 @@ export interface CanvasState {
   toast: string | null;
   toastAction: { label: string; onClick: () => void } | null;
   renamingNodeId: number | null;
+  hoveredEdge: { id: string; from: number; to: number } | null;
   selectedDirections: SelectedDirectionRef[];
   selectedLayer: SelectedLayerRef | null;
   past: Snapshot[];
@@ -113,6 +114,8 @@ export interface CanvasState {
   ) => boolean;
   applyBriefCommand: (briefId: number, phrase: string) => Promise<void>;
   setRenamingNodeId: (id: number | null) => void;
+  setHoveredEdge: (edge: { id: string; from: number; to: number } | null) => void;
+  clearHoveredEdge: (id: string) => void;
   createMoodboardFromAssets: (assetIds: number[], defaultName?: string) => number | null;
   toggleMoodboardCollapse: (boardId: number) => void;
   ungroupMoodboard: (boardId: number) => void;

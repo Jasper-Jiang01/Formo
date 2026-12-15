@@ -10,6 +10,10 @@ const facts = z.strictObject({
 });
 const jpeg = z.string().max(1_400_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
 export const analysisTask = z.strictObject({ operation: z.literal("analyze"), image: jpeg });
+export const styleDnaTask = z.strictObject({
+  operation: z.literal("style_dna"),
+  images: z.array(jpeg).min(1).max(3),
+});
 export const directionTask = z.strictObject({
   operation: z.literal("directions"),
   directionCount: z.number().int().min(1).max(4),
@@ -30,6 +34,7 @@ export const directionTask = z.strictObject({
 
 export type DirectionTask = z.infer<typeof directionTask>;
 export type AnalysisTask = z.infer<typeof analysisTask>;
+export type StyleDnaTask = z.infer<typeof styleDnaTask>;
 
 export const moodVocabulary = [
   "极简", "复古", "自然", "清新", "温暖", "冷静", "梦幻", "活力", "未来感", "科技感",
@@ -40,6 +45,14 @@ export const analysisResult = z.object({
   paletteName: z.string().trim().min(1).max(10),
   layouts: z.array(z.enum(layoutVocabulary)).min(1).max(2),
   moodTags: z.array(z.enum(moodVocabulary)).min(1).max(4),
+});
+
+export const styleDnaResult = z.object({
+  summary: z.string().trim().min(1).max(360),
+  headerStyle: z.string().trim().max(120).optional(),
+  cardStyle: z.string().trim().max(120).optional(),
+  buttonStyle: z.string().trim().max(120).optional(),
+  spacing: z.string().trim().max(120).optional(),
 });
 
 const common = {

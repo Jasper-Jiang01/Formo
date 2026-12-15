@@ -108,13 +108,22 @@ const CANDIDATES = [
     envSlot: "ALTERA_SF_EDIT_FAST",
   },
   {
-    id: "ark",
+    id: "ark-balanced",
     provider: "火山方舟",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
     model: process.env.ALTERA_ARK_EDIT_BALANCED || "doubao-seedream-4-0-250828",
     recommendedTier: "balanced",
     recommendedUnits: 5,
     envSlot: "ALTERA_ARK_EDIT_BALANCED",
+  },
+  {
+    id: "ark-high",
+    provider: "火山方舟",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    model: process.env.ALTERA_ARK_EDIT_HIGH || "doubao-seedream-5-0-pro-260628",
+    recommendedTier: "high",
+    recommendedUnits: 8,
+    envSlot: "ALTERA_ARK_EDIT_HIGH",
   },
   {
     id: "openai",

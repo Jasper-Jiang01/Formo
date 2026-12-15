@@ -3,6 +3,7 @@ import { useEffect, useState, useRef, type FormEvent } from "react";
 import "../styles/tokens.css";
 import { loadShare } from "../core/shareApi.ts";
 import { Comparison } from "./Comparison.tsx";
+import { TrajectoryReplay } from "./TrajectoryReplay.tsx";
 import { renderExample, sampleCopy, type PosterCopy } from "./renderExample.ts";
 import { guestQuote, planGuestPosters } from "./guestPlan.ts";
 
@@ -61,13 +62,34 @@ function GuestView({ example }: { example: Example }) {
       <strong className="text-base">Altera　<span className="font-normal text-muted">只读示例</span></strong>
       <span className="text-muted">{new Date(example.expiresAt).toLocaleDateString()} 到期</span>
     </header>
-    <h1 className="text-3xl font-semibold tracking-tight">{result ? "我的海报副本" : "海报方向对比"}</h1>
-    <p className="mb-7 mt-3 text-sm leading-6 text-ink-2">
-      保留分享者的版式和配色，原图与文案已替换为示例。换字只影响此页，刷新后恢复示例。
+    <h1 className="text-3xl font-semibold tracking-tight">{result ? "我的海报副本" : "设计思考轨迹与方向对比"}</h1>
+    <p className="mb-6 mt-3 text-sm leading-6 text-ink-2">
+      保留分享者的发散步骤、版式骨架与配色规律，原图与私密文案已自动脱敏。你可以回放思考过程，或一键 Fork 思路到自己的画布。
     </p>
-    {!editing ? <button className={primary + " mb-7"} onClick={() => setEditing(true)}>
-      换成我的文案试一次
-    </button> : <form onSubmit={local} className="mb-6 rounded-2xl border border-line bg-surface p-5">
+    <TrajectoryReplay recipe={recipe} />
+    {recipe.mode === "visual" ? (
+      <div className="mb-7 flex flex-wrap items-center gap-3">
+        <a
+          href={`./#/fork/${example.id}`}
+          className={primary + " inline-flex items-center"}
+        >
+          Fork 这个思路到我的画布
+        </a>
+        <span className="text-xs text-muted">
+          纯视觉轨迹不包含原作者图片，Fork 后拖入你自己的参考图即可按相同思路发散
+        </span>
+      </div>
+    ) : !editing ? <div className="mb-7 flex flex-wrap items-center gap-3">
+      <a
+        href={`./#/fork/${example.id}`}
+        className={primary + " inline-flex items-center"}
+      >
+        Fork 这个思路到我的画布
+      </a>
+      <button className={secondary} onClick={() => setEditing(true)}>
+        在当前页换字试一次
+      </button>
+    </div> : <form onSubmit={local} className="mb-6 rounded-2xl border border-line bg-surface p-5">
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {fields.map(([key, label, max]) =>
           <label key={key} className="text-xs text-ink-2">{label}{key === "title" && "（必填）"}
@@ -102,7 +124,9 @@ function GuestView({ example }: { example: Example }) {
     {result && changed && <p role="status" className="mb-3 text-sm text-ink-2">
       文案已修改，下方仍是上次结果。请重新排版后再下载新版。
     </p>}
-    <Comparison recipe={recipe} artworks={result?.artworks ?? renderExample(recipe, sampleCopy)} downloadable={!!result} />
+    {recipe.mode !== "visual" && (
+      <Comparison recipe={recipe} artworks={result?.artworks ?? renderExample(recipe, sampleCopy)} downloadable={!!result} />
+    )}
     {result?.notes?.map((note, i) => <p className="mt-3 text-sm text-ink-2" key={i}>{"ABCD"[i]}　{note}</p>)}
   </main>;
 }

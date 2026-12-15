@@ -8,13 +8,16 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   GitBranch,
+  ImagePlus,
   LayoutGrid,
   Link2,
   MoreHorizontal,
   Pencil,
   Ungroup,
+  Upload,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ASSET_CARD_MIN_WIDTH } from "@core/assetTransforms.ts";
 import {
   COLLAPSED_BOARD_WIDTH,
   computeCollapsedPreviewLayout,
@@ -32,6 +35,9 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   const updateNode = useCanvasStore((s) => s.updateNode);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
   const isRenaming = useCanvasStore((s) => s.renamingNodeId === node.id);
+  const edgeAwakened = useCanvasStore(
+    (s) => s.hoveredEdge?.from === node.id || s.hoveredEdge?.to === node.id,
+  );
   const setRenamingNodeId = useCanvasStore((s) => s.setRenamingNodeId);
   const toggleMoodboardCollapse = useCanvasStore((s) => s.toggleMoodboardCollapse);
   const ungroupMoodboard = useCanvasStore((s) => s.ungroupMoodboard);
@@ -47,7 +53,9 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   const [draftName, setDraftName] = useState(node.name || "情绪板");
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraftName(node.name || "情绪板");
@@ -84,6 +92,40 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   // Legacy / empty standalone moodboard created before grouping
   if (!isGrouped) {
     const count = node.images?.length || 0;
+    const isFull = count >= 4;
+
+    const triggerFilePicker = () => {
+      if (isFull) return;
+      fileInputRef.current?.click();
+    };
+
+    const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+      if (isFull || !e.dataTransfer.types.includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      if (!isDragging) setIsDragging(true);
+    };
+
+    const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        setIsDragging(false);
+      }
+    };
+
+    const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+      if (isFull) return;
+      const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (files.length) {
+        void importImages(files, { boardId: node.id });
+      }
+    };
+
     return (
       <NodeFrame
         toolbarActions={
@@ -100,28 +142,78 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         node={node}
         selected={Boolean(selected)}
         subtitle={(node.name || "情绪板") + " · " + count + "/4"}
-        widthOverride={count >= 2 ? 560 : Math.max(node.width, 360)}
+        widthOverride={count >= 2 ? 560 : Math.max(node.width, ASSET_CARD_MIN_WIDTH)}
       >
-        <div data-board-id={node.id} className="space-y-2.5 p-2.5">
-          <BoardImages node={node} update={(patch) => updateNode(node.id, patch)} />
-          <label className="nodrag nopan grid cursor-pointer place-items-center rounded-lg border border-dashed border-line-strong p-2 text-[11px] text-ink-2 hover:border-accent-bright">
-            {count === 4 ? "已满 · 移除图片后再添加" : "＋ 拖入或选择参考图 · 最多 4 张"}
-            <input
-              type="file"
-              multiple
-              accept="image/*"
-              disabled={count === 4}
-              className="hidden"
-              onChange={(e) => {
-                void importImages(Array.from(e.target.files || []), { boardId: node.id });
-                e.target.value = "";
-              }}
-            />
-          </label>
-          {node.tags?.length ? (
-            <p className="text-[11px] text-ink-2">{node.tags.join(" · ")}</p>
-          ) : null}
-          <p className="text-[10px] text-muted">框选画布上多张参考图也可直接打组创建情绪板</p>
+        <div
+          data-board-id={node.id}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            disabled={isFull}
+            className="hidden"
+            onChange={(e) => {
+              void importImages(Array.from(e.target.files || []), { boardId: node.id });
+              e.target.value = "";
+            }}
+          />
+
+          {count === 0 ? (
+            <div className="p-3">
+              <div
+                className={`flex h-[244px] flex-col items-center justify-center rounded-xl border border-dashed px-4 text-center transition ${
+                  isDragging
+                    ? "border-accent-bright bg-[var(--al-accent-tint)]"
+                    : "border-line-strong bg-well/60"
+                }`}
+              >
+                <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-surface-2 text-ink-2">
+                  <ImagePlus className="h-5 w-5" />
+                </span>
+                <div className="text-[14px] font-medium text-ink">
+                  {isDragging ? "松开以添加参考图" : "拖入图片，或按 ⌘V 粘贴"}
+                </div>
+                <div className="mt-1 text-[11.5px] text-muted">
+                  JPG、PNG、WebP · 最多 4 张参考图
+                </div>
+                <button
+                  type="button"
+                  onClick={triggerFilePicker}
+                  className="nodrag nopan mt-4 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  上传图片
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5 p-2.5">
+              <BoardImages node={node} update={(patch) => updateNode(node.id, patch)} />
+              <button
+                type="button"
+                disabled={isFull}
+                onClick={triggerFilePicker}
+                className={`nodrag nopan flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed p-2 text-[11.5px] transition ${
+                  isFull
+                    ? "cursor-not-allowed border-line text-muted"
+                    : isDragging
+                      ? "border-accent-bright bg-[var(--al-accent-tint)] text-accent-bright"
+                      : "cursor-pointer border-line-strong text-ink-2 hover:border-accent-bright hover:text-ink"
+                }`}
+              >
+                {isFull ? "已满 · 移除图片后再添加" : "＋ 拖入或选择参考图 · 最多 4 张"}
+              </button>
+              {node.tags?.length ? (
+                <p className="text-[11px] text-ink-2">{node.tags.join(" · ")}</p>
+              ) : null}
+              <p className="text-[10px] text-muted">框选画布上多张参考图也可直接打组创建情绪板</p>
+            </div>
+          )}
         </div>
       </NodeFrame>
     );
@@ -390,6 +482,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         <QuickExtendButton
           visible
           accentRing
+          awakened={edgeAwakened}
           title="整组连接到创意探索"
           onClick={() => connectMoodboardToExplore(node.id)}
         />

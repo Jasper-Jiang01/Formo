@@ -1,5 +1,6 @@
 // Keep request construction and response validators off the local canvas path.
-export let loadedModelClient: typeof import("@core/aiClient.ts") | undefined;
+export type ModelClient = typeof import("@core/aiClient.ts");
+export let loadedModelClient: ModelClient | undefined;
 
 export async function loadModelClient() {
   try {

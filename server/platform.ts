@@ -4,13 +4,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RequestListener } from "node:http";
-import { qualityNames, type CloudTask, type Quality } from "../src/core/platform.ts";
+import { qualityNames, type CloudTask, type EditIntent, type Quality } from "../src/core/platform.ts";
 import {
   parseSubscriptionTier,
   SUBSCRIPTION_TIERS,
   tierAllowsQuality,
 } from "../src/core/subscriptions.ts";
 import {
+  adaptChatPayload,
   adaptImagePayload,
   arkOriginalSize,
   buildOpenRouterImagePayload,
@@ -19,9 +20,12 @@ import {
   pngDataUrlDimensions,
   supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
-import { buildCatalog, type Candidate } from "./catalog.ts";
+import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
+import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
 import { serializeRequest } from "./requestBody.ts";
+import { runDesignHarness, type DesignHarnessInput } from "./harness/designAgent.ts";
+import type { StreamFn } from "@mariozechner/pi-agent-core";
 type Dict = Record<string, unknown>;
 function valid(condition: unknown, message = "请求参数无效"): asserts condition {
   if (!condition) throw new Rejected(400, message);
@@ -38,9 +42,15 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
     return { path: "/chat/completions", chat, bodies: [chat.payload] };
   }
   const multipart = task === "mask" || task === "extend";
-  const { image, mask, image_size: size, styleImages } = input;
+  const { image, mask, image_size: size, styleImages, intent } = input;
   valid(task === "generate" ? !image : png(image), "请提交有效主图");
   valid(multipart ? png(mask) : !mask, "遮罩与任务不符");
+  valid(
+    !intent ||
+      (task === "edit" &&
+        (intent === "page_style" || intent === "icon_recolor" || intent === "photo_edit")),
+    "编辑意图参数无效",
+  );
   valid(
     !styleImages ||
       (task === "edit" &&
@@ -110,7 +120,13 @@ function storagePath() {
 }
 export function createPlatform(
   env: Record<string, string>,
-  options: { file?: string; transport?: typeof fetch } = {},
+  options: {
+    file?: string;
+    transport?: typeof fetch;
+    agentStreamFn?: StreamFn;
+    budget?: BudgetRepository;
+    shareStore?: ShareStore;
+  } = {},
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
   const tierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
@@ -122,8 +138,10 @@ export function createPlatform(
       }
     : undefined;
   const transport = options.transport ?? fetch;
-  let tracker: Budget | undefined;
-  let shares: ShareRepository | undefined;
+  let tracker: BudgetRepository | undefined = options.budget;
+  let shares: ShareRepository | undefined = options.shareStore
+    ? new ShareRepository(options.shareStore)
+    : undefined;
   return async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/json");
@@ -153,29 +171,139 @@ export function createPlatform(
         throw new Rejected(503, "平台模型尚未接入，可继续在本机编辑");
       }
       const budget = (tracker ??= new Budget(options.file ?? storagePath(), env));
-      const { user, cookie } = budget.session(
+      const { user, cookie } = await budget.session(
         req.headers.cookie?.match(/(?:^|;\s*)altera_guest=([^;]+)/)?.[1],
       );
       if (cookie) res.setHeader("Set-Cookie", cookie);
       if (sharing) {
-        shares ??= new ShareRepository(budget.db);
+        shares ??= new ShareRepository(
+          budget instanceof Budget ? budget.db : new MemoryShareStore(),
+        );
         return send(post && url === "/shares" ? 201 : 200, await shares.handle(req, url, user));
       }
       if (!post) {
         if (url === "/capabilities")
           return send(200, {
             catalog,
-            usage: budget.usage(user),
+            usage: await budget.usage(user),
             maxTask: budget.maxTask,
+            agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
             ...(tierMeta ? { tier: tierMeta } : {}),
           });
-        if (url === "/usage") return send(200, budget.usage(user));
+        if (url === "/usage") return send(200, await budget.usage(user));
         const id = url.match(/^\/explorations\/([\da-f-]{36})$/i)?.[1];
-        const row = id && budget.status(user, id);
+        const row = id && (await budget.status(user, id));
         if (!row) throw new Rejected(404, "没有找到该任务");
         return send(200, row);
       }
       if (cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
+      if (url === "/agent/plan") {
+        let agentSize = 0;
+        const agentChunks: Buffer[] = [];
+        for await (const b of req) {
+          agentSize += b.length;
+          if (agentSize > 4 * 1024 * 1024) throw new Rejected(413, "规划请求体过大");
+          agentChunks.push(b);
+        }
+        const agentBytes = Buffer.concat(agentChunks);
+        let agentReq: {
+          requestId: string;
+          version: string;
+          quality: Quality;
+          input: DesignHarnessInput;
+        };
+        try {
+          agentReq = JSON.parse(agentBytes.toString("utf8"));
+        } catch {
+          throw new Rejected(400, "请求格式无效");
+        }
+        valid(
+          agentReq &&
+            typeof agentReq.requestId === "string" &&
+            typeof agentReq.quality === "string" &&
+            /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(agentReq.requestId) &&
+            agentReq.input &&
+            (agentReq.input.mode === "visual" || agentReq.input.mode === "poster") &&
+            isText(agentReq.input.briefText, 6000),
+          "规划参数无效",
+        );
+        valid(
+          !agentReq.input.references ||
+            (Array.isArray(agentReq.input.references) &&
+              agentReq.input.references.length <= 3 &&
+              agentReq.input.references.every(
+                (r) =>
+                  r &&
+                  typeof r === "object" &&
+                  dataImg(r.image) &&
+                  isText(r.scope, 120),
+              )),
+          "参考图格式无效或数量超限",
+        );
+        const { requestId: id, version, quality, input } = agentReq;
+        const plan = plans.get(version);
+        if (
+          !plan ||
+          !Object.hasOwn(catalog, quality) ||
+          catalog[quality].plan?.version !== version
+        )
+          throw new Rejected(409, "平台能力已变化，请刷新后重试");
+        if (!tierAllowsQuality(tierId, quality)) {
+          throw new Rejected(
+            403,
+            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请升级订阅或切换为可用档位`,
+          );
+        }
+        const maxSteps = Math.min(5, Math.max(1, Math.round(input.maxSteps ?? 3)));
+        const maxUnits = plan.offer.units * maxSteps;
+        const record: Reservation = {
+          id,
+          user,
+          task: "plan",
+          hash: createHash("sha256").update(agentBytes).digest("hex"),
+          units: maxUnits,
+          upper: maxUnits,
+          model: plan.primary.model,
+        };
+        await budget.reserve(record);
+        const ctrl = new AbortController();
+        res.once("close", () => ctrl.abort());
+        let finished = false;
+        let spend = 0;
+        try {
+          const result = await runDesignHarness({
+            candidate: plan.primary,
+            input: { ...input, maxSteps },
+            signal: ctrl.signal,
+            streamFn: options.agentStreamFn,
+          });
+          spend = Math.min(maxUnits, Math.max(1, result.turns) * plan.primary.units);
+          const charge = ctrl.signal.aborted ? 0 : spend;
+          await budget.finish(
+            record,
+            ctrl.signal.aborted ? "cancelled" : "ready",
+            charge,
+            spend,
+            plan.primary.model,
+            false,
+          );
+          finished = true;
+          return send(200, {
+            requestId: id,
+            result,
+            usage: await budget.usage(user),
+          });
+        } catch (err) {
+          await budget.finish(record, "failed", 0, spend, plan.primary.model, false);
+          finished = true;
+          return send(502, {
+            error: err instanceof Error ? err.message : "设计规划 Agent 执行失败",
+            requestId: id,
+          });
+        } finally {
+          if (!finished) await budget.finish(record, "failed", 0, spend, record.model, false);
+        }
+      }
       if (url !== "/explorations") throw new Rejected(404, "未知任务");
       let size = 0;
       const chunks: Buffer[] = [];
@@ -226,7 +354,7 @@ export function createPlatform(
         upper: count * (plan.primary.units + (plan.backup?.units ?? 0)),
         model: plan.primary.model,
       };
-      budget.reserve(record);
+      await budget.reserve(record);
       const ctrl = new AbortController();
       res.once("close", () => ctrl.abort());
       let spend = 0,
@@ -236,14 +364,7 @@ export function createPlatform(
       const names = new Set<string>();
       const adaptPayload = (candidate: Candidate, payload: Dict): Dict => {
         if (work.path === "/chat/completions") {
-          if (
-            candidate.url.startsWith("https://ark.cn-beijing.volces.com/") &&
-            /doubao-seed/i.test(candidate.model) &&
-            !("thinking" in payload)
-          ) {
-            return { ...payload, thinking: { type: "disabled" } };
-          }
-          return payload;
+          return adaptChatPayload(candidate.url, { ...payload, model: candidate.model }).body;
         }
         if (work.path !== "/images/generations") return payload;
         const { styleImages, ...rest } = payload;
@@ -320,7 +441,7 @@ export function createPlatform(
           const result = output(raw, work.chat);
           return { result, status, model: candidate.model, units: candidate.units };
         } finally {
-          budget.attempt(
+          await budget.attempt(
             record,
             candidate.model,
             candidate.units,
@@ -332,14 +453,18 @@ export function createPlatform(
       };
       let finished = false;
       try {
+        const routed =
+          task === "edit"
+            ? preferCandidateForIntent(plan, quality, body.intent as EditIntent | undefined)
+            : { primary: plan.primary, backup: plan.backup };
         const answers = await Promise.all(
           work.bodies.map(async (payload) => {
             try {
-              let answer = await call(plan.primary, payload);
+              let answer = await call(routed.primary, payload);
               // A rate rejection is definitive. Never re-submit timeouts or ambiguous failures.
-              if (!ctrl.signal.aborted && answer.status === 429 && plan.backup) {
+              if (!ctrl.signal.aborted && answer.status === 429 && routed.backup) {
                 usedBackup = true;
-                answer = await call(plan.backup, payload);
+                answer = await call(routed.backup, payload);
               }
               if (answer.result)
                 return { value: answer.result, model: answer.model, units: answer.units };
@@ -382,16 +507,22 @@ export function createPlatform(
           [...names].join(" · ") ||
           (usedBackup ? plan.backup?.model : undefined) ||
           plan.primary.model;
-        budget.finish(record, state, ctrl.signal.aborted ? 0 : charge, spend, model, usedBackup);
+        await budget.finish(record, state, ctrl.signal.aborted ? 0 : charge, spend, model, usedBackup);
         finished = true;
         if (!successful)
           return send(502, {
             error: (items[0] as { error?: string })?.error ?? "没有有效结果",
             requestId: id,
           });
-        send(200, { requestId: id, items, model, backup: usedBackup, usage: budget.usage(user) });
+        send(200, {
+          requestId: id,
+          items,
+          model,
+          backup: usedBackup,
+          usage: await budget.usage(user),
+        });
       } finally {
-        if (!finished) budget.finish(record, "failed", 0, spend, record.model, usedBackup);
+        if (!finished) await budget.finish(record, "failed", 0, spend, record.model, usedBackup);
       }
     } catch (error) {
       if (error instanceof Rejected) return send(error.status, { error: error.message });

@@ -202,7 +202,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               <div className="h-full w-1/2 animate-pulse rounded-full bg-[#8b74ff]" />
             </div>
             {node.runMessage && (
-              <p className="mt-2 text-[11px] text-muted">{node.runMessage}</p>
+              <p
+                key={node.runMessage}
+                className="altera-fade-in mt-2 text-[11.5px] text-ink-2"
+              >
+                {node.runMessage}
+              </p>
             )}
           </div>
         ) : showConfigPanel ? (

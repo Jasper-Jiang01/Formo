@@ -1,4 +1,12 @@
 import { Plus } from "lucide-react";
+import {
+  AnimatePresence,
+  m,
+  useMotionTemplate,
+  useMotionValue,
+  useSpring,
+  useTransform,
+} from "motion/react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 interface QuickExtendButtonProps {
@@ -6,6 +14,8 @@ interface QuickExtendButtonProps {
   title: string;
   /** Controls visibility on non-moodboard nodes (hover/selected reveal) */
   visible?: boolean;
+  /** Awakened by hovering a wire connected to this node */
+  awakened?: boolean;
   /** Horizontal offset class; defaults to standard NodeFrame position beside the right socket */
   offsetClassName?: string;
   /** Moodboard cyan-ring variant */
@@ -13,19 +23,21 @@ interface QuickExtendButtonProps {
 }
 
 const DRAG_CONNECT_THRESHOLD = 4;
+const MAGNET_SPRING = { stiffness: 420, damping: 24, mass: 0.55 } as const;
+const POP_SPRING = { type: "spring", stiffness: 460, damping: 24, mass: 0.65 } as const;
 
 /**
  * Interactive quick-extend (+) control beside a node's output socket:
- * - Magnetic cursor attraction on the button + parallax offset on the plus icon
- * - Cursor-tracking radial specular sheen & subtle cyan pulse ring on hover
- * - Smooth 90deg spring rotation on hover + tactile press compression
+ * - Zero-rerender physics spring magnetic attraction + parallax plus icon
+ * - Cursor-tracking radial specular sheen & dual-wave cyan pulse rings when hovered or wire-awakened
+ * - Smooth 90deg spring rotation + tactile press compression
  * - Quick click triggers quick-extend; press-and-drag initiates a native React Flow connection wire
- * - Sliding action hint pill to the right on hover
  */
 export function QuickExtendButton({
   onClick,
   title,
   visible = true,
+  awakened = false,
   offsetClassName = "-right-14",
   accentRing = false,
 }: QuickExtendButtonProps) {
@@ -34,7 +46,17 @@ export function QuickExtendButton({
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
-  const [offset, setOffset] = useState({ x: 0, y: 0, glowX: 50, glowY: 50 });
+
+  const rawX = useMotionValue(0);
+  const rawY = useMotionValue(0);
+  const glowX = useMotionValue(50);
+  const glowY = useMotionValue(50);
+
+  const springX = useSpring(rawX, MAGNET_SPRING);
+  const springY = useSpring(rawY, MAGNET_SPRING);
+  const iconX = useTransform(springX, (v) => v * 0.38);
+  const iconY = useTransform(springY, (v) => v * 0.38);
+  const sheenBg = useMotionTemplate`radial-gradient(circle at ${glowX}% ${glowY}%, rgba(255,255,255,0.36), transparent 65%)`;
 
   useEffect(() => {
     return () => {
@@ -43,6 +65,13 @@ export function QuickExtendButton({
     };
   }, []);
 
+  const resetMagnet = () => {
+    rawX.set(0);
+    rawY.set(0);
+    glowX.set(50);
+    glowY.set(50);
+  };
+
   const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     const rect = zoneRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
@@ -50,12 +79,10 @@ export function QuickExtendButton({
     const relY = (e.clientY - rect.top) / rect.height;
     const nx = Math.max(-1, Math.min(1, (relX - 0.5) * 2));
     const ny = Math.max(-1, Math.min(1, (relY - 0.5) * 2));
-    setOffset({
-      x: Number((nx * 5).toFixed(2)),
-      y: Number((ny * 5).toFixed(2)),
-      glowX: Math.round(relX * 100),
-      glowY: Math.round(relY * 100),
-    });
+    rawX.set(nx * 6);
+    rawY.set(ny * 6);
+    glowX.set(Math.round(relX * 100));
+    glowY.set(Math.round(relY * 100));
   };
 
   const handleMouseEnter = () => {
@@ -65,7 +92,7 @@ export function QuickExtendButton({
   const handleMouseLeave = () => {
     setHovered(false);
     setPressed(false);
-    setOffset({ x: 0, y: 0, glowX: 50, glowY: 50 });
+    resetMagnet();
   };
 
   const handleButtonMouseDown = (e: MouseEvent<HTMLButtonElement>) => {
@@ -90,7 +117,7 @@ export function QuickExtendButton({
       draggedRef.current = true;
       setPressed(false);
       setHovered(false);
-      setOffset({ x: 0, y: 0, glowX: 50, glowY: 50 });
+      resetMagnet();
       cleanup();
 
       const sourceHandle = zoneRef.current
@@ -132,7 +159,8 @@ export function QuickExtendButton({
     window.addEventListener("mouseup", onWindowUp);
   };
 
-  const scale = pressed ? 0.92 : hovered ? 1.14 : visible ? 1 : 0.75;
+  const activePulse = hovered || awakened;
+  const targetScale = pressed ? 0.9 : hovered ? 1.14 : awakened ? 1.1 : visible ? 1 : 0.72;
 
   return (
     <div
@@ -141,21 +169,46 @@ export function QuickExtendButton({
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       className={`nodrag nopan absolute top-1/2 ${offsetClassName} z-20 flex h-14 w-14 -translate-y-1/2 items-center justify-center transition-opacity duration-200 ${
-        visible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+        visible || awakened
+          ? "pointer-events-auto opacity-100"
+          : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
       }`}
     >
-      {/* Expanding subtle pulse ring while hovered */}
-      {hovered && (
-        <span
-          aria-hidden="true"
-          style={{ transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` }}
-          className="pointer-events-none absolute grid h-9 w-9 place-items-center"
-        >
-          <span className="altera-plus-ring h-9 w-9 rounded-full border border-accent-bright/65" />
-        </span>
-      )}
+      {/* Dual-wave pulse rings while hovered or awakened by a connected wire */}
+      <AnimatePresence>
+        {activePulse && (
+          <m.span
+            key="pulse-rings"
+            aria-hidden="true"
+            style={{ x: springX, y: springY }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="pointer-events-none absolute grid h-9 w-9 place-items-center"
+          >
+            <m.span
+              className="absolute h-9 w-9 rounded-full border border-accent-bright/70"
+              initial={{ scale: 1, opacity: 0.75 }}
+              animate={{ scale: 1.85, opacity: 0 }}
+              transition={{ duration: 1.15, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
+            />
+            <m.span
+              className="absolute h-9 w-9 rounded-full border border-accent-bright/45"
+              initial={{ scale: 1, opacity: 0.55 }}
+              animate={{ scale: 1.85, opacity: 0 }}
+              transition={{
+                duration: 1.15,
+                delay: 0.42,
+                repeat: Infinity,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            />
+          </m.span>
+        )}
+      </AnimatePresence>
 
-      <button
+      <m.button
         type="button"
         onMouseDown={handleButtonMouseDown}
         onClick={(e) => {
@@ -169,46 +222,50 @@ export function QuickExtendButton({
         }}
         title={`${title}（拖拽可连线）`}
         aria-label={title}
+        animate={{ scale: targetScale }}
+        transition={POP_SPRING}
         style={{
-          transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
-          transition: hovered
-            ? "transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 200ms ease"
-            : "transform 340ms var(--ease-spring), background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 200ms ease",
-          backgroundImage: hovered
-            ? `radial-gradient(circle at ${offset.glowX}% ${offset.glowY}%, rgba(255,255,255,0.34), transparent 65%)`
-            : undefined,
+          x: springX,
+          y: springY,
+          backgroundImage: hovered ? sheenBg : undefined,
         }}
-        className={`relative grid h-9 w-9 cursor-grab place-items-center overflow-hidden rounded-full border shadow-md active:cursor-grabbing ${
+        className={`relative grid h-9 w-9 cursor-grab place-items-center overflow-hidden rounded-full border shadow-md transition-[background-color,border-color,color,box-shadow] duration-200 active:cursor-grabbing ${
           hovered
             ? "border-accent-bright bg-accent text-white shadow-[0_0_18px_-2px_color-mix(in_srgb,var(--al-accent-bright)_65%,transparent)]"
-            : accentRing
-              ? "border-[#31d1e9] bg-[#191918] text-ink"
-              : "border-line-strong bg-surface text-muted"
+            : awakened
+              ? "border-accent-bright bg-surface text-accent-bright shadow-[0_0_16px_-2px_color-mix(in_srgb,var(--al-accent-bright)_55%,transparent)]"
+              : accentRing
+                ? "border-[#31d1e9] bg-[#191918] text-ink"
+                : "border-line-strong bg-surface text-muted"
         }`}
       >
-        <span
-          style={{
-            transform: `translate3d(${(offset.x * 0.35).toFixed(2)}px, ${(offset.y * 0.35).toFixed(2)}px, 0) rotate(${hovered ? 90 : 0}deg)`,
-            transition: "transform 280ms var(--ease-spring)",
-          }}
+        <m.span
+          style={{ x: iconX, y: iconY }}
+          animate={{ rotate: hovered || awakened ? 90 : 0 }}
+          transition={POP_SPRING}
           className="grid place-items-center"
         >
           <Plus className="h-[18px] w-[18px] stroke-[2.25]" />
-        </span>
-      </button>
+        </m.span>
+      </m.button>
 
-      {/* Sliding micro-label hint on hover */}
-      <span
-        aria-hidden="true"
-        className={`altera-glass pointer-events-none absolute left-[calc(100%+4px)] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line-strong px-2 py-1 text-[11px] font-medium text-ink transition-all duration-200 ease-[var(--ease-ui)] ${
-          hovered
-            ? "translate-x-0 opacity-100"
-            : "-translate-x-1.5 opacity-0"
-        }`}
-      >
-        {title}
-        <span className="ml-1.5 text-muted">· 拖拽连线</span>
-      </span>
+      {/* Spring-sliding micro-label hint on hover */}
+      <AnimatePresence>
+        {hovered && (
+          <m.span
+            key="hint-pill"
+            aria-hidden="true"
+            initial={{ opacity: 0, x: -6, scale: 0.94 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -4, scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 520, damping: 30, mass: 0.6 }}
+            className="altera-glass pointer-events-none absolute left-[calc(100%+4px)] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line-strong px-2 py-1 text-[11px] font-medium text-ink"
+          >
+            {title}
+            <span className="ml-1.5 text-muted">· 拖拽连线</span>
+          </m.span>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

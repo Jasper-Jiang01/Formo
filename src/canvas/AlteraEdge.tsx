@@ -7,6 +7,7 @@ import {
   type EdgeProps,
 } from "@xyflow/react";
 import { X } from "lucide-react";
+import { useEffect } from "react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export interface AlteraEdgeData extends Record<string, unknown> {
@@ -35,6 +36,13 @@ export function AlteraEdge({
 }: EdgeProps<AlteraFlowEdge>) {
   const { fitView } = useReactFlow();
   const removeEdge = useCanvasStore((s) => s.removeEdge);
+  const hovered = useCanvasStore((s) => s.hoveredEdge?.id === id);
+  const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
+
+  useEffect(() => {
+    return () => clearHoveredEdge(id);
+  }, [clearHoveredEdge, id]);
+
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
@@ -46,7 +54,7 @@ export function AlteraEdge({
 
   const paused = Boolean(data?.paused);
   const flowing = !paused && Boolean(data?.flowing);
-  const active = !paused && Boolean(data?.active || selected || flowing);
+  const active = !paused && Boolean(data?.active || selected || flowing || hovered);
 
   return (
     <>
