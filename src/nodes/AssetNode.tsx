@@ -1,23 +1,5 @@
 import { selectNodes } from "@/store/graphIndex.ts";
-import * as Popover from "@radix-ui/react-popover";
-import {
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  Copy,
-  Crop,
-  ImagePlus,
-  LayoutGrid,
-  MoreHorizontal,
-  Palette,
-  Pipette,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Trash2,
-  Upload,
-  Wand2,
-} from "lucide-react";
+import { ArrowUpRight, Check, ImagePlus, Palette, Upload } from "lucide-react";
 import { lazy, memo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import {
   buildCssFilter,
@@ -30,6 +12,7 @@ import {
   type ImageCropState,
 } from "@core/assetTransforms.ts";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
+import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -39,13 +22,6 @@ const AssetAdjustPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ d
 const AssetAnalyzePanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetAnalyzePanel })));
 const AssetColorPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetColorPanel })));
 const AssetCropPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetCropPanel })));
-
-const ROLE_OPTIONS = [
-  { value: "只作参考", label: "整图参考", tip: "只传递已选特征，原图不入稿" },
-  { value: "作为主图", label: "作为主图", tip: "原图作为画面主体进入探索" },
-  { value: "Logo", label: "Logo", tip: "保持图形比例与品牌原色" },
-  { value: "已有原稿", label: "已有原稿", tip: "在独立副本试色或精修" },
-] as const;
 
 const FALLBACK_COLORS = ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
 
@@ -92,8 +68,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
 
   const activeDims = node.dimensions ?? ["palette", "composition", "mood"];
   const colors = node.analyzedColors?.length ? node.analyzedColors : FALLBACK_COLORS;
-  const roleOption =
-    ROLE_OPTIONS.find((r) => r.value === node.role) || ROLE_OPTIONS[0];
   const isIsolatedMember = useCanvasStore((s) => {
     if (node.groupId == null) return false;
     const board = selectNodes(s.nodes).byId.get(node.groupId);
@@ -216,231 +190,35 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   };
 
   const headerRight = node.image ? (
-    <Popover.Root open={roleOpen} onOpenChange={setRoleOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          onClick={(e) => e.stopPropagation()}
-          className="nodrag nopan inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          <span>{roleOption.label}</span>
-          <ChevronDown className="h-3 w-3 text-muted" />
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          sideOffset={6}
-          align="end"
-          className="altera-glass z-50 w-52 rounded-xl border border-line p-1 text-xs text-ink"
-        >
-          {ROLE_OPTIONS.map((opt) => {
-            const active = roleOption.value === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  setRoleOpen(false);
-                  updateNode(node.id, { role: opt.value }, `已切换为「${opt.label}」`);
-                }}
-                className={`block w-full rounded-lg px-2.5 py-1.5 text-left transition ${
-                  active ? "bg-accent/18 text-accent-bright" : "hover:bg-fill-hover"
-                }`}
-              >
-                <div className="text-[12px] font-medium">{opt.label}</div>
-                <div className="text-[10.5px] text-muted">{opt.tip}</div>
-              </button>
-            );
-          })}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+    <AssetRoleMenu
+      roleValue={node.role}
+      open={roleOpen}
+      onOpenChange={setRoleOpen}
+      onSelectRole={(value, label) => updateNode(node.id, { role: value }, `已切换为「${label}」`)}
+    />
   ) : null;
 
   const customToolbar = (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
-      {node.image && (
-        <>
-          <button
-            type="button"
-            onClick={() => togglePanel("analyze")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
-              panel === "analyze"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 分析
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel("adjust")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
-              panel === "adjust"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {isIsolatedMember ? "调整图片" : "调整"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel("crop")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
-              panel === "crop"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Crop className="h-3.5 w-3.5" />
-            裁剪
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel("color")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
-              panel === "color"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Pipette className="h-3.5 w-3.5" />
-            {isIsolatedMember ? "提取色板" : "取色"}
-          </button>
-
-          {isIsolatedMember && (
-            <button
-              type="button"
-              onClick={() => startExploreFromAsset(node.id)}
-              className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-            >
-              <ArrowUpRight className="h-3.5 w-3.5" />
-              单独连接
-            </button>
-          )}
-        </>
-      )}
-
-      {isIsolatedMember && (
-        <>
-          <span className="mx-0.5 h-4 w-px bg-line" />
-          <button
-            type="button"
-            onClick={() => selectNode(node.groupId!)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-xl bg-fill-selected px-2.5 font-medium text-ink transition hover:bg-fill-hover"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            返回整组
-          </button>
-        </>
-      )}
-
-      {node.image && !isIsolatedMember && (
-        <>
-          <span className="mx-1 h-4 w-px bg-line" />
-
-          <button
-            type="button"
-            title="收藏到本机"
-            aria-label="收藏到本机"
-            onClick={() => {
-              setStarred(true);
-              saveCollection(node.id);
-            }}
-            className={`grid h-7 w-7 place-items-center rounded-xl transition ${
-              starred
-                ? "text-amber-400 hover:bg-fill-hover"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Star className={`h-3.5 w-3.5 ${starred ? "fill-amber-400" : ""}`} />
-          </button>
-        </>
-      )}
-
-      <button
-        type="button"
-        title={node.image ? "替换图片" : "上传图片"}
-        aria-label={node.image ? "替换图片" : "上传图片"}
-        onClick={triggerFilePicker}
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-      >
-        <ImagePlus className="h-3.5 w-3.5" />
-      </button>
-
-      <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
-        <Popover.Trigger asChild>
-          <button
-            type="button"
-            aria-label="更多操作"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <MoreHorizontal className="h-3.5 w-3.5" />
-          </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            sideOffset={8}
-            align="end"
-            className="altera-glass z-50 w-40 rounded-xl border border-line p-1 text-xs text-ink"
-          >
-            {node.image && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    openImageEdit(node.id);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-                >
-                  <Wand2 className="h-3.5 w-3.5 text-accent-bright" />
-                  精准修图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void decomposeAsset(node.id);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-muted" />
-                  拆解配色与情绪板
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                duplicateNode(node.id);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              <Copy className="h-3.5 w-3.5 text-muted" />
-              复制节点
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                deleteSelected();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400 transition hover:bg-rose-500/15"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              删除节点
-            </button>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+    <AssetToolbar
+      hasImage={Boolean(node.image)}
+      panel={panel}
+      isIsolatedMember={isIsolatedMember}
+      starred={starred}
+      moreOpen={moreOpen}
+      onMoreOpenChange={setMoreOpen}
+      onTogglePanel={togglePanel}
+      onStartExplore={() => startExploreFromAsset(node.id)}
+      onReturnToGroup={() => selectNode(node.groupId!)}
+      onStar={() => {
+        setStarred(true);
+        saveCollection(node.id);
+      }}
+      onTriggerFilePicker={triggerFilePicker}
+      onOpenImageEdit={() => openImageEdit(node.id)}
+      onDecompose={() => void decomposeAsset(node.id)}
+      onDuplicate={() => duplicateNode(node.id)}
+      onDelete={deleteSelected}
+    />
   );
 
   const imageFilter =

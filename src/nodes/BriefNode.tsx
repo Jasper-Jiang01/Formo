@@ -1,37 +1,23 @@
-import * as Popover from "@radix-ui/react-popover";
 import {
   AlignLeft,
   ArrowRight,
-  Bookmark,
-  Check,
   CheckCircle2,
-  ChevronDown,
   Cloud,
-  Copy,
   FileUp,
-  History,
   Loader2,
   Lock,
-  MoreHorizontal,
   Paperclip,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
-  Trash2,
   X,
 } from "lucide-react";
 import { memo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { briefContent, extractBriefFacts } from "@core/briefFacts.ts";
 import type { BriefPolishStyle } from "@core/briefDocument.ts";
+import { BriefDocumentCard, BriefSuggestionView, BriefToolbar } from "@/nodes/BriefSubcomponents.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
-
-const DOC_BADGE_STYLE = {
-  md: "bg-[#1b2d47] text-[#60a5fa]",
-  pdf: "bg-[#3b1d22] text-[#f87171]",
-  txt: "bg-surface-2 text-ink-2",
-} as const;
 
 export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
@@ -141,169 +127,34 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   };
 
   const customToolbar = (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
-      <button
-        type="button"
-        disabled={isBusy || !hasContent}
-        onClick={() => {
-          setViewingOriginal(false);
-          void organizeBrief(node.id);
-        }}
-        className="inline-flex h-7 items-center gap-1.5 rounded-xl border border-line bg-fill-selected px-2.5 text-ink transition hover:bg-floating-control-hover disabled:opacity-45"
-      >
-        {isBusy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
-        ) : (
-          <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
-        )}
-        AI 整理
-      </button>
-
-      <Popover.Root open={polishOpen} onOpenChange={setPolishOpen}>
-        <Popover.Trigger asChild>
-          <button
-            type="button"
-            disabled={isBusy || !hasText}
-            className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-45"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            润色
-            <ChevronDown className="h-3 w-3 text-muted" />
-          </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            sideOffset={8}
-            className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
-          >
-            <button
-              type="button"
-              onClick={() => handlePolish("concise")}
-              className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              精简提炼
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePolish("vivid")}
-              className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              强化画面感
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePolish("structured")}
-              className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              结构化分点
-            </button>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-
-      <span className="mx-1 h-4 w-px bg-line" />
-
-      <button
-        type="button"
-        onClick={handleLockCurrent}
-        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-      >
-        <Lock className="h-3.5 w-3.5" />
-        锁定
-      </button>
-
-      <button
-        type="button"
-        onClick={handleHistoryClick}
-        className={`inline-flex h-7 items-center gap-1 rounded-xl px-2.5 transition ${
-          node.originalText !== undefined
-            ? "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            : "text-muted hover:bg-fill-hover"
-        }`}
-      >
-        <History className="h-3.5 w-3.5" />
-        历史
-      </button>
-
-      <span className="mx-1 h-4 w-px bg-line" />
-
-      <button
-        type="button"
-        onClick={() => duplicateNode(node.id)}
-        title="复制节点"
-        aria-label="复制节点"
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-      >
-        <Copy className="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        onClick={() => {
-          textareaRef.current?.focus();
-          showToast("已保存当前需求");
-        }}
-        title="保存需求"
-        aria-label="保存需求"
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-      >
-        <Bookmark className="h-3.5 w-3.5" />
-      </button>
-
-      <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
-        <Popover.Trigger asChild>
-          <button
-            type="button"
-            aria-label="更多操作"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <MoreHorizontal className="h-3.5 w-3.5" />
-          </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            sideOffset={8}
-            align="end"
-            className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                triggerFilePicker();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              <Paperclip className="h-3.5 w-3.5 text-muted" />
-              添加文档
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                updateBriefText(node.id, "");
-                removeBriefDocument(node.id);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-muted" />
-              清空内容
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                deleteSelected();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400 transition hover:bg-rose-500/15"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              删除节点
-            </button>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+    <BriefToolbar
+      isBusy={isBusy}
+      hasContent={hasContent}
+      hasText={hasText}
+      hasOriginalText={node.originalText !== undefined}
+      polishOpen={polishOpen}
+      moreOpen={moreOpen}
+      onPolishOpenChange={setPolishOpen}
+      onMoreOpenChange={setMoreOpen}
+      onOrganize={() => {
+        setViewingOriginal(false);
+        void organizeBrief(node.id);
+      }}
+      onPolish={handlePolish}
+      onLockCurrent={handleLockCurrent}
+      onHistory={handleHistoryClick}
+      onDuplicate={() => duplicateNode(node.id)}
+      onSave={() => {
+        textareaRef.current?.focus();
+        showToast("已保存当前需求");
+      }}
+      onAttachDoc={triggerFilePicker}
+      onClear={() => {
+        updateBriefText(node.id, "");
+        removeBriefDocument(node.id);
+      }}
+      onDelete={deleteSelected}
+    />
   );
 
   const headerRight =
@@ -351,52 +202,18 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
           </div>
         ) : showSuggestionPreview && node.aiSuggestion ? (
           /* STATE 06: AI Organize Preview */
-          <>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
-                  <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
-                  整理建议
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setViewingOriginal(true)}
-                  className="nodrag nopan inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-muted transition hover:bg-fill-hover hover:text-ink"
-                >
-                  <AlignLeft className="h-3 w-3" />
-                  查看原文
-                </button>
-              </div>
-
-              <p className="text-[13px] leading-[1.65] text-ink">{node.aiSuggestion.text}</p>
-
-              <div className="text-[11px] text-muted">{node.aiSuggestion.sourceLabel}</div>
-            </div>
-
-            <div className="nodrag nopan mt-4 flex items-center justify-between gap-2 border-t border-line pt-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setViewingOriginal(false);
-                  dismissBriefSuggestion(node.id);
-                }}
-                className="shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[12px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-              >
-                保留原文
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewingOriginal(false);
-                  adoptBriefSuggestion(node.id);
-                }}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3.5 py-1.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
-              >
-                <Check className="h-3.5 w-3.5 shrink-0" />
-                采用建议
-              </button>
-            </div>
-          </>
+          <BriefSuggestionView
+            suggestion={node.aiSuggestion}
+            onViewOriginal={() => setViewingOriginal(true)}
+            onDismiss={() => {
+              setViewingOriginal(false);
+              dismissBriefSuggestion(node.id);
+            }}
+            onAdopt={() => {
+              setViewingOriginal(false);
+              adoptBriefSuggestion(node.id);
+            }}
+          />
         ) : (
           /* STATES 01, 02, 04, 05, 07, 08, 09 */
           <>
@@ -417,39 +234,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
 
               {/* Embedded Document Card (States 04, 05, 09) */}
               {doc && (
-                <div className="nodrag nopan flex items-center gap-2.5 rounded-xl border border-line bg-well px-2.5 py-2">
-                  <span
-                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-bold uppercase ${
-                      DOC_BADGE_STYLE[doc.ext]
-                    }`}
-                  >
-                    {doc.ext}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-medium text-ink">{doc.name}</div>
-                    {doc.status === "error" ? (
-                      <div className="text-[11px] text-amber-400">
-                        {doc.error || "未识别到文字"}
-                      </div>
-                    ) : (
-                      <div className="text-[11px] text-muted">
-                        已读取 ·{" "}
-                        {doc.ext === "pdf" && doc.pageCount
-                          ? `${doc.pageCount} 页`
-                          : `${doc.content.length} 字`}
-                        {(doc.charCount ?? 0) > doc.content.length && " · 仅使用前 " + doc.content.length + " 字"}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeBriefDocument(node.id)}
-                    aria-label="移除文档"
-                    className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <BriefDocumentCard doc={doc} onRemove={() => removeBriefDocument(node.id)} />
               )}
 
               {/* STATE 09: Document Read Error Recovery Actions */}
