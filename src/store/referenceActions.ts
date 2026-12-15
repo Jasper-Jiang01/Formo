@@ -1,3 +1,4 @@
+import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { collectAsset, createLocalAssetRepository } from "@core/assetRepository.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { quote } from "@core/platform.ts";
@@ -322,6 +323,7 @@ export function createReferenceActions(context: ActionContext): Actions {
       let analyzedLock = target.analyzedLock;
       let analyzedPaletteName = target.analyzedPaletteName;
       let analyzedRatio = ratioLabel || target.analyzedRatio;
+      let analyzedSize = target.analyzedSize;
       try {
         const res = await analyzeImageSource(nextDataUrl);
         if (res.colors?.length) {
@@ -330,20 +332,24 @@ export function createReferenceActions(context: ActionContext): Actions {
           analyzedPaletteName = res.paletteName || analyzedPaletteName;
         }
         if (!ratioLabel && res.ratio) analyzedRatio = res.ratio;
+        if (res.width > 0 && res.height > 0) analyzedSize = [res.width, res.height];
       } catch {
         // Keep existing colors if re-analysis fails
       }
+      const nextWidth = computeAssetCardWidth(analyzedSize, target.width);
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>
           n.id === assetId
             ? {
                 ...n,
+                width: nextWidth,
                 image: nextDataUrl,
                 analyzedColors,
                 analyzedLock,
                 analyzedPaletteName,
                 analyzedRatio,
+                analyzedSize,
               }
             : n,
         ),
@@ -531,15 +537,34 @@ export function createReferenceActions(context: ActionContext): Actions {
       if (!count) return notify(message || "请选择图片");
       const first = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const origin = "x" in target ? target : { x: board!.x + board!.width + 32, y: board!.y };
-      const additions: CanvasNode[] = loose.map((image, i) => ({
-        ...image,
-        id: first + i,
-        kind: "asset",
-        role: "只作参考",
-        width: 260,
-        x: origin.x + (i % 3) * 288,
-        y: origin.y + Math.floor(i / 3) * 470,
-      }));
+      const additions: CanvasNode[] = [];
+      let cursorX = origin.x;
+      let cursorY = origin.y;
+      let rowMaxH = 0;
+      for (let i = 0; i < loose.length; i++) {
+        const image = loose[i]!;
+        if (i > 0 && i % 3 === 0) {
+          cursorX = origin.x;
+          cursorY += Math.max(420, rowMaxH) + 40;
+          rowMaxH = 0;
+        }
+        const cardW = computeAssetCardWidth(image.analyzedSize);
+        const aspectH =
+          image.analyzedSize && image.analyzedSize[0] > 0 && image.analyzedSize[1] > 0
+            ? Math.round((cardW * image.analyzedSize[1]) / image.analyzedSize[0]) + 84
+            : 420;
+        additions.push({
+          ...image,
+          id: first + i,
+          kind: "asset",
+          role: "只作参考",
+          width: cardW,
+          x: cursorX,
+          y: cursorY,
+        });
+        cursorX += cardW + 32;
+        rowMaxH = Math.max(rowMaxH, aspectH);
+      }
       set({
         ...pushHistory(),
         nodes: [
@@ -558,18 +583,21 @@ export function createReferenceActions(context: ActionContext): Actions {
         notify("正在解析图片色彩与视觉基因…");
         const analyzed = await analyzeImageSource(file);
         if (signal.aborted) return;
+        const analyzedSize: [number, number] = [analyzed.width, analyzed.height];
+        const nextWidth = computeAssetCardWidth(analyzedSize);
         set((s) => {
           const updatedNodes = s.nodes.map((n) =>
             n.id === nodeId
               ? {
                   ...n,
+                  width: nextWidth,
                   name: analyzed.name,
                   image: analyzed.dataUrl,
                   analyzedColors: analyzed.colors,
                   analyzedLock: analyzed.lockColor,
                   analyzedPaletteName: analyzed.paletteName,
                   analyzedRatio: analyzed.ratio,
-                  analyzedSize: [analyzed.width, analyzed.height] as [number, number],
+                  analyzedSize,
                   analyzedLayouts: analyzed.layouts,
                   analyzedMoodTags: analyzed.moodTags,
                 }

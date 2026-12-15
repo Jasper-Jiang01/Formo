@@ -19,6 +19,10 @@ export interface Candidate {
 }
 export type Plan = { offer: Offer; primary: Candidate; backup?: Candidate };
 const providers = {
+  or: { url: "https://openrouter.ai/api/v1", name: "OpenRouter" },
+  openai: { url: "https://api.openai.com/v1", name: "OpenAI" },
+  gemini: { url: "https://generativelanguage.googleapis.com/v1beta/openai", name: "Gemini" },
+  ark: { url: "https://ark.cn-beijing.volces.com/api/v3", name: "火山方舟" },
   sf: { url: "https://api.siliconflow.cn/v1", name: "硅基流动" },
   dash: { url: "https://dashscope.aliyuncs.com/compatible-mode/v1", name: "阿里云百炼" },
 };
@@ -27,6 +31,80 @@ export function limit(raw: string | undefined, defaultValue: number) {
   if (raw == null || raw === "") return defaultValue;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n >= 0 && n < 1e7 ? n : 0;
+}
+function defaultModel(id: Provider, quality: Quality, task: CloudTask): string | undefined {
+  switch (id) {
+    case "or":
+      if (task === "plan" || task === "vision") {
+        return quality === "high" ? "openai/gpt-6.3-astra" : "google/gemini-2.5-flash";
+      }
+      if (task === "generate" || task === "edit") {
+        return quality === "fast"
+          ? "google/gemini-2.5-flash-image"
+          : quality === "balanced"
+            ? "black-forest-labs/flux.2-pro"
+            : "openai/gpt-5-image";
+      }
+      return undefined;
+    case "gemini":
+      if (task === "plan" || task === "vision") {
+        return quality === "high" ? "gemini-2.5-pro" : "gemini-2.5-flash";
+      }
+      return undefined;
+    case "openai":
+      if (task === "plan") return quality === "high" ? "gpt-4o" : "gpt-4o-mini";
+      if (task === "vision") return quality === "fast" ? "gpt-4o-mini" : "gpt-4o";
+      if (task === "generate" || task === "edit" || task === "mask") return "gpt-image-1";
+      return undefined;
+    case "ark":
+      if (task === "plan") {
+        return quality === "fast" ? "doubao-1-5-lite-32k-250115" : "doubao-1-5-pro-32k-250115";
+      }
+      if (task === "vision") {
+        return quality === "fast"
+          ? "doubao-1-5-vision-lite-250315"
+          : "doubao-1-5-vision-pro-32k-250115";
+      }
+      if (task === "generate" || task === "edit") return "doubao-seedream-4-0-250828";
+      return undefined;
+    case "dash":
+      if (task === "plan") {
+        return quality === "fast" ? "qwen-flash" : quality === "balanced" ? "qwen-plus" : "qwen-max";
+      }
+      if (task === "vision") {
+        return quality === "fast" ? "qwen3-vl-flash" : "qwen3-vl-plus";
+      }
+      return undefined;
+    case "sf":
+      if (task === "plan" || task === "vision") return "Qwen/Qwen3-VL-32B-Instruct";
+      if (task === "generate") return "Qwen/Qwen-Image";
+      if (task === "edit") return "Qwen/Qwen-Image-Edit-2509";
+      return undefined;
+  }
+}
+function defaultUnits(id: Provider, quality: Quality, task: CloudTask): number {
+  const isProOverseas = quality === "high" && (id === "or" || id === "openai" || id === "gemini");
+  if (task === "plan") return isProOverseas ? 3 : 1;
+  if (task === "vision") return isProOverseas ? 4 : 2;
+  if (id === "or") return quality === "fast" ? 4 : quality === "balanced" ? 6 : 10;
+  return id === "openai" ? 10 : 5;
+}
+function providerOrder(quality: Quality, task: CloudTask): Provider[] {
+  const isText = task === "plan" || task === "vision";
+  if (quality === "fast") {
+    // 免费/快速档：优先国内直连，低成本极速，海外兜底
+    return ["dash", "ark", "sf", "gemini", "or", "openai"];
+  }
+  if (quality === "balanced") {
+    // 均衡档：规划看图优先 OpenRouter/Gemini，国内直连兜底；生图优先国内直连（即梦/硅基）
+    return isText
+      ? ["or", "gemini", "ark", "sf", "dash", "openai"]
+      : ["ark", "sf", "openai", "dash", "or", "gemini"];
+  }
+  // 高质量档（Pro/高积分）：优先海外顶级模型，国内强模兜底
+  return isText
+    ? ["or", "openai", "gemini", "ark", "dash", "sf"]
+    : ["openai", "ark", "sf", "dash", "or", "gemini"];
 }
 function candidate(
   env: Env,
@@ -40,24 +118,11 @@ function candidate(
   const prefix = "ALTERA_" + id.toUpperCase() + "_" + task.toUpperCase();
   const slot = prefix + "_" + quality.toUpperCase();
   // An operator can opt a model in per capability, or disable it with "-".
-  const defaults: Partial<Record<CloudTask, string>> =
-    id === "dash"
-      ? {
-          plan:
-            quality === "fast" ? "qwen-flash" : quality === "balanced" ? "qwen-plus" : "qwen-max",
-          vision: quality === "fast" ? "qwen3-vl-flash" : "qwen3-vl-plus",
-        }
-      : {
-          plan: "Qwen/Qwen3-VL-32B-Instruct",
-          vision: "Qwen/Qwen3-VL-32B-Instruct",
-          generate: "Qwen/Qwen-Image",
-          edit: "Qwen/Qwen-Image-Edit-2509",
-        };
-  const model = (env[slot] ?? env[prefix] ?? defaults[task])?.trim();
+  const model = (env[slot] ?? env[prefix] ?? defaultModel(id, quality, task))?.trim();
   if (!model || model === "-" || model.length > 140 || !/^[\w./:@-]+$/.test(model)) return;
   const units = limit(
     env[slot + "_UNITS"] ?? env[prefix + "_UNITS"],
-    task === "plan" ? 1 : task === "vision" ? 2 : 5,
+    defaultUnits(id, quality, task),
   );
   if (!units) return;
   const jsonSchema = (task === "plan" || task === "vision") &&
@@ -70,7 +135,7 @@ export function buildCatalog(env: Env) {
   if (env.ALTERA_PLATFORM_ENABLED !== "1") return { catalog, plans };
   for (const quality of Object.keys(qualityNames) as Quality[]) {
     for (const task of Object.keys(taskNames) as CloudTask[]) {
-      const order: Provider[] = quality === "balanced" ? ["sf", "dash"] : ["dash", "sf"];
+      const order = providerOrder(quality, task);
       const [primary, backup] = order
         .map((id) => candidate(env, id, quality, task))
         .filter((x): x is Candidate => !!x);

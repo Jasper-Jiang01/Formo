@@ -12,7 +12,6 @@ import {
   Link2,
   MoreHorizontal,
   Pencil,
-  Plus,
   Ungroup,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +21,7 @@ import {
 } from "@core/moodboard.ts";
 import { BoardImages } from "@/components/nodes/BoardImages.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
@@ -100,8 +100,9 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         node={node}
         selected={Boolean(selected)}
         subtitle={(node.name || "情绪板") + " · " + count + "/4"}
+        widthOverride={count >= 2 ? 560 : Math.max(node.width, 360)}
       >
-        <div data-board-id={node.id} className="space-y-2 p-2">
+        <div data-board-id={node.id} className="space-y-2.5 p-2.5">
           <BoardImages node={node} update={(patch) => updateNode(node.id, patch)} />
           <label className="nodrag nopan grid cursor-pointer place-items-center rounded-lg border border-dashed border-line-strong p-2 text-[11px] text-ink-2 hover:border-accent-bright">
             {count === 4 ? "已满 · 移除图片后再添加" : "＋ 拖入或选择参考图 · 最多 4 张"}
@@ -386,18 +387,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           position={Position.Right}
           className="altera-handle !-right-1.5 !border-[#31d1e9] !bg-[#191918]"
         />
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            connectMoodboardToExplore(node.id);
-          }}
+        <QuickExtendButton
+          visible
+          accentRing
           title="整组连接到创意探索"
-          aria-label="整组连接到创意探索"
-          className="nodrag nopan absolute top-1/2 -right-3.5 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-[#31d1e9] bg-[#191918] text-ink shadow-md transition hover:scale-110 hover:bg-[#31d1e9] hover:text-[#111]"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+          onClick={() => connectMoodboardToExplore(node.id)}
+        />
       </section>
     );
   }
@@ -543,18 +538,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         position={Position.Right}
         className="altera-handle !-right-1.5 !border-[#31d1e9] !bg-[#191918]"
       />
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          connectMoodboardToExplore(node.id);
-        }}
+      <QuickExtendButton
+        visible
+        accentRing
         title="整组连接到创意探索"
-        aria-label="整组连接到创意探索"
-        className="nodrag nopan absolute top-1/2 -right-3.5 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-[#31d1e9] bg-[#191918] text-ink shadow-md transition hover:scale-110 hover:bg-[#31d1e9] hover:text-[#111]"
-      >
-        <Plus className="h-3.5 w-3.5" />
-      </button>
+        onClick={() => connectMoodboardToExplore(node.id)}
+      />
     </section>
   );
 });

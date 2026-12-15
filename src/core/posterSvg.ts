@@ -20,6 +20,8 @@ export interface ArtworkSpec {
   /** Applied directly to the icon/image pixels via SVG filter (never alters background) */
   iconColorMode?: IconColorMode;
   iconTint?: string;
+  /** Hue rotation in degrees (0-360) applied to icon pixels; preserves white highlights & alpha */
+  iconHueRotate?: number;
   texture?: "dots" | "linen" | "lines" | "mesh";
   typography?: "balanced" | "display" | "compact";
   layout: PosterLayout;
@@ -143,11 +145,20 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
 
     // Only apply SVG pixel color filter when targeting subject or both (never when target === "background")
     const colorMode = target === "background" ? undefined : spec.iconColorMode;
+    const hueRotate = target === "background" ? undefined : spec.iconHueRotate;
     let filterDef = "";
     let filterAttr = "";
-    const filterId = `iconFx_${colorMode || "none"}_${accentGlow.slice(1)}`;
+    const filterId = `iconFx_${hueRotate !== undefined ? `hue_${Math.round(hueRotate)}` : colorMode || "none"}_${accentGlow.slice(1)}`;
 
-    if (colorMode === "recolor") {
+    if (hueRotate !== undefined) {
+      const deg = ((Math.round(hueRotate) % 360) + 360) % 360;
+      const sat = colorMode === "vivid" ? "1.18" : colorMode === "warm" ? "1.06" : "1.04";
+      filterDef = `<filter id="${filterId}" color-interpolation-filters="sRGB">
+        <feColorMatrix type="hueRotate" values="${deg}"/>
+        <feColorMatrix type="saturate" values="${sat}"/>
+      </filter>`;
+      filterAttr = ` filter="url(#${filterId})"`;
+    } else if (colorMode === "recolor") {
       const tr = parseInt(accentGlow.slice(1, 3), 16) / 255;
       const tg = parseInt(accentGlow.slice(3, 5), 16) / 255;
       const tb = parseInt(accentGlow.slice(5, 7), 16) / 255;
@@ -198,6 +209,7 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
     // Keep neutral studio backdrop when targeting subject only
     const neutralStudioBg =
       (target === "subject" ||
+        hueRotate !== undefined ||
         (Boolean(colorMode) && target !== "background" && target !== "both")) &&
       !spec.layerColors?.bg;
     const finalBg = neutralStudioBg ? "#161615" : bg;

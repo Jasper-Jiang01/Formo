@@ -1,4 +1,5 @@
 import type { AiConfig } from "./aiConfig.ts";
+import type { SubscriptionTierId } from "./subscriptions.ts";
 
 export const qualityNames = { fast: "快速", balanced: "均衡", high: "高质量" } as const;
 export const taskNames = {
@@ -41,6 +42,11 @@ export interface Capabilities {
   catalog: Catalog;
   usage: Usage;
   maxTask: number;
+  tier?: {
+    id: SubscriptionTierId;
+    label: string;
+    allowedQualities: Quality[];
+  };
 }
 export interface PlatformConfig {
   planTask?: "vision" | "plan";

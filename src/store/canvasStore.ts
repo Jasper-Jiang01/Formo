@@ -18,6 +18,7 @@ import {
   loadWorkspaceFromIndexedDb,
   saveWorkspaceToIndexedDb,
 } from "@core/persistence.ts";
+import { updateProjectMeta } from "@core/projects.ts";
 import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
 import { collectUpstreamNodes, chooseNode, freeSlot } from "./graphHelpers.ts";
@@ -221,6 +222,7 @@ export const useCanvasStore = create<CanvasState>()(
         ...createCommandActions(context),
         ...createExportActions(context),
         ...createEditorActions(context),
+        projectId: "default",
         projectName: "月球漫游",
         imageEdit: null,
         approval: null,
@@ -781,7 +783,8 @@ export const useCanvasStore = create<CanvasState>()(
           if (get().loading || get().hydrated) return;
           set({ loading: true, saveError: null });
           try {
-            const saved = await loadWorkspaceFromIndexedDb();
+            const pid = get().projectId;
+            const saved = await loadWorkspaceFromIndexedDb(pid);
             if (!saved) return set({ hydrated: true, loading: false });
             const techniques = saved.techniques.map(
               (t, i) =>
@@ -804,6 +807,77 @@ export const useCanvasStore = create<CanvasState>()(
             });
           } catch (err) {
             set({ loading: false, saveError: err instanceof Error ? err.message : "恢复失败" });
+          }
+        },
+
+        openProject: async (projectId, fallbackName) => {
+          if (get().hydrated && get().projectId === projectId) return;
+          if (get().hydrated) {
+            await workspaceSave.flush().catch(() => undefined);
+          }
+          cancelAll();
+          useCanvasStore.temporal.getState().clear();
+          set({
+            projectId,
+            hydrated: false,
+            loading: true,
+            saveError: null,
+            selectedIds: [],
+            selectedDirections: [],
+            selectedLayer: null,
+            editingNodeId: null,
+            imageEdit: null,
+            pendingEdit: null,
+            crossMix: {},
+          });
+          try {
+            const saved = await loadWorkspaceFromIndexedDb(projectId);
+            if (!saved) {
+              const fresh = createInitialGraph();
+              set({
+                projectId,
+                projectName: fallbackName || "月球漫游",
+                nodes: fresh.nodes,
+                edges: fresh.edges,
+                collections: [],
+                techniques: DEFAULT_TECHNIQUES,
+                hydrated: true,
+                loading: false,
+              });
+              return;
+            }
+            const techniques = saved.techniques.map(
+              (t, i) =>
+                DEFAULT_TECHNIQUES.find((item) => item.id === t.id) ?? {
+                  ...t,
+                  name: `收藏技法 ${saved.techniques.length - i}`,
+                  description: "仅保存构图、比例与色板",
+                  tags: [],
+                },
+            );
+            set({
+              projectId,
+              projectName: saved.projectName || fallbackName || "未命名探索",
+              nodes: settledNodes(migrateExample(saved.nodes, saved.edges, initial)),
+              edges: saved.edges,
+              collections: saved.collections ?? [],
+              techniques: techniques.length ? techniques : DEFAULT_TECHNIQUES,
+              hydrated: true,
+              loading: false,
+            });
+          } catch (err) {
+            set({ loading: false, saveError: err instanceof Error ? err.message : "恢复项目失败" });
+          }
+        },
+
+        setProjectName: (name) => {
+          const clean = name.trim();
+          if (!clean) return;
+          set({ projectName: clean });
+          try {
+            updateProjectMeta(get().projectId, { name: clean, updatedAt: Date.now() });
+          } catch {
+            // ignore in headless test environments
           }
         },
 
@@ -895,7 +969,8 @@ export const useCanvasStore = create<CanvasState>()(
           cancelAll();
           set({
             ...pushHistory(),
-            projectName: "月球漫游",
+            projectId: "default",
+        projectName: "月球漫游",
             imageEdit: null,
             pendingEdit: null,
             editingNodeId: null,
@@ -955,16 +1030,31 @@ export const workspaceSave = createAutosave(
   async () => {
     const state = useCanvasStore.getState();
     if (!state.hydrated) return;
-    await saveWorkspaceToIndexedDb({
-      schema: "altera.workspace.v1",
-      graphVersion: 2,
-      projectName: state.projectName,
-      nodes: settledNodes(state.nodes),
-      edges: state.edges,
-      collections: state.collections,
-      techniques: state.techniques,
-      savedAt: Date.now(),
-    });
+    const now = Date.now();
+    await saveWorkspaceToIndexedDb(
+      {
+        schema: "altera.workspace.v1",
+        graphVersion: 2,
+        projectName: state.projectName,
+        nodes: settledNodes(state.nodes),
+        edges: state.edges,
+        collections: state.collections,
+        techniques: state.techniques,
+        savedAt: now,
+      },
+      state.projectId,
+    );
+    try {
+      if (typeof localStorage !== "undefined") {
+        updateProjectMeta(state.projectId, {
+          name: state.projectName,
+          updatedAt: now,
+          nodeCount: state.nodes.length,
+        });
+      }
+    } catch {
+      // ignore in headless environments
+    }
   },
   (saveError) => {
     if (useCanvasStore.getState().saveError !== saveError) useCanvasStore.setState({ saveError });

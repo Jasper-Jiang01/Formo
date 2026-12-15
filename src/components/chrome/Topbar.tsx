@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { qualityNames, modeNames } from "@core/platform.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  ArrowLeft,
   BookmarkPlus,
   ChevronDown,
   Cpu,
@@ -9,6 +10,8 @@ import {
   FileCode2,
   Image as ImageIcon,
   LayoutPanelTop,
+  LogIn,
+  LogOut,
   Maximize2,
   Palette,
   Redo2,
@@ -16,6 +19,7 @@ import {
   Share2,
   Undo2,
 } from "lucide-react";
+import type { AuthUser } from "@core/auth.ts";
 import { chooseNode } from "@/store/graphHelpers.ts";
 import { needsApiKey } from "@core/aiConfig.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
@@ -25,6 +29,10 @@ const PublishDialog = lazy(() => import("./PublishDialog.tsx"));
 
 interface TopbarProps {
   onFit: () => void;
+  onBackToWorkspace?: () => void;
+  user?: AuthUser | null;
+  onOpenAuth?: () => void;
+  onSignOut?: () => void;
 }
 
 function BrandEmblem() {
@@ -38,7 +46,7 @@ function BrandEmblem() {
   );
 }
 
-export function Topbar({ onFit }: TopbarProps) {
+export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
   const [sharing, setSharing] = useState(false);
   const exportOpen = useCanvasStore((s) => s.exportOpen);
   const setExportOpen = useCanvasStore((s) => s.setExportOpen);
@@ -75,14 +83,28 @@ export function Topbar({ onFit }: TopbarProps) {
     <>
       {/* FLORA-style Top-Left Floating Project Header */}
       <div className="pointer-events-auto fixed top-2.5 left-2.5 z-30 flex items-start gap-1.5">
-        <button
-          onClick={onFit}
-          title="回到画布全景"
-          aria-label="Altera 首页"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-xl transition hover:bg-fill-hover"
-        >
-          <BrandEmblem />
-        </button>
+        {onBackToWorkspace ? (
+          <Tooltip label="返回工作台" side="bottom">
+            <button
+              onClick={onBackToWorkspace}
+              aria-label="返回工作台"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface/85 px-2.5 text-xs font-medium text-ink-2 backdrop-blur-md transition hover:border-line-strong hover:text-ink"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <BrandEmblem />
+              <span>工作台</span>
+            </button>
+          </Tooltip>
+        ) : (
+          <button
+            onClick={onFit}
+            title="回到画布全景"
+            aria-label="Altera 首页"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-xl transition hover:bg-fill-hover"
+          >
+            <BrandEmblem />
+          </button>
+        )}
 
         <div className="flex flex-col">
           <div className="flex h-8 items-center gap-0.5">
@@ -180,6 +202,57 @@ export function Topbar({ onFit }: TopbarProps) {
           <Share2 className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">分享</span>
         </button>
+
+        {user ? (
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                aria-label="账号菜单"
+                className="inline-flex h-9 items-center gap-1.5 rounded-2xl px-2 text-[12.5px] text-ink-2 hover:bg-fill-hover hover:text-ink"
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name || ""} className="h-5 w-5 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-5 w-5 place-items-center rounded-full bg-accent/25 text-[10px] font-semibold text-accent-bright">
+                    {(user.name || user.email || "U").slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={8}
+                className="altera-glass z-50 w-48 rounded-2xl border border-line p-2 text-xs text-ink"
+              >
+                <div className="border-b border-line px-2 py-1.5">
+                  <div className="truncate font-medium text-ink">{user.name}</div>
+                  {user.email && <div className="truncate text-[11px] text-muted">{user.email}</div>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSignOut?.()}
+                  className="mt-1 flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-rose-400 hover:bg-rose-500/12"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  退出登录
+                </button>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        ) : onOpenAuth ? (
+          <Tooltip label="登录 Supabase 账号">
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex h-9 items-center gap-1 rounded-2xl px-2.5 text-[12.5px] text-ink-2 hover:bg-fill-hover hover:text-ink"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">登录</span>
+            </button>
+          </Tooltip>
+        ) : null}
         {sharing && (
           <Suspense fallback={<span role="status" className="text-xs">加载中…</span>}>
             <PublishDialog onClose={() => setSharing(false)} />

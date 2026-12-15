@@ -1,3 +1,31 @@
+export const ASSET_CARD_MIN_WIDTH = 320;
+export const ASSET_CARD_MAX_WIDTH = 480;
+
+/**
+ * Computes an appropriate canvas card width for a reference (`asset`) node
+ * based on the imported image's natural dimensions.
+ * - Portrait & square images use the base 320px width so their full height
+ *   renders naturally without cropping.
+ * - Landscape images widen gently (up to 480px) so wide frames remain legible.
+ */
+export function computeAssetCardWidth(
+  size?: [number, number],
+  fallbackWidth = ASSET_CARD_MIN_WIDTH,
+): number {
+  const base = Math.max(ASSET_CARD_MIN_WIDTH, Math.round(fallbackWidth || ASSET_CARD_MIN_WIDTH));
+  if (!size || size[0] <= 0 || size[1] <= 0) {
+    return Math.min(ASSET_CARD_MAX_WIDTH, base);
+  }
+  const aspect = size[0] / size[1];
+  if (aspect <= 1) {
+    return ASSET_CARD_MIN_WIDTH;
+  }
+  return Math.min(
+    ASSET_CARD_MAX_WIDTH,
+    Math.max(ASSET_CARD_MIN_WIDTH, Math.round(ASSET_CARD_MIN_WIDTH * Math.sqrt(aspect))),
+  );
+}
+
 export interface ImageAdjustments {
   brightness: number; // -50 .. +50
   contrast: number; // -50 .. +50

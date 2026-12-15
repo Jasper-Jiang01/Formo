@@ -1,9 +1,91 @@
 import { ArrowUpRight, Maximize2, Sparkles } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { QualityNote } from "@/components/nodes/VersionList.tsx";
-import { renderArtworkSvg } from "@core/posterSvg.ts";
+import { renderArtworkSvg, type ArtworkSpec, type LayerKey } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const ratioCache = new Map<string, string>();
+
+function inferRatioFromSize(w: number, h: number): string {
+  const ar = w / Math.max(1, h);
+  if (ar > 1.25) return "16:9";
+  if (ar > 0.88) return "1:1";
+  if (ar < 0.65) return "9:16";
+  return "3:4";
+}
+
+export function ArtworkStage({
+  artwork,
+  alt,
+  scope,
+  activeLayer = null,
+}: {
+  artwork: ArtworkSpec;
+  alt: string;
+  scope: string;
+  activeLayer?: LayerKey | null;
+}) {
+  const isRawVisual =
+    artwork.mode === "visual" &&
+    Boolean(artwork.image) &&
+    Boolean(artwork.isAiGeneratedImage || artwork.originalImage || artwork.nativeSize);
+
+  const needsRatioDetect =
+    artwork.mode === "visual" && Boolean(artwork.image) && !isRawVisual;
+
+  const [detectedRatio, setDetectedRatio] = useState<string | undefined>(() =>
+    needsRatioDetect && artwork.image ? ratioCache.get(artwork.image) : undefined,
+  );
+
+  useEffect(() => {
+    if (!needsRatioDetect || !artwork.image) return;
+    const cached = ratioCache.get(artwork.image);
+    if (cached) {
+      setDetectedRatio(cached);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled || !img.naturalWidth || !img.naturalHeight) return;
+      const r = inferRatioFromSize(img.naturalWidth, img.naturalHeight);
+      ratioCache.set(artwork.image!, r);
+      setDetectedRatio(r);
+    };
+    img.src = artwork.image;
+    return () => {
+      cancelled = true;
+    };
+  }, [needsRatioDetect, artwork.image]);
+
+  if (isRawVisual && artwork.image) {
+    return (
+      <img
+        src={artwork.image}
+        alt={alt}
+        draggable={false}
+        className="block h-auto w-full"
+      />
+    );
+  }
+
+  const effectiveArtwork =
+    needsRatioDetect && detectedRatio && detectedRatio !== artwork.ratio
+      ? { ...artwork, ratio: detectedRatio }
+      : artwork;
+
+  return (
+    <div
+      dangerouslySetInnerHTML={{
+        __html: renderArtworkSvg(effectiveArtwork, activeLayer, scope).replace(
+          "<svg ",
+          '<svg style="width:100%;height:auto;display:block" ',
+        ),
+      }}
+    />
+  );
+}
 
 export const DirectionTile = memo(function DirectionTile({
   nodeId,
@@ -52,7 +134,7 @@ export const DirectionTile = memo(function DirectionTile({
           onSelectDirection(dir.id, true);
         }
       }}
-      className={`group/tile flex min-w-0 flex-col rounded-2xl border bg-well/65 p-2.5 transition ${
+      className={`altera-tile-enter group/tile flex min-w-0 flex-col rounded-2xl border bg-well/65 p-2.5 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-12px_rgba(0,0,0,0.65)] ${
         isSelected
           ? "border-[#31d1e9] ring-1 ring-[#31d1e9]/45"
           : "border-line hover:border-line-strong"
@@ -137,13 +219,10 @@ export const DirectionTile = memo(function DirectionTile({
           grayscale ? "grayscale" : ""
         }`}
       >
-        <div
-          dangerouslySetInnerHTML={{
-            __html: renderArtworkSvg(dir.artwork, null, `gen-${nodeId}-${idx}`).replace(
-              "<svg ",
-              '<svg style="width:100%;height:auto;display:block" ',
-            ),
-          }}
+        <ArtworkStage
+          artwork={dir.artwork}
+          alt={dir.concept || "探索方向"}
+          scope={`gen-${nodeId}-${idx}`}
         />
       </div>
 

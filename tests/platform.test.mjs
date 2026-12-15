@@ -560,3 +560,115 @@ test("分享数量按会话限制，撤销立即释放名额", async (t) => {
   assert.equal((await f.send("/shares", null, cookie)).data.length, 30);
   assert.equal(f.calls.length, 0);
 });
+
+test("OpenRouter 与国内直连并存时按档位自动分层路由并互为备用", () => {
+  const mixed = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    OPENROUTER_API_KEY: "or-test-only",
+    OPENAI_API_KEY: "oa-test-only",
+    ARK_API_KEY: "ark-test-only",
+    SILICONFLOW_API_KEY: "sf-test-only",
+    DASHSCOPE_API_KEY: "dash-test-only",
+    ALTERA_OR_PLAN_HIGH: "anthropic/claude-sonnet-4",
+  };
+  const { catalog: c } = buildCatalog(mixed);
+  // 快速档：国内直连优先（低成本）
+  assert.equal(c.fast.plan.provider, "阿里云百炼");
+  assert.equal(c.fast.plan.model, "qwen-flash");
+  assert.match(c.fast.plan.backup, /火山方舟/);
+  // 均衡档：规划走 OpenRouter，生图走火山方舟即梦，均有备用
+  assert.equal(c.balanced.plan.provider, "OpenRouter");
+  assert.equal(c.balanced.plan.model, "google/gemini-2.5-flash");
+  assert.match(c.balanced.plan.backup, /火山方舟/);
+  assert.equal(c.balanced.generate.provider, "火山方舟");
+  assert.match(c.balanced.generate.model, /seedream/);
+  assert.match(c.balanced.generate.backup, /硅基流动/);
+  // 高质量档（Pro）：规划走 OpenRouter 覆盖模型，生图走 OpenAI gpt-image-1
+  assert.equal(c.high.plan.provider, "OpenRouter");
+  assert.equal(c.high.plan.model, "anthropic/claude-sonnet-4");
+  assert.equal(c.high.plan.units, 3);
+  assert.equal(c.high.generate.provider, "OpenAI");
+  assert.equal(c.high.generate.model, "gpt-image-1");
+  assert.equal(c.high.generate.units, 10);
+  assert.match(c.high.generate.backup, /火山方舟/);
+  assert.doesNotMatch(JSON.stringify(c), /test-only/);
+});
+
+test("OpenAI 与 OpenRouter 协议适配：自动转换生图尺寸参数并附带标识头", async (t) => {
+  const env = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    OPENROUTER_API_KEY: "or-test-only",
+    OPENAI_API_KEY: "oa-test-only",
+  };
+  const f = await fixture(t, env, (i, opts) => {
+    if (opts.body && String(opts.body).includes("gpt-image-1")) {
+      return Response.json({ data: [{ b64_json: img }] });
+    }
+    return ok();
+  });
+  // OpenRouter 规划请求附带 X-Title
+  const planRes = await f.post(f.job("plan", body, "balanced"));
+  assert.equal(planRes.status, 200);
+  assert.equal(f.calls[0].url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(f.calls[0].headers["X-Title"], "Altera Studio");
+
+  // OpenAI 生图请求将 image_size 映射为 size 且去掉 negative_prompt
+  const genRes = await f.post(
+    f.job("generate", { prompts: ["极简科技图标"], image_size: "768x1024" }, "high"),
+  );
+  assert.equal(genRes.status, 200);
+  assert.equal(f.calls[1].url, "https://api.openai.com/v1/images/generations");
+  const genBody = JSON.parse(f.calls[1].body);
+  assert.equal(genBody.model, "gpt-image-1");
+  assert.equal(genBody.size, "1024x1536");
+  assert.equal(genBody.image_size, undefined);
+  assert.equal(genBody.negative_prompt, undefined);
+});
+
+test("单 OPENROUTER_API_KEY 自动路由三档生图模型（Gemini / FLUX / GPT Image）并支持情绪板多图", async (t) => {
+  const env = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    OPENROUTER_API_KEY: "or-single-key",
+  };
+  const { catalog } = buildCatalog(env);
+  assert.equal(catalog.high.plan.model, "openai/gpt-6.3-astra");
+  assert.equal(catalog.high.vision.model, "openai/gpt-6.3-astra");
+  assert.equal(catalog.fast.edit.model, "google/gemini-2.5-flash-image");
+  assert.equal(catalog.balanced.edit.model, "black-forest-labs/flux.2-pro");
+  assert.equal(catalog.high.edit.model, "openai/gpt-5-image");
+
+  const outImg =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const f = await fixture(t, env, () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            images: [{ image_url: { url: `data:image/png;base64,${outImg}` } }],
+          },
+        },
+      ],
+    }),
+  );
+  const editRes = await f.post(
+    f.job(
+      "edit",
+      {
+        image: `data:image/png;base64,${img}`,
+        styleImages: [`data:image/png;base64,${img}`],
+        prompts: ["参考情绪版的页面结构，修改参考页面的风格"],
+        image_size: "768x1024",
+      },
+      "high",
+    ),
+  );
+  assert.equal(editRes.status, 200);
+  assert.equal(f.calls[0].url, "https://openrouter.ai/api/v1/chat/completions");
+  const reqBody = JSON.parse(f.calls[0].body);
+  assert.equal(reqBody.model, "openai/gpt-5-image");
+  assert.deepEqual(reqBody.modalities, ["image", "text"]);
+  assert.deepEqual(reqBody.image_config, { aspect_ratio: "3:4" });
+  const content = reqBody.messages[0].content;
+  assert.equal(content.filter((c) => c.type === "image_url").length, 2);
+});

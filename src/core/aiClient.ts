@@ -1,4 +1,18 @@
 import type { AnalysisTask, DirectionTask } from "./ai/contracts.ts";
+import {
+  adaptChatPayload,
+  adaptImagePayload,
+  arkOriginalSize,
+  buildOpenRouterImagePayload,
+  decodeBase64DataUrl,
+  extractOpenRouterImage,
+  getRejectedParams,
+  isOpenRouterImageEndpoint,
+  rememberRejectedParams,
+  stripOptionalKeys,
+  supportsMultiImageModel,
+} from "./ai/providerAdapters.ts";
+import { jsonrepair } from "jsonrepair";
 import { briefPayload, briefResults, type BriefTask } from "./briefTasks.ts";
 import { z } from "zod";
 import { dispatchPlatform, type PlatformConfig } from "./platform.ts";
@@ -13,20 +27,25 @@ const vlmDecomposeSchema = z.object({
   moodTags: z.array(z.unknown()).optional(),
 });
 
+const optStr = z
+  .string()
+  .nullish()
+  .transform((v) => v ?? undefined);
+
 const aiDirectionItemSchema = z
   .object({
-    concept: z.string().optional(),
-    rationale: z.string().optional(),
-    title: z.string().optional(),
-    sub: z.string().optional(),
-    badge: z.string().optional(),
-    cta: z.string().optional(),
-    idea: z.string().optional(),
-    layout: z.string().optional(),
-    visualTreatment: z.string().optional(),
-    target: z.string().optional(),
-    imagePrompt: z.string().optional(),
-    accent: z.string().optional(),
+    concept: optStr,
+    rationale: optStr,
+    title: optStr,
+    sub: optStr,
+    badge: optStr,
+    cta: optStr,
+    idea: optStr,
+    layout: optStr,
+    visualTreatment: optStr,
+    target: optStr,
+    imagePrompt: optStr,
+    accent: optStr,
   })
   .passthrough();
 
@@ -34,21 +53,164 @@ const aiDirectionsResponseSchema = z.object({
   directions: z.array(z.unknown()).min(1),
 });
 
-function extractJsonObject(raw: string): Record<string, unknown> | null {
-  const stripped = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/```(?:json)?/gi, "")
-    .replace(/```/g, "")
-    .trim();
-  const start = stripped.indexOf("{");
-  const end = stripped.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(stripped.slice(start, end + 1));
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
+function extractMessageText(
+  choice: { message?: { content?: unknown } } | undefined,
+): string {
+  const content = choice?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && "text" in part && typeof part.text === "string")
+          return part.text;
+        return "";
+      })
+      .join("\n");
   }
+  return "";
+}
+
+function tryParseJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    try {
+      return JSON.parse(jsonrepair(trimmed));
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function scanBalancedJsonCandidates(text: string): string[] {
+  const candidates: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let start = -1;
+  const stack: string[] = [];
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      if (stack.length === 0) start = i;
+      stack.push(ch === "{" ? "}" : "]");
+    } else if ((ch === "}" || ch === "]") && stack.length > 0) {
+      if (stack[stack.length - 1] === ch) {
+        stack.pop();
+        if (stack.length === 0 && start >= 0) {
+          candidates.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      } else {
+        stack.length = 0;
+        start = -1;
+      }
+    }
+  }
+  return candidates;
+}
+
+function collectJsonCandidates(raw: string): unknown[] {
+  const withoutThink = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
+    .trim();
+  const parsed: unknown[] = [];
+
+  // 1. Prefer fenced JSON blocks first.
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  for (const match of withoutThink.matchAll(fenceRegex)) {
+    const val = tryParseJson(match[1] ?? "");
+    if (val !== undefined && typeof val === "object" && val !== null) parsed.push(val);
+  }
+  if (parsed.length) return parsed;
+
+  // 2. Try whole cleaned text directly.
+  const stripped = withoutThink.replace(/```(?:json)?/gi, "").replace(/```/g, "").trim();
+  const direct = tryParseJson(stripped);
+  if (direct !== undefined && typeof direct === "object" && direct !== null) {
+    parsed.push(direct);
+    return parsed;
+  }
+
+  // 3. Scan balanced JSON objects/arrays while ignoring braces inside strings or prose.
+  for (const chunk of scanBalancedJsonCandidates(stripped)) {
+    const val = tryParseJson(chunk);
+    if (val !== undefined && typeof val === "object" && val !== null) parsed.push(val);
+  }
+  if (parsed.length) return parsed;
+
+  // 4. Last-resort outermost brace/bracket slice.
+  for (const [open, close] of [["{", "}"], ["[", "]"]] as const) {
+    const start = stripped.indexOf(open);
+    const end = stripped.lastIndexOf(close);
+    if (start >= 0 && end > start) {
+      const val = tryParseJson(stripped.slice(start, end + 1));
+      if (val !== undefined && typeof val === "object" && val !== null) parsed.push(val);
+    }
+  }
+  return parsed;
+}
+
+export function extractJsonObject(raw: string): Record<string, unknown> | null {
+  for (const val of collectJsonCandidates(raw)) {
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      return val as Record<string, unknown>;
+    }
+  }
+  return null;
+}
+
+function looksLikeDirectionItem(val: unknown): boolean {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  const rec = val as Record<string, unknown>;
+  return ["concept", "rationale", "title", "imagePrompt"].some(
+    (k) => typeof rec[k] === "string" && rec[k].trim().length > 0,
+  );
+}
+
+export function extractDirectionsPayload(raw: string): { directions: unknown[] } | null {
+  const candidates = collectJsonCandidates(raw);
+  const altKeys = ["directions", "schemes", "proposals", "plans", "options", "items", "results", "方向"];
+  for (const val of candidates) {
+    if (Array.isArray(val) && val.length > 0) {
+      return { directions: val };
+    }
+    if (val && typeof val === "object") {
+      const obj = val as Record<string, unknown>;
+      for (const key of altKeys) {
+        const list = obj[key];
+        if (Array.isArray(list) && list.length > 0) return { directions: list };
+        if (list && typeof list === "object" && !Array.isArray(list)) {
+          const values = Object.values(list as Record<string, unknown>);
+          if (values.length > 0 && values.every((v) => v && typeof v === "object")) {
+            return { directions: values };
+          }
+        }
+      }
+      if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) {
+        const nested = (obj.data as Record<string, unknown>).directions;
+        if (Array.isArray(nested) && nested.length > 0) return { directions: nested };
+      }
+      if (looksLikeDirectionItem(obj)) {
+        return { directions: [obj] };
+      }
+    }
+  }
+  return null;
 }
 
 async function postProxy(
@@ -59,40 +221,72 @@ async function postProxy(
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   if (cfg.platform) throw new Error("平台请求必须使用指定的任务接口");
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch("/api/ai-proxy", {
-      method: "POST",
-      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        baseUrl: cfg.baseUrl.trim(),
-        endpointPath,
-        apiKey: cfg.apiKey.trim(),
-        body,
-      }),
-    });
-    const text = await res.text();
-    let json: Record<string, unknown> = {};
+  const cleanBase = cfg.baseUrl.trim();
+  const model = String(body.model ?? cfg.model ?? "");
+  const rejected = getRejectedParams(cleanBase, model);
+  const adapted =
+    endpointPath === "/chat/completions"
+      ? adaptChatPayload(cleanBase, body, rejected)
+      : endpointPath === "/images/generations"
+        ? adaptImagePayload(cleanBase, model, body, rejected)
+        : { body, injectedKeys: [] as string[] };
+
+  const sendOnce = async (payloadBody: Record<string, unknown>) => {
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        controller.abort(
+          new Error(`模型响应超时（>${Math.round(timeoutMs / 1000)}秒），请稍后重试`),
+        ),
+      timeoutMs,
+    );
     try {
-      json = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      // non-JSON response
+      const res = await fetch("/api/ai-proxy", {
+        method: "POST",
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: cleanBase,
+          endpointPath,
+          apiKey: cfg.apiKey.trim(),
+          body: payloadBody,
+        }),
+      });
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // non-JSON response
+      }
+      return { res, json };
+    } catch (err) {
+      if (controller.signal.aborted && !signal?.aborted) {
+        throw new Error(`模型响应超时（>${Math.round(timeoutMs / 1000)}秒），请稍后重试`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) {
-      const msg =
-        (typeof json.error === "string"
-          ? json.error
-          : (json.error as { message?: string } | undefined)?.message) ||
-        (typeof json.message === "string" ? json.message : undefined) ||
-        `HTTP ${res.status}`;
-      throw new Error(msg);
-    }
-    return json;
-  } finally {
-    clearTimeout(timer);
+  };
+
+  let { res, json } = await sendOnce(adapted.body);
+  // Self-healing downgrade: strictly on HTTP 400 (unbilled param rejection), retry once without optional vendor params.
+  if (!res.ok && res.status === 400 && adapted.injectedKeys.length > 0 && !signal?.aborted) {
+    rememberRejectedParams(cleanBase, model, adapted.injectedKeys);
+    ({ res, json } = await sendOnce(stripOptionalKeys(adapted.body, adapted.injectedKeys)));
   }
+
+  if (!res.ok) {
+    const msg =
+      (typeof json.error === "string"
+        ? json.error
+        : (json.error as { message?: string } | undefined)?.message) ||
+      (typeof json.message === "string" ? json.message : undefined) ||
+      `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return json;
 }
 
 export async function testAiConnection(
@@ -221,8 +415,9 @@ export async function analyzeImageWithVlm(
           30000,
           signal,
         );
-    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
-      ?.content;
+    const content = extractMessageText(
+      (data.choices as { message?: { content?: unknown } }[] | undefined)?.[0],
+    );
     if (!content) return { data: null, error: "视觉模型未返回内容" };
     const rawObj = extractJsonObject(content);
     const parsedVlm = vlmDecomposeSchema.safeParse(rawObj);
@@ -293,8 +488,8 @@ function developerDirectionPayload(input: DirectionTask, model: string) {
   }
 
   const systemPrompt = isVisual
-    ? '你是资深视觉与图标修图总监。先仔细观察用户附带的参考图（如有），再针对修图/改色/视觉探索任务输出彼此有实质差异的视觉方案（严禁输出海报文案或按钮）。只返回合法 JSON：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文修改理由","target":"subject|background|both","visualTreatment":"clean|glass|matte|duotone","imagePrompt":"一段精准的英文图像编辑指令（用于 Qwen-Image-Edit，明确说明基于原图保留什么、修改什么，绝不添加任何文字）"}]}'
-    : '你是中文创意总监。先观察参考图（如有），再针对同一需求输出彼此有实质差异的设计方向，只返回合法 JSON：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文设计理由","title":"简短主标题","sub":"副标题或时间地点","badge":"简短角标","cta":"按钮词","idea":"情绪关键词","layout":"hero|ticket|split|grid"}]}。若用户提供了【已锁定事实】，必须原样保留，严禁改写或遗漏。';
+    ? '你是资深视觉与图标修图总监。先仔细观察用户附带的参考图（如有），再针对修图/改色/视觉探索任务输出彼此有实质差异的视觉方案（严禁输出海报文案或按钮）。只返回合法 JSON（不要输出解释文字或 Markdown 代码块）：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文修改理由","target":"subject|background|both","visualTreatment":"clean|glass|matte|duotone","imagePrompt":"简明精准的英文图像编辑指令（1-2句、50词以内，用于 Qwen-Image-Edit，明确说明基于原图保留什么、修改什么，绝不添加任何文字）"}]}'
+    : '你是中文创意总监。先观察参考图（如有），再针对同一需求输出彼此有实质差异的设计方向，只返回合法 JSON（不要输出解释文字或 Markdown 代码块）：{"directions":[{"concept":"4字概念名","rationale":"18字以内中文设计理由","title":"简短主标题","sub":"副标题或时间地点","badge":"简短角标","cta":"按钮词","idea":"情绪关键词","layout":"hero|ticket|split|grid"}]}。若用户提供了【已锁定事实】，必须原样保留，严禁改写或遗漏。';
 
   const userText = isVisual
     ? `请为以下纯视觉/修图任务生成 ${count} 个差异显著的方案（严禁包含任何海报文字）：\n${targetHint}\n任务：${input.briefTitle}\n具体要求：${input.briefText}\n色系参考：${input.paletteName}\n风格标签：${input.moodTags.join("、")}\n补充说明：${input.note || "保持原图结构清晰，精准落实修改意图"}`
@@ -312,7 +507,7 @@ function developerDirectionPayload(input: DirectionTask, model: string) {
       ]
     : userText;
   return {
-    model, temperature: 0.65, max_tokens: 900,
+    model, temperature: 0.65, max_tokens: Math.max(1800, count * 600),
     messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
   };
 }
@@ -341,14 +536,29 @@ export async function generateDirectionsWithAi(
     };
     const data = cfg.platform
       ? await sendPlatformChat(cfg.platform, cfg.platform.planTask ?? (refs.length ? "vision" : "plan"), request, signal)
-      : await postProxy(cfg, "/chat/completions", developerDirectionPayload(request, cfg.model), 35000, signal);
-    const content = (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message
-      ?.content;
+      : await postProxy(cfg, "/chat/completions", developerDirectionPayload(request, cfg.model), 90000, signal);
+    const firstChoice = (
+      data.choices as { message?: { content?: unknown }; finish_reason?: string }[] | undefined
+    )?.[0];
+    const content = extractMessageText(firstChoice);
     if (!content) return { data: null, error: "模型未返回内容" };
-    const rawObj = extractJsonObject(content);
+    const rawObj = extractDirectionsPayload(content);
     const parsedResp = aiDirectionsResponseSchema.safeParse(rawObj);
-    if (!parsedResp.success)
-      return { data: null, error: "模型返回格式不符合方向 JSON" };
+    if (!parsedResp.success) {
+      if (typeof console !== "undefined") {
+        console.warn("[Altera AI] 方向 JSON 解析失败", {
+          finishReason: firstChoice?.finish_reason,
+          preview: content.slice(0, 300),
+        });
+      }
+      return {
+        data: null,
+        error:
+          firstChoice?.finish_reason === "length"
+            ? "模型输出过长被截断，未能返回完整 JSON"
+            : "模型返回格式不符合方向 JSON",
+      };
+    }
     const arr = parsedResp.data.directions;
     const validItems = arr.slice(0, count).map((item) => aiDirectionItemSchema.safeParse(item));
     if (
@@ -361,7 +571,13 @@ export async function generateDirectionsWithAi(
           ),
       )
     ) {
-      return { data: null, error: "模型返回的有效方向不足" };
+      return {
+        data: null,
+        error:
+          firstChoice?.finish_reason === "length"
+            ? "模型输出过长被截断，未能返回完整 JSON"
+            : "模型返回的有效方向不足",
+      };
     }
     const validLayouts = new Set(["hero", "ticket", "split", "grid"]);
     const validTreatments = new Set(["clean", "glass", "matte", "duotone"]);
@@ -370,7 +586,7 @@ export async function generateDirectionsWithAi(
       actualModel: data.actualModel as string | undefined,
       backup: !!data.backup,
       data: validItems.map((res, i) => {
-        const rec = res.success ? res.data : {};
+        const rec: Partial<z.infer<typeof aiDirectionItemSchema>> = res.success ? res.data : {};
         const lay =
           rec.layout && validLayouts.has(rec.layout)
             ? (rec.layout as AiDirectionProposal["layout"])
@@ -415,20 +631,32 @@ export async function generateDirectionsWithAi(
 const editInputs = new WeakMap<AbortSignal, Map<string, Promise<string>>>();
 async function encodeForEditing(src: string) {
   if (typeof document === "undefined") return src;
-  // Imported PNGs were already rasterized locally, without EXIF metadata.
-  const limit = 11 * 1024 * 1024;
-  if (src.startsWith("data:image/png;base64,") && src.length <= limit) return src;
   const img = await loadBitmap(src);
-  let s = Math.min(1, 4096 / Math.max(img.naturalWidth, img.naturalHeight));
-  for (let pass = 0; pass < 5; pass++, s *= 0.8) {
-    const { canvas } = raster(
-      img,
-      Math.max(1, Math.round(img.naturalWidth * s)),
-      Math.max(1, Math.round(img.naturalHeight * s)),
-    );
-    const png = canvas.toDataURL("image/png");
-    if (png.startsWith("data:image/png;") && png.length <= limit) return png;
+  const nw = img.naturalWidth || 1024;
+  const nh = img.naturalHeight || 1024;
+  const maxEdge = 1536;
+  const s = Math.min(1, maxEdge / Math.max(nw, nh));
+  const w = Math.max(1, Math.round(nw * s));
+  const h = Math.max(1, Math.round(nh * s));
+  const ctx = raster(img, w, h);
+  const sw = Math.min(w, 64);
+  const sh = Math.min(h, 64);
+  const sample = raster(img, sw, sh).getImageData(0, 0, sw, sh).data;
+  let hasAlpha = false;
+  for (let i = 3; i < sample.length; i += 4) {
+    if (sample[i]! < 250) {
+      hasAlpha = true;
+      break;
+    }
   }
+  if (!hasAlpha) {
+    const jpg = ctx.canvas.toDataURL("image/jpeg", 0.88);
+    if (jpg.startsWith("data:image/jpeg;") && jpg.length <= 4 * 1024 * 1024) return jpg;
+  }
+  const limit = 11 * 1024 * 1024;
+  if (s === 1 && src.startsWith("data:image/png;base64,") && src.length <= limit) return src;
+  const png = ctx.canvas.toDataURL("image/png");
+  if (png.startsWith("data:image/png;") && png.length <= limit) return png;
   throw new Error("原图超出代理限制，请缩小后重试");
 }
 function editInput(src: string, signal?: AbortSignal) {
@@ -438,7 +666,29 @@ function editInput(src: string, signal?: AbortSignal) {
   if (!cache.has(src)) cache.set(src, encodeForEditing(src));
   return cache.get(src)!;
 }
-type ImageOptions = { requireSource?: boolean; ratio?: string; frame?: FrameMode; mask?: string };
+export function supportsMultiImageInput(cfg: AiConfig): boolean {
+  if (cfg.platform) {
+    const edit = cfg.platform.routes.edit;
+    if (!edit) return false;
+    if (edit.provider === "OpenRouter") {
+      return supportsMultiImageModel("https://openrouter.ai/api/v1", edit.model);
+    }
+    return (
+      edit.provider === "火山方舟" &&
+      supportsMultiImageModel("https://ark.cn-beijing.volces.com/api/v3", edit.model)
+    );
+  }
+  return supportsMultiImageModel(cfg.baseUrl, cfg.imageModel);
+}
+
+type ImageOptions = {
+  requireSource?: boolean;
+  ratio?: string;
+  frame?: FrameMode;
+  mask?: string;
+  styleImages?: { image: string; scope: string }[];
+  onProgress?: (completed: number, total: number) => void;
+};
 type ImageResult = AiCallOutcome<string> & { size?: [number, number] };
 export async function generateImageWithAi(
   prompt: string,
@@ -462,10 +712,18 @@ export async function generateImages(
   if (!cfg.enabled || !cfg.baseUrl.trim()) return failure("请先配置并启用图片模型");
   if ((options.requireSource || options.mask || options.frame === "extend") && !sourceImage)
     return failure("需要原图，已停止发送");
-  if (!cfg.platform && prompts.length > 1)
+  if (!cfg.platform && prompts.length > 1) {
+    let completed = 0;
     return Promise.all(
-      prompts.map((prompt) => generateImageWithAi(prompt, cfg, sourceImage, signal, options)),
+      prompts.map((prompt) =>
+        generateImageWithAi(prompt, cfg, sourceImage, signal, options).then((res) => {
+          completed += 1;
+          options.onProgress?.(completed, prompts.length);
+          return res;
+        }),
+      ),
     );
+  }
   try {
     const mode = options.frame ?? (options.ratio ? "crop" : "original");
     const { model, multipart } = imageRoute(cfg, !!sourceImage, !!options.mask, mode === "extend");
@@ -480,10 +738,13 @@ export async function generateImages(
           prompt
         : prompt,
     );
+    const forbidText = /Do not add any text/.test(requests[0] ?? "");
     const payload: Record<string, unknown> = {
       model,
       prompt: requests[0],
-      negative_prompt: "text, words, letters, watermark, signature, blurry, distorted, low quality",
+      negative_prompt: forbidText
+        ? "text, words, letters, watermark, signature, blurry, distorted, low quality"
+        : "watermark, signature, blurry, distorted, low quality",
     };
     if (sourceImage) {
       if (multipart) {
@@ -519,36 +780,94 @@ export async function generateImages(
       backup = false;
     if (cfg.platform) {
       const { model: ignored, prompt: unused, negative_prompt: negative, ...params } = payload;
+      const extraStyles =
+        sourceImage &&
+        !multipart &&
+        options.styleImages?.length &&
+        supportsMultiImageInput(cfg)
+          ? await Promise.all(
+              options.styleImages.slice(0, 3).map((ref) => compressForVlm(ref.image, signal)),
+            )
+          : undefined;
       const result = await dispatchPlatform(
         cfg.platform,
         mode === "extend" ? "extend" : multipart ? "mask" : sourceImage ? "edit" : "generate",
-        { ...params, prompts: requests },
+        {
+          ...params,
+          ...(extraStyles?.length ? { styleImages: extraStyles } : {}),
+          prompts: requests,
+        },
         signal,
       );
       items = result.items;
       actualModel = result.model;
       backup = result.backup;
     } else {
-      items = [
-        await postProxy(
-          cfg,
-          multipart ? "/images/edits" : "/images/generations",
-          payload,
-          120000,
-          signal,
-        ),
-      ];
+      const devPayload: Record<string, unknown> = { ...payload };
+      const cleanBase = cfg.baseUrl.trim();
+      if (!multipart && isOpenRouterImageEndpoint(cleanBase)) {
+        const images: string[] = [];
+        if (typeof devPayload.image === "string") images.push(devPayload.image);
+        if (
+          sourceImage &&
+          options.styleImages?.length &&
+          supportsMultiImageModel(cleanBase, model)
+        ) {
+          const extraRefs = await Promise.all(
+            options.styleImages.slice(0, 3).map((ref) => compressForVlm(ref.image, signal)),
+          );
+          images.push(...extraRefs);
+        }
+        const orBody = buildOpenRouterImagePayload(
+          model,
+          String(devPayload.prompt ?? ""),
+          images,
+          typeof devPayload.image_size === "string" ? devPayload.image_size : undefined,
+        );
+        items = [await postProxy(cfg, "/chat/completions", orBody, 180000, signal)];
+      } else {
+        if (!multipart) {
+          if (
+            sourceImage &&
+            typeof devPayload.image === "string" &&
+            options.styleImages?.length &&
+            supportsMultiImageModel(cleanBase, model)
+          ) {
+            const extraRefs = await Promise.all(
+              options.styleImages.slice(0, 3).map((ref) => compressForVlm(ref.image, signal)),
+            );
+            devPayload.image = [devPayload.image, ...extraRefs];
+          }
+          if (
+            sourceImage &&
+            mode === "original" &&
+            !devPayload.image_size &&
+            cleanBase.startsWith("https://ark.cn-beijing.volces.com/") &&
+            typeof document !== "undefined"
+          ) {
+            const orig = await loadBitmap(sourceImage);
+            devPayload.size = arkOriginalSize(orig.naturalWidth || 1024, orig.naturalHeight || 1024);
+          }
+        }
+        items = [
+          await postProxy(
+            cfg,
+            multipart ? "/images/edits" : "/images/generations",
+            devPayload,
+            180000,
+            signal,
+          ),
+        ];
+      }
     }
     const decode = async (data: Record<string, unknown>): Promise<ImageResult> => {
       if (data.error) return { data: null, error: String(data.error) };
-      // Support both SiliconFlow format (`images: [{ url }]`) and OpenAI format (`data: [{ b64_json | url }]`)
+      // Support both SiliconFlow format (`images: [{ url }]`) and OpenAI/Ark format (`data: [{ b64_json | url }]`)
       const sfImages = data.images as { url?: string; b64_json?: string }[] | undefined;
       const oaiData = data.data as { b64_json?: string; url?: string }[] | undefined;
-      const first = sfImages?.[0] || oaiData?.[0];
-      const url =
-        typeof first?.b64_json === "string" && first.b64_json.trim()
-          ? `data:image/png;base64,${first.b64_json}`
-          : first?.url;
+      const first = sfImages?.[0] || oaiData?.[0] || extractOpenRouterImage(data);
+      const rawB64 = typeof first?.b64_json === "string" ? first.b64_json.trim() : "";
+      const url = rawB64 ? decodeBase64DataUrl(rawB64) : first?.url;
       if (
         typeof url !== "string" ||
         !/^https?:\/\/|^data:image\/(?:png|jpeg|webp);base64,/i.test(url)
@@ -682,6 +1001,94 @@ export async function polishBriefWithAi(
     return {
       data: null,
       error: err instanceof Error ? err.message : "AI 润色调用失败",
+    };
+  }
+}
+
+export interface AiPaletteResult {
+  name: string;
+  colors: string[];
+  lockColor: string;
+}
+
+export async function generatePaletteWithAi(
+  cfg: AiConfig,
+  input: {
+    prompt: string;
+    colors: string[];
+    lockedColors: string[];
+    lockColor?: string;
+  },
+  signal?: AbortSignal,
+): Promise<AiCallOutcome<AiPaletteResult>> {
+  if (!cfg.enabled) return { data: null, error: "AI 未启用" };
+  if (cfg.platform) return { data: null, error: "当前托管模式暂未开通色板直连，已用本地色相算法生成" };
+  if (!cfg.baseUrl || !cfg.model) return { data: null, error: "未配置模型地址或模型名" };
+  const targetCount = Math.max(3, Math.min(8, input.colors.length || 5));
+  const lockedList = [...new Set(input.lockedColors.map((c) => c.toUpperCase()))];
+  const primary = (input.lockColor || lockedList[0] || input.colors[2] || "#6247EF").toUpperCase();
+  try {
+    const data = await postProxy(
+      cfg,
+      "/chat/completions",
+      {
+        model: cfg.model,
+        temperature: 0.7,
+        max_tokens: 260,
+        messages: [
+          {
+            role: "system",
+            content:
+              '你是资深色彩设计师。严格按照用户的配色要求输出合法 JSON，不要输出其他任何解释：{"name":"4字中文色系名","colors":["#HEX1","#HEX2","#HEX3","#HEX4","#HEX5"],"lockColor":"#HEX"}。如果用户要求「保留某色、其他更换」，则保留色必须原样留在 colors 中，其余色块必须换成明显不同的色相（严禁全部输出同色系渐变）。',
+          },
+          {
+            role: "user",
+            content: `当前色板（共 ${targetCount} 色）：${input.colors.join(", ")}\n当前主色：${primary}\n已锁定色（必须原样保留）：${lockedList.length ? lockedList.join(", ") : "无"}\n用户需求：${input.prompt || "请拉开色彩层次，生成一套更和谐且有对比度的新配色"}\n请输出 ${targetCount} 个 6 位大写 HEX 色值。`,
+          },
+        ],
+      },
+      25000,
+      signal,
+    );
+    const raw =
+      (data.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message?.content?.trim() ||
+      "";
+    const obj = extractJsonObject(raw);
+    const rawColors = Array.isArray(obj?.colors)
+      ? obj.colors
+          .filter((c): c is string => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c.trim()))
+          .map((c) => c.trim().toUpperCase())
+      : [];
+    if (rawColors.length < 3) {
+      return { data: null, error: "模型未返回有效的 HEX 色板" };
+    }
+    const merged = rawColors.slice(0, targetCount);
+    while (merged.length < targetCount) {
+      merged.push(input.colors[merged.length]?.toUpperCase() || "#6247EF");
+    }
+    // Enforce locked colors at their original positions
+    input.colors.forEach((orig, idx) => {
+      const upper = orig.toUpperCase();
+      if (lockedList.includes(upper) && idx < merged.length) {
+        merged[idx] = upper;
+      }
+    });
+    const outLock =
+      typeof obj?.lockColor === "string" && /^#[0-9a-f]{6}$/i.test(obj.lockColor.trim())
+        ? obj.lockColor.trim().toUpperCase()
+        : lockedList[0] || merged[Math.floor(merged.length / 2)] || primary;
+    const outName =
+      typeof obj?.name === "string" && obj.name.trim()
+        ? obj.name.trim().slice(0, 12)
+        : "AI 定制色板";
+    return {
+      data: { name: outName, colors: merged, lockColor: outLock },
+      actualModel: cfg.model,
+    };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : "AI 配色调用失败",
     };
   }
 }

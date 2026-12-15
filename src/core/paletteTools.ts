@@ -220,47 +220,118 @@ export function generatePaletteBranches(
   lockColor?: string,
   instruction = "",
   count = 3,
+  seed = 0,
 ): { name: string; colors: string[]; lockColor: string; lockedColors: string[] }[] {
   const cleanCount = Math.max(1, Math.min(3, count));
   const preserved = [...new Set(lockedColors.map((c) => c.toUpperCase()))];
   const primary = (lockColor || preserved[0] || baseColors[2] || "#6247EF").toUpperCase();
   const restrained = /克制|低饱和|极简|安静|柔和/.test(instruction);
-  const warmBias = /暖|阳光|复古|活力|橙/.test(instruction);
-  const coolBias = /冷|科技|清凉|未来|冰/.test(instruction);
+  const diversifyOthers = /其他|别的|换色|更换|替换|不同|撞色|丰富|对比/.test(instruction);
+  const warmBias = /暖|阳光|复古|活力|橙|红|黄/.test(instruction);
+  const coolBias = /冷|科技|清凉|未来|冰|蓝|青|绿/.test(instruction);
+  const promptHueMap: Array<[RegExp, string]> = [
+    [/紫|薰衣草|violet|purple/i, "#7C5CFF"],
+    [/绿|薄荷|森|emerald|green/i, "#10B981"],
+    [/蓝|海|晴空|blue/i, "#3B82F6"],
+    [/青|湖蓝|cyan|teal/i, "#14B8A6"],
+    [/红|朱红|珊瑚|red|coral/i, "#EF4444"],
+    [/粉|玫红|pink|rose/i, "#EC4899"],
+    [/黄|金|琥珀|yellow|gold/i, "#F59E0B"],
+    [/橙|橘|落日|orange/i, "#FF7749"],
+  ];
+  const promptAnchor =
+    instruction.match(/#[0-9a-f]{6}\b/i)?.[0]?.toUpperCase() ||
+    promptHueMap.find(([re]) => re.test(instruction))?.[1];
+  const effectivePrimary = (promptAnchor || primary).toUpperCase();
 
   const source = baseColors.length >= 3 ? baseColors : BUILTIN_PALETTES[0]!.colors;
   const lockSet = new Set(preserved);
+  // When user says "保留紫色，其他更换", auto-preserve the primary slot and diversify all other slots!
+  if (diversifyOthers && lockSet.size === 0) {
+    const keepTarget =
+      source.find((c) => c.toUpperCase() === primary) ||
+      source[Math.floor(source.length / 2)] ||
+      effectivePrimary;
+    lockSet.add(keepTarget.toUpperCase());
+  }
 
-  const specs: { name: string; harmony: PaletteHarmony; chromaScale: number; hueNudge: number }[] = [
-    {
-      name: restrained ? "邻近克制" : warmBias ? "暖调邻近" : "邻近和谐",
-      harmony: "analogous",
-      chromaScale: restrained ? 0.62 : 0.92,
-      hueNudge: warmBias ? 22 : coolBias ? -22 : 0,
-    },
-    {
-      name: restrained ? "低饱和撞色" : "分裂互补",
-      harmony: "split",
-      chromaScale: restrained ? 0.58 : 0.95,
-      hueNudge: warmBias ? 16 : coolBias ? -16 : 0,
-    },
-    {
-      name: restrained ? "单色秩序" : "三色张力",
-      harmony: restrained ? "monochrome" : "triadic",
-      chromaScale: restrained ? 0.55 : 0.9,
-      hueNudge: 0,
-    },
-  ];
+  const seedOffset = (seed % 6) * 35;
 
-  const primaryOk = toOklch(parse(normalizeHex(primary) || "#6247EF"));
+  const specs: {
+    name: string;
+    harmony: PaletteHarmony;
+    chromaScale: number;
+    hueNudge: number;
+    multiHue?: number[];
+  }[] = diversifyOthers
+    ? [
+        {
+          name: restrained ? "多色克制撞色" : "保留主色 · 多彩撞色",
+          harmony: "triadic",
+          chromaScale: restrained ? 0.65 : 1.0,
+          hueNudge: 0,
+          multiHue: [145 + seedOffset, 205 + seedOffset, 0, 42 + seedOffset, 310 + seedOffset],
+        },
+        {
+          name: "分裂互补 · 撞色",
+          harmony: "split",
+          chromaScale: restrained ? 0.62 : 0.96,
+          hueNudge: 18 + seedOffset,
+          multiHue: [160 + seedOffset, 225 + seedOffset, 0, 58 + seedOffset, 195 + seedOffset],
+        },
+        {
+          name: "冷暖对撞 · 层次",
+          harmony: "complementary",
+          chromaScale: restrained ? 0.6 : 0.95,
+          hueNudge: -18 + seedOffset,
+          multiHue: [180 + seedOffset, 120 + seedOffset, 0, 35 + seedOffset, 210 + seedOffset],
+        },
+      ]
+    : [
+        {
+          name: restrained ? "邻近克制" : warmBias ? "暖调邻近" : "邻近和谐",
+          harmony: "analogous",
+          chromaScale: restrained ? 0.62 : 0.92,
+          hueNudge: (warmBias ? 22 : coolBias ? -22 : 0) + seedOffset,
+        },
+        {
+          name: restrained ? "低饱和撞色" : "分裂互补",
+          harmony: "split",
+          chromaScale: restrained ? 0.58 : 0.95,
+          hueNudge: (warmBias ? 16 : coolBias ? -16 : 0) + seedOffset,
+        },
+        {
+          name: restrained ? "单色秩序" : "三色张力",
+          harmony: restrained ? "monochrome" : "triadic",
+          chromaScale: restrained ? 0.55 : 0.9,
+          hueNudge: seedOffset,
+        },
+      ];
+
+  const primaryOk = toOklch(parse(normalizeHex(effectivePrimary) || "#6247EF"));
 
   return specs.slice(0, cleanCount).map((spec) => {
-    const nudgedAnchor = oklchToSafeHex(
-      primaryOk?.l ?? 0.58,
-      (primaryOk?.c ?? 0.18) * spec.chromaScale,
-      (primaryOk?.h ?? 275) + spec.hueNudge,
-    );
-    const candidate = generateOklchHarmony(nudgedAnchor, spec.harmony, source.length);
+    const baseHue = primaryOk?.h ?? 275;
+    const baseChroma = Math.max(0.11, Math.min(0.24, (primaryOk?.c ?? 0.18) * spec.chromaScale));
+    const candidate = spec.multiHue
+      ? source.map((_, i) => {
+          const lightnessCurve = [0.24, 0.44, 0.58, 0.72, 0.9];
+          const chromaCurve = [
+            baseChroma * 0.72,
+            baseChroma * 0.95,
+            baseChroma,
+            baseChroma * 0.88,
+            baseChroma * 0.36,
+          ];
+          const slot = Math.min(4, Math.round((i / Math.max(1, source.length - 1)) * 4));
+          const offset = spec.multiHue![slot] ?? 120;
+          return oklchToSafeHex(lightnessCurve[slot]!, chromaCurve[slot]!, (baseHue + offset) % 360);
+        })
+      : generateOklchHarmony(
+          oklchToSafeHex(primaryOk?.l ?? 0.58, baseChroma, (baseHue + spec.hueNudge + 360) % 360),
+          spec.harmony,
+          source.length,
+        );
     const nextColors = source.map((c, idx) => {
       const upper = c.toUpperCase();
       if (lockSet.has(upper)) return upper;

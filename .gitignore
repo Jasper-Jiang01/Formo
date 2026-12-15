@@ -4,6 +4,7 @@ models/
 *.safetensors
 *.onnx
 runtime/
+eval-out/
 logs/
 *.log
 .env

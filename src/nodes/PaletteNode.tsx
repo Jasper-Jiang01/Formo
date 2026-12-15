@@ -2,10 +2,13 @@ import { selectEdges } from "@/store/graphIndex.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Bookmark,
+  Check,
   ChevronDown,
   Copy,
   Link2,
+  Loader2,
   Lock,
+  Minus,
   MoreHorizontal,
   PaintBucket,
   Palette,
@@ -18,6 +21,7 @@ import {
 import { lazy, memo, useState } from "react";
 import {
   BUILTIN_PALETTES,
+  generatePaletteBranches,
   isLightHex,
   suggestAddedColor,
   type PalettePreset,
@@ -26,6 +30,7 @@ import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import { loadModelClient } from "@/store/loadModelClient.ts";
 
 const PaletteColorEditorPanel = lazy(() => import("./PalettePanels.tsx").then((m) => ({ default: m.PaletteColorEditorPanel })));
 const PaletteLibraryPanel = lazy(() => import("./PalettePanels.tsx").then((m) => ({ default: m.PaletteLibraryPanel })));
@@ -55,6 +60,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const showToast = useCanvasStore((s) => s.showToast);
+  const aiConfig = useCanvasStore((s) => s.aiConfig);
 
   const colors = node.colors || [];
   const lockedColors = (node.lockedColors || []).map((c) => c.toUpperCase());
@@ -64,6 +70,8 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const [sidePanel, setSidePanel] = useState<PaletteSidePanel>(null);
   const [aiMode, setAiMode] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSeed, setAiSeed] = useState(0);
   const [branchCount, setBranchCount] = useState(3);
   const [moreOpen, setMoreOpen] = useState(false);
   const [savedPresets, setSavedPresets] = useState<PalettePreset[]>(() => loadSavedPalettes());
@@ -88,6 +96,64 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const setPrimaryForHex = (hex: string) => {
     const upper = hex.toUpperCase();
     updatePaletteColors(node.id, { lockColor: upper }, `已将 ${upper} 设为主色`);
+  };
+
+  const handleApplyAiRecolor = async () => {
+    if (aiBusy) return;
+    const nextSeed = aiSeed + 1;
+    setAiSeed(nextSeed);
+    if (aiConfig.enabled && !aiConfig.platform) {
+      setAiBusy(true);
+      try {
+        const client = await loadModelClient();
+        const res = await client.generatePaletteWithAi(aiConfig, {
+          prompt: aiPrompt,
+          colors,
+          lockedColors,
+          lockColor: primaryHex || undefined,
+        });
+        if (res.data) {
+          updatePaletteColors(
+            node.id,
+            {
+              colors: res.data.colors,
+              lockColor: res.data.lockColor,
+              lockedColors,
+              name: res.data.name,
+            },
+            `AI（${res.actualModel?.split("/").pop() || aiConfig.model}）已完成配色`,
+          );
+          setAiMode(false);
+          return;
+        }
+        if (res.error) {
+          showToast(`模型配色失败（${res.error}），已切换本地撞色算法`);
+        }
+      } finally {
+        setAiBusy(false);
+      }
+    }
+    const [picked] = generatePaletteBranches(
+      colors,
+      lockedColors,
+      primaryHex || undefined,
+      aiPrompt,
+      1,
+      nextSeed,
+    );
+    if (picked) {
+      updatePaletteColors(
+        node.id,
+        {
+          colors: picked.colors,
+          lockColor: picked.lockColor,
+          lockedColors: picked.lockedColors,
+          name: picked.name,
+        },
+        "已按提示替换当前色板",
+      );
+    }
+    setAiMode(false);
   };
 
   const handleCopyHex = (hex: string) => {
@@ -254,6 +320,17 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         加色
       </button>
 
+      <button
+        type="button"
+        disabled={colors.length <= 1}
+        onClick={() => handleDeleteAt(safeIdx)}
+        title="移除当前选中的色块"
+        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
+      >
+        <Minus className="h-3.5 w-3.5" />
+        删色
+      </button>
+
       <span className="mx-1 h-4 w-px bg-line" />
 
       <button
@@ -381,7 +458,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       setSidePanel("menu");
                     }}
                     style={{ background: hex }}
-                    className={`relative flex flex-1 flex-col items-center justify-between px-1 py-2 transition-[flex-grow] duration-200 hover:flex-[1.18] ${fgClass} ${
+                    className={`relative flex flex-1 flex-col items-center justify-between px-1 py-2 transition-[flex-grow,box-shadow,filter] duration-300 ease-[var(--ease-ui)] hover:flex-[1.32] active:!scale-100 ${fgClass} ${
                       isActive ? "ring-2 ring-inset ring-white/90" : ""
                     }`}
                   >
@@ -415,9 +492,16 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                 <textarea
                   rows={3}
                   value={aiPrompt}
+                  disabled={aiBusy}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="保留品牌紫，试试更克制的配色。减少高饱和色，让信息层级更清楚。"
-                  className="w-full resize-none rounded-xl border border-line bg-well p-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-accent-bright focus:outline-none"
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void handleApplyAiRecolor();
+                    }
+                  }}
+                  placeholder="保留品牌紫，其他尝试别的颜色。（⌘Enter 直接换色）"
+                  className="w-full resize-none rounded-xl border border-line bg-well p-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-accent-bright focus:outline-none disabled:opacity-55"
                 />
                 <div className="flex items-center justify-between text-[11.5px]">
                   <span className="inline-flex items-center gap-1.5 text-accent-bright">
@@ -433,25 +517,42 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                     <ChevronDown className="h-3 w-3 text-muted" />
                   </button>
                 </div>
-                <div className="flex items-center justify-between border-t border-line pt-3">
+                <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
                   <button
                     type="button"
+                    disabled={aiBusy}
                     onClick={() => setAiMode(false)}
-                    className="rounded-lg px-2.5 py-1.5 text-[12px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                    className="rounded-lg px-2 py-1.5 text-[12px] text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-45"
                   >
                     取消
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      branchPaletteDirections(node.id, aiPrompt, branchCount);
-                      setAiMode(false);
-                    }}
-                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    生成配色分支
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={aiBusy}
+                      onClick={() => {
+                        branchPaletteDirections(node.id, aiPrompt, branchCount);
+                        setAiMode(false);
+                      }}
+                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-3 text-[12px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-45"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      生成分支
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiBusy}
+                      onClick={() => void handleApplyAiRecolor()}
+                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-60"
+                    >
+                      {aiBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      {aiBusy ? "配色中…" : "确认换色"}
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (

@@ -1,12 +1,24 @@
 import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
-import { lazy, Suspense, useCallback, useEffect } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { getAuthSession, onAuthChange, signOutAuth, type AuthUser } from "@core/auth.ts";
+import {
+  createProject,
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  updateProjectMeta,
+  type ProjectMeta,
+  type ProjectTemplate,
+} from "@core/projects.ts";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
+import { AuthPage } from "@/components/auth/AuthPage.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
+import { WorkspaceHome } from "@/components/workspace/WorkspaceHome.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
 import { useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
 
@@ -22,7 +34,21 @@ const ModelSettingsDialog = lazy(() =>
   })),
 );
 
-function WorkspaceShell() {
+function WorkspaceShell({
+  projectId,
+  projectFallbackName,
+  user,
+  onBackToWorkspace,
+  onOpenAuth,
+  onSignOut,
+}: {
+  projectId: string;
+  projectFallbackName?: string;
+  user: AuthUser | null;
+  onBackToWorkspace: () => void;
+  onOpenAuth: () => void;
+  onSignOut: () => void;
+}) {
   const { fitView } = useReactFlow();
   const imageEdit = useCanvasStore((s) => s.imageEdit);
   const editing = useCanvasStore((s) => s.editingNodeId !== null);
@@ -34,13 +60,13 @@ function WorkspaceShell() {
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const setToolMode = useCanvasStore((s) => s.setToolMode);
   const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
-  const hydrateFromStorage = useCanvasStore((s) => s.hydrateFromStorage);
+  const openProject = useCanvasStore((s) => s.openProject);
   const toast = useCanvasStore((s) => s.toast);
   const toastAction = useCanvasStore((s) => s.toastAction);
 
   useEffect(() => {
-    void hydrateFromStorage();
-  }, [hydrateFromStorage]);
+    void openProject(projectId, projectFallbackName);
+  }, [openProject, projectId, projectFallbackName]);
 
   useEffect(() => watchPageLifecycle(workspaceSave), []);
 
@@ -127,13 +153,21 @@ function WorkspaceShell() {
     return (
       <div role="status" className="grid h-screen place-content-center bg-canvas text-ink">
         {saveError || "正在恢复画布…"}
-        {saveError && <button onClick={() => void hydrateFromStorage()}>重试恢复</button>}
+        {saveError && (
+          <button onClick={() => void openProject(projectId, projectFallbackName)}>重试恢复</button>
+        )}
       </div>
     );
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-canvas text-ink">
-      <Topbar onFit={handleFit} />
+      <Topbar
+        onFit={handleFit}
+        onBackToWorkspace={onBackToWorkspace}
+        user={user}
+        onOpenAuth={onOpenAuth}
+        onSignOut={onSignOut}
+      />
       <LeftRail />
       <CanvasViewport />
       <BottomDock onFit={handleFit} />
@@ -157,7 +191,7 @@ function WorkspaceShell() {
       {toast && (
         <div
           role="status"
-          className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
+          className="altera-toast-enter fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
         >
           <span>{toast}</span>
           {toastAction && (
@@ -175,13 +209,146 @@ function WorkspaceShell() {
   );
 }
 
+type AppRoute =
+  | { view: "workspace" }
+  | { view: "auth" }
+  | { view: "canvas"; projectId: string };
+
+function parseHashRoute(): AppRoute {
+  if (typeof window === "undefined") return { view: "workspace" };
+  const hash = window.location.hash.replace(/^#/, "");
+  if (hash === "/login" || hash === "/auth") return { view: "auth" };
+  const match = hash.match(/^\/project\/([^/?#]+)/);
+  if (match?.[1]) return { view: "canvas", projectId: decodeURIComponent(match[1]) };
+  return { view: "workspace" };
+}
+
+function writeHashRoute(route: AppRoute) {
+  if (typeof window === "undefined") return;
+  const target =
+    route.view === "auth"
+      ? "#/login"
+      : route.view === "canvas"
+        ? `#/project/${encodeURIComponent(route.projectId)}`
+        : "#/";
+  if (window.location.hash !== target) {
+    window.location.hash = target;
+  }
+}
+
 export function App() {
+  const [route, setRoute] = useState<AppRoute>(() => parseHashRoute());
+  const [projects, setProjects] = useState<ProjectMeta[]>(() => listProjects());
+  const [user, setUser] = useState<AuthUser | null>(null);
+
+  useEffect(() => {
+    void getAuthSession().then(setUser);
+    return onAuthChange((nextUser) => {
+      setUser(nextUser);
+      if (nextUser && parseHashRoute().view === "auth") {
+        const next: AppRoute = { view: "workspace" };
+        writeHashRoute(next);
+        setRoute(next);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setRoute(parseHashRoute());
+      setProjects(listProjects());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const navigate = useCallback((next: AppRoute) => {
+    writeHashRoute(next);
+    setRoute(next);
+    if (next.view === "workspace") setProjects(listProjects());
+  }, []);
+
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      navigate({ view: "canvas", projectId });
+    },
+    [navigate],
+  );
+
+  const handleCreateProject = useCallback(
+    async (name: string, template: ProjectTemplate) => {
+      const { meta, projects: next } = await createProject(name, template);
+      setProjects(next);
+      navigate({ view: "canvas", projectId: meta.id });
+    },
+    [navigate],
+  );
+
+  const handleRenameProject = useCallback((id: string, name: string) => {
+    setProjects(updateProjectMeta(id, { name, updatedAt: Date.now() }));
+    if (useCanvasStore.getState().projectId === id) {
+      useCanvasStore.getState().setProjectName(name);
+    }
+  }, []);
+
+  const handleDuplicateProject = useCallback(async (id: string) => {
+    const res = await duplicateProject(id);
+    if (res) setProjects(res.projects);
+  }, []);
+
+  const handleDeleteProject = useCallback(async (id: string) => {
+    const next = await deleteProject(id);
+    setProjects(next);
+  }, []);
+
+  const handleBackToWorkspace = useCallback(() => {
+    void workspaceSave.flush().catch(() => undefined);
+    navigate({ view: "workspace" });
+  }, [navigate]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutAuth();
+    setUser(null);
+  }, []);
+
+  const activeMeta =
+    route.view === "canvas" ? projects.find((p) => p.id === route.projectId) : undefined;
+
   return (
     <ErrorBoundary>
       <RadixTooltip.Provider>
-        <ReactFlowProvider>
-          <WorkspaceShell />
-        </ReactFlowProvider>
+        {route.view === "auth" ? (
+          <AuthPage
+            onSuccess={(signedInUser) => {
+              setUser(signedInUser);
+              navigate({ view: "workspace" });
+            }}
+            onContinueLocal={() => navigate({ view: "workspace" })}
+          />
+        ) : route.view === "workspace" ? (
+          <WorkspaceHome
+            projects={projects}
+            user={user}
+            onOpenProject={handleOpenProject}
+            onCreateProject={handleCreateProject}
+            onRenameProject={handleRenameProject}
+            onDuplicateProject={handleDuplicateProject}
+            onDeleteProject={handleDeleteProject}
+            onOpenAuth={() => navigate({ view: "auth" })}
+            onSignOut={handleSignOut}
+          />
+        ) : (
+          <ReactFlowProvider>
+            <WorkspaceShell
+              projectId={route.projectId}
+              projectFallbackName={activeMeta?.name}
+              user={user}
+              onBackToWorkspace={handleBackToWorkspace}
+              onOpenAuth={() => navigate({ view: "auth" })}
+              onSignOut={() => void handleSignOut()}
+            />
+          </ReactFlowProvider>
+        )}
       </RadixTooltip.Provider>
     </ErrorBoundary>
   );

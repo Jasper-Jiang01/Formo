@@ -100,7 +100,7 @@ export function BoardFields({ draft, setDraft, reading, handleImageUpload }: Ima
         </span>
       </div>
       <fieldset disabled={reading}>
-        <BoardImages node={draft} update={(patch) => setDraft({ ...draft, ...patch })} />
+        <BoardImages node={draft} update={(patch) => setDraft({ ...draft, ...patch })} compact />
       </fieldset>
       <div>
         <label className="mb-1.5 block text-xs font-semibold text-ink-2">

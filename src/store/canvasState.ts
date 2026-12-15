@@ -50,6 +50,7 @@ export interface CanvasState {
     attachment?: string;
     resolve: (allow: boolean, chosen?: number[]) => void;
   } | null;
+  projectId: string;
   projectName: string;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
@@ -221,6 +222,8 @@ export interface CanvasState {
   saveCurrentAsTechnique: (genNodeId?: number) => void;
   importRecipeFile: (file: File) => Promise<void>;
   hydrateFromStorage: () => Promise<void>;
+  openProject: (projectId: string, fallbackName?: string) => Promise<void>;
+  setProjectName: (name: string) => void;
   quickExploreFromPrompt: (phrase: string, choice?: TaskChoice, onAccepted?: () => void) => void;
   deleteSelected: () => void;
   undo: () => void;

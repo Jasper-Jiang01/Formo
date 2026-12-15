@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ASSET_CARD_MAX_WIDTH,
+  ASSET_CARD_MIN_WIDTH,
   buildCssFilter,
+  computeAssetCardWidth,
   computeCenteredCropRect,
   DEFAULT_ADJUSTMENTS,
   formatBorrowCtaLabel,
@@ -48,4 +51,17 @@ test("formatBorrowCtaLabel adapts to selected dimensions and image role", () => 
   assert.equal(formatBorrowCtaLabel(["palette", "composition", "mood"], "只作参考"), "借 3 项特征，连接探索");
   assert.equal(formatBorrowCtaLabel(["palette"], "作为主图"), "作为主图，连接探索");
   assert.equal(formatBorrowCtaLabel([], "Logo"), "作为 Logo，连接探索");
+});
+
+test("computeAssetCardWidth adapts to portrait, square, and landscape image sizes", () => {
+  assert.equal(computeAssetCardWidth(undefined), ASSET_CARD_MIN_WIDTH);
+  assert.equal(computeAssetCardWidth([750, 1624]), ASSET_CARD_MIN_WIDTH);
+  assert.equal(computeAssetCardWidth([1000, 1000]), ASSET_CARD_MIN_WIDTH);
+
+  const w43 = computeAssetCardWidth([1200, 900]);
+  const w169 = computeAssetCardWidth([1920, 1080]);
+  const wUltraWide = computeAssetCardWidth([3200, 600]);
+  assert.ok(w43 > ASSET_CARD_MIN_WIDTH && w43 < w169);
+  assert.ok(w169 > w43 && w169 <= ASSET_CARD_MAX_WIDTH);
+  assert.equal(wUltraWide, ASSET_CARD_MAX_WIDTH);
 });

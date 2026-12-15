@@ -31,6 +31,15 @@ const EDGE_TYPES: EdgeTypes = {
   altera: AlteraEdge,
 };
 
+const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
+  asset: "/node-icons/reference.png",
+  brief: "/node-icons/brief.png",
+  style: "/node-icons/moodboard.png",
+  generate: "/node-icons/explore.png",
+  palette: "/node-icons/palette.png",
+  edit: "/node-icons/edit.png",
+};
+
 export function CanvasViewport() {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
@@ -599,10 +608,19 @@ export function CanvasViewport() {
                   onSelect={() => handleAddAtContext(k)}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
                 >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: NODE_META[k].color }}
-                  />
+                  {CONTEXT_NODE_ICON[k] ? (
+                    <img
+                      src={CONTEXT_NODE_ICON[k]}
+                      alt={NODE_META[k].label}
+                      draggable={false}
+                      className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
+                    />
+                  ) : (
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ background: NODE_META[k].color }}
+                    />
+                  )}
                   {NODE_META[k].label}
                 </ContextMenu.Item>
               ))}
@@ -616,10 +634,19 @@ export function CanvasViewport() {
                   onSelect={() => handleAddAtContext(k)}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
                 >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: NODE_META[k].color }}
-                  />
+                  {CONTEXT_NODE_ICON[k] ? (
+                    <img
+                      src={CONTEXT_NODE_ICON[k]}
+                      alt={NODE_META[k].label}
+                      draggable={false}
+                      className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
+                    />
+                  ) : (
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ background: NODE_META[k].color }}
+                    />
+                  )}
                   {NODE_META[k].label}
                 </ContextMenu.Item>
               ))}

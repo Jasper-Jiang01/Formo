@@ -98,7 +98,7 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
         redirect: "error",
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(endpointPath.startsWith("/images/") ? 120000 : 35000),
+          AbortSignal.timeout(endpointPath.startsWith("/images/") ? 180000 : 90000),
         ]),
         headers,
         body: requestBody,

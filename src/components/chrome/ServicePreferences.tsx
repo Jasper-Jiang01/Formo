@@ -5,8 +5,9 @@ import {
   type CloudTask,
   type ServiceMode,
 } from "@core/platform.ts";
+import { qualityRequiredTierLabel } from "@core/subscriptions.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
-import { RefreshCw } from "lucide-react";
+import { Lock, RefreshCw } from "lucide-react";
 
 const hints = { fast: "优先响应速度", balanced: "日常创作", high: "优先画面细节" };
 const states: Record<string, string> = {
@@ -42,20 +43,39 @@ export function ServicePreferences({
   return (
     <div className="space-y-4 text-xs">
       <div>
-        <h3 className="mb-2 font-medium text-ink-2">生成偏好</h3>
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="font-medium text-ink-2">生成偏好</h3>
+          {service?.tier && (
+            <span className="rounded-md border border-line bg-well px-1.5 py-0.5 text-[10.5px] text-ink-2">
+              当前方案：{service.tier.label}
+            </span>
+          )}
+        </div>
         <div className="grid grid-cols-3 gap-2">
-          {(Object.keys(qualityNames) as Quality[]).map((q) => (
-            <button
-              key={q}
-              type="button"
-              aria-pressed={q === quality}
-              onClick={() => onChange(q)}
-              className="rounded-xl border border-line bg-well px-2.5 py-3 text-left text-ink-2 transition hover:border-line-strong aria-pressed:border-accent-bright aria-pressed:bg-fill-selected aria-pressed:text-ink"
-            >
-              <span className="text-[13px] font-semibold">{qualityNames[q]}</span>
-              <span className="mt-1 block text-[11px] text-muted">{hints[q]}</span>
-            </button>
-          ))}
+          {(Object.keys(qualityNames) as Quality[]).map((q) => {
+            const locked =
+              Boolean(service?.tier) && !service!.tier!.allowedQualities.includes(q);
+            return (
+              <button
+                key={q}
+                type="button"
+                disabled={locked}
+                aria-pressed={q === quality}
+                title={locked ? `需升级订阅后解锁「${qualityNames[q]}」档位` : undefined}
+                onClick={() => onChange(q)}
+                className="rounded-xl border border-line bg-well px-2.5 py-3 text-left text-ink-2 transition hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-accent-bright aria-pressed:bg-fill-selected aria-pressed:text-ink"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[13px] font-semibold">{qualityNames[q]}</span>
+                  {locked && <Lock className="h-3 w-3 shrink-0 text-muted" />}
+                </div>
+                <span className="mt-1 block text-[11px] text-muted">{hints[q]}</span>
+                <span className="mt-1.5 inline-block rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted">
+                  {qualityRequiredTierLabel(q)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
       <section className="rounded-xl border border-line bg-well px-3.5 py-3">

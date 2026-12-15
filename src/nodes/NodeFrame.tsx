@@ -1,10 +1,12 @@
 import { selectNodes } from "@/store/graphIndex.ts";
 import { sourceStatus } from "@core/explorationSettings.ts";
 import { Handle, NodeToolbar, Position } from "@xyflow/react";
-import { Check, Copy, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, MoreHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { GENE_KINDS, inputs, NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
+import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 interface NodeFrameProps {
@@ -27,6 +29,8 @@ interface NodeFrameProps {
   hideQuickExtend?: boolean;
   /** Disable opening the legacy NodeEditDialog on double-click / header menu (for fully inline nodes like Brief) */
   disableEditDialog?: boolean;
+  /** Optional explicit card width override (e.g. image-adapted reference card width) */
+  widthOverride?: number;
   children: ReactNode;
 }
 
@@ -42,6 +46,7 @@ export function NodeFrame({
   quickExtendTitle = "快捷延展",
   hideQuickExtend = false,
   disableEditDialog = false,
+  widthOverride,
   children,
 }: NodeFrameProps) {
   const source = useCanvasStore((s) => node.sourceRef
@@ -124,13 +129,14 @@ export function NodeFrame({
       }}
       style={{
         width:
-          node.kind === "brief"
+          widthOverride ??
+          (node.kind === "brief"
             ? Math.max(node.width, 380)
             : node.kind === "palette"
               ? Math.max(node.width, 428)
               : node.kind === "asset"
-                ? Math.max(node.width, 320)
-                : node.width,
+                ? computeAssetCardWidth(node.analyzedSize, node.width)
+                : node.width),
       }}
       className={`group relative transition-opacity duration-200 ${
         node.disabled ? "opacity-45 saturate-50 hover:opacity-75" : ""
@@ -282,30 +288,21 @@ export function NodeFrame({
           />
         )}
 
-        {/* STATE 2 & 3 (Hover/Selected): FLORA quick-extend + button offset beside right socket */}
+        {/* STATE 2 & 3 (Hover/Selected): Interactive magnetic quick-extend (+) button beside right socket */}
         {!hideQuickExtend && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
+          <QuickExtendButton
+            visible={selected}
+            title={quickExtendTitle}
+            onClick={() => {
               if (onQuickExtend) onQuickExtend();
               else openEditor(node.id);
             }}
-            title={quickExtendTitle}
-            aria-label={quickExtendTitle}
-            className={`nodrag nopan absolute top-1/2 -right-8 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-muted shadow-md transition-all duration-200 ease-[var(--ease-spring)] hover:scale-110 hover:border-accent-bright hover:bg-accent hover:text-white ${
-              selected
-                ? "scale-100 opacity-100"
-                : "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          />
         )}
       </div>
 
       {/* STATE 3 (Selected): Subtle bottom metadata / swatch strip */}
-      {selected && footer}
+      {selected && footer && <div className="altera-fade-in">{footer}</div>}
     </section>
   );
 }

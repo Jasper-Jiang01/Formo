@@ -5,7 +5,9 @@ export type AiProviderId =
   | "siliconflow"
   | "openrouter"
   | "dashscope"
+  | "ark"
   | "gemini"
+  | "openai"
   | "custom";
 
 export interface AiConfig {
@@ -60,13 +62,22 @@ export const AI_PRESETS: AiPreset[] = [
     hint: "阿里云百炼 OpenAI 兼容接口，中文设计语义理解优秀",
   },
   {
+    id: "ark",
+    label: "火山方舟 豆包 / 即梦",
+    badge: "国内顶配生图",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    defaultModel: "doubao-1-5-vision-pro-32k-250115",
+    defaultImageModel: "doubao-seedream-4-0-250828",
+    hint: "国内直连，豆包多模态看图规划 + 即梦 Seedream 4.0 高质感文生图与参考图风格编辑",
+  },
+  {
     id: "openrouter",
     label: "OpenRouter",
     badge: "多模型聚合",
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModel: "google/gemini-2.5-flash",
-    defaultImageModel: "",
-    hint: "单 Key 切换 Gemini / Claude / GPT / Qwen 视觉模型",
+    defaultImageModel: "google/gemini-2.5-flash-image",
+    hint: "单 Key 切换 Gemini (Nano Banana) / GPT Image / FLUX / Claude",
   },
   {
     id: "gemini",
@@ -76,6 +87,15 @@ export const AI_PRESETS: AiPreset[] = [
     defaultModel: "gemini-2.5-flash",
     defaultImageModel: "",
     hint: "多模态看图拆解极快，性价比极高",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    badge: "顶级生图",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o",
+    defaultImageModel: "gpt-image-1",
+    hint: "GPT-4o 规划看图 + gpt-image-1 高精度生图与改图",
   },
   {
     id: "custom",

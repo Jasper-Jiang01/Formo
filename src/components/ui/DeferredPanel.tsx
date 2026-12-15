@@ -20,8 +20,8 @@ export class DeferredPanel extends Component<{ children: ReactNode; onClose: () 
         </div>
       );
     return (
-      <Suspense fallback={<div role="status" className="p-4 text-xs text-muted">正在加载面板…</div>}>
-        {this.props.children}
+      <Suspense fallback={<div role="status" className="altera-fade-in p-4 text-xs text-muted">正在加载面板…</div>}>
+        <div className="altera-panel-enter">{this.props.children}</div>
       </Suspense>
     );
   }

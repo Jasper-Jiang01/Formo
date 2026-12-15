@@ -73,7 +73,10 @@ export function responseFormat(schema: z.ZodType) {
 export function validatedContent(plan: ChatPlan, content: string): string | undefined {
   let raw: unknown;
   try {
-    const text = content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\x60{3}$/i, "$1");
+    const text = content
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .trim()
+      .replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\x60{3}$/i, "$1");
     raw = JSON.parse(text);
   } catch {
     return;

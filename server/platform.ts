@@ -4,7 +4,21 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RequestListener } from "node:http";
-import { type CloudTask, type Quality } from "../src/core/platform.ts";
+import { qualityNames, type CloudTask, type Quality } from "../src/core/platform.ts";
+import {
+  parseSubscriptionTier,
+  SUBSCRIPTION_TIERS,
+  tierAllowsQuality,
+} from "../src/core/subscriptions.ts";
+import {
+  adaptImagePayload,
+  arkOriginalSize,
+  buildOpenRouterImagePayload,
+  extractOpenRouterImage,
+  isOpenRouterImageEndpoint,
+  pngDataUrlDimensions,
+  supportsMultiImageModel,
+} from "../src/core/ai/providerAdapters.ts";
 import { buildCatalog, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
 import { serializeRequest } from "./requestBody.ts";
@@ -15,6 +29,8 @@ function valid(condition: unknown, message = "请求参数无效"): asserts cond
 const isText = (s: unknown, max: number): s is string =>
   typeof s === "string" && s.length <= max && !!s.trim();
 const png = (v: unknown) => typeof v === "string" && /^data:image\/png;base64,[\w+/]+=*$/.test(v);
+const dataImg = (v: unknown) =>
+  typeof v === "string" && /^data:image\/(?:png|jpeg);base64,[\w+/]+=*$/.test(v);
 function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string; bodies: Dict[]; chat?: ChatPlan } {
   valid(input && typeof input === "object" && !Array.isArray(input));
   if (task === "plan" || task === "vision") {
@@ -22,9 +38,17 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
     return { path: "/chat/completions", chat, bodies: [chat.payload] };
   }
   const multipart = task === "mask" || task === "extend";
-  const { image, mask, image_size: size } = input;
+  const { image, mask, image_size: size, styleImages } = input;
   valid(task === "generate" ? !image : png(image), "请提交有效主图");
   valid(multipart ? png(mask) : !mask, "遮罩与任务不符");
+  valid(
+    !styleImages ||
+      (task === "edit" &&
+        Array.isArray(styleImages) &&
+        styleImages.length <= 3 &&
+        styleImages.every((item) => dataImg(item))),
+    "参考图格式无效或数量超限",
+  );
   valid(
     !size ||
       (["1280x720", "720x1280", "768x1024", "1024x1024"].includes(String(size)) &&
@@ -38,16 +62,23 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
       prompts.every((p) => isText(p, 6000)),
   );
   valid(new Set(prompts).size === prompts.length, "请勿提交相同方向");
-  const bodies: Dict[] = prompts.map((prompt) => ({
-    prompt,
-    ...(image ? { image } : {}),
-    ...(multipart
-      ? { mask }
-      : {
-          negative_prompt: "text, words, letters, captions, blurry, distorted, low quality",
-          ...(size ? { image_size: size } : {}),
-        }),
-  }));
+  const extraStyles = Array.isArray(styleImages) && styleImages.length ? styleImages : undefined;
+  const bodies: Dict[] = prompts.map((prompt) => {
+    const forbidText = /Do not add any text/.test(String(prompt));
+    return {
+      prompt,
+      ...(image ? { image } : {}),
+      ...(extraStyles ? { styleImages: extraStyles } : {}),
+      ...(multipart
+        ? { mask }
+        : {
+            negative_prompt: forbidText
+              ? "text, words, letters, captions, blurry, distorted, low quality"
+              : "watermark, signature, blurry, distorted, low quality",
+            ...(size ? { image_size: size } : {}),
+          }),
+    };
+  });
   return { path: multipart ? "/images/edits" : "/images/generations", bodies };
 }
 // Only return the fields the canvas consumes. Never forward arbitrary provider errors or metadata.
@@ -58,7 +89,9 @@ function output(raw: Dict, chat?: ChatPlan) {
     const checked = validatedContent(chat, content);
     return checked ? { choices: [{ message: { content: checked } }] } : undefined;
   }
-  const image = ((raw.images ?? raw.data) as { url?: string; b64_json?: string }[])?.[0];
+  const image =
+    ((raw.images ?? raw.data) as { url?: string; b64_json?: string }[])?.[0] ??
+    extractOpenRouterImage(raw);
   if (
     typeof image?.b64_json === "string" &&
     /^(iVBORw0KGgo|\/9j\/|UklGR)[\w+/]+=*$/.test(image.b64_json)
@@ -80,6 +113,14 @@ export function createPlatform(
   options: { file?: string; transport?: typeof fetch } = {},
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
+  const tierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
+  const tierMeta = tierId
+    ? {
+        id: tierId,
+        label: SUBSCRIPTION_TIERS[tierId].label,
+        allowedQualities: SUBSCRIPTION_TIERS[tierId].allowedQualities,
+      }
+    : undefined;
   const transport = options.transport ?? fetch;
   let tracker: Budget | undefined;
   let shares: ShareRepository | undefined;
@@ -122,7 +163,12 @@ export function createPlatform(
       }
       if (!post) {
         if (url === "/capabilities")
-          return send(200, { catalog, usage: budget.usage(user), maxTask: budget.maxTask });
+          return send(200, {
+            catalog,
+            usage: budget.usage(user),
+            maxTask: budget.maxTask,
+            ...(tierMeta ? { tier: tierMeta } : {}),
+          });
         if (url === "/usage") return send(200, budget.usage(user));
         const id = url.match(/^\/explorations\/([\da-f-]{36})$/i)?.[1];
         const row = id && budget.status(user, id);
@@ -163,6 +209,12 @@ export function createPlatform(
       if (!plan || !Object.hasOwn(catalog, quality) || !Object.hasOwn(catalog[quality], task) ||
           catalog[quality][task]?.version !== version)
         throw new Rejected(409, "平台能力已变化，请刷新后重试");
+      if (!tierAllowsQuality(tierId, quality)) {
+        throw new Rejected(
+          403,
+          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请升级订阅或切换为可用档位`,
+        );
+      }
       const work = prepare(task, body, quality);
       const count = work.bodies.length;
       const record: Reservation = {
@@ -182,27 +234,84 @@ export function createPlatform(
         charge = 0,
         usedBackup = false;
       const names = new Set<string>();
+      const adaptPayload = (candidate: Candidate, payload: Dict): Dict => {
+        if (work.path === "/chat/completions") {
+          if (
+            candidate.url.startsWith("https://ark.cn-beijing.volces.com/") &&
+            /doubao-seed/i.test(candidate.model) &&
+            !("thinking" in payload)
+          ) {
+            return { ...payload, thinking: { type: "disabled" } };
+          }
+          return payload;
+        }
+        if (work.path !== "/images/generations") return payload;
+        const { styleImages, ...rest } = payload;
+        if (isOpenRouterImageEndpoint(candidate.url)) {
+          const images: string[] = [];
+          if (typeof rest.image === "string") images.push(rest.image);
+          if (
+            Array.isArray(styleImages) &&
+            styleImages.length > 0 &&
+            supportsMultiImageModel(candidate.url, candidate.model)
+          ) {
+            for (const ref of styleImages) {
+              if (typeof ref === "string") images.push(ref);
+            }
+          }
+          return buildOpenRouterImagePayload(
+            candidate.model,
+            String(rest.prompt ?? ""),
+            images,
+            typeof rest.image_size === "string" ? rest.image_size : undefined,
+          );
+        }
+        const dims =
+          typeof rest.image === "string" &&
+          !rest.image_size &&
+          !rest.size &&
+          candidate.url.startsWith("https://ark.cn-beijing.volces.com/")
+            ? pngDataUrlDimensions(rest.image)
+            : null;
+        const withSize = dims ? { ...rest, size: arkOriginalSize(dims[0], dims[1]) } : rest;
+        const withMulti =
+          typeof withSize.image === "string" &&
+          Array.isArray(styleImages) &&
+          styleImages.length > 0 &&
+          supportsMultiImageModel(candidate.url, candidate.model)
+            ? { ...withSize, image: [withSize.image, ...styleImages] }
+            : withSize;
+        return adaptImagePayload(candidate.url, candidate.model, withMulti).body;
+      };
       const call = async (candidate: Candidate, payload: Dict) => {
         const start = Date.now(),
           headers: Record<string, string> = {
             "Content-Type": "application/json",
             Authorization: "Bearer " + candidate.key,
+            ...(candidate.url.startsWith("https://openrouter.ai/")
+              ? { "X-Title": "Altera Studio" }
+              : {}),
           };
         const format = candidate.jsonSchema && work.chat
           ? { response_format: responseFormat(work.chat.schema) } : {};
-        const data = serializeRequest(work.path, { ...payload, ...format, model: candidate.model }, headers);
+        const adapted = adaptPayload(candidate, payload);
+        const requestPath =
+          work.path === "/images/generations" && isOpenRouterImageEndpoint(candidate.url)
+            ? "/chat/completions"
+            : work.path;
+        const data = serializeRequest(requestPath, { ...adapted, ...format, model: candidate.model }, headers);
         let status = 0,
           raw: Dict = {};
         spend += candidate.units;
         try {
-          const response = await transport(candidate.url + work.path, {
+          const response = await transport(candidate.url + requestPath, {
             method: "POST",
             body: data,
             headers,
             redirect: "error",
             signal: AbortSignal.any([
               ctrl.signal,
-              AbortSignal.timeout(work.path.startsWith("/images/") ? 115000 : 33000),
+              AbortSignal.timeout(work.path.startsWith("/images/") ? 150000 : 60000),
             ]),
           });
           status = response.status;

@@ -185,6 +185,11 @@ select:focus-visible {
   backdrop-filter: blur(24px) saturate(1.25);
   -webkit-backdrop-filter: blur(24px) saturate(1.25);
   box-shadow: var(--al-highlight), var(--al-shadow-float);
+  transition:
+    background-color 200ms var(--ease-ui),
+    border-color 200ms var(--ease-ui),
+    box-shadow 220ms var(--ease-ui),
+    opacity 180ms var(--ease-ui);
 }
 
 .altera-floating-panel {
@@ -192,6 +197,161 @@ select:focus-visible {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: var(--al-highlight);
+  transition:
+    background-color 200ms var(--ease-ui),
+    border-color 200ms var(--ease-ui),
+    box-shadow 220ms var(--ease-ui),
+    opacity 180ms var(--ease-ui);
+}
+
+/* Unified fluid transitions & tactile press feedback for interactive controls (in @layer base so Tailwind transition-* utilities can override) */
+@layer base {
+  button,
+  [role="button"],
+  a,
+  input,
+  textarea,
+  select {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-ui);
+  }
+
+  button:not(:disabled):not(.react-flow__handle):active {
+    transform: scale(0.975);
+  }
+}
+
+/* Smooth enter/exit animations for all Radix Popovers, Menus, Tooltips & Dialogs */
+@keyframes altera-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes altera-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(3px) scale(0.97);
+  }
+}
+
+@keyframes altera-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes altera-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes altera-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes altera-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes altera-tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+[data-radix-popper-content-wrapper] > [data-state="open"],
+[data-radix-popper-content-wrapper] > [data-state="delayed-open"],
+[data-radix-popper-content-wrapper] > [data-state="instant-open"] {
+  animation: altera-pop-in 190ms var(--ease-ui) both;
+}
+
+[data-radix-popper-content-wrapper] > [data-state="closed"] {
+  animation: altera-pop-out 140ms var(--ease-ui) forwards;
+}
+
+[role="dialog"][data-state="open"] {
+  animation: altera-dialog-in 230ms var(--ease-ui) both;
+}
+
+[data-state="open"].fixed.inset-0 {
+  animation: altera-overlay-in 200ms var(--ease-ui) both;
+}
+
+.altera-panel-enter {
+  animation: altera-panel-in 220ms var(--ease-ui) both;
+  will-change: transform, opacity;
+}
+
+.altera-toast-enter {
+  animation: altera-toast-in 260ms var(--ease-spring) both;
+  will-change: transform, opacity;
+}
+
+.altera-tile-enter {
+  animation: altera-tile-in 240ms var(--ease-ui) both;
+  transition:
+    transform 220ms var(--ease-ui),
+    border-color 200ms var(--ease-ui),
+    background-color 200ms var(--ease-ui),
+    box-shadow 220ms var(--ease-ui);
+}
+
+.altera-fade-in {
+  animation: altera-overlay-in 200ms var(--ease-ui) both;
+}
+
+@keyframes altera-plus-ring {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+.altera-plus-ring {
+  animation: altera-plus-ring 1.15s var(--ease-ui) infinite;
 }
 
 .altera-card-shadow {
@@ -266,8 +426,10 @@ select:focus-visible {
 .altera-node-card {
   box-shadow: var(--al-highlight), var(--al-shadow-card);
   transition:
+    background-color 200ms var(--ease-ui),
     border-color 200ms var(--ease-ui),
-    box-shadow 220ms var(--ease-ui);
+    box-shadow 240ms var(--ease-ui),
+    transform 220ms var(--ease-ui);
 }
 
 .group:hover > div > .altera-node-card {

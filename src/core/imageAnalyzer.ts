@@ -121,7 +121,7 @@ export async function analyzeImageSource(
         : "柔和克制";
 
   const ar = w / h;
-  const ratio = ar > 1.25 ? "16:9" : ar > 0.88 ? "1:1" : "3:4";
+  const ratio = ar > 1.25 ? "16:9" : ar > 0.88 ? "1:1" : ar < 0.65 ? "9:16" : "3:4";
   const layouts =
     ar > 1.2
       ? ["杂志分栏", "大图沉浸"]

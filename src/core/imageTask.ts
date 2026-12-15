@@ -121,6 +121,8 @@ export function inferScope(text: string): EditScope {
     ?.trim();
   if (object && !/^(?:这张|这幅|该|整张|整幅)?(?:原?图|图片|图像|照片|画面)$/.test(object))
     return "region";
+  if (isPageRedesignRequest(text) && !/局部|选区|擦掉|移除|抠图|去背|只改背景|仅改背景/.test(text))
+    return "both";
   if (
     /局部|选区|擦掉|移除|去[掉除]|换成|改成|变成|改为|重绘|替换|改色|磨皮|修复|只改|仅改|replace|remove/i.test(
       text,
@@ -282,6 +284,40 @@ export function treatments(
   });
 }
 export function visualRequest(text: string, variant: number, treatment?: string, version = 1) {
+  if (isPageRedesignRequest(text)) {
+    const isStructureChange = isPageStructureChangeRequest(text);
+    const uiTreatments: Record<string, string> = {
+      clean: "Clean minimal surfaces, generous whitespace, subtle dividers, and crisp visual hierarchy.",
+      glass: "Soft translucent header gradient, light glassmorphic accents, and gentle card elevation.",
+      matte: "Soft tinted neutral surfaces, restrained tag pills, and calm editorial spacing.",
+      duotone: "Unified two-tone accent hierarchy with refined primary CTA buttons and balanced contrast.",
+    };
+    const uiFocus = isStructureChange
+      ? [
+          "Restructure into a clean modular card grid with a compact hero header and clear section separation.",
+          "Reorganize into an editorial top-to-bottom flow with a highlighted feature block and structured list cards.",
+          "Reframe with a streamlined banner header, simplified category tabs, and airy two-column product cards.",
+          "Rebuild hierarchy with a prominent floating summary card, cleaner navigation bar, and high-contrast action layout.",
+        ]
+      : [
+          "Emphasize fresh top-banner atmosphere and clean white list cards.",
+          "Emphasize cohesive color system across header, tabs, tags, and action buttons.",
+          "Emphasize airy spacing, softer rounded corners, and restrained visual noise.",
+          "Emphasize refined typography weight contrast and calm card hierarchy.",
+        ];
+    const style =
+      treatment && Object.hasOwn(uiTreatments, treatment)
+        ? uiTreatments[treatment]
+        : Object.values(uiTreatments)[variant % 4];
+    return [
+      text,
+      "Redesign emphasis: " + style,
+      uiFocus[variant % 4],
+      version > 1 ? "Alternative redesign pass " + version + "." : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   const treatments: Record<string, string> = {
     clean: "Clean natural lighting and realistic detail.",
     glass: "Controlled glossy highlights and translucent reflections.",
@@ -313,29 +349,94 @@ export function visualRequest(text: string, variant: number, treatment?: string,
     .filter(Boolean)
     .join("\n");
 }
+export function isPageRedesignRequest(text: string): boolean {
+  return (
+    /(?:页面|界面|网页|落地页|首页|详情页|列表页|改版|UI|app\s*页)/i.test(text) &&
+    !noText.test(text)
+  );
+}
+
+export function isPageStructureChangeRequest(text: string): boolean {
+  return (
+    isPageRedesignRequest(text) &&
+    /(?:页面结构|布局|排版|构图|信息架构|骨架|版式|结构|重排|重构|改结构|换结构|layout|structure|wireframe)/i.test(
+      text,
+    ) &&
+    !/(?:保留|保持|不变|不动|不要改|别改).{0,6}(?:页面结构|布局|结构)/.test(text)
+  );
+}
+
+export interface ImageStyleContext {
+  styleRefCount?: number;
+  styleRefScopes?: string[];
+  paletteName?: string;
+  paletteColors?: string[];
+  moodTags?: string[];
+  styleStrength?: string;
+  multiImageSupported?: boolean;
+}
+
 export function imageInstruction(
   text: string,
   scope: EditScope,
   hasSource: boolean,
   variant?: number,
+  styleContext?: ImageStyleContext,
 ) {
+  const isPage = isPageRedesignRequest(text);
+  const isStructureChange = isPageStructureChangeRequest(text);
+  const hasStyleRefs = (styleContext?.styleRefCount ?? 0) > 0;
   const area = {
     background: "Modify the background only. Keep all foreground subjects unchanged.",
     subject: "Modify the foreground subject only. Keep the entire background unchanged.",
     region: "Only modify the specified region. Preserve all other details.",
     both: hasSource
-      ? "Apply only the requested change to the supplied image."
+      ? isStructureChange
+        ? "Restructure the page layout and redesign the visual style of Image 1 according to the requested structure and references."
+        : isPage || hasStyleRefs
+          ? "Redesign the visual style of Image 1 according to the requested style and references."
+          : "Apply only the requested change to the supplied image."
       : "Create the requested image.",
   }[scope];
+
+  const styleLines: string[] = [];
+  if (hasStyleRefs && styleContext?.multiImageSupported && hasSource) {
+    const refCount = styleContext.styleRefCount!;
+    const refRange = refCount === 1 ? "Image 2" : `Images 2-${refCount + 1}`;
+    const scopes = styleContext.styleRefScopes?.filter(Boolean).join("; ");
+    styleLines.push(
+      isStructureChange
+        ? `Image 1 is the source page providing the core business content, products, and copy. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard layout and style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Reorganize Image 1's page structure, section hierarchy, card grid/list layout, navigation arrangement, and visual style to follow ${refRange}.`
+        : `Image 1 is the source to redesign. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Transfer the visual style, color system, surface materials, card styling, and overall aesthetic from ${refRange} onto Image 1.`,
+    );
+  }
+  if (styleContext?.paletteColors?.length) {
+    styleLines.push(
+      `Target color palette${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}.`,
+    );
+  }
+  if (styleContext?.moodTags?.length) {
+    styleLines.push(
+      `Style mood & aesthetic keywords: ${styleContext.moodTags.slice(0, 6).join(", ")}${styleContext.styleStrength ? ` (reference strength: ${styleContext.styleStrength})` : ""}.`,
+    );
+  }
+
   return [
     area,
     text.trim(),
+    ...styleLines,
     variant === undefined ? "" : "Visual variation " + (variant + 1) + ".",
     hasSource
-      ? "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
+      ? isStructureChange
+        ? "Actively reorganize the page layout, section order, and component arrangement to match the requested structure, while keeping Image 1's real product/content information and readable interface copy."
+        : isPage
+          ? "Keep the core page layout hierarchy, product/content structure, and readable interface copy from Image 1 while thoroughly restyling its colors, cards, buttons, and visual language."
+          : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
       : "",
-    "Do not add any text, letters, numbers, captions, typography, signs or UI. No poster layout. " +
-      area,
+    isPage
+      ? "Do not add watermarks or unrelated decorative text. Keep all existing UI elements crisp and well-aligned."
+      : "Do not add any text, letters, numbers, captions, typography, signs or UI. No poster layout. " +
+        area,
   ]
     .filter(Boolean)
     .join("\n");

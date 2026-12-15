@@ -7,7 +7,7 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import { lazy, memo, useMemo, useState, useTransition } from "react";
+import { lazy, memo, useEffect, useMemo, useState, useTransition } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
@@ -48,6 +48,18 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     void runExplore(node.id);
   };
   const isRunning = node.status === "running";
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!isRunning) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
   const count = node.directionCount || directions.length || 3;
   const dimension = node.exploreDimension || "smart";
   const currentDimLabel =
@@ -57,6 +69,17 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const briefTitle = useCanvasStore((s) => inputs(s).find((n) => n.kind === "brief")?.title);
   const focusedDir =
     focusedIdx !== null && directions[focusedIdx] ? directions[focusedIdx]! : null;
+  const hasWideDirections =
+    hasDirections &&
+    directions.some(
+      (d) =>
+        d.artwork.ratio === "16:9" ||
+        (d.artwork.nativeSize && d.artwork.nativeSize[0] > d.artwork.nativeSize[1] * 1.2),
+    );
+  const adaptedWidth =
+    hasDirections && !focusedDir && !showConfigPanel && hasWideDirections
+      ? Math.max(node.width, 780)
+      : undefined;
 
   const toolbarActions = (
     <>
@@ -112,6 +135,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       subtitle={`${currentDimLabel} · ${count} 个方向`}
       toolbarActions={toolbarActions}
       disableEditDialog
+      widthOverride={adaptedWidth}
       onQuickExtend={() => adoptToEdit(node.id)}
       quickExtendTitle="采用方向进入局部编辑"
     >
@@ -142,6 +166,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               <span className="inline-flex items-center gap-2 text-[14px] font-medium text-ink">
                 <Sparkles className="h-4 w-4 animate-pulse text-[#a594ff]" />
                 正在探索 {count} 个方向
+                {elapsedSec > 0 && (
+                  <span className="font-mono text-[11.5px] font-normal tabular-nums text-muted">
+                    {elapsedSec}s
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -254,7 +283,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
 
             {/* Direction Cards Grid */}
             <div
-              className={`grid gap-2.5 ${
+              className={`grid items-start gap-2.5 ${
                 directions.length >= 3
                   ? "grid-cols-3"
                   : directions.length === 2

@@ -7,6 +7,7 @@ import {
   withExplorationSettings,
 } from "@core/explorationSettings.ts";
 import { quote } from "@core/platform.ts";
+import { supportsMultiImageModel } from "@core/ai/providerAdapters.ts";
 import { imageRoute, type AiConfig } from "@core/aiConfig.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import {
@@ -26,7 +27,8 @@ import {
 import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan, type ReferencePhoto } from "@core/references.ts";
 import { planLayouts } from "@core/directions.ts";
-import { visualPlan, visualRequest, treatments, imageInstruction } from "@core/imageTask.ts";
+import { visualPlan, visualRequest, treatments, imageInstruction, isPageRedesignRequest, requestedColor } from "@core/imageTask.ts";
+import { hexToHsv } from "@core/paletteTools.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief, briefSummary, extractBriefFacts } from "@core/briefFacts.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
@@ -55,7 +57,21 @@ function canvasRequest(
   if (!p || !base.enabled) return { cfg: base, photos: refs, label: "", directImage: false };
   if (visual) {
     const { offer, label, cost } = quote(p, extend ? "extend" : img ? "edit" : "generate", count);
-    const photos = img ? [{ image: img, scope: "编辑主图", required: true }] : [];
+    const canMultiImage =
+      Boolean(img && !extend) &&
+      ((offer.provider === "火山方舟" &&
+        supportsMultiImageModel("https://ark.cn-beijing.volces.com/api/v3", offer.model)) ||
+        (offer.provider === "OpenRouter" &&
+          supportsMultiImageModel("https://openrouter.ai/api/v1", offer.model)));
+    const styleRefs = canMultiImage
+      ? refs
+          .filter((r) => r.image !== img)
+          .slice(0, 3)
+          .map((r) => ({ ...r, required: false }))
+      : [];
+    const photos = img
+      ? [{ image: img, scope: "编辑主图", required: true }, ...styleRefs]
+      : [];
     return {
       cost,
       cfg: { ...base, model: offer.model },
@@ -180,7 +196,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       const isVisual = curDir.artwork.mode === "visual" || gen.mode === "visual";
       const locked = isVisual ? undefined : brief?.lockedFacts;
 
-      const { main, scope, edit, editPrompt, instruction: visualText, requiresSource } = visualPlan(
+      const { main, scope, instruction: visualText, requiresSource } = visualPlan(
         gen,
         brief,
         upstream,
@@ -188,10 +204,6 @@ export function createExplorationActions(context: ActionContext): Actions {
       const instruction = visualText && withExplorationSettings(visualText, gen);
       const img = main?.image;
       if (isVisual && requiresSource && !img) return finishRetry("换版需要主图，请指定唯一的原稿");
-      if (isVisual && edit && main) {
-        jobs.delete(genNodeId);
-        return get().openImageEdit(main.id, withExplorationSettings(editPrompt, gen), undefined, scope);
-      }
       if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图");
       const retryPlan = referencePlan(upstream);
       let run;
@@ -203,11 +215,27 @@ export function createExplorationActions(context: ActionContext): Actions {
       const { cfg: aiConfig, directImage } = run;
       let model = aiConfig.imageModel;
       if (isVisual && aiConfig.enabled) {
-        try {
-          model = imageRoute(aiConfig, !!img, false, gen.frameMode === "extend").model;
-        } catch (e) {
-          return finishRetry((e as Error).message);
+        const hasImageModel = Boolean(
+          (aiConfig.platform && (gen.frameMode === "extend" ? aiConfig.platform.routes.extend : img ? aiConfig.platform.routes.edit : aiConfig.platform.routes.generate)) ||
+            (!aiConfig.platform &&
+              (gen.frameMode === "extend"
+                ? aiConfig.maskModel?.trim()
+                : (!img && aiConfig.textImageModel?.trim()) || aiConfig.imageModel?.trim())),
+        );
+        if (hasImageModel || !img || gen.frameMode === "extend") {
+          try {
+            model = imageRoute(aiConfig, !!img, false, gen.frameMode === "extend").model;
+          } catch (e) {
+            return finishRetry((e as Error).message);
+          }
+        } else {
+          model = "";
         }
+      }
+      if (isVisual && isPageRedesignRequest(instruction) && (!aiConfig.enabled || !model)) {
+        return finishRetry(
+          "页面结构与风格改版需要配置图片编辑模型（如火山方舟 Seedream 4.0、硅基流动 Qwen-Image-Edit 或 OpenAI gpt-image-1），请在右上角「模型」中开启并填写图片模型",
+        );
       }
       const allLayouts = allowedLayouts(
         gen,
@@ -259,7 +287,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         if (signal.aborted) return;
       }
       let aiPick = null;
-      if (aiConfig.enabled && !directImage) {
+      const skipRetryPlanner =
+        directImage ||
+        (isVisual &&
+          Boolean(model) &&
+          (isPageRedesignRequest(instruction) || client!.supportsMultiImageInput(aiConfig)));
+      if (aiConfig.enabled && !skipRetryPlanner) {
         notify(`正在为方向 ${curDir.label} 单独换一版…`);
         const outcome = await client!.generateDirectionsWithAi(
           {
@@ -303,12 +336,27 @@ export function createExplorationActions(context: ActionContext): Actions {
       let replacementSize: [number, number] | undefined;
       if (isVisual && (curDir.artwork.isAiGeneratedImage || (model && aiConfig.enabled))) {
         if (!aiConfig.enabled || !model) return finishRetry("请先开启生图模型，已保留原图");
+        const styleRefs = retryPhotos.filter((p) => p.image !== img);
+        const styleColorRef = retryPlan.refs.find(
+          (r) => r.image !== img && r.analyzedColors?.length,
+        );
+        const retryMoods = [...new Set([...(style?.tags || []), ...retryPlan.moods])].slice(0, 6);
+        const styleContext = {
+          styleRefCount: styleRefs.length,
+          styleRefScopes: styleRefs.map((r) => r.scope),
+          paletteName: pal?.name || styleColorRef?.analyzedPaletteName,
+          paletteColors: pal?.colors?.length ? pal.colors : styleColorRef?.analyzedColors,
+          moodTags: retryMoods,
+          styleStrength: style?.strength,
+          multiImageSupported: client!.supportsMultiImageInput(aiConfig),
+        };
         const image = await client!.generateImageWithAi(
           imageInstruction(
             visualRequest(instruction, dirIdx, nextTreat, (curDir.version ?? 1) + 1),
             scope,
             !!img,
             dirIdx,
+            styleContext,
           ),
           aiConfig,
           img,
@@ -319,7 +367,13 @@ export function createExplorationActions(context: ActionContext): Actions {
               curDir.artwork.visualTarget === "subject" ||
               curDir.artwork.visualTarget === "background",
             ratio: gen.ratio,
-            frame: img ? gen.frameMode : "crop",
+            frame: img
+              ? (gen.frameMode ??
+                (isPageRedesignRequest(instruction) || styleRefs.length > 0
+                  ? "original"
+                  : undefined))
+              : "crop",
+            styleImages: styleRefs,
           },
         );
         replacementSize = image.size;
@@ -332,7 +386,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         replacement = image.data;
         if (typeof document !== "undefined") {
           try {
-            quality = await (await import("@core/imageQuality.ts")).checkQuality(replacement, img, signal);
+            quality = await (await import("@core/imageQuality.ts")).checkQuality(
+              replacement,
+              img,
+              signal,
+              { skipOcr: isPageRedesignRequest(instruction) },
+            );
           } catch (e) {
             if (signal.aborted) return;
             return finishRetry((e as Error).message);
@@ -448,7 +507,8 @@ export function createExplorationActions(context: ActionContext): Actions {
       const lay = upstream.find((n) => n.kind === "layout");
       const style = upstream.find((n) => n.kind === "style");
 
-      const { color: colorAsset, composition: compAsset, moods, photos } = referencePlan(upstream);
+      const { color: colorAsset, composition: compAsset, moods, photos, refs: planRefs } =
+        referencePlan(upstream);
       const baseColors = pal?.colors?.length
         ? pal.colors
         : colorAsset?.analyzedColors?.length
@@ -465,7 +525,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       const resolvedMode = inferExploreMode(brief, gen);
       const isVisual = resolvedMode === "visual";
 
-      const { main, scope, edit, editPrompt, instruction: visualText, requiresSource } = visualPlan(
+      const { main, scope, instruction: visualText, requiresSource } = visualPlan(
         gen,
         brief,
         upstream,
@@ -474,11 +534,6 @@ export function createExplorationActions(context: ActionContext): Actions {
       const img = isVisual ? main?.image : sourceImage(upstream);
       if (isVisual && requiresSource && !img)
         return rejectInput("视觉处理需要主图，请将一张目标素材设为「作为主图」或「已有原稿」");
-      if (isVisual && edit && main) {
-        jobs.delete(nodeId);
-        if (automatic) return;
-        return get().openImageEdit(main.id, withExplorationSettings(editPrompt, gen), undefined, scope);
-      }
       const count = Math.max(1, Math.min(4, gen.directionCount || gen.directions?.length || 3));
       let run;
       try {
@@ -493,11 +548,32 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (isVisual && aiConfig.enabled) {
         if (!instruction.trim()) return rejectInput("请补充要生成的画面内容");
         if (!img && gen.frameMode === "extend") return rejectInput("扩图需要主图");
-        try {
-          model = imageRoute(aiConfig, !!img, false, gen.frameMode === "extend").model;
-        } catch (e) {
-          return rejectInput((e as Error).message);
+        const hasImageModel = Boolean(
+          (aiConfig.platform && (gen.frameMode === "extend" ? aiConfig.platform.routes.extend : img ? aiConfig.platform.routes.edit : aiConfig.platform.routes.generate)) ||
+            (!aiConfig.platform &&
+              (gen.frameMode === "extend"
+                ? aiConfig.maskModel?.trim()
+                : (!img && aiConfig.textImageModel?.trim()) || aiConfig.imageModel?.trim())),
+        );
+        if (hasImageModel || !img || gen.frameMode === "extend") {
+          try {
+            model = imageRoute(aiConfig, !!img, false, gen.frameMode === "extend").model;
+          } catch (e) {
+            const msg = (e as Error).message;
+            return rejectInput(
+              msg === "请先设置图片模型" && !img
+                ? "未连接主图，请先上传参考图（设为「作为主图」），或在右上角「模型」中配置文生图模型"
+                : msg,
+            );
+          }
+        } else {
+          model = "";
         }
+      }
+      if (isVisual && isPageRedesignRequest(instruction) && (!aiConfig.enabled || !model)) {
+        return rejectInput(
+          "页面结构与风格改版需要配置图片编辑模型（如火山方舟 Seedream 4.0、硅基流动 Qwen-Image-Edit 或 OpenAI gpt-image-1），请在右上角「模型」中开启并填写图片模型",
+        );
       }
       if (
         isVisual &&
@@ -599,7 +675,12 @@ export function createExplorationActions(context: ActionContext): Actions {
       const requestedTarget: VisualTarget = gen.visualTarget || "auto";
       let aiDirs = null;
       let aiError: string | undefined;
-      if (aiConfig.enabled && !directImage) {
+      const skipVisualPlanner =
+        directImage ||
+        (isVisual &&
+          Boolean(model) &&
+          (isPageRedesignRequest(instruction) || client!.supportsMultiImageInput(aiConfig)));
+      if (aiConfig.enabled && !skipVisualPlanner) {
         notify(
           `正在调用 ${aiConfig.model} 看图推演 ${count} 个${isVisual ? "纯视觉/图标" : "版式"}方向…`,
         );
@@ -638,8 +719,19 @@ export function createExplorationActions(context: ActionContext): Actions {
       const imageErrors: (string | undefined)[] = [];
       const styles = treatments(count, aiDirs);
       const reports: (QualityReport | undefined)[] = [];
-      if (isVisual && aiConfig.enabled && model && (aiDirs || directImage) && !aiError) {
+      if (isVisual && aiConfig.enabled && model && (aiDirs || skipVisualPlanner) && !aiError) {
         setRunStatus(`正在调用 ${model} 生成 ${count} 张图片…`);
+        const styleRefs = approvedPhotos.filter((p) => p.image !== img);
+        const styleColorRef = planRefs.find((r) => r.image !== img && r.analyzedColors?.length);
+        const styleContext = {
+          styleRefCount: styleRefs.length,
+          styleRefScopes: styleRefs.map((r) => r.scope),
+          paletteName: pal?.name || styleColorRef?.analyzedPaletteName,
+          paletteColors: pal?.colors?.length ? pal.colors : styleColorRef?.analyzedColors,
+          moodTags: uniqueMoodTags,
+          styleStrength: style?.strength,
+          multiImageSupported: client!.supportsMultiImageInput(aiConfig),
+        };
         const imgResults = await client!.generateImages(
           Array.from({ length: count }, (_, i) => {
             const request = visualRequest(
@@ -648,12 +740,27 @@ export function createExplorationActions(context: ActionContext): Actions {
               styles[i],
               (gen.directions?.find((d) => d.label === "ABCD"[i])?.version ?? 0) + 1,
             );
-            return imageInstruction(request, scope, !!img, i);
+            return imageInstruction(request, scope, !!img, i, styleContext);
           }),
           aiConfig,
           img,
           signal,
-          { requireSource: requiresSource, ratio: gen.ratio, frame: img ? gen.frameMode : "crop" },
+          {
+            requireSource: requiresSource,
+            ratio: gen.ratio,
+            frame: img
+              ? (gen.frameMode ??
+                (isPageRedesignRequest(instruction) || styleRefs.length > 0
+                  ? "original"
+                  : undefined))
+              : "crop",
+            styleImages: styleRefs,
+            onProgress: (done, total) => {
+              if (!signal.aborted) {
+                setRunStatus(`正在调用 ${model} 生成图片（已完成 ${done}/${total}）…`);
+              }
+            },
+          },
         );
         if (signal.aborted) return;
         model = imgResults.find((result) => result.actualModel)?.actualModel ?? model;
@@ -667,18 +774,22 @@ export function createExplorationActions(context: ActionContext): Actions {
           } else seen.add(result.data);
         }
         if (typeof document !== "undefined") {
-          setRunStatus("正在检查成图文字与画面变化…");
-          for (const [i, imgResult] of imgResults.entries()) {
-            if (!imgResult.data) continue;
-            try {
-              reports[i] = await (await import("@core/imageQuality.ts")).checkQuality(imgResult.data, img, signal);
-            } catch (e) {
-              if (signal.aborted) return;
-              imgResult.data = null;
-              imgResult.error = (e as Error).message;
-            }
-            if (signal.aborted) return;
-          }
+          const skipOcr = isPageRedesignRequest(instruction);
+          setRunStatus(skipOcr ? "正在检查成图尺寸与画面变化…" : "正在检查成图文字与画面变化…");
+          const { checkQuality } = await import("@core/imageQuality.ts");
+          await Promise.all(
+            imgResults.map(async (imgResult, i) => {
+              if (!imgResult.data) return;
+              try {
+                reports[i] = await checkQuality(imgResult.data, img, signal, { skipOcr });
+              } catch (e) {
+                if (signal.aborted) return;
+                imgResult.data = null;
+                imgResult.error = (e as Error).message;
+              }
+            }),
+          );
+          if (signal.aborted) return;
         }
         generatedImages = imgResults.map((r) => r.data);
         imgResults.forEach((result, i) => {
@@ -703,6 +814,30 @@ export function createExplorationActions(context: ActionContext): Actions {
         isVisual &&
         (requestedTarget === "subject" ||
           (requestedTarget === "auto" && isIconColorRepairIntent(brief, gen)));
+      const briefColorQuery = `${brief?.title || ""} ${brief?.text || ""} ${gen.note || ""}`;
+      const wantedIconHex = iconColorIntent ? requestedColor(briefColorQuery) : undefined;
+      const sourceIconHex =
+        main?.analyzedLock || main?.analyzedColors?.[2] || baseColors[2] || "#6247EF";
+      const sourceHue = hexToHsv(sourceIconHex).h;
+      const wantedBaseDeg = wantedIconHex
+        ? Math.round((hexToHsv(wantedIconHex).h - sourceHue + 360) % 360)
+        : undefined;
+      const iconHueSteps = wantedBaseDeg !== undefined
+        ? [wantedBaseDeg, (wantedBaseDeg + 346) % 360, (wantedBaseDeg + 14) % 360, (wantedBaseDeg + 28) % 360]
+        : [75, 155, 225, 300];
+      const iconHueLabels = wantedBaseDeg !== undefined
+        ? [
+            { name: "目标色 · 标准", rationale: "按需求将图标本体校准为目标色系，保持白色细节与背景不变" },
+            { name: "目标色 · 柔暖", rationale: "在目标色系内微调偏暖色相，保持图标主体与背景独立" },
+            { name: "目标色 · 清冷", rationale: "在目标色系内微调偏冷色相，增强清爽层次感" },
+            { name: "目标色 · 鲜亮", rationale: "在目标色系内提升饱和明度，突出图标视觉识别度" },
+          ]
+        : [
+            { name: "图标换色 · 玫红暖调", rationale: "仅改变图标本体色相为暖调玫红，背景保持中性不变" },
+            { name: "图标换色 · 活力珊瑚", rationale: "仅改变图标本体色相为暖橙珊瑚，保留高光与透明通道" },
+            { name: "图标换色 · 翠绿生态", rationale: "仅改变图标本体色相为清新翠绿，背景保持中性不变" },
+            { name: "图标换色 · 晴空蔚蓝", rationale: "仅改变图标本体色相为通透蔚蓝，保留原有立体质感" },
+          ];
 
       const sequence = gen.exploreDimension === "composition" && gen.divergence === "bold"
         ? [...layoutSequence].reverse() : layoutSequence;
@@ -715,20 +850,26 @@ export function createExplorationActions(context: ActionContext): Actions {
         const effectiveTarget: VisualTarget =
           requestedTarget !== "auto"
             ? requestedTarget
-            : usedImageGen
-              ? "both"
-              : ai?.target || (iconColorIntent ? "subject" : "both");
+            : iconColorIntent && !usedImageGen
+              ? "subject"
+              : usedImageGen
+                ? "both"
+                : ai?.target || "both";
         const iconColorMode: IconColorMode | undefined =
           isVisual && (effectiveTarget === "subject" || effectiveTarget === "both")
             ? iconColorSequence[i % iconColorSequence.length]!
             : undefined;
+        const iconHueRotate: number | undefined =
+          iconColorIntent && !usedImageGen ? iconHueSteps[i % iconHueSteps.length] : undefined;
         const th = themeSets[i % themeSets.length]!;
         const info =
-          iconColorMode && !usedImageGen
-            ? ICON_COLOR_INFO[iconColorMode]
-            : isVisual
-              ? VISUAL_TREATMENT_INFO[treat]
-              : CONCEPT_INFO[layKey];
+          iconHueRotate !== undefined
+            ? iconHueLabels[i % iconHueLabels.length]!
+            : iconColorMode && !usedImageGen
+              ? ICON_COLOR_INFO[iconColorMode]
+              : isVisual
+                ? VISUAL_TREATMENT_INFO[treat]
+                : CONCEPT_INFO[layKey];
         const aiImg = generatedImages[i];
         const previous = gen.directions?.find((d) => d.label === "ABCD"[i]);
         if (
@@ -760,10 +901,11 @@ export function createExplorationActions(context: ActionContext): Actions {
             quality: reports[i],
             isAiGeneratedImage: Boolean(aiImg),
             iconColorMode: aiImg ? undefined : iconColorMode,
-            iconTint: !aiImg && iconColorMode ? accent : undefined,
+            iconTint: !aiImg && iconColorMode ? wantedIconHex || accent : undefined,
+            iconHueRotate: aiImg ? undefined : iconHueRotate,
             layout: layKey,
             typography: gen.typography,
-            ratio: isVisual ? gen.ratio || compAsset?.analyzedRatio || "1:1" : ratio,
+            ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
             bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
             fg: th.fg,
             accent: th.accent,
@@ -842,10 +984,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         notify(
           imageErrors.length
             ? `部分方向未完成，未生成的方向保留可用旧稿（${aiError}）`
-            : aiDirs || usedImageGen
-              ? `AI 模型（${aiConfig.model}）已生成 ${count} 个差异化方向`
-              : isVisual
-                ? "已生成本机滤镜预览，未调用图片模型"
+            : isVisual && !usedImageGen
+              ? aiConfig.enabled
+                ? "未配置图片模型，当前仅生成本机滤镜预览；如需改图请在右上角「模型」中设置图片模型"
+                : "已生成本机滤镜预览，未调用图片模型"
+              : aiDirs || usedImageGen
+                ? `AI 模型（${aiConfig.model}）已生成 ${count} 个差异化方向`
                 : `已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`,
         );
       }

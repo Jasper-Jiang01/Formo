@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ImagePlus, Palette, Upload } from "lucide-react";
 import { lazy, memo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import {
   buildCssFilter,
+  computeAssetCardWidth,
   DEFAULT_ADJUSTMENTS,
   DEFAULT_CROP_STATE,
   renderAdjustedImage,
@@ -49,6 +50,10 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const [moreOpen, setMoreOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [starred, setStarred] = useState(false);
+  const [loadedSize, setLoadedSize] = useState<{
+    src: string;
+    size: [number, number];
+  } | null>(null);
 
   // Adjust panel state
   const [adjustments, setAdjustments] = useState<ImageAdjustments>(DEFAULT_ADJUSTMENTS);
@@ -74,6 +79,13 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     return board?.kind === "style" && !board.collapsed;
   });
   const shortImageName = (node.name || "当前参考图").replace(/\.[^.]+$/, "");
+  const imageSize: [number, number] | undefined =
+    node.analyzedSize && node.analyzedSize[0] > 0 && node.analyzedSize[1] > 0
+      ? node.analyzedSize
+      : loadedSize && loadedSize.src === node.image
+        ? loadedSize.size
+        : undefined;
+  const cardWidth = computeAssetCardWidth(imageSize, node.width);
 
   const togglePanel = (mode: Exclude<AssetPanelMode, null>) => {
     setEyedropperActive(false);
@@ -237,6 +249,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
         headerRight={headerRight}
         customToolbar={customToolbar}
         disableEditDialog
+        widthOverride={node.image ? cardWidth : undefined}
         onQuickExtend={() => startExploreFromAsset(node.id)}
         quickExtendTitle="基于此参考图连接探索"
       >
@@ -255,12 +268,17 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
         >
           {node.image ? (
             <div>
-              {/* Full-bleed image stage with live adjust / crop / eyedropper overlays */}
+              {/* Full-bleed image stage adapted to natural aspect ratio so the entire image is visible */}
               <div
                 onMouseMove={(e) => void handleEyedropperMove(e)}
                 onMouseLeave={() => setEyedropperPreview(null)}
                 onClick={(e) => void handleEyedropperClick(e)}
-                className={`relative h-[248px] w-full overflow-hidden bg-well ${
+                style={
+                  imageSize
+                    ? { aspectRatio: `${imageSize[0]} / ${imageSize[1]}` }
+                    : undefined
+                }
+                className={`relative w-full overflow-hidden bg-well ${
                   eyedropperActive ? "nodrag nopan cursor-crosshair" : ""
                 }`}
               >
@@ -268,8 +286,21 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   src={node.image}
                   alt={node.name || "参考图"}
                   draggable={false}
+                  onLoad={(e) => {
+                    const { naturalWidth, naturalHeight } = e.currentTarget;
+                    if (naturalWidth > 0 && naturalHeight > 0 && node.image) {
+                      setLoadedSize((prev) =>
+                        prev &&
+                        prev.src === node.image &&
+                        prev.size[0] === naturalWidth &&
+                        prev.size[1] === naturalHeight
+                          ? prev
+                          : { src: node.image!, size: [naturalWidth, naturalHeight] },
+                      );
+                    }
+                  }}
                   style={{ filter: imageFilter, transform: imageTransform }}
-                  className="block h-full w-full object-cover transition-[filter,transform] duration-150"
+                  className="block h-auto w-full transition-[filter,transform] duration-150"
                 />
 
                 {/* 04.03.05 Isolated single-image edit indicator when inside a Moodboard */}
@@ -299,7 +330,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 {eyedropperActive && eyedropperPreview && (
                   <div
                     style={{
-                      left: Math.min(210, Math.max(12, eyedropperPreview.x + 12)),
+                      left: Math.min(Math.max(12, cardWidth - 110), Math.max(12, eyedropperPreview.x + 12)),
                       top: Math.max(10, eyedropperPreview.y - 34),
                     }}
                     className="pointer-events-none absolute inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-[#141413]/95 px-2.5 py-1 font-mono text-[11px] font-medium text-ink shadow-xl"

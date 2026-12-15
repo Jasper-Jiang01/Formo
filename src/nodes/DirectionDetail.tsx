@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { layerShortLabel } from "@core/commandBar.ts";
 import { LAYER_LABELS, renderArtworkSvg, type LayerKey } from "@core/posterSvg.ts";
+import { ArtworkStage } from "./DirectionTile.tsx";
 import type { CanvasNode, DirectionItem } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
@@ -88,14 +89,14 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                   className={`nodrag nopan overflow-hidden rounded-2xl border bg-well transition ${
                     activeLayer ? "border-[#31d1e9]/60" : "border-line"
                   } ${grayscale ? "grayscale" : ""}`}
-                  dangerouslySetInnerHTML={{
-                    __html: renderArtworkSvg(
-                      focusedDir.artwork,
-                      activeLayer,
-                      `gen-focus-${node.id}-${focusedIdx}`,
-                    ).replace("<svg ", '<svg style="width:100%;height:auto;display:block" '),
-                  }}
-                />
+                >
+                  <ArtworkStage
+                    artwork={focusedDir.artwork}
+                    alt={focusedDir.concept || "方向预览"}
+                    scope={`gen-focus-${node.id}-${focusedIdx}`}
+                    activeLayer={activeLayer}
+                  />
+                </div>
                 {canPickLayer && (
                   <div className="nodrag nopan mt-2 flex flex-wrap items-center justify-center gap-1">
                     {(["cta", "title", "sub", "badge", "bg"] as LayerKey[]).map((key) => {

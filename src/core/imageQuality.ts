@@ -193,6 +193,7 @@ export async function checkQuality(
   output: string,
   source: string | undefined,
   signal: AbortSignal,
+  options?: { skipOcr?: boolean },
 ): Promise<QualityReport> {
   const report: QualityReport = { ocr: "unavailable", added: 0, warnings: [] };
   const [image, original] = await Promise.all([
@@ -219,6 +220,7 @@ export async function checkQuality(
     }
     if (before.every((v, i) => after[i] === v)) report.warnings.push("与原图几乎相同");
   }
+  if (options?.skipOcr) return report;
   try {
     const [prev, next] = await Promise.all([
       original && source ? scan(source, original, signal) : [],

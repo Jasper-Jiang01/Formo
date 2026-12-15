@@ -1,23 +1,12 @@
 import { useMemo } from "react";
 import type { CanvasNode } from "@core/types.ts";
 import { useReactFlow } from "@xyflow/react";
-import { Minus, Moon, Plus, Sun } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 interface BottomDockProps {
   onFit: () => void;
-}
-
-function JadeFlowerIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="h-3.5 w-3.5 text-jade">
-      <circle cx="8" cy="4.2" r="2.2" fill="currentColor" />
-      <circle cx="11.8" cy="8" r="2.2" fill="currentColor" opacity="0.82" />
-      <circle cx="8" cy="11.8" r="2.2" fill="currentColor" />
-      <circle cx="4.2" cy="8" r="2.2" fill="currentColor" opacity="0.82" />
-    </svg>
-  );
 }
 
 function CanvasMinimap({
@@ -124,18 +113,12 @@ export function CanvasControls({ onFit }: BottomDockProps) {
   const { zoomIn, zoomOut } = useReactFlow();
   const scale = useCanvasStore((s) => s.scale);
   const pan = useCanvasStore((s) => s.pan);
-  const theme = useCanvasStore((s) => s.theme);
-  const toggleTheme = useCanvasStore((s) => s.toggleTheme);
-  const aiConfig = useCanvasStore((s) => s.aiConfig);
-  const mode = useCanvasStore((s) => s.serviceMode);
-  const available = useCanvasStore((s) => s.service?.usage.available);
-  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const nodes = useCanvasStore((s) => s.nodes);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
 
   return (
     <>
-      {/* FLORA-style Bottom-Left: Live Minimap + Theme Toggle + Status Pill */}
+      {/* FLORA-style Bottom-Left: Live Minimap */}
       <div className="fixed bottom-2.5 left-2.5 z-20 flex items-end gap-1.5">
         <CanvasMinimap
           nodes={nodes}
@@ -144,33 +127,6 @@ export function CanvasControls({ onFit }: BottomDockProps) {
           scale={scale}
           onFit={onFit}
         />
-
-        <Tooltip label={theme === "dark" ? "切换浅色模式" : "切换暗色模式"} side="top">
-          <button
-            onClick={toggleTheme}
-            aria-label="切换主题"
-            className="altera-glass grid h-9 w-9 place-items-center rounded-2xl border border-line text-ink-2 transition hover:border-line-strong hover:text-ink"
-          >
-            {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-        </Tooltip>
-
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="altera-floating-panel hidden h-9 items-center gap-2 rounded-2xl border border-line px-3 text-xs transition hover:border-line-strong sm:inline-flex"
-        >
-          <JadeFlowerIcon />
-          <span className="font-medium text-ink-2 tabular-nums">{nodes.length} 节点</span>
-          <span className="h-3 w-px bg-line" />
-          <span className="font-medium text-jade">
-            {aiConfig.enabled
-              ? mode === "smart"
-                ? "余 " + (available ?? 0) + " 点"
-                : "开发者"
-              : "本机处理"}
-          </span>
-        </button>
       </div>
 
       {/* Bottom Right: FLORA-style Compact Zoom Pill */}

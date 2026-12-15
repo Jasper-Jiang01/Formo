@@ -36,13 +36,13 @@ export function estimateAssetCardHeight(node: CanvasNode): number {
   const width = Math.max(node.width || 240, 200);
   if (node.analyzedSize && node.analyzedSize[0] > 0 && node.analyzedSize[1] > 0) {
     const ratio = node.analyzedSize[1] / node.analyzedSize[0];
-    const clamped = Math.max(0.45, Math.min(1.5, ratio));
+    const clamped = Math.max(0.45, Math.min(2.4, ratio));
     return Math.round(width * clamped + 32);
   }
   if (node.analyzedRatio) {
     const [w, h] = node.analyzedRatio.split(":").map(Number);
     if (w && h) {
-      const clamped = Math.max(0.45, Math.min(1.5, h / w));
+      const clamped = Math.max(0.45, Math.min(2.4, h / w));
       return Math.round(width * clamped + 32);
     }
   }

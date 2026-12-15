@@ -903,19 +903,36 @@ test("缺失主图、只作参考、断线和多个主图均不能偷偷文生�
   assert.match(outcome.error, /原图/);
   assert.equal(calls.length, 0);
 });
-test("只改主体时首次和换版都先进入涂抹面板，不直接调用规划或生图", async () => {
-  cloud(true);
+test("只改主体时点击开始探索和换版直接在探索卡生成，不强行弹出精准修图弹窗", async () => {
+  S.setState({ aiConfig: { ...state().aiConfig, enabled: false } });
   patch(6, {
     mode: "visual",
     visualTarget: "subject",
+    note: "图标颜色修改",
     directions: gen().directions.map((d) => ({ ...d, artwork: { ...d.artwork, mode: "visual" } })),
   });
   await state().runExplore(6);
-  assert.equal(state().imageEdit.scope, "subject");
-  state().closeImageEdit();
+  assert.equal(state().imageEdit, null);
+  assert.ok(gen().directions.length >= 1);
+  assert.equal(gen().directions[0].artwork.mode, "visual");
   await state().retryDirectionSlot(6, 0);
-  assert.equal(state().imageEdit.scope, "subject");
+  assert.equal(state().imageEdit, null);
   assert.equal(calls.length, 0);
+});
+test("需求节点写改变图标颜色时，严格只改变图标色相并保持中性背景不变", async () => {
+  cloud(true);
+  S.setState({ aiConfig: { ...state().aiConfig, imageModel: "" } });
+  patch(1, { title: "改变图标颜色", text: "改变图标颜色", lockedFacts: undefined });
+  patch(6, { mode: "visual", note: "", visualTarget: "auto" });
+  await state().runExplore(6);
+  assert.equal(gen().status, "ready");
+  const hues = new Set(gen().directions.map((d) => d.artwork.iconHueRotate));
+  assert.equal(hues.size, gen().directions.length);
+  for (const d of gen().directions) {
+    assert.equal(d.artwork.visualTarget, "subject");
+    assert.equal(d.artwork.bg, "#161615");
+    assert.match(renderArtworkSvg(d.artwork), /feColorMatrix type="hueRotate"/);
+  }
 });
 test("首次和换版共用受约束的图片请求，规划模型不能插入改背景或加字指令", async () => {
   cloud(true);
@@ -948,13 +965,20 @@ test("首次和换版共用受约束的图片请求，规划模型不能插入�
     assert.doesNotMatch(renderArtworkSvg(d.artwork), /<text\b/);
   }
 });
-test("无模型、全部图片失败与空返回都不会用滤镜冒充成稿", async () => {
+test("无主图且无图片模型、全部图片失败与空返回都不会用滤镜冒充成稿", async () => {
   cloud(false);
-  patch(6, { mode: "visual", directions: [] });
+  S.setState({ edges: [{ from: 1, to: 6 }] });
+  patch(6, { mode: "visual", note: "生成一张图标", directions: [] });
   await state().runExplore(6);
   assert.equal(calls.length, 0);
-  assert.match(gen().lastRunMeta.error, /图片模型/);
+  assert.match(gen().lastRunMeta.error, /图片模型|文生图/);
   cloud(true);
+  S.setState({
+    edges: [
+      { from: 1, to: 6 },
+      { from: 2, to: 6 },
+    ],
+  });
   const normal = respond;
   respond = (req) =>
     req.endpointPath === "/chat/completions" ? normal(req) : Response.json({ data: [] });
@@ -1272,9 +1296,17 @@ test("智能选模仅发送主图，精修先进入选区界面，拒绝不会�
     delete globalThis.document;
   }
   patch(6, { imageTask: undefined, note: "把杯子改成红色，背景不变" });
-  await state().runExplore(6);
-  assert.equal(state().imageEdit.scope, "subject");
-  assert.equal(calls.length, 0);
+  replace("document", {});
+  try {
+    const task = state().runExplore(6);
+    assert.equal(state().imageEdit, null);
+    assert.ok(state().approval);
+    state().approval.resolve(false);
+    await task;
+    assert.equal(calls.length, 0);
+  } finally {
+    delete globalThis.document;
+  }
 });
 test("智能海报按需选择读图模型，用户去掉可选图片后遵循已确认报价", async () => {
   managed();

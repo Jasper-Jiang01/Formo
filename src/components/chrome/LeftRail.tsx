@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { CollectionList } from "./CollectionList.tsx";
+import { NODE_ICON_SRC, NodePreviewCard } from "./NodePreviewCard.tsx";
 import {
   Bookmark,
   Box,
@@ -52,6 +54,7 @@ export function LeftRail() {
   const exportRecipe = useCanvasStore((s) => s.exportRecipe);
   const toolMode = useCanvasStore((s) => s.toolMode);
   const setToolMode = useCanvasStore((s) => s.setToolMode);
+  const [hoveredKind, setHoveredKind] = useState<Kind | null>(null);
 
   const renderGroup = (title: string, kinds: Kind[]) => (
     <div className="mt-3.5">
@@ -61,22 +64,39 @@ export function LeftRail() {
       <div className="flex flex-col gap-0.5">
         {kinds.map((k) => {
           const meta = NODE_META[k];
+          const iconSrc = NODE_ICON_SRC[k];
           const Icon = KIND_ICON[k];
           return (
             <button
               key={k}
-              onClick={() => addNode(k)}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-fill-hover"
+              onClick={() => {
+                setHoveredKind(null);
+                addNode(k);
+              }}
+              onMouseEnter={() => setHoveredKind(k)}
+              onFocus={() => setHoveredKind(k)}
+              className={`group/item flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition ${
+                hoveredKind === k ? "bg-fill-hover" : "hover:bg-fill-hover"
+              }`}
             >
-              <span
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg"
-                style={{
-                  background: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
-                  color: meta.color,
-                }}
-              >
-                <Icon className="h-3.5 w-3.5" />
-              </span>
+              {iconSrc ? (
+                <img
+                  src={iconSrc}
+                  alt={meta.label}
+                  draggable={false}
+                  className="h-8 w-8 shrink-0 rounded-[9px] object-contain shadow-sm transition-transform duration-200 group-hover/item:scale-105"
+                />
+              ) : (
+                <span
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px]"
+                  style={{
+                    background: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
+                    color: meta.color,
+                  }}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+              )}
               <span className="min-w-0">
                 <span className="block text-[13px] font-medium text-ink">{meta.label}</span>
                 <span className="block truncate text-[11px] text-muted">{meta.tip}</span>
@@ -193,7 +213,11 @@ export function LeftRail() {
 
       {/* Floating Node & Techniques Picker Popover */}
       {drawerOpen && (
-        <aside className="altera-glass fixed top-1/2 left-[66px] z-30 max-h-[76vh] w-[292px] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5">
+        <>
+          <aside
+            onMouseLeave={() => setHoveredKind(null)}
+            className="altera-glass altera-panel-enter fixed top-1/2 left-[66px] z-30 max-h-[76vh] w-[292px] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5"
+          >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 rounded-xl bg-well p-0.5 text-xs">
               <button
@@ -326,6 +350,8 @@ export function LeftRail() {
             </div>
           )}
         </aside>
+        {drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
+        </>
       )}
     </>
   );
