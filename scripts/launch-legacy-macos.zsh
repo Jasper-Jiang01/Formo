@@ -29,7 +29,7 @@ if ! canvas_ready; then
   if ! node -e 'process.exit(typeof require("node:module").stripTypeScriptTypes === "function" ? 0 : 1)' 2>/dev/null;then
     print '需要支持 stripTypeScriptTypes 的 Node.js，建议安装 Node.js 22.23 或 24。'; exit 1
   fi
-  PORT=5178 node server.mjs > logs/canvas.log 2>&1 &
+  PORT=5178 node legacy/server.mjs > logs/canvas.log 2>&1 &
   owned+=($!)
   for i in {1..30}; do if canvas_ready; then break;fi;sleep 0.4;done
   if ! canvas_ready;then print '画布启动失败，请查看 logs/canvas.log';exit 1;fi

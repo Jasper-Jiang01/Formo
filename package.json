@@ -9,7 +9,7 @@
     "start:api": "node --env-file-if-exists=.env.local server/start.ts",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5179",
-    "dev:legacy": "node server.mjs",
+    "dev:legacy": "node legacy/server.mjs",
     "test": "node --test tests/*.test.ts tests/*.test.mjs",
     "eval:models": "node scripts/evaluate-models.mjs",
     "typecheck": "tsc --noEmit"

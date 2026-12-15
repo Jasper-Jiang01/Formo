@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 5178);
 
 const MIME_TYPES = {
@@ -99,7 +100,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // 1) 实时剥离 TypeScript 类型，直接提供真实 M1 核心引擎模块
     if (reqUrl.startsWith('/src/')) {
-      const filePath = safeResolve(__dirname, reqUrl);
+      const filePath = safeResolve(REPO_ROOT, reqUrl);
       if (!filePath || !filePath.endsWith('.ts')) {
         res.writeHead(404);
         res.end('Not Found');
