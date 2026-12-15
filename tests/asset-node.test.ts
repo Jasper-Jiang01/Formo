@@ -10,6 +10,8 @@ import {
   formatBorrowCtaLabel,
   hasNonDefaultAdjustments,
 } from "../src/core/assetTransforms.ts";
+import { buildGeneRecipe } from "../src/core/references.ts";
+import type { CanvasNode } from "../src/core/types.ts";
 
 test("buildCssFilter generates expected CSS filter string and detects changes", () => {
   assert.equal(hasNonDefaultAdjustments(DEFAULT_ADJUSTMENTS), false);
@@ -64,4 +66,69 @@ test("computeAssetCardWidth adapts to portrait, square, and landscape image size
   assert.ok(w43 > ASSET_CARD_MIN_WIDTH && w43 < w169);
   assert.ok(w169 > w43 && w169 <= ASSET_CARD_MAX_WIDTH);
   assert.equal(wUltraWide, ASSET_CARD_MAX_WIDTH);
+});
+
+test("buildGeneRecipe attributes dimensions to upstream nodes and flags conflicts", () => {
+  const assetA: CanvasNode = {
+    id: 1,
+    kind: "asset",
+    x: 0,
+    y: 0,
+    width: 260,
+    name: "落日照片.png",
+    image: "data:image/png;base64,a",
+    role: "只作参考",
+    dimensions: ["palette", "mood"],
+    analyzedColors: ["#FF6B35", "#2B193D"],
+  };
+  const assetB: CanvasNode = {
+    id: 2,
+    kind: "asset",
+    x: 0,
+    y: 300,
+    width: 260,
+    name: "演出海报.jpg",
+    image: "data:image/png;base64,b",
+    role: "只作参考",
+    dimensions: ["composition", "palette"],
+    analyzedColors: ["#111111", "#EEEEEE"],
+  };
+  const assetC: CanvasNode = {
+    id: 3,
+    kind: "asset",
+    x: 0,
+    y: 600,
+    width: 260,
+    name: "旧唱片封套.webp",
+    image: "data:image/png;base64,c",
+    role: "只作参考",
+    dimensions: ["texture"],
+  };
+
+  const recipe = buildGeneRecipe([assetA, assetB, assetC]);
+  assert.deepEqual(
+    recipe.map((s) => ({ dim: s.dim, sourceName: s.sourceName, conflictCount: s.conflictCount })),
+    [
+      { dim: "palette", sourceName: "落日照片", conflictCount: 2 },
+      { dim: "composition", sourceName: "演出海报", conflictCount: 0 },
+      { dim: "texture", sourceName: "旧唱片封套", conflictCount: 0 },
+      { dim: "mood", sourceName: "落日照片", conflictCount: 0 },
+    ],
+  );
+
+  // Explicit palette node overrides asset palette conflict
+  const paletteNode: CanvasNode = {
+    id: 4,
+    kind: "palette",
+    x: 0,
+    y: 900,
+    width: 300,
+    name: "品牌主色",
+    colors: ["#6247EF", "#EEF0FF"],
+  };
+  const withPalette = buildGeneRecipe([assetA, assetB, paletteNode]);
+  const palSlot = withPalette.find((s) => s.dim === "palette");
+  assert.equal(palSlot?.sourceName, "品牌主色");
+  assert.equal(palSlot?.sourceKind, "palette");
+  assert.equal(palSlot?.conflictCount, 0);
 });

@@ -83,7 +83,12 @@ export function ProjectTile({
   const action = "flex w-full items-center gap-2 rounded-lg px-3 py-2 hover:bg-fill-hover";
   return (
     <article
-      className={`group relative flex min-w-0 gap-1 ${list ? "items-center border-b border-line py-3" : "items-end"}`}
+      onClick={() => {
+        if (!editing && !menu) onOpen();
+      }}
+      className={`group relative flex min-w-0 gap-1 ${
+        !editing ? "cursor-pointer" : ""
+      } ${list ? "items-center border-b border-line py-3" : "items-end"}`}
     >
       <div className={`flex min-w-0 flex-1 ${list ? "items-center gap-4" : "flex-col gap-3"}`}>
         {!list && <ProjectCover project={project} />}
@@ -108,6 +113,7 @@ export function ProjectTile({
               autoFocus
               aria-label="项目名称"
               defaultValue={project.name}
+              onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
               onBlur={(e) => {
                 const name = e.currentTarget.value.trim();
@@ -124,8 +130,11 @@ export function ProjectTile({
           ) : (
             <button
               type="button"
-              className="block w-full truncate text-left text-sm font-medium after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-accent"
-              onClick={onOpen}
+              className="block w-full cursor-pointer truncate text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen();
+              }}
             >
               {project.name}
             </button>
@@ -135,12 +144,18 @@ export function ProjectTile({
           </div>
         </div>
       </div>
-      <div className={`flex ${list ? "relative" : "absolute right-0 bottom-3"}`}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-10 flex ${list ? "" : "absolute right-0 bottom-3"}`}
+      >
         <button
           type="button"
           aria-label={favorite ? "取消收藏" : "收藏项目"}
           aria-pressed={favorite}
-          onClick={onFavorite}
+          onClick={(e) => {
+            e.stopPropagation();
+            onFavorite();
+          }}
           className="grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-fill-hover aria-pressed:text-ink"
         >
           <Star size={15} fill={favorite ? "currentColor" : "none"} />
@@ -148,6 +163,7 @@ export function ProjectTile({
         <Popover.Root open={menu} onOpenChange={setMenu}>
           <Popover.Trigger
             aria-label="项目操作"
+            onClick={(e) => e.stopPropagation()}
             className="grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-fill-hover"
           >
             <Ellipsis size={18} />
@@ -156,6 +172,7 @@ export function ProjectTile({
             <Popover.Content
               align="end"
               sideOffset={4}
+              onClick={(e) => e.stopPropagation()}
               className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-[13px] text-ink"
               onCloseAutoFocus={(e) => {
                 if (editing) e.preventDefault();

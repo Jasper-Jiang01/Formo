@@ -127,3 +127,124 @@ export function referencePlan(upstream: CanvasNode[]) {
   });
   return { color, composition, moods, photos, refs };
 }
+
+export interface GeneRecipeSlot {
+  dim: BorrowDimension | "subject";
+  label: string;
+  sourceName: string;
+  sourceNodeId?: number;
+  sourceKind: "asset" | "palette" | "style";
+  conflictCount: number;
+  colors?: string[];
+}
+
+function shortNodeName(name?: string, fallback = "参考图"): string {
+  const clean = (name || fallback).replace(/\.[^.]+$/, "").trim();
+  return clean.length > 10 ? `${clean.slice(0, 9)}…` : clean;
+}
+
+/**
+ * Summarizes which upstream node contributes each visual gene (配色 / 构图 / 质感 / 情绪 / 主图)
+ * strictly from the connected upstream list (WYSIWYG).
+ */
+export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
+  const slots: GeneRecipeSlot[] = [];
+  const paletteNode = upstream.find((n) => n.kind === "palette" && n.colors?.length);
+  const assets = upstream.filter(
+    (n) => n.kind === "asset" && Boolean(n.image) && n.role !== "Logo",
+  );
+  const styleNode = upstream.find((n) => n.kind === "style" && n.images?.length);
+
+  // Build unified candidate list preserving node attribution
+  type Candidate = {
+    nodeId: number;
+    kind: "asset" | "style";
+    name: string;
+    role?: string;
+    dimensions: BorrowDimension[];
+    colors?: string[];
+  };
+  const candidates: Candidate[] = assets.map((n) => ({
+    nodeId: n.id,
+    kind: "asset",
+    name: shortNodeName(n.name, "参考图"),
+    role: n.role,
+    dimensions: n.dimensions ?? defaultDimensions,
+    colors: n.analyzedColors,
+  }));
+  if (styleNode) {
+    const items = boardItems(styleNode);
+    const seenImgs = new Set(assets.map((a) => a.image));
+    for (const item of items) {
+      if (seenImgs.has(item.image)) continue;
+      candidates.push({
+        nodeId: styleNode.id,
+        kind: "style",
+        name: shortNodeName(item.name || styleNode.name, "情绪板"),
+        role: item.role,
+        dimensions: item.dimensions ?? defaultDimensions,
+        colors: item.analyzedColors,
+      });
+    }
+  }
+
+  // 1. Subject / main image slot if explicitly assigned
+  const subject =
+    candidates.find((c) => c.role === "已有原稿") ??
+    candidates.find((c) => c.role === "作为主图");
+  if (subject) {
+    slots.push({
+      dim: "subject",
+      label: subject.role === "已有原稿" ? "原稿" : "主图",
+      sourceName: subject.name,
+      sourceNodeId: subject.nodeId,
+      sourceKind: subject.kind,
+      conflictCount: 0,
+    });
+  }
+
+  // 2. Palette slot (explicit palette node takes precedence over asset palette)
+  if (paletteNode) {
+    slots.push({
+      dim: "palette",
+      label: BORROW_DIMENSION_META.palette.short,
+      sourceName: shortNodeName(paletteNode.name, "独立色板"),
+      sourceNodeId: paletteNode.id,
+      sourceKind: "palette",
+      conflictCount: 0,
+      colors: paletteNode.colors?.slice(0, 4),
+    });
+  } else {
+    const palMatches = candidates.filter((c) => c.dimensions.includes("palette"));
+    if (palMatches.length > 0) {
+      const first = palMatches[0]!;
+      slots.push({
+        dim: "palette",
+        label: BORROW_DIMENSION_META.palette.short,
+        sourceName: first.name,
+        sourceNodeId: first.nodeId,
+        sourceKind: first.kind,
+        conflictCount: palMatches.length > 1 ? palMatches.length : 0,
+        colors: first.colors?.slice(0, 4),
+      });
+    }
+  }
+
+  // 3. Remaining borrow dimensions: composition, texture, mood
+  const restDims: BorrowDimension[] = ["composition", "texture", "mood"];
+  for (const dim of restDims) {
+    const matches = candidates.filter((c) => c.dimensions.includes(dim));
+    if (matches.length === 0) continue;
+    const first = matches[0]!;
+    slots.push({
+      dim,
+      label: BORROW_DIMENSION_META[dim].short,
+      sourceName: first.name,
+      sourceNodeId: first.nodeId,
+      sourceKind: first.kind,
+      conflictCount: matches.length > 1 ? matches.length : 0,
+    });
+  }
+
+  return slots;
+}

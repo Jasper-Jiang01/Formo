@@ -12,6 +12,7 @@ import {
   type ImageAdjustments,
   type ImageCropState,
 } from "@core/assetTransforms.ts";
+import { BORROW_DIMENSION_META, type BorrowDimension } from "@core/types.ts";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
@@ -373,6 +374,77 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
                 </button>
               </div>
+
+              {/* Always-visible Borrow Dimension Gene Capsules */}
+              {node.role !== "Logo" && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="nodrag nopan flex flex-wrap items-center gap-1 border-t border-line/70 bg-well/45 px-2.5 py-2"
+                >
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const nextRole =
+                        node.role === "作为主图" || node.role === "已有原稿"
+                          ? "只作参考"
+                          : "作为主图";
+                      const nextLabel = nextRole === "只作参考" ? "仅作参考" : "作为主图";
+                      updateNode(node.id, { role: nextRole }, `已切换为「${nextLabel}」`);
+                    }}
+                    title={
+                      node.role === "作为主图" || node.role === "已有原稿"
+                        ? "当前图片将作为主体进入画面，点击切回「仅参考」"
+                        : "默认仅借用已点亮的风格维度，不将原图主体直接放入成稿；点击切为「主图」"
+                    }
+                    className={`nodrag nopan mr-0.5 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-md border px-1.5 text-[10px] font-medium transition ${
+                      node.role === "作为主图" || node.role === "已有原稿"
+                        ? "border-amber-400/45 bg-amber-500/15 text-amber-200 hover:border-amber-300/70"
+                        : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
+                    }`}
+                  >
+                    {node.role === "已有原稿"
+                      ? "原稿"
+                      : node.role === "作为主图"
+                        ? "主图"
+                        : "仅参考"}
+                  </button>
+                  {(Object.keys(BORROW_DIMENSION_META) as BorrowDimension[]).map((dim) => {
+                    const active = activeDims.includes(dim);
+                    return (
+                      <button
+                        key={dim}
+                        type="button"
+                        aria-pressed={active}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleAssetDimension(node.id, dim);
+                        }}
+                        title={
+                          active
+                            ? `已启用借鉴「${BORROW_DIMENSION_META[dim].label}」，点击关闭`
+                            : `点击启用借鉴「${BORROW_DIMENSION_META[dim].label}」`
+                        }
+                        className={`nodrag nopan inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-medium transition active:scale-95 ${
+                          active
+                            ? "border-[#31d1e9]/55 bg-[#31d1e9]/15 text-[#b2f2ed] hover:bg-[#31d1e9]/25"
+                            : "border-line bg-surface/60 text-muted hover:border-line-strong hover:text-ink-2"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            active ? "bg-[#31d1e9]" : "bg-muted/40"
+                          }`}
+                        />
+                        {BORROW_DIMENSION_META[dim].short}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
             /* 04.02.00 Empty Upload State & 04.02.01 Drag-Over State */

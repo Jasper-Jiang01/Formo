@@ -2,16 +2,19 @@ import {
   AlertTriangle,
   BookmarkPlus,
   Eye,
+  GitMerge,
   Loader2,
   SlidersHorizontal,
   Sparkles,
   Square,
+  X,
 } from "lucide-react";
 import { lazy, memo, useEffect, useMemo, useState, useTransition } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { sameDirection } from "@core/directions.ts";
+import { buildGeneRecipe } from "@core/references.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -26,6 +29,10 @@ const DirectionDetail = lazy(() => import("./DirectionDetail.tsx"));
 export const GenerateNode = memo(function GenerateNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const crossMix = useCanvasStore((s) => s.crossMix);
+  const setMixSelection = useCanvasStore((s) => s.setMixSelection);
+  const clearCrossMix = useCanvasStore((s) => s.clearCrossMix);
+  const composeCrossBranchMix = useCanvasStore((s) => s.composeCrossBranchMix);
+  const selectNode = useCanvasStore((s) => s.selectNode);
   const runExplore = useCanvasStore((s) => s.runExplore);
   const cancelExplore = useCanvasStore((s) => s.cancelExplore);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
@@ -39,6 +46,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const [grayscale, setGrayscale] = useState(false);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [mixBarOpen, setMixBarOpen] = useState(false);
 
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
@@ -66,7 +74,33 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     EXPLORE_DIMENSIONS.find((d) => d.id === dimension)?.label || "智能发散";
   const showConfigPanel = !isRunning && (!hasDirections || configOpen);
   const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
-  const briefTitle = useCanvasStore((s) => inputs(s).find((n) => n.kind === "brief")?.title);
+  const upstreamNodes = useCanvasStore(inputs);
+  const briefTitle = upstreamNodes.find((n) => n.kind === "brief")?.title;
+  const geneRecipe = useMemo(() => buildGeneRecipe(upstreamNodes), [upstreamNodes]);
+  const editableDirections = useMemo(
+    () =>
+      directions
+        .map((dir, idx) => ({ dir, idx }))
+        .filter(({ dir }) => !dir.artwork.isAiGeneratedImage && !dir.artwork.nativeSize),
+    [directions],
+  );
+  const canCrossMix = directions.length >= 2 && editableDirections.length >= 1;
+  const hasNodeMixSelection =
+    crossMix.layout?.nodeId === node.id || crossMix.color?.nodeId === node.id;
+  const showMixBar = canCrossMix && (mixBarOpen || hasNodeMixSelection);
+
+  const toggleMixBar = () => {
+    if (showMixBar) {
+      setMixBarOpen(false);
+      if (hasNodeMixSelection) clearCrossMix();
+      return;
+    }
+    setMixBarOpen(true);
+    const firstEditable = editableDirections[0]?.idx ?? 0;
+    const secondIdx = directions.length > 1 ? (firstEditable === 0 ? 1 : 0) : firstEditable;
+    if (!crossMix.layout) setMixSelection(node.id, "keep", firstEditable);
+    if (!crossMix.color) setMixSelection(node.id, "borrow", secondIdx);
+  };
   const focusedDir =
     focusedIdx !== null && directions[focusedIdx] ? directions[focusedIdx]! : null;
   const hasWideDirections =
@@ -239,6 +273,21 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               </div>
 
               <div className="flex items-center gap-1.5">
+                {canCrossMix && (
+                  <button
+                    type="button"
+                    onClick={toggleMixBar}
+                    aria-pressed={showMixBar}
+                    className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] font-medium transition ${
+                      showMixBar
+                        ? "border-[#31d1e9]/70 bg-[#172e30] text-[#b2f2ed]"
+                        : "border-accent/40 bg-accent/14 text-accent-bright hover:bg-accent/24"
+                    }`}
+                  >
+                    <GitMerge className="h-3 w-3" />
+                    跨稿混搭
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -269,6 +318,58 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                 </button>
               </div>
             </div>
+
+            {/* Upstream Gene Recipe Strip (Strict WYSIWYG attribution) */}
+            {geneRecipe.length > 0 && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="nodrag nopan mb-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-well/55 px-2.5 py-1.5"
+              >
+                <span className="text-[10.5px] font-medium text-muted">基因配方</span>
+                {geneRecipe.map((slot) => (
+                  <button
+                    key={`${slot.dim}-${slot.sourceNodeId ?? slot.sourceName}`}
+                    type="button"
+                    onClick={() => {
+                      if (slot.sourceNodeId !== undefined) selectNode(slot.sourceNodeId);
+                    }}
+                    title={
+                      slot.conflictCount > 1
+                        ? `有 ${slot.conflictCount} 张上游参考同时启用了「${slot.label}」，当前优先取「${slot.sourceName}」；点击上游卡片可调整维度开关`
+                        : `「${slot.label}」来自「${slot.sourceName}」，点击定位该上游节点`
+                    }
+                    className={`inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] transition ${
+                      slot.conflictCount > 1
+                        ? "border-amber-400/45 bg-amber-500/12 text-amber-200 hover:border-amber-300/70"
+                        : slot.dim === "subject"
+                          ? "border-accent-bright/40 bg-accent/14 text-accent-bright hover:border-accent-bright/70"
+                          : "border-line bg-surface/90 text-ink-2 hover:border-line-strong hover:text-ink"
+                    }`}
+                  >
+                    <span className="font-medium text-ink">{slot.label}</span>
+                    <span className="text-muted">←</span>
+                    <span className="max-w-[84px] truncate">{slot.sourceName}</span>
+                    {slot.colors && slot.colors.length > 0 && (
+                      <span className="ml-0.5 inline-flex items-center -space-x-0.5">
+                        {slot.colors.slice(0, 3).map((hex, i) => (
+                          <span
+                            key={`${hex}-${i}`}
+                            className="h-2.5 w-2.5 rounded-full border border-black/40"
+                            style={{ background: hex }}
+                          />
+                        ))}
+                      </span>
+                    )}
+                    {slot.conflictCount > 1 && (
+                      <span className="rounded bg-amber-400/20 px-1 text-[9.5px] font-medium text-amber-200">
+                        等{slot.conflictCount}张
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {node.stale && node.status !== "error" && (
               <div className="nodrag nopan mb-2.5 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
@@ -318,6 +419,134 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                 />
               ))}
             </div>
+
+            {/* Inline Slot-Based Cross-Branch Remix Bar */}
+            {showMixBar && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="nodrag nopan mt-3 rounded-2xl border border-[#31d1e9]/35 bg-[#11191a]/90 p-3"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#b2f2ed]">
+                    <GitMerge className="h-3.5 w-3.5 text-[#31d1e9]" />
+                    槽位混搭 · 保留一版构图骨架，借用另一版配色方案
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMixBarOpen(false);
+                      clearCrossMix();
+                    }}
+                    title="收起混搭条"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-md text-muted transition hover:bg-fill-hover hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {/* Layout Skeleton Slot */}
+                  <div className="rounded-xl border border-line bg-surface/80 p-2">
+                    <div className="mb-1.5 text-[10.5px] font-medium text-ink-2">
+                      构图骨架（留版式与锁定文案）
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {editableDirections.map(({ dir, idx }) => {
+                        const active = sameDirection(crossMix.layout, node.id, dir);
+                        return (
+                          <button
+                            key={dir.id}
+                            type="button"
+                            onClick={() => setMixSelection(node.id, "keep", idx)}
+                            className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[10.5px] font-medium transition ${
+                              active
+                                ? "border-[#31d1e9]/70 bg-[#172e30] text-[#b2f2ed]"
+                                : "border-line bg-well text-ink-2 hover:border-line-strong hover:text-ink"
+                            }`}
+                          >
+                            <span>{dir.label}</span>
+                            <span className="max-w-[68px] truncate text-[10px] opacity-80">
+                              {dir.concept}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Color Palette Slot */}
+                  <div className="rounded-xl border border-line bg-surface/80 p-2">
+                    <div className="mb-1.5 text-[10.5px] font-medium text-ink-2">
+                      配色方案（借主题色与对比关系）
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {directions.map((dir, idx) => {
+                        const active = sameDirection(crossMix.color, node.id, dir);
+                        const swatches = dir.artwork.colors?.length
+                          ? dir.artwork.colors.slice(0, 3)
+                          : [dir.artwork.bg, dir.artwork.accent, dir.artwork.fg];
+                        return (
+                          <button
+                            key={dir.id}
+                            type="button"
+                            onClick={() => setMixSelection(node.id, "borrow", idx)}
+                            className={`inline-flex h-6 items-center gap-1.5 rounded-lg border px-2 text-[10.5px] font-medium transition ${
+                              active
+                                ? "border-accent-bright/70 bg-accent/20 text-accent-bright"
+                                : "border-line bg-well text-ink-2 hover:border-line-strong hover:text-ink"
+                            }`}
+                          >
+                            <span className="inline-flex items-center -space-x-0.5">
+                              {swatches.map((hex, si) => (
+                                <span
+                                  key={`${hex}-${si}`}
+                                  className="h-2.5 w-2.5 rounded-full border border-black/40"
+                                  style={{ background: hex }}
+                                />
+                              ))}
+                            </span>
+                            <span>{dir.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2">
+                  <span className="text-[11px] text-ink-2">
+                    {crossMix.layout && crossMix.color ? (
+                      crossMix.layout.nodeId === crossMix.color.nodeId &&
+                      crossMix.layout.directionId === crossMix.color.directionId ? (
+                        <>当前构图与配色同为 {crossMix.layout.label}，可切换另一方向体验跨稿混搭</>
+                      ) : (
+                        <>
+                          保留 <b className="text-ink">{crossMix.layout.label}（{crossMix.layout.concept}）</b>
+                          构图，替换为{" "}
+                          <b className="text-ink">{crossMix.color.label}（{crossMix.color.concept}）</b>
+                          配色
+                        </>
+                      )
+                    ) : (
+                      "请分别为构图与配色选择一个来源方向"
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!crossMix.layout || !crossMix.color}
+                    onClick={() => {
+                      composeCrossBranchMix();
+                      setMixBarOpen(false);
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-xl bg-primary px-3 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-45"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    生成混搭稿
+                  </button>
+                </div>
+              </div>
+            )}
 
             <VersionList node={node} />
           </div>
