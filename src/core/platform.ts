@@ -132,10 +132,18 @@ export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
       .join(" · "),
   };
 }
+import { getAccessToken } from "./auth.ts";
+
+async function authHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+  const token = await getAccessToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
 export async function capabilities(): Promise<Capabilities> {
   const res = await fetch("/api/v1/capabilities", {
     cache: "no-store",
     redirect: "error",
+    headers: await authHeaders(),
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error("无法读取平台能力");
@@ -162,7 +170,7 @@ export async function dispatchPlatform(
     const res = await fetch("/api/v1/explorations", {
       method: "POST",
       redirect: "error",
-      headers: { "Content-Type": "application/json" },
+      headers: await authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ requestId, task, quality: p.quality, version: offer.version, body }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
@@ -226,7 +234,7 @@ export async function dispatchPlatformAgentPlan(
     const res = await fetch("/api/v1/agent/plan", {
       method: "POST",
       redirect: "error",
-      headers: { "Content-Type": "application/json" },
+      headers: await authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         requestId,
         quality: p.quality,

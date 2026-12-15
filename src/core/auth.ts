@@ -1,14 +1,58 @@
-import type { SupabaseClient, User } from "@supabase/supabase-js";
-
 export interface AuthUser {
   id: string;
   email?: string;
+  phone?: string;
   name?: string;
   avatarUrl?: string;
   provider?: string;
 }
 
-function readEnv(key: "VITE_SUPABASE_URL" | "VITE_SUPABASE_ANON_KEY"): string {
+export type OidcLoginChannel = "unified" | "wechat" | "phone" | "qq";
+
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  scope: string;
+}
+
+interface OidcDiscovery {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  userinfo_endpoint?: string;
+  end_session_endpoint?: string;
+}
+
+interface StoredSession {
+  accessToken: string;
+  idToken?: string;
+  refreshToken?: string;
+  expiresAt: number;
+  user: AuthUser;
+}
+
+interface OidcTransaction {
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+  redirectUri: string;
+  issuer: string;
+  tokenEndpoint: string;
+  userinfoEndpoint?: string;
+  channel: OidcLoginChannel;
+  createdAt: number;
+}
+
+const SESSION_STORAGE_KEY = "altera_auth_session_v1";
+const TX_STORAGE_KEY = "altera_oidc_tx_v1";
+const TX_TTL_MS = 10 * 60 * 1000;
+
+const listeners = new Set<(user: AuthUser | null) => void>();
+let cachedDiscovery: { issuer: string; doc: OidcDiscovery } | undefined;
+let inflightCallback: Promise<{ user?: AuthUser; error?: string; handled: boolean }> | undefined;
+
+function readEnv(key: string): string {
   try {
     const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
     return (env?.[key] || "").trim();
@@ -17,137 +61,499 @@ function readEnv(key: "VITE_SUPABASE_URL" | "VITE_SUPABASE_ANON_KEY"): string {
   }
 }
 
-export function isSupabaseConfigured(): boolean {
-  return Boolean(readEnv("VITE_SUPABASE_URL") && readEnv("VITE_SUPABASE_ANON_KEY"));
+export function getAuthConfig(): OidcConfig | null {
+  const issuer = (readEnv("VITE_AUTHING_ISSUER") || readEnv("VITE_OIDC_ISSUER")).replace(/\/+$/, "");
+  const clientId = readEnv("VITE_AUTHING_CLIENT_ID") || readEnv("VITE_OIDC_CLIENT_ID");
+  if (!issuer || !clientId) return null;
+  const fallbackRedirect =
+    typeof window !== "undefined" ? `${window.location.origin}/` : "http://127.0.0.1:5179/";
+  const redirectUri =
+    readEnv("VITE_AUTHING_REDIRECT_URI") || readEnv("VITE_OIDC_REDIRECT_URI") || fallbackRedirect;
+  const scope =
+    readEnv("VITE_AUTHING_SCOPE") ||
+    readEnv("VITE_OIDC_SCOPE") ||
+    "openid profile email phone offline_access";
+  return { issuer, clientId, redirectUri, scope };
 }
 
-let cachedClientPromise: Promise<SupabaseClient | null> | undefined;
+export function isAuthConfigured(): boolean {
+  return getAuthConfig() !== null;
+}
 
-export async function getSupabaseClient(): Promise<SupabaseClient | null> {
-  if (cachedClientPromise) return cachedClientPromise;
-  const url = readEnv("VITE_SUPABASE_URL");
-  const anonKey = readEnv("VITE_SUPABASE_ANON_KEY");
-  if (!url || !anonKey) {
+function notifyListeners(user: AuthUser | null) {
+  for (const cb of listeners) {
+    try {
+      cb(user);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomBase64Url(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+async function sha256Base64Url(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
+export function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1]) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
     return null;
   }
-  cachedClientPromise = import("@supabase/supabase-js").then(({ createClient }) =>
-    createClient(url, anonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-    }),
-  );
-  return cachedClientPromise;
 }
 
-function mapUser(user: User | null | undefined): AuthUser | null {
-  if (!user) return null;
-  const meta = (user.user_metadata || {}) as Record<string, unknown>;
+function mapClaimsToUser(
+  claims: Record<string, unknown>,
+  fallbackProvider?: string,
+): AuthUser | null {
+  const sub = typeof claims.sub === "string" ? claims.sub.trim() : "";
+  if (!sub) return null;
+  const email = typeof claims.email === "string" && claims.email.trim() ? claims.email.trim() : undefined;
+  const phone =
+    (typeof claims.phone_number === "string" && claims.phone_number.trim()) ||
+    (typeof claims.phone === "string" && claims.phone.trim()) ||
+    undefined;
+  const name =
+    (typeof claims.nickname === "string" && claims.nickname.trim()) ||
+    (typeof claims.name === "string" && claims.name.trim()) ||
+    (typeof claims.preferred_username === "string" && claims.preferred_username.trim()) ||
+    (typeof claims.username === "string" && claims.username.trim()) ||
+    (phone ? `${phone.slice(0, 3)}****${phone.slice(-4)}` : undefined) ||
+    email?.split("@")[0] ||
+    "Altera 用户";
+  const avatarUrl =
+    (typeof claims.picture === "string" && claims.picture.trim()) ||
+    (typeof claims.photo === "string" && claims.photo.trim()) ||
+    undefined;
   return {
-    id: user.id,
-    email: user.email,
-    name:
-      (typeof meta.full_name === "string" && meta.full_name) ||
-      (typeof meta.name === "string" && meta.name) ||
-      (typeof meta.user_name === "string" && meta.user_name) ||
-      user.email?.split("@")[0] ||
-      "Altera 用户",
-    avatarUrl: typeof meta.avatar_url === "string" ? meta.avatar_url : undefined,
-    provider: typeof user.app_metadata?.provider === "string" ? user.app_metadata.provider : "email",
+    id: sub,
+    email,
+    phone,
+    name,
+    avatarUrl,
+    provider: fallbackProvider || "authing",
   };
+}
+
+function readStoredSession(): StoredSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!parsed?.accessToken || !parsed?.user?.id || typeof parsed.expiresAt !== "number") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSession(session: StoredSession | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+function readTransaction(): OidcTransaction | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(TX_STORAGE_KEY);
+    if (!raw) return null;
+    const tx = JSON.parse(raw) as OidcTransaction;
+    if (!tx?.state || !tx?.codeVerifier || !tx?.tokenEndpoint) return null;
+    if (Date.now() - tx.createdAt > TX_TTL_MS) {
+      window.sessionStorage.removeItem(TX_STORAGE_KEY);
+      return null;
+    }
+    return tx;
+  } catch {
+    return null;
+  }
+}
+
+function writeTransaction(tx: OidcTransaction | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!tx) window.sessionStorage.removeItem(TX_STORAGE_KEY);
+    else window.sessionStorage.setItem(TX_STORAGE_KEY, JSON.stringify(tx));
+  } catch {
+    // Ignore sessionStorage failures
+  }
+}
+
+async function fetchDiscovery(issuer: string): Promise<OidcDiscovery> {
+  const cleanIssuer = issuer.replace(/\/+$/, "");
+  if (cachedDiscovery && cachedDiscovery.issuer === cleanIssuer) {
+    return cachedDiscovery.doc;
+  }
+  const url = `${cleanIssuer}/.well-known/openid-configuration`;
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+  if (!res.ok) {
+    throw new Error(`无法获取 OIDC 发现文档 (${res.status})，请检查 VITE_AUTHING_ISSUER`);
+  }
+  const doc = (await res.json()) as OidcDiscovery;
+  if (!doc.authorization_endpoint || !doc.token_endpoint) {
+    throw new Error("OIDC 发现文档缺少 authorization_endpoint 或 token_endpoint");
+  }
+  cachedDiscovery = { issuer: cleanIssuer, doc };
+  return doc;
+}
+
+export function buildOidcAuthorizeUrl(params: {
+  authorizationEndpoint: string;
+  clientId: string;
+  redirectUri: string;
+  scope: string;
+  state: string;
+  nonce: string;
+  codeChallenge: string;
+  channel?: OidcLoginChannel;
+}): string {
+  const url = new URL(params.authorizationEndpoint);
+  url.searchParams.set("client_id", params.clientId);
+  url.searchParams.set("redirect_uri", params.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", params.scope);
+  url.searchParams.set("state", params.state);
+  url.searchParams.set("nonce", params.nonce);
+  url.searchParams.set("code_challenge", params.codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  if (params.channel && params.channel !== "unified") {
+    url.searchParams.set("login_hint", params.channel);
+  }
+  return url.toString();
+}
+
+export async function startOidcLogin(
+  channel: OidcLoginChannel = "unified",
+): Promise<{ error?: string }> {
+  const config = getAuthConfig();
+  if (!config) {
+    return {
+      error:
+        "尚未配置 Authing，请在根目录 .env.local 填入 VITE_AUTHING_ISSUER 和 VITE_AUTHING_CLIENT_ID 并重启开发服务",
+    };
+  }
+  try {
+    const discovery = await fetchDiscovery(config.issuer);
+    const state = randomBase64Url(24);
+    const nonce = randomBase64Url(24);
+    const codeVerifier = randomBase64Url(48);
+    const codeChallenge = await sha256Base64Url(codeVerifier);
+
+    writeTransaction({
+      state,
+      nonce,
+      codeVerifier,
+      redirectUri: config.redirectUri,
+      issuer: config.issuer,
+      tokenEndpoint: discovery.token_endpoint,
+      userinfoEndpoint: discovery.userinfo_endpoint,
+      channel,
+      createdAt: Date.now(),
+    });
+
+    const authorizeUrl = buildOidcAuthorizeUrl({
+      authorizationEndpoint: discovery.authorization_endpoint,
+      clientId: config.clientId,
+      redirectUri: config.redirectUri,
+      scope: config.scope,
+      state,
+      nonce,
+      codeChallenge,
+      channel,
+    });
+    window.location.assign(authorizeUrl);
+    return {};
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "启动登录失败，请检查网络连接" };
+  }
+}
+
+async function fetchUserInfo(
+  userinfoEndpoint: string | undefined,
+  accessToken: string,
+): Promise<Record<string, unknown> | null> {
+  if (!userinfoEndpoint) return null;
+  try {
+    const res = await fetch(userinfoEndpoint, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    return data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function cleanCallbackQueryFromUrl() {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("code");
+    url.searchParams.delete("state");
+    url.searchParams.delete("session_state");
+    url.searchParams.delete("error");
+    url.searchParams.delete("error_description");
+    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history replace failures
+  }
+}
+
+export function hasOidcCallbackParams(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.has("code") || params.has("error");
+}
+
+export async function handleOidcCallback(): Promise<{
+  user?: AuthUser;
+  error?: string;
+  handled: boolean;
+}> {
+  if (typeof window === "undefined") return { handled: false };
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get("code");
+  const state = params.get("state");
+  const oauthError = params.get("error");
+  const oauthErrorDesc = params.get("error_description");
+
+  if (!code && !oauthError) return { handled: false };
+
+  if (inflightCallback) return inflightCallback;
+
+  inflightCallback = (async () => {
+    try {
+      if (oauthError) {
+        cleanCallbackQueryFromUrl();
+        writeTransaction(null);
+        return {
+          handled: true,
+          error: oauthErrorDesc || `登录未完成 (${oauthError})`,
+        };
+      }
+      const config = getAuthConfig();
+      const tx = readTransaction();
+      if (!config || !tx) {
+        cleanCallbackQueryFromUrl();
+        return { handled: true, error: "登录会话已失效，请重新发起登录" };
+      }
+      if (!state || state !== tx.state) {
+        cleanCallbackQueryFromUrl();
+        writeTransaction(null);
+        return { handled: true, error: "登录状态校验失败 (state mismatch)，请重试" };
+      }
+
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: config.clientId,
+        code: code!,
+        redirect_uri: tx.redirectUri,
+        code_verifier: tx.codeVerifier,
+      });
+      const tokenRes = await fetch(tx.tokenEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(12000),
+      });
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        id_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        error?: string;
+        error_description?: string;
+      };
+      writeTransaction(null);
+      cleanCallbackQueryFromUrl();
+
+      if (!tokenRes.ok || !tokenJson.access_token) {
+        return {
+          handled: true,
+          error:
+            tokenJson.error_description ||
+            tokenJson.error ||
+            `换取登录令牌失败 (${tokenRes.status})`,
+        };
+      }
+
+      const idClaims = tokenJson.id_token ? decodeJwtPayload(tokenJson.id_token) : null;
+      const infoClaims = await fetchUserInfo(tx.userinfoEndpoint, tokenJson.access_token);
+      const mergedClaims = { ...(idClaims || {}), ...(infoClaims || {}) };
+      const user = mapClaimsToUser(mergedClaims, tx.channel === "unified" ? "authing" : tx.channel);
+      if (!user) {
+        return { handled: true, error: "登录成功但无法解析用户信息" };
+      }
+
+      const expiresInSec =
+        typeof tokenJson.expires_in === "number" && tokenJson.expires_in > 0
+          ? tokenJson.expires_in
+          : 3600;
+      const session: StoredSession = {
+        accessToken: tokenJson.access_token,
+        idToken: tokenJson.id_token,
+        refreshToken: tokenJson.refresh_token,
+        expiresAt: Date.now() + expiresInSec * 1000,
+        user,
+      };
+      writeStoredSession(session);
+      notifyListeners(user);
+      return { handled: true, user };
+    } catch (err) {
+      writeTransaction(null);
+      cleanCallbackQueryFromUrl();
+      return {
+        handled: true,
+        error: err instanceof Error ? err.message : "处理登录回调失败",
+      };
+    } finally {
+      inflightCallback = undefined;
+    }
+  })();
+
+  return inflightCallback;
+}
+
+async function refreshSessionIfNeeded(session: StoredSession): Promise<StoredSession | null> {
+  const skewMs = 60 * 1000;
+  if (session.expiresAt > Date.now() + skewMs) {
+    return session;
+  }
+  const config = getAuthConfig();
+  if (!config || !session.refreshToken) {
+    writeStoredSession(null);
+    notifyListeners(null);
+    return null;
+  }
+  try {
+    const discovery = await fetchDiscovery(config.issuer);
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: config.clientId,
+      refresh_token: session.refreshToken,
+    });
+    const res = await fetch(discovery.token_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      writeStoredSession(null);
+      notifyListeners(null);
+      return null;
+    }
+    const json = (await res.json()) as {
+      access_token?: string;
+      id_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!json.access_token) {
+      writeStoredSession(null);
+      notifyListeners(null);
+      return null;
+    }
+    const next: StoredSession = {
+      accessToken: json.access_token,
+      idToken: json.id_token || session.idToken,
+      refreshToken: json.refresh_token || session.refreshToken,
+      expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
+      user: session.user,
+    };
+    writeStoredSession(next);
+    return next;
+  } catch {
+    return session.expiresAt > Date.now() ? session : null;
+  }
 }
 
 export async function getAuthSession(): Promise<AuthUser | null> {
-  const client = await getSupabaseClient();
-  if (!client) return null;
-  const { data } = await client.auth.getSession();
-  return mapUser(data.session?.user);
+  if (hasOidcCallbackParams()) {
+    const result = await handleOidcCallback();
+    if (result.user) return result.user;
+  }
+  const stored = readStoredSession();
+  if (!stored) return null;
+  const valid = await refreshSessionIfNeeded(stored);
+  return valid?.user ?? null;
 }
 
 export async function getAccessToken(): Promise<string | null> {
-  const client = await getSupabaseClient();
-  if (!client) return null;
-  const { data } = await client.auth.getSession();
-  return data.session?.access_token ?? null;
+  const stored = readStoredSession();
+  if (!stored) return null;
+  const valid = await refreshSessionIfNeeded(stored);
+  if (!valid) return null;
+  // Prefer JWT access_token; if access_token is opaque, fall back to id_token for JWKS verification.
+  if (valid.accessToken.split(".").length === 3) {
+    return valid.accessToken;
+  }
+  return valid.idToken || valid.accessToken;
 }
 
 export function onAuthChange(cb: (user: AuthUser | null) => void): () => void {
-  if (!isSupabaseConfigured()) return () => {};
-  let disposed = false;
-  let unsubscribe: (() => void) | undefined;
-  void getSupabaseClient().then((client) => {
-    if (disposed || !client) return;
-    const { data } = client.auth.onAuthStateChange((_event, session) => {
-      cb(mapUser(session?.user));
-    });
-    unsubscribe = () => data.subscription.unsubscribe();
-  });
+  listeners.add(cb);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SESSION_STORAGE_KEY) {
+      cb(readStoredSession()?.user ?? null);
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
   return () => {
-    disposed = true;
-    unsubscribe?.();
+    listeners.delete(cb);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
   };
 }
 
-export async function sendEmailOtp(email: string): Promise<{ error?: string }> {
-  const client = await getSupabaseClient();
-  if (!client) {
-    return {
-      error: "尚未配置 Supabase，请在根目录 .env.local 填入 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY",
-    };
-  }
-  const clean = email.trim();
-  if (!clean || !clean.includes("@")) return { error: "请输入有效的邮箱地址" };
-  const { error } = await client.auth.signInWithOtp({
-    email: clean,
-    options: {
-      emailRedirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
-    },
-  });
-  return error ? { error: error.message } : {};
-}
-
-export async function verifyEmailOtp(
-  email: string,
-  token: string,
-): Promise<{ user?: AuthUser; error?: string }> {
-  const client = await getSupabaseClient();
-  if (!client) {
-    return { error: "尚未配置 Supabase" };
-  }
-  const cleanEmail = email.trim();
-  const cleanToken = token.trim();
-  if (!cleanToken) return { error: "请输入邮箱收到的验证码" };
-  const { data, error } = await client.auth.verifyOtp({
-    email: cleanEmail,
-    token: cleanToken,
-    type: "email",
-  });
-  if (error) return { error: error.message };
-  return { user: mapUser(data.user) ?? undefined };
-}
-
-export async function signInWithOAuthProvider(
-  provider: "github" | "google",
-): Promise<{ error?: string }> {
-  const client = await getSupabaseClient();
-  if (!client) {
-    return {
-      error: "尚未配置 Supabase，请在根目录 .env.local 配置环境变量后启用第三方登录",
-    };
-  }
-  const { error } = await client.auth.signInWithOAuth({
-    provider,
-    options: {
-      redirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
-    },
-  });
-  return error ? { error: error.message } : {};
-}
-
 export async function signOutAuth(): Promise<void> {
-  const client = await getSupabaseClient();
-  if (!client) return;
-  await client.auth.signOut();
+  writeTransaction(null);
+  writeStoredSession(null);
+  notifyListeners(null);
 }

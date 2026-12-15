@@ -1,9 +1,14 @@
 import { shareRecord, sharedExample, shareRecipe, type ShareRecipe } from "./shareContract.ts";
+import { getAccessToken } from "./auth.ts";
 
 async function request(path: string, body?: unknown, signal?: AbortSignal) {
+  const token = await getAccessToken();
+  const headers: Record<string, string> = {};
+  if (body) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch("/api/v1/shares" + path, {
     method: body ? "POST" : "GET", cache: "no-store", redirect: "error",
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
   });

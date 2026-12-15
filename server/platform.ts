@@ -22,6 +22,7 @@ import {
 } from "../src/core/ai/providerAdapters.ts";
 import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
+import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./auth.ts";
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
 import { serializeRequest } from "./requestBody.ts";
 import { runDesignHarness, type DesignHarnessInput } from "./harness/designAgent.ts";
@@ -126,10 +127,12 @@ export function createPlatform(
     agentStreamFn?: StreamFn;
     budget?: BudgetRepository;
     shareStore?: ShareStore;
+    oidcVerifier?: OidcVerifier | null;
   } = {},
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
   const tierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
+  const authRequired = env.ALTERA_AUTH_REQUIRED === "1";
   const tierMeta = tierId
     ? {
         id: tierId,
@@ -138,6 +141,8 @@ export function createPlatform(
       }
     : undefined;
   const transport = options.transport ?? fetch;
+  const oidcVerifier =
+    options.oidcVerifier !== undefined ? options.oidcVerifier : createOidcVerifier(env, transport);
   let tracker: BudgetRepository | undefined = options.budget;
   let shares: ShareRepository | undefined = options.shareStore
     ? new ShareRepository(options.shareStore)
@@ -171,10 +176,32 @@ export function createPlatform(
         throw new Rejected(503, "平台模型尚未接入，可继续在本机编辑");
       }
       const budget = (tracker ??= new Budget(options.file ?? storagePath(), env));
-      const { user, cookie } = await budget.session(
-        req.headers.cookie?.match(/(?:^|;\s*)altera_guest=([^;]+)/)?.[1],
-      );
-      if (cookie) res.setHeader("Set-Cookie", cookie);
+      const bearer = extractBearerToken(req.headers.authorization);
+      let user: string;
+      let cookie: string | undefined;
+      let authenticated = false;
+      if (bearer) {
+        if (!oidcVerifier) {
+          throw new Rejected(503, "服务端尚未配置 OIDC 验签参数 (AUTHING_ISSUER)");
+        }
+        try {
+          const verified = await oidcVerifier.verifyBearer(bearer);
+          user = `oidc:${verified.sub}`;
+          authenticated = true;
+        } catch (err) {
+          throw new Rejected(
+            401,
+            err instanceof Error ? err.message : "登录态已过期，请重新登录",
+          );
+        }
+      } else {
+        const guest = await budget.session(
+          req.headers.cookie?.match(/(?:^|;\s*)altera_guest=([^;]+)/)?.[1],
+        );
+        user = guest.user;
+        cookie = guest.cookie;
+        if (cookie) res.setHeader("Set-Cookie", cookie);
+      }
       if (sharing) {
         shares ??= new ShareRepository(
           budget instanceof Budget ? budget.db : new MemoryShareStore(),
@@ -188,6 +215,8 @@ export function createPlatform(
             usage: await budget.usage(user),
             maxTask: budget.maxTask,
             agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
+            authRequired,
+            authenticated,
             ...(tierMeta ? { tier: tierMeta } : {}),
           });
         if (url === "/usage") return send(200, await budget.usage(user));
@@ -196,7 +225,10 @@ export function createPlatform(
         if (!row) throw new Rejected(404, "没有找到该任务");
         return send(200, row);
       }
-      if (cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
+      if (authRequired && !authenticated) {
+        throw new Rejected(401, "请先登录后使用云端 AI 服务");
+      }
+      if (!authenticated && cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
       if (url === "/agent/plan") {
         let agentSize = 0;
         const agentChunks: Buffer[] = [];

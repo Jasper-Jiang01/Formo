@@ -1,11 +1,20 @@
-import { ArrowLeft, CheckCircle2, KeyRound, Loader2, Mail, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
 import {
-  isSupabaseConfigured,
-  sendEmailOtp,
-  signInWithOAuthProvider,
-  verifyEmailOtp,
+  ArrowLeft,
+  Loader2,
+  MessageCircle,
+  QrCode,
+  ShieldCheck,
+  Smartphone,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  getAuthConfig,
+  handleOidcCallback,
+  hasOidcCallbackParams,
+  isAuthConfigured,
+  startOidcLogin,
   type AuthUser,
+  type OidcLoginChannel,
 } from "@core/auth.ts";
 
 interface AuthPageProps {
@@ -25,49 +34,48 @@ function BrandEmblem() {
 }
 
 export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
-  const configured = isSupabaseConfigured();
-  const [email, setEmail] = useState("");
-  const [otp, setOtp] = useState("");
-  const [step, setStep] = useState<"email" | "otp">("email");
-  const [busy, setBusy] = useState(false);
+  const configured = isAuthConfigured();
+  const config = getAuthConfig();
+  const [busyChannel, setBusyChannel] = useState<OidcLoginChannel | "callback" | null>(
+    hasOidcCallbackParams() ? "callback" : null,
+  );
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const handleSendOtp = async (e: FormEvent) => {
-    e.preventDefault();
+  const callbackUrl =
+    config?.redirectUri ||
+    (typeof window !== "undefined" ? `${window.location.origin}/` : "http://127.0.0.1:5179/");
+
+  useEffect(() => {
+    if (!hasOidcCallbackParams()) return;
+    let cancelled = false;
+    setBusyChannel("callback");
+    void handleOidcCallback().then((res) => {
+      if (cancelled) return;
+      setBusyChannel(null);
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      if (res.user) {
+        onSuccess(res.user);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [onSuccess]);
+
+  const handleLogin = async (channel: OidcLoginChannel) => {
     setError(null);
-    setNotice(null);
-    setBusy(true);
-    const res = await sendEmailOtp(email);
-    setBusy(false);
+    setBusyChannel(channel);
+    const res = await startOidcLogin(channel);
     if (res.error) {
+      setBusyChannel(null);
       setError(res.error);
-      return;
     }
-    setStep("otp");
-    setNotice(`验证码已发送至 ${email.trim()}，也可直接点击邮件内的登录链接`);
   };
 
-  const handleVerifyOtp = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    const res = await verifyEmailOtp(email, otp);
-    setBusy(false);
-    if (res.error) {
-      setError(res.error);
-      return;
-    }
-    if (res.user) onSuccess(res.user);
-  };
-
-  const handleOAuth = async (provider: "github" | "google") => {
-    setError(null);
-    setBusy(true);
-    const res = await signInWithOAuthProvider(provider);
-    setBusy(false);
-    if (res.error) setError(res.error);
-  };
+  const busy = busyChannel !== null;
 
   return (
     <div className="altera-grid relative flex min-h-screen w-screen flex-col items-center justify-center overflow-y-auto px-4 py-10 text-ink">
@@ -81,7 +89,7 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
         返回工作台
       </button>
 
-      <div className="altera-glass altera-tile-enter w-full max-w-[410px] rounded-[24px] border border-line p-7">
+      <div className="altera-glass altera-tile-enter w-full max-w-[420px] rounded-[24px] border border-line p-7">
         {/* Brand header */}
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 grid h-11 w-11 place-items-center rounded-2xl border border-line bg-surface-2 shadow-sm">
@@ -89,123 +97,99 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           </div>
           <h1 className="text-[19px] font-semibold tracking-tight text-ink">登录 Altera Studio</h1>
           <p className="mt-1 text-[12.5px] text-muted">
-            使用 Supabase 账号同步云端额度与项目，未登录也可本机离线使用
+            支持微信扫码、手机号与 QQ 登录（Authing 统一认证），未登录也可本机离线使用
           </p>
         </div>
 
         {!configured && (
           <div className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-amber-300">
-            <div className="font-medium text-amber-200">Supabase 环境变量待配置</div>
+            <div className="font-medium text-amber-200">Authing OIDC 环境变量待配置</div>
             <p className="mt-1 text-amber-300/85">
-              请参考根目录 <code className="rounded bg-black/30 px-1 py-0.5">.env.example</code>，在{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">.env.local</code> 中填入{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">VITE_SUPABASE_URL</code> 与{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">VITE_SUPABASE_ANON_KEY</code> 并重启{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">pnpm run dev</code>。
+              请在根目录 <code className="rounded bg-black/30 px-1 py-0.5">.env.local</code> 中填入{" "}
+              <code className="rounded bg-black/30 px-1 py-0.5">VITE_AUTHING_ISSUER</code> 与{" "}
+              <code className="rounded bg-black/30 px-1 py-0.5">VITE_AUTHING_CLIENT_ID</code>，
+              并在 Authing 控制台「登录回调 URL」添加{" "}
+              <code className="rounded bg-black/30 px-1 py-0.5">{callbackUrl}</code>，重启{" "}
+              <code className="rounded bg-black/30 px-1 py-0.5">npm run dev</code> 即可启用。
             </p>
           </div>
         )}
 
-        {/* OAuth Quick Buttons */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            disabled={busy || !configured}
-            onClick={() => void handleOAuth("google")}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <span>Google 登录</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy || !configured}
-            onClick={() => void handleOAuth("github")}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <span>GitHub 登录</span>
-          </button>
-        </div>
-
-        <div className="my-5 flex items-center gap-3 text-[11px] text-muted">
-          <span className="h-px flex-1 bg-line" />
-          <span>或使用邮箱验证码</span>
-          <span className="h-px flex-1 bg-line" />
-        </div>
-
-        {step === "email" ? (
-          <form onSubmit={(e) => void handleSendOtp(e)} className="space-y-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-ink-2">邮箱地址</label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  className="h-10 w-full rounded-xl border border-line bg-well pr-3 pl-9 text-[13px] text-ink placeholder:text-muted/70 focus:border-accent-bright"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={busy || !configured}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              发送登录验证码
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-3">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-xs font-medium text-ink-2">6 位邮箱验证码</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep("email");
-                    setOtp("");
-                    setError(null);
-                  }}
-                  className="text-[11px] text-accent-bright hover:underline"
-                >
-                  更换邮箱
-                </button>
-              </div>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoFocus
-                  required
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="输入 6 位数字验证码"
-                  className="h-10 w-full rounded-xl border border-line bg-well pr-3 pl-9 font-mono text-[14px] tracking-widest text-ink placeholder:font-sans placeholder:tracking-normal placeholder:text-muted/70 focus:border-accent-bright"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              验证并登录
-            </button>
-          </form>
-        )}
-
-        {notice && (
-          <div className="mt-3 rounded-xl border border-jade/30 bg-jade/10 px-3 py-2 text-[11.5px] text-jade">
-            {notice}
+        {busyChannel === "callback" ? (
+          <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-xs text-ink-2">
+            <Loader2 className="h-5 w-5 animate-spin text-accent-bright" />
+            <span>正在校验登录凭证并同步会话…</span>
           </div>
+        ) : (
+          <>
+            {/* Primary unified OIDC button */}
+            <button
+              type="button"
+              disabled={busy || !configured}
+              onClick={() => void handleLogin("unified")}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-[13.5px] font-medium text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {busyChannel === "unified" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <QrCode className="h-4 w-4" />
+              )}
+              微信扫码 / 手机号 / QQ 登录
+            </button>
+
+            <div className="my-5 flex items-center gap-3 text-[11px] text-muted">
+              <span className="h-px flex-1 bg-line" />
+              <span>或直接选择登录方式</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            {/* Channel quick buttons */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                disabled={busy || !configured}
+                onClick={() => void handleLogin("wechat")}
+                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {busyChannel === "wechat" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <QrCode className="h-3.5 w-3.5 text-jade" />
+                )}
+                <span>微信扫码</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !configured}
+                onClick={() => void handleLogin("phone")}
+                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {busyChannel === "phone" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Smartphone className="h-3.5 w-3.5 text-accent-bright" />
+                )}
+                <span>手机号</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !configured}
+                onClick={() => void handleLogin("qq")}
+                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {busyChannel === "qq" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-3.5 w-3.5 text-sky-400" />
+                )}
+                <span>QQ 登录</span>
+              </button>
+            </div>
+          </>
         )}
+
         {error && (
-          <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-400">
+          <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-400">
             {error}
           </div>
         )}

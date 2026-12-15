@@ -6,7 +6,7 @@ import {
   type CommandChip,
 } from "@core/commandBar.ts";
 import { qualityNames, type Quality } from "@core/platform.ts";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   FileText,
@@ -103,17 +103,70 @@ export function BottomDock({ onFit }: BottomDockProps) {
   const quality = useCanvasStore((s) => s.quality);
   const setService = useCanvasStore((s) => s.setService);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const pinnedOpen =
+    focused ||
+    chatOpen ||
+    Boolean(phrase.trim()) ||
+    attachedImages.length > 0 ||
+    Boolean(costConfirm) ||
+    Boolean(ambiguousPrompt) ||
+    isStaleLayer;
+  const isExpanded = expanded || pinnedOpen;
+
+  const cancelCollapseTimer = () => {
+    if (collapseTimerRef.current !== null) {
+      clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+  };
+
+  const scheduleCollapse = () => {
+    cancelCollapseTimer();
+    collapseTimerRef.current = setTimeout(() => {
+      collapseTimerRef.current = null;
+      setExpanded(false);
+    }, 2600);
+  };
+
+  useEffect(() => {
+    if (hovered || pinnedOpen) {
+      cancelCollapseTimer();
+      setExpanded(true);
+    } else if (expanded) {
+      scheduleCollapse();
+    }
+    return cancelCollapseTimer;
+  }, [hovered, pinnedOpen, expanded]);
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
-  }, [phrase, inputRef]);
+  }, [phrase, inputRef, isExpanded]);
   return (
     <>
       <CanvasControls onFit={onFit} />
-      <div className="fixed bottom-2.5 left-1/2 z-20 flex w-[min(640px,calc(100vw-380px))] min-w-[340px] -translate-x-1/2 flex-col items-center gap-2">
+      <div
+        onMouseEnter={() => {
+          cancelCollapseTimer();
+          setHovered(true);
+          setExpanded(true);
+        }}
+        onMouseLeave={() => {
+          setHovered(false);
+          if (!pinnedOpen) scheduleCollapse();
+        }}
+        className={`fixed bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2 transition-[width] duration-300 ease-out ${
+          isExpanded
+            ? "w-[min(640px,calc(100vw-380px))] min-w-[340px]"
+            : "w-[min(360px,calc(100vw-380px))] min-w-[260px]"
+        }`}
+      >
         {/* Confirmation 3: 选区变化 / 选区已失效 (阻止过期指令写入) */}
         {isStaleLayer && scope.kind === "layer" && (
           <div
@@ -309,10 +362,14 @@ export function BottomDock({ onFit }: BottomDockProps) {
           )}
         </AnimatePresence>
 
-        {/* Main Prompt-Kit Style Composer */}
+        {/* Main Prompt-Kit Style Composer (Hover Expand + Delayed Collapse) */}
         <form
           onSubmit={handleSubmit}
-          className={`altera-glass flex w-full flex-col gap-2 rounded-[22px] border px-3.5 py-2.5 shadow-2xl transition ${formBorderClass}`}
+          className={`altera-glass flex w-full flex-col border shadow-2xl transition-[padding,border-radius,border-color,gap] duration-300 ease-out ${
+            isExpanded
+              ? "gap-2 rounded-[22px] px-3.5 py-2.5"
+              : "gap-0 rounded-full px-3.5 py-2"
+          } ${formBorderClass}`}
         >
           {/* Context Row: Scope Pill + Attached Image Thumbnails */}
           {((presentation.pillLabel && presentation.pillIcon) || attachedImages.length > 0) && (
@@ -377,8 +434,8 @@ export function BottomDock({ onFit }: BottomDockProps) {
           )}
 
           {/* Auto-expanding Multi-line Textarea */}
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-1 h-4.5 w-4.5 shrink-0 text-[#c4adff]" />
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="h-4.5 w-4.5 shrink-0 text-[#c4adff]" />
             <textarea
               ref={inputRef}
               rows={1}
@@ -421,10 +478,21 @@ export function BottomDock({ onFit }: BottomDockProps) {
               placeholder={presentation.placeholder}
               className="max-h-32 min-h-[24px] min-w-0 flex-1 resize-none bg-transparent py-0.5 text-[14px] leading-relaxed text-ink placeholder:text-[#969590] focus:outline-none"
             />
+            {!isExpanded && !phrase && (
+              <kbd className="altera-kbd shrink-0">⌘/</kbd>
+            )}
           </div>
 
-          {/* Composer Action Row */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          {/* Composer Action Row (Smooth Grid Collapse/Expand) */}
+          <div
+            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+              isExpanded
+                ? "grid-rows-[1fr] opacity-100"
+                : "pointer-events-none grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="overflow-hidden">
+              <div className="flex items-center justify-between gap-2 pt-0.5">
             <div className="flex items-center gap-1">
               <input
                 ref={fileInputRef}
@@ -525,6 +593,8 @@ export function BottomDock({ onFit }: BottomDockProps) {
                 </m.button>
               )}
             </div>
+          </div>
+          </div>
           </div>
         </form>
       </div>

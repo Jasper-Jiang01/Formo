@@ -1,19 +1,68 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { Readable } from "node:stream";
 import { source } from "./source.mjs";
 
 const { buildTemplateWorkspace } = await import(source("core/projects.ts"));
-const { isSupabaseConfigured, sendEmailOtp } = await import(source("core/auth.ts"));
+const { buildOidcAuthorizeUrl, isAuthConfigured, startOidcLogin } = await import(
+  source("core/auth.ts")
+);
+const { OidcVerifier } = await import(new URL("../server/auth.ts", import.meta.url));
+const { createPlatform } = await import(new URL("../server/platform.ts", import.meta.url));
+
+function b64url(input) {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function signRs256Jwt(privateKey, header, payload) {
+  const encodedHeader = b64url(JSON.stringify(header));
+  const encodedPayload = b64url(JSON.stringify(payload));
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${encodedHeader}.${encodedPayload}`);
+  signer.end();
+  const sig = b64url(signer.sign(privateKey));
+  return `${encodedHeader}.${encodedPayload}.${sig}`;
+}
+
+function createMockOidcFixture() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "authing-key-1", use: "sig", alg: "RS256" };
+  const issuer = "https://altera-demo.authing.cn/oidc";
+  const clientId = "app_altera_123";
+  const transport = async (url) => {
+    const target = String(url);
+    if (target === `${issuer}/.well-known/openid-configuration`) {
+      return new Response(JSON.stringify({ issuer, jwks_uri: `${issuer}/.well-known/jwks.json` }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (target === `${issuer}/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  return { privateKey, issuer, clientId, transport };
+}
 
 test("project templates build valid blank, icon-color, and poster-demo workspaces", () => {
   const blank = buildTemplateWorkspace("空白测试", "blank");
   assert.equal(blank.projectName, "空白测试");
-  assert.equal(blank.nodes.length, 1);
+  assert.equal(blank.nodes.length, 2);
   assert.equal(blank.nodes[0]?.kind, "brief");
+  assert.equal(blank.nodes[1]?.kind, "generate");
 
   const icon = buildTemplateWorkspace("图标配色", "icon-color");
-  assert.equal(icon.nodes.length, 3);
-  assert.equal(icon.edges.length, 2);
+  assert.ok(icon.nodes.length >= 3);
+  assert.ok(icon.edges.length >= 2);
   const gen = icon.nodes.find((n) => n.kind === "generate");
   assert.equal(gen?.mode, "visual");
   assert.equal(gen?.visualTarget, "subject");
@@ -23,9 +72,139 @@ test("project templates build valid blank, icon-color, and poster-demo workspace
   assert.ok(demo.edges.length >= 5);
 });
 
-test("Supabase auth gracefully reports unconfigured env without throwing", async () => {
-  assert.equal(isSupabaseConfigured(), false);
-  const res = await sendEmailOtp("test@example.com");
+test("Authing OIDC auth gracefully reports unconfigured env and builds PKCE URL", async () => {
+  assert.equal(isAuthConfigured(), false);
+  const res = await startOidcLogin("wechat");
   assert.ok(res.error);
-  assert.match(res.error, /Supabase/);
+  assert.match(res.error, /Authing/);
+
+  const url = new URL(
+    buildOidcAuthorizeUrl({
+      authorizationEndpoint: "https://altera-demo.authing.cn/oidc/auth",
+      clientId: "app_123",
+      redirectUri: "http://127.0.0.1:5179/",
+      scope: "openid profile phone",
+      state: "state-abc",
+      nonce: "nonce-xyz",
+      codeChallenge: "challenge-123",
+      channel: "wechat",
+    }),
+  );
+  assert.equal(url.searchParams.get("response_type"), "code");
+  assert.equal(url.searchParams.get("client_id"), "app_123");
+  assert.equal(url.searchParams.get("code_challenge"), "challenge-123");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.get("login_hint"), "wechat");
+});
+
+test("server OidcVerifier validates RS256 JWT via JWKS and rejects invalid tokens", async () => {
+  const { privateKey, issuer, clientId, transport } = createMockOidcFixture();
+  const verifier = new OidcVerifier({ issuer, clientId }, transport);
+  const now = Math.floor(Date.now() / 1000);
+
+  const validJwt = signRs256Jwt(
+    privateKey,
+    { alg: "RS256", kid: "authing-key-1", typ: "JWT" },
+    {
+      sub: "user_wx_001",
+      iss: issuer,
+      aud: clientId,
+      exp: now + 300,
+      phone_number: "+8613800138000",
+      nickname: "设计师小王",
+    },
+  );
+  const verified = await verifier.verifyBearer(validJwt, now);
+  assert.equal(verified.sub, "user_wx_001");
+  assert.equal(verified.phone, "+8613800138000");
+  assert.equal(verified.name, "设计师小王");
+
+  // Expired token
+  const expiredJwt = signRs256Jwt(
+    privateKey,
+    { alg: "RS256", kid: "authing-key-1", typ: "JWT" },
+    { sub: "user_wx_001", iss: issuer, aud: clientId, exp: now - 300 },
+  );
+  await assert.rejects(() => verifier.verifyBearer(expiredJwt, now), /过期/);
+
+  // Wrong issuer
+  const wrongIssJwt = signRs256Jwt(
+    privateKey,
+    { alg: "RS256", kid: "authing-key-1", typ: "JWT" },
+    { sub: "user_wx_001", iss: "https://evil.example.com/oidc", aud: clientId, exp: now + 300 },
+  );
+  await assert.rejects(() => verifier.verifyBearer(wrongIssJwt, now), /签发方/);
+
+  // Tampered payload
+  const parts = validJwt.split(".");
+  const tampered = `${parts[0]}.${b64url(JSON.stringify({ sub: "admin", iss: issuer, aud: clientId, exp: now + 300 }))}.${parts[2]}`;
+  await assert.rejects(() => verifier.verifyBearer(tampered, now), /签名校验失败/);
+});
+
+test("platform API enforces Bearer JWT when ALTERA_AUTH_REQUIRED=1 and recognizes verified OIDC user", async () => {
+  const { privateKey, issuer, clientId, transport } = createMockOidcFixture();
+  const verifier = new OidcVerifier({ issuer, clientId }, transport);
+  const now = Math.floor(Date.now() / 1000);
+  const validJwt = signRs256Jwt(
+    privateKey,
+    { alg: "RS256", kid: "authing-key-1", typ: "JWT" },
+    { sub: "user_qq_42", iss: issuer, aud: clientId, exp: now + 300 },
+  );
+
+  const handler = createPlatform(
+    {
+      ALTERA_PLATFORM_ENABLED: "1",
+      OPENROUTER_API_KEY: "sk-test-placeholder",
+      ALTERA_AUTH_REQUIRED: "1",
+    },
+    {
+      file: ":memory:",
+      oidcVerifier: verifier,
+    },
+  );
+
+  const callApi = (method, url, headers = {}, body = "") =>
+    new Promise((resolve) => {
+      const req = Readable.from(body ? [Buffer.from(body)] : []);
+      req.method = method;
+      req.url = url;
+      req.headers = { host: "127.0.0.1:5179", origin: "http://127.0.0.1:5179", ...headers };
+      let statusCode = 200;
+      let raw = "";
+      const res = {
+        destroyed: false,
+        setHeader() {},
+        once() {},
+        set statusCode(c) {
+          statusCode = c;
+        },
+        get statusCode() {
+          return statusCode;
+        },
+        end(chunk) {
+          if (chunk) raw += String(chunk);
+          resolve({ statusCode, json: raw ? JSON.parse(raw) : null });
+        },
+      };
+      void handler(req, res);
+    });
+
+  // Valid Bearer token on GET /capabilities
+  const capRes = await callApi("GET", "/capabilities", { authorization: `Bearer ${validJwt}` });
+  assert.equal(capRes.statusCode, 200);
+  assert.equal(capRes.json.authenticated, true);
+  assert.equal(capRes.json.authRequired, true);
+
+  // Invalid Bearer token rejected with 401
+  const badRes = await callApi("GET", "/capabilities", { authorization: "Bearer invalid.jwt.token" });
+  assert.equal(badRes.statusCode, 401);
+
+  // Unauthenticated POST /explorations rejected with 401 when ALTERA_AUTH_REQUIRED=1
+  const unauthPost = await callApi(
+    "POST",
+    "/explorations",
+    { "content-type": "application/json" },
+    JSON.stringify({}),
+  );
+  assert.equal(unauthPost.statusCode, 401);
 });

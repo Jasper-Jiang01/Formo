@@ -560,6 +560,61 @@ select:focus-visible {
   display: none;
 }
 
+/* Altera minimal 4-circle logo loader */
+@keyframes altera-mark-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  45% {
+    transform: rotate(45deg) scale(0.86);
+  }
+  100% {
+    transform: rotate(90deg) scale(1);
+  }
+}
+
+@keyframes altera-dot-primary {
+  0% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes altera-dot-secondary {
+  0% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0.95;
+  }
+}
+
+.altera-mark-spin {
+  transform-origin: center;
+  animation: altera-mark-spin 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.altera-dot-primary {
+  animation: altera-dot-primary 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.altera-dot-secondary {
+  animation: altera-dot-secondary 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.altera-loader-paused,
+.altera-loader-paused * {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

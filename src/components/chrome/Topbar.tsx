@@ -180,15 +180,6 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           >
             <Cpu className="h-3.5 w-3.5 text-ink-2" />
             <span>{mode === "local" ? modeNames.local : qualityNames[quality]}</span>
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                needsApiKey(aiConfig)
-                  ? "bg-amber-400 shadow-[0_0_6px_#fbbf24]"
-                  : aiConfig.enabled
-                    ? "bg-jade shadow-[0_0_6px_var(--al-jade)]"
-                    : "bg-muted/60"
-              }`}
-            />
             <ChevronDown className="h-3.5 w-3.5 text-muted" />
           </button>
         </Tooltip>
@@ -228,7 +219,11 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
               >
                 <div className="border-b border-line px-2 py-1.5">
                   <div className="truncate font-medium text-ink">{user.name}</div>
-                  {user.email && <div className="truncate text-[11px] text-muted">{user.email}</div>}
+                  {(user.phone || user.email) && (
+                    <div className="truncate text-[11px] text-muted">
+                      {user.phone || user.email}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

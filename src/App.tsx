@@ -20,8 +20,16 @@ import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
+import { AlteraLogoLoader } from "@/components/ui/AlteraLogoLoader.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
+
+const PROJECT_LAUNCH_MIN_MS = 680;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 // Non-canvas screens are split out of the main bundle.
 const AuthPage = lazy(() =>
@@ -64,6 +72,8 @@ function WorkspaceShell({
   const editing = useCanvasStore((s) => s.editingNodeId !== null);
   const settingsOpen = useCanvasStore((s) => s.settingsOpen);
   const hydrated = useCanvasStore((s) => s.hydrated);
+  const storeProjectId = useCanvasStore((s) => s.projectId);
+  const projectName = useCanvasStore((s) => s.projectName);
   const saveError = useCanvasStore((s) => s.saveError);
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
@@ -73,10 +83,29 @@ function WorkspaceShell({
   const openProject = useCanvasStore((s) => s.openProject);
   const toast = useCanvasStore((s) => s.toast);
   const toastAction = useCanvasStore((s) => s.toastAction);
+  const [launchHolding, setLaunchHolding] = useState(() => !prefersReducedMotion());
 
   useEffect(() => {
     void openProject(projectId, projectFallbackName);
   }, [openProject, projectId, projectFallbackName]);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setLaunchHolding(false);
+      return;
+    }
+    setLaunchHolding(true);
+    const timer = window.setTimeout(() => setLaunchHolding(false), PROJECT_LAUNCH_MIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const frame = requestAnimationFrame(() => {
+      void fitView({ padding: 0.22, maxZoom: 1, duration: 200 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hydrated, projectId, fitView]);
 
   useEffect(() => watchPageLifecycle(workspaceSave), []);
 
@@ -159,69 +188,84 @@ function WorkspaceShell({
     };
   }, [undo, redo, deleteSelected, handleFit, setToolMode, focusPromptBar]);
 
-  if (!hydrated)
-    return (
-      <div role="status" className="grid h-screen place-content-center bg-canvas text-ink">
-        {saveError || "正在恢复画布…"}
-        {saveError && (
-          <button onClick={() => void openProject(projectId, projectFallbackName)}>重试恢复</button>
-        )}
-      </div>
-    );
+  const isReady = hydrated && storeProjectId === projectId;
+  const showLaunchLoader = !isReady || launchHolding;
+  const loaderTitle = projectFallbackName || (isReady ? projectName : undefined) || "正在打开项目";
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-canvas text-ink">
-      <Topbar
-        onFit={handleFit}
-        onBackToWorkspace={onBackToWorkspace}
-        user={user}
-        onOpenAuth={onOpenAuth}
-        onSignOut={onSignOut}
-      />
-      <LeftRail />
-      <CanvasViewport />
-      <BottomDock onFit={handleFit} />
-      <Suspense fallback={null}>
-        {imageEdit && <PrecisionEditor session={imageEdit} />}
-        {editing && <NodeEditDialog />}
-        {settingsOpen && <ModelSettingsDialog />}
-      </Suspense>
+      {isReady && (
+        <>
+          <Topbar
+            onFit={handleFit}
+            onBackToWorkspace={onBackToWorkspace}
+            user={user}
+            onOpenAuth={onOpenAuth}
+            onSignOut={onSignOut}
+          />
+          <LeftRail />
+          <CanvasViewport />
+          <BottomDock onFit={handleFit} />
+          <Suspense fallback={null}>
+            {imageEdit && <PrecisionEditor session={imageEdit} />}
+            {editing && <NodeEditDialog />}
+            {settingsOpen && <ModelSettingsDialog />}
+          </Suspense>
 
-      <MixPanel />
-      <ImageApproval />
-      <ReviewDialog />
-      {saveError && (
-        <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">
-          {saveError}
-          <button className="ml-3 text-ink underline" onClick={() => void workspaceSave.retry()}>
-            重试保存
-          </button>
-        </div>
-      )}
-      <AnimatePresence>
-        {toast && (
-          <m.div
-            key={toast}
-            role="status"
-            initial={{ opacity: 0, y: -12, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
-            transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.7 }}
-            className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
-          >
-            <span>{toast}</span>
-            {toastAction && (
-              <m.button
-                type="button"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.94 }}
-                onClick={toastAction.onClick}
-                className="rounded-full bg-[#eeeeec] px-2.5 py-0.5 text-[11.5px] font-medium text-[#141413] transition hover:opacity-90"
+          <MixPanel />
+          <ImageApproval />
+          <ReviewDialog />
+          {saveError && (
+            <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">
+              {saveError}
+              <button
+                className="ml-3 text-ink underline"
+                onClick={() => void workspaceSave.retry()}
               >
-                {toastAction.label}
-              </m.button>
+                重试保存
+              </button>
+            </div>
+          )}
+          <AnimatePresence>
+            {toast && (
+              <m.div
+                key={toast}
+                role="status"
+                initial={{ opacity: 0, y: -12, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.7 }}
+                className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-accent-bright/40 bg-[#222634]/95 px-4 py-2 text-xs font-medium text-ink shadow-2xl backdrop-blur-xl"
+              >
+                <span>{toast}</span>
+                {toastAction && (
+                  <m.button
+                    type="button"
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={toastAction.onClick}
+                    className="rounded-full bg-[#eeeeec] px-2.5 py-0.5 text-[11.5px] font-medium text-[#141413] transition hover:opacity-90"
+                  >
+                    {toastAction.label}
+                  </m.button>
+                )}
+              </m.div>
             )}
-          </m.div>
+          </AnimatePresence>
+        </>
+      )}
+
+      <AnimatePresence>
+        {showLaunchLoader && (
+          <AlteraLogoLoader
+            key={`launch-${projectId}`}
+            overlay
+            title={loaderTitle}
+            subtitle={isReady ? "画布已就绪，正在展开设计空间…" : "正在恢复画布与设计资产…"}
+            error={!isReady ? saveError : null}
+            onRetry={() => void openProject(projectId, projectFallbackName)}
+            retryLabel="重试恢复"
+          />
         )}
       </AnimatePresence>
     </div>
@@ -380,25 +424,15 @@ export function App() {
         <LazyMotion features={domAnimation}>
           <RadixTooltip.Provider>
             {route.view === "fork" ? (
-              <main className="grid min-h-dvh place-content-center gap-4 bg-canvas px-6 text-center text-ink">
-                <h1 className="text-lg font-semibold">正在 Fork 灵感思考轨迹到你的工作台…</h1>
-                {forkError ? (
-                  <>
-                    <p className="text-sm text-amber-400">{forkError}</p>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: "workspace" })}
-                      className="mx-auto rounded-xl border border-line-strong px-4 py-2 text-xs text-ink-2 hover:bg-fill-hover"
-                    >
-                      返回工作台
-                    </button>
-                  </>
-                ) : (
-                  <p className="text-xs text-muted">自动脱敏原图与私密文案，正在构建可复用节点骨架…</p>
-                )}
-              </main>
+              <AlteraLogoLoader
+                title="正在 Fork 灵感思考轨迹"
+                subtitle="自动脱敏原图与私密文案，正在构建可复用节点骨架…"
+                error={forkError || null}
+                onRetry={() => navigate({ view: "workspace" })}
+                retryLabel="返回工作台"
+              />
             ) : route.view === "auth" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<AlteraLogoLoader title="账号登录" subtitle="正在加载登录页…" />}>
                 <AuthPage
                   onSuccess={(signedInUser) => {
                     setUser(signedInUser);
@@ -408,7 +442,7 @@ export function App() {
                 />
               </Suspense>
             ) : route.view === "workspace" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<AlteraLogoLoader title="设计工作台" subtitle="正在准备项目列表…" />}>
                 <WorkspaceHome
                   projects={projects}
                   user={user}
