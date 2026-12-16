@@ -298,7 +298,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                       lockBriefSnippet(node.id, selectedSnippet);
                       setSelectedSnippet("");
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/18 px-2.5 py-1 text-[11.5px] font-medium text-accent-bright transition hover:bg-accent/28"
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
                   >
                     <Lock className="h-3 w-3" />
                     锁定原文

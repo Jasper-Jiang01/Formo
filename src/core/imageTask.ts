@@ -49,7 +49,7 @@ const modify = new RegExp(
 
 // 4. 从零纯视觉生图意图
 const imageCreation =
-  /生成(?:一|.*(?:图片|图像|插画|照片|图标|壁纸|头像|角色|立绘|场景|贴纸|表情包|商品图|产品图))|出一张图|文生图|画一|绘制一|图标|icon|logo|插画|照片|摄影|壁纸|主视觉|头像|立绘|贴纸|表情包|静物|商品图|产品图|徽章|\b(?:illustration|photograph|avatar|wallpaper|character|sticker)\b/i;
+  /生成(?:一|.*(?:图片|图像|插画|照片|图标|壁纸|头像|角色|立绘|场景|贴纸|表情包|商品图|产品图))|出一张图|文生图|画一|绘制一|图标|icon|logo|插画|照片|摄影|壁纸|主视觉|头像|立绘|贴纸|表情包|静物|商品图|产品图|徽章|3D|三维|渲染|建模|潮玩|手办|公仔|\b(?:illustration|photograph|avatar|wallpaper|character|sticker|3d\s*render)\b/i;
 
 export type IntentCategory =
   | "poster"
@@ -394,7 +394,13 @@ export function treatments(
     return key;
   });
 }
-export function visualRequest(text: string, variant: number, treatment?: string, version = 1) {
+export function visualRequest(
+  text: string,
+  variant: number,
+  treatment?: string,
+  version = 1,
+  options?: { dimension?: string; divergence?: string },
+) {
   if (isPageRedesignRequest(text)) {
     const isStructureChange = isPageStructureChangeRequest(text);
     const uiTreatments: Record<string, string> = {
@@ -430,21 +436,63 @@ export function visualRequest(text: string, variant: number, treatment?: string,
       .join("\n");
   }
   const treatments: Record<string, string> = {
-    clean: "Clean natural lighting and realistic detail.",
-    glass: "Controlled glossy highlights and translucent reflections.",
-    matte: "Soft diffuse light and matte textures.",
-    duotone: "Two-tone palette with deliberate tonal contrast.",
+    clean: "Faithful subject fidelity with clean studio lighting, crisp edges, and balanced natural tonal range.",
+    glass: "Expressive directional rim lighting, luminous translucent highlights, and atmospheric depth of field.",
+    matte: "Tactile matte surface finish, soft diffused shading, rich midtones, and clear figure-ground separation.",
+    duotone: "Two-tone editorial color contrast, dramatic ambient mood lighting, and memorable high-impact styling.",
   };
   const style =
     treatment && Object.hasOwn(treatments, treatment)
       ? treatments[treatment]
       : Object.values(treatments)[variant % 4];
-  const focus = [
-    "Refine surface detail with soft even light.",
-    "Explore reflective materials and light direction.",
-    "Explore subdued colors and rich midtones.",
-    "Explore negative space and spatial depth.",
-  ];
+  const dimensionFocus: Record<string, string[]> = {
+    style: [
+      "Direction A: Clean, faithful visual translation that stays closest to the source identity.",
+      "Direction B: Polished dimensional rendering with luminous rim light and modern studio finish.",
+      "Direction C: Distinct artistic stylization with rich tactile brushwork or sculpted material feel.",
+      "Direction D: Experimental high-contrast aesthetic with bold mood and silhouette emphasis.",
+    ],
+    composition: [
+      "Direction A: Balanced centered framing with clean breathing room around the subject.",
+      "Direction B: Dynamic slight-angle perspective with stronger foreground-background depth.",
+      "Direction C: Intimate closer crop emphasizing key subject details and focal expression.",
+      "Direction D: Wide atmospheric framing with generous negative space and environmental storytelling.",
+    ],
+    palette: [
+      "Direction A: Harmonious natural palette balance with restrained, clean accents.",
+      "Direction B: Luminous high-key color temperature with airy highlights.",
+      "Direction C: Rich muted midtones with sophisticated editorial color harmony.",
+      "Direction D: Bold complementary accent contrast with dramatic tonal depth.",
+    ],
+    texture: [
+      "Direction A: Crisp smooth surface finish with refined micro-detail.",
+      "Direction B: Glossy, translucent, or ceramic specular highlights with soft reflections.",
+      "Direction C: Tactile matte, clay, or fine-grain paper texture with soft light roll-off.",
+      "Direction D: Sculpted high-relief material contrast combining matte and metallic accents.",
+    ],
+    concept: [
+      "Direction A: Grounded, approachable everyday setting that highlights the subject naturally.",
+      "Direction B: Dreamy luminous atmosphere with subtle environmental storytelling cues.",
+      "Direction C: Stylized miniature or editorial art-direction world with cohesive props.",
+      "Direction D: High-drama cinematic mood with bold visual metaphor and lighting contrast.",
+    ],
+    smart: [
+      "Direction A: Faithful, polished refinement keeping strong continuity with the primary subject.",
+      "Direction B: Elevated lighting and depth-of-field direction with luminous highlights and richer atmosphere.",
+      "Direction C: Distinct tactile material and color-harmony interpretation with clear visual separation from A and B.",
+      "Direction D: Bold atmospheric reinterpretation with strong tonal contrast and spatial drama.",
+    ],
+  };
+  const dimKey = options?.dimension && Object.hasOwn(dimensionFocus, options.dimension)
+    ? options.dimension
+    : "smart";
+  const focus = dimensionFocus[dimKey]!;
+  const divergenceHint =
+    options?.divergence === "faithful"
+      ? "Keep divergence subtle and highly faithful to the original subject and references."
+      : options?.divergence === "bold"
+        ? "Push visual contrast and creative distinction boldly across directions while preserving core subject identity."
+        : "Make this direction clearly distinguishable in lighting, surface finish, or atmosphere from sibling directions.";
   const variation = [
     "Soft frontal illumination.",
     "Diffused side lighting.",
@@ -455,6 +503,7 @@ export function visualRequest(text: string, variant: number, treatment?: string,
     text,
     "Only when consistent with the requested style and protected areas: " + style,
     focus[variant % 4],
+    divergenceHint,
     version > 1 ? "New take " + version + ". " + variation[(version - 1) % 4] : "",
   ]
     .filter(Boolean)
@@ -488,6 +537,70 @@ export interface ImageStyleContext {
   multiImageSupported?: boolean;
 }
 
+interface ParsedRefDimensions {
+  palette: boolean;
+  composition: boolean;
+  texture: boolean;
+  mood: boolean;
+}
+
+function parseRefDimensions(scopeText: string): ParsedRefDimensions {
+  return {
+    palette: /配色|颜色|色彩|color|palette/i.test(scopeText),
+    composition: /构图|composition|pose|framing|layout/i.test(scopeText),
+    texture: /质感|材质|纹理|笔触|texture|material|rendering/i.test(scopeText),
+    mood: /情绪|氛围|光影|mood|atmosphere|lighting/i.test(scopeText),
+  };
+}
+
+function describeSingleReference(refLabel: string, scopeText: string): string {
+  const dims = parseRefDimensions(scopeText);
+  const parts: string[] = [];
+  const keepFromSource: string[] = [];
+
+  if (dims.composition) {
+    parts.push(
+      `[COMPOSITION from ${refLabel}]: Re-stage Image 1's subject directly into ${refLabel}'s camera angle, perspective, body pose, subject scale, foreground-to-background depth, and spatial framing. Do NOT keep Image 1's original static pose or framing, and do NOT copy ${refLabel}'s original character.`,
+    );
+  } else {
+    keepFromSource.push("composition and pose");
+  }
+
+  if (dims.texture) {
+    parts.push(
+      `[TEXTURE & MATERIAL from ${refLabel}]: Transfer ${refLabel}'s rendering medium, surface material, brushstroke/shading finish, specularity, and tactile micro-detail onto Image 1.`,
+    );
+  } else {
+    keepFromSource.push("rendering medium and surface texture");
+  }
+
+  if (dims.mood) {
+    parts.push(
+      `[MOOD & LIGHTING from ${refLabel}]: Transfer ${refLabel}'s lighting direction, color temperature, tonal contrast, atmospheric depth, and emotional ambience onto Image 1.`,
+    );
+  } else {
+    keepFromSource.push("lighting mood");
+  }
+
+  if (dims.palette) {
+    parts.push(
+      `[COLOR PALETTE from ${refLabel}]: Remap Image 1's color scheme, dominant hue balance, and accent tones to harmonize with ${refLabel}.`,
+    );
+  } else {
+    keepFromSource.push("original color palette");
+  }
+
+  if (!parts.length) {
+    return `${refLabel} is a general visual style reference (${scopeText || "style"}). Transfer its visual aesthetic onto Image 1 while keeping Image 1's subject recognizable.`;
+  }
+
+  const isolation =
+    keepFromSource.length > 0
+      ? ` Strict isolation: ONLY borrow the specified dimension(s) from ${refLabel}; keep Image 1's own ${keepFromSource.join(", ")} and subject identity.`
+      : ` Keep Image 1's recognizable subject identity while applying the borrowed dimensions from ${refLabel}.`;
+  return parts.join(" ") + isolation;
+}
+
 export function imageInstruction(
   text: string,
   scope: EditScope,
@@ -498,29 +611,53 @@ export function imageInstruction(
   const isPage = isPageRedesignRequest(text);
   const isStructureChange = isPageStructureChangeRequest(text);
   const hasStyleRefs = (styleContext?.styleRefCount ?? 0) > 0;
-  const area = {
-    background: "Modify the background only. Keep all foreground subjects unchanged.",
-    subject: "Modify the foreground subject only. Keep the entire background unchanged.",
-    region: "Only modify the specified region. Preserve all other details.",
-    both: hasSource
-      ? isStructureChange
-        ? "Restructure the page layout and redesign the visual style of Image 1 according to the requested structure and references."
-        : isPage || hasStyleRefs
-          ? "Redesign the visual style of Image 1 according to the requested style and references."
-          : "Apply only the requested change to the supplied image."
-      : "Create the requested image.",
-  }[scope];
+  const perRefScopes = styleContext?.styleRefScopes ?? [];
+  const scopesText = perRefScopes.filter(Boolean).join("; ");
+  const allDims = parseRefDimensions(scopesText);
+  const wantsComposition = hasStyleRefs && !isPage && allDims.composition;
+  const paletteOnlyFromRef =
+    !hasStyleRefs && hasSource && !isPage && Boolean(styleContext?.paletteColors?.length);
+
+  const area =
+    wantsComposition && hasSource
+      ? "Recompose Image 1's subject into the composition, camera perspective, pose, and spatial framing of the composition reference."
+      : paletteOnlyFromRef
+        ? "Recolor Image 1 using the target color palette while preserving Image 1's original composition, pose, and rendering style."
+        : {
+            background: "Modify the background only. Keep all foreground subjects unchanged.",
+            subject: "Modify the foreground subject only. Keep the entire background unchanged.",
+            region: "Only modify the specified region. Preserve all other details.",
+            both: hasSource
+              ? isStructureChange
+                ? "Restructure the page layout and redesign the visual style of Image 1 according to the requested structure and references."
+                : isPage || hasStyleRefs
+                  ? "Redesign the visual style of Image 1 according to the requested style and references."
+                  : "Apply only the requested change to the supplied image."
+              : "Create the requested image.",
+          }[scope];
 
   const styleLines: string[] = [];
   if (hasStyleRefs && styleContext?.multiImageSupported && hasSource) {
     const refCount = styleContext.styleRefCount!;
     const refRange = refCount === 1 ? "Image 2" : `Images 2-${refCount + 1}`;
-    const scopes = styleContext.styleRefScopes?.filter(Boolean).join("; ");
-    styleLines.push(
-      isStructureChange
-        ? `Image 1 is the source page providing the core business content, products, and copy. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard layout and style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Reorganize Image 1's page structure, section hierarchy, card grid/list layout, navigation arrangement, and visual style to follow ${refRange}.`
-        : `Image 1 is the source to redesign. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard style reference${refCount === 1 ? "" : "s"}${scopes ? ` (${scopes})` : ""}. Transfer the visual style, color system, surface materials, card styling, and overall aesthetic from ${refRange} onto Image 1.`,
-    );
+    if (isStructureChange) {
+      styleLines.push(
+        `Image 1 is the source page providing the core business content, products, and copy. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard layout and style reference${refCount === 1 ? "" : "s"}${scopesText ? ` (${scopesText})` : ""}. Reorganize Image 1's page structure, section hierarchy, card grid/list layout, navigation arrangement, and visual style to follow ${refRange}.`,
+      );
+    } else if (isPage) {
+      styleLines.push(
+        `Image 1 is the source to redesign. ${refRange} ${refCount === 1 ? "is the" : "are the"} moodboard style reference${refCount === 1 ? "" : "s"}${scopesText ? ` (${scopesText})` : ""}. Transfer the visual style, color system, surface materials, card styling, and overall aesthetic from ${refRange} onto Image 1.`,
+      );
+    } else {
+      styleLines.push(
+        "Image 1 is the primary subject/source image. Each additional reference image has a dedicated role:",
+      );
+      for (let i = 0; i < refCount; i++) {
+        const refLabel = `Image ${i + 2}`;
+        const refScope = perRefScopes[i] ?? "";
+        styleLines.push(describeSingleReference(refLabel, refScope));
+      }
+    }
   }
   if (styleContext?.styleDna?.trim()) {
     styleLines.push(
@@ -529,12 +666,12 @@ export function imageInstruction(
   }
   if (styleContext?.paletteColors?.length) {
     styleLines.push(
-      `Target color palette${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}.`,
+      `[COLOR PALETTE INPUT]${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}. Apply these hues cleanly as the primary/accent palette.`,
     );
   }
   if (styleContext?.moodTags?.length) {
     styleLines.push(
-      `Style mood & aesthetic keywords: ${styleContext.moodTags.slice(0, 6).join(", ")}${styleContext.styleStrength ? ` (reference strength: ${styleContext.styleStrength})` : ""}.`,
+      `[MOOD KEYWORDS]: ${styleContext.moodTags.slice(0, 6).join(", ")}${styleContext.styleStrength ? ` (reference strength: ${styleContext.styleStrength})` : ""}.`,
     );
   }
 
@@ -548,7 +685,9 @@ export function imageInstruction(
         ? "Actively reorganize the page layout, section order, and component arrangement to match the requested structure, while keeping Image 1's real product/content information and readable interface copy."
         : isPage
           ? "Keep the core page layout hierarchy, product/content structure, and readable interface copy from Image 1 while thoroughly restyling its colors, cards, buttons, and visual language."
-          : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
+          : wantsComposition
+            ? "Keep Image 1's subject identity and key traits while actively adopting the composition reference's camera angle, perspective, pose, and framing. Preserve aspect ratio."
+            : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
       : "",
     isPage
       ? "Do not add watermarks or unrelated decorative text. Keep all existing UI elements crisp and well-aligned."

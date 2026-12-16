@@ -276,7 +276,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         onClick={() => setSidePanel((p) => (p === "library" ? null : "library"))}
         className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
           sidePanel === "library"
-            ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+            ? "bg-primary font-medium text-primary-foreground"
             : "text-ink-2 hover:bg-fill-hover hover:text-ink"
         }`}
       >
@@ -303,7 +303,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         }}
         className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition disabled:opacity-40 ${
           aiMode
-            ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+            ? "bg-primary font-medium text-primary-foreground"
             : "text-ink-2 hover:bg-fill-hover hover:text-ink"
         }`}
       >

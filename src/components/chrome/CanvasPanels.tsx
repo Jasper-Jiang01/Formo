@@ -1,6 +1,7 @@
 import { exportReviewPosterPng } from "@core/exportImage.ts";
 import type { DirectionItem } from "@core/types.ts";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Check, RefreshCw, Sparkles } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { sourceLabel, planArtworkMix } from "@core/directions.ts";
 import { renderArtworkSvg, type ArtworkSpec } from "@core/posterSvg.ts";
@@ -17,6 +18,37 @@ export function PosterPreview({ art }: { art: ArtworkSpec }) {
   );
 }
 
+function formatPhotoRole(scope: string, required: boolean): { tag: string; detail: string } {
+  if (required || /编辑主图|作为主图|已有原稿/.test(scope)) {
+    return { tag: "主图", detail: "作为底图（必选）" };
+  }
+  const dims = scope
+    .replace(/^只作参考\s*·?\s*/, "")
+    .split("·")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    tag: "参考",
+    detail: dims.length ? `仅参考${dims.join("、")}` : "仅参考风格",
+  };
+}
+
+function summarizeModelInfo(baseUrl: string, model: string): string {
+  const parts = model
+    .split("·")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Platform label format: "均衡 · 原图编辑 · 火山方舟 / model · 最多 15 点 · 3 张"
+  if (parts.length >= 3 && /Altera\s*平台/.test(baseUrl)) {
+    const quality = parts[0];
+    const countPart = parts.find((p) => /^\d+\s*张$/.test(p));
+    return [quality ? `${quality}档位` : "", countPart ? `生成 ${countPart}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return model || baseUrl;
+}
+
 export function ImageApproval() {
   const approval = useCanvasStore((s) => s.approval);
   const baseUrl = useCanvasStore((s) => s.aiConfig.baseUrl);
@@ -30,12 +62,10 @@ export function ImageApproval() {
   const excluded = omitted.forApproval === approval.id ? omitted.indexes : [];
   const { photos, model, resolve, estimate, fullImage, attachment } = approval;
   const selected = photos.length - excluded.length;
-  const over = estimate !== undefined && available !== undefined && estimate > available;
-  const upload = selected
-    ? fullImage
-      ? "将发送任务信息和高分辨率主图。"
-      : "将发送任务信息及所选图片的缩略图。"
-    : "仅发送任务信息，不上传图片。";
+  const unlimited = available !== undefined && available >= 999000;
+  const over = !unlimited && estimate !== undefined && available !== undefined && estimate > available;
+  const summaryText = summarizeModelInfo(baseUrl, model);
+
   return (
     <Dialog.Root
       open
@@ -44,61 +74,151 @@ export function ImageApproval() {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/70" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,480px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl">
-          <Dialog.Title className="text-base font-semibold text-ink">
-            {selected ? "确认发送 " + selected + " 张图片" : "确认使用模型"}
-          </Dialog.Title>
-          <Dialog.Description className="my-2 break-all text-xs leading-relaxed text-ink-2">
-            {baseUrl} · {model}
-            {attachment && <><br />本次任务会使用附件「{attachment}」的正文，请确认可发送给模型。</>}
-            <br />
-            {estimate !== undefined
-              ? (available !== undefined ? "今日剩余 " + available + " 点。" : "") + upload
-              : upload + "模型服务可能收费，费用以服务商账单为准。" +
-                (selected ? "执行图像编辑时另发送高分辨率主图。" : "")}
-          </Dialog.Description>
-          {over && (
-            <p className="mb-3 text-xs text-amber-500">
-              当前额度不足，请减少数量或稍后再试。
-              <button className="underline" onClick={() => void refresh()}>
-                刷新用量
-              </button>
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            {photos.map((p, i) => (
-              <label key={i} className="rounded-xl bg-well p-2 text-xs text-ink-2">
-                <img
-                  className="mb-2 h-24 w-full rounded-lg object-contain"
-                  src={p.image}
-                  alt={"参考 " + (i + 1)}
-                />
-                <input
-                  type="checkbox"
-                  disabled={p.required}
-                  checked={!excluded.includes(i)}
-                  onChange={(e) =>
-                    setOmitted({
-                      forApproval: approval.id,
-                      indexes: e.target.checked
-                        ? excluded.filter((n) => n !== i)
-                        : [...excluded, i],
-                    })
-                  }
-                />{" "}
-                {i + 1} · {p.scope}
-                {p.required ? "（必选）" : ""}
-              </label>
-            ))}
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-[2px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line-strong bg-surface p-6 shadow-2xl">
+          {/* Header */}
+          <div className="flex items-center justify-between gap-3">
+            <Dialog.Title className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-ink">
+              <Sparkles className="h-4 w-4 text-accent-bright" />
+              <span>确认开始生成</span>
+            </Dialog.Title>
+            {photos.length > 0 && (
+              <span className="rounded-lg border border-line bg-well px-2.5 py-1 text-[11.5px] font-medium text-ink-2">
+                已选 {selected} / {photos.length} 张图
+              </span>
+            )}
           </div>
-          <div className="mt-4 flex justify-end gap-3 text-sm">
-            <button className="px-2 text-ink-2" onClick={() => resolve(false)}>
+
+          <Dialog.Description className="mt-2 text-[12.5px] leading-relaxed text-muted">
+            {selected
+              ? fullImage
+                ? "确认后将把下方勾选的图片发送给 AI 进行本次生成，你可以取消勾选不需要的参考图。"
+                : "确认后将把下方勾选的图片预览发送给 AI 辅助规划，你可以随时取消不需要的参考图。"
+              : "本次仅发送你的文字需求，不会上传任何本地图片。"}
+            {attachment ? ` 同时会附带文档「${attachment}」中的文字内容。` : ""}
+          </Dialog.Description>
+
+          {/* Clean aligned summary card */}
+          <div className="mt-4 divide-y divide-line/70 rounded-xl border border-line bg-well/80 text-xs">
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <span className="shrink-0 text-muted">生成方案</span>
+              <span className="truncate font-medium text-ink">{summaryText}</span>
+            </div>
+            {estimate !== undefined ? (
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <span className="shrink-0 text-muted">预计消耗</span>
+                <div className="flex items-center gap-2.5">
+                  <span className="font-medium text-ink">最多 {estimate} 积分</span>
+                  {available !== undefined && (
+                    <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-ink-2">
+                      {unlimited ? "当前：无限积分" : `今日剩余 ${available} 积分`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <span className="shrink-0 text-muted">计费说明</span>
+                <span className="text-ink-2">使用自定义接口，费用以服务商账单为准</span>
+              </div>
+            )}
+          </div>
+
+          {over && (
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300">
+              <span>当前剩余积分不足，请减少生成方向数或稍后再试。</span>
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-200 underline-offset-2 hover:underline"
+              >
+                <RefreshCw className="h-3 w-3" />
+                刷新积分
+              </button>
+            </div>
+          )}
+
+          {/* Image cards grid */}
+          {photos.length > 0 && (
+            <div
+              className={`mt-4 grid gap-3 ${
+                photos.length === 1 ? "grid-cols-1" : "grid-cols-2"
+              }`}
+            >
+              {photos.map((p, i) => {
+                const checked = !excluded.includes(i);
+                const { tag, detail } = formatPhotoRole(p.scope, p.required);
+                const isPrimary = tag === "主图";
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={p.required}
+                    onClick={() => {
+                      if (p.required) return;
+                      setOmitted({
+                        forApproval: approval.id,
+                        indexes: checked
+                          ? [...excluded, i]
+                          : excluded.filter((n) => n !== i),
+                      });
+                    }}
+                    className={`group flex flex-col overflow-hidden rounded-xl border text-left transition ${
+                      checked
+                        ? isPrimary
+                          ? "border-white/35 bg-well"
+                          : "border-line-strong bg-well hover:border-white/40"
+                        : "border-line/70 bg-well/40 opacity-55 hover:opacity-80"
+                    } ${p.required ? "cursor-default" : "cursor-pointer"}`}
+                  >
+                    <div className="flex h-32 w-full items-center justify-center bg-canvas/55 p-2.5">
+                      <img
+                        className="max-h-full max-w-full rounded-lg object-contain"
+                        src={p.image}
+                        alt={detail}
+                      />
+                    </div>
+                    <div className="flex w-full items-center gap-2 border-t border-line/70 px-3 py-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`grid h-4 w-4 shrink-0 place-items-center rounded border transition ${
+                          checked
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-line-strong bg-surface text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3 w-3 stroke-[2.5]" />
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          isPrimary
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-surface-2 text-ink-2"
+                        }`}
+                      >
+                        {tag}
+                      </span>
+                      <span className="truncate text-[11.5px] text-ink-2">{detail}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Aligned footer actions */}
+          <div className="mt-5 flex items-center justify-end gap-2.5 border-t border-line/70 pt-4">
+            <button
+              type="button"
+              onClick={() => resolve(false)}
+              className="inline-flex h-9 items-center justify-center rounded-xl border border-line bg-surface-2 px-4 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+            >
               取消
             </button>
             <button
+              type="button"
               disabled={over}
-              className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-primary px-5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               onClick={() =>
                 resolve(
                   true,
@@ -107,10 +227,10 @@ export function ImageApproval() {
               }
             >
               {!photos.length
-                ? "确认发送"
+                ? "开始生成"
                 : excluded.length === photos.length
-                  ? "仅发送任务信息"
-                  : "确认发送"}
+                  ? "仅发送文字需求"
+                  : "开始生成"}
             </button>
           </div>
         </Dialog.Content>

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { source } from "./source.mjs";
 const task = await import(source("core/imageTask.ts"));
 const pixel = await import(source("core/pixelEdit.ts"));
-const { editScope, resolveTask, requestedColor, visualPlan } = task;
+const { editScope, resolveTask, requestedColor, visualPlan, visualRequest } = task;
 const { suggestedAdjustments: adjust } = pixel;
 test("背景保护指令绝不能选中背景", () => {
   for (const phrase of [
@@ -175,5 +175,16 @@ test("空透明图、纯色图和有效画面分别处理", () => {
   assert.equal(flatness(sample), "flat");
   sample[1] = 10;
   assert.equal(flatness(sample), "detail");
+});
+test("纯视觉多方向请求按探索维度与发散程度区分 A/B/C/D", () => {
+  const a = visualRequest("将角色转为 3D 风格", 0, "clean", 1, { dimension: "texture", divergence: "bold" });
+  const b = visualRequest("将角色转为 3D 风格", 1, "glass", 1, { dimension: "texture", divergence: "bold" });
+  const c = visualRequest("将角色转为 3D 风格", 2, "matte", 1, { dimension: "texture", divergence: "bold" });
+  assert.notEqual(a, b);
+  assert.notEqual(b, c);
+  assert.match(a, /Direction A/);
+  assert.match(b, /Direction B/);
+  assert.match(c, /clay|matte/i);
+  assert.match(a, /boldly/i);
 });
 const qualityHelpers = await import(source("core/imageQuality.ts"));

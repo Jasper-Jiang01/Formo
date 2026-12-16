@@ -273,9 +273,13 @@ export function createCommandActions(context: ActionContext): Actions {
       notify("已为整张稿切换新配色（保留文字与版式）");
       return true;
     },
-    quickExploreFromPrompt: (phrase, choice = "auto", onAccepted) => {
+    quickExploreFromPrompt: (phrase, choice = "auto", onAccepted, onRejected) => {
       const clean = phrase.trim();
       if (!clean) return;
+      const failPrompt = (reason: string) => {
+        onRejected?.(reason);
+        return notify(reason);
+      };
       const { nodes, edges, selectedIds } = get();
       const activeNode =
         selectedIds.length === 1 ? nodes.find((n) => n.id === selectedIds[0]) : undefined;
@@ -283,10 +287,11 @@ export function createCommandActions(context: ActionContext): Actions {
       const previewFirst = get().aiConfig.enabled && typeof document !== "undefined";
       const submit = (id: number, proposed: Snapshot & { selectedIds: number[] }) => {
         if (previewFirst) {
-          void get().runExplore(id, false, { ...proposed, onAccepted });
+          void get().runExplore(id, false, { ...proposed, onAccepted, onRejected });
           return;
         }
         set({ ...pushHistory(), ...proposed });
+        onAccepted?.();
         void get().runExplore(id);
       };
       const layer = explicitLayer(clean);
@@ -301,10 +306,11 @@ export function createCommandActions(context: ActionContext): Actions {
       ) {
         const quoted = clean.match(/[「“"【](.+?)[」”"】]/)?.[1];
         const hex = requestedColor(clean);
-        if (!hex && !quoted) return notify("请明确输入颜色或用引号标记新文字");
+        if (!hex && !quoted) return failPrompt("请明确输入颜色或用引号标记新文字");
         const nextArt = structuredClone(activeNode.artwork);
         if (hex) nextArt.layerColors = { ...nextArt.layerColors, [layer]: hex };
         if (quoted && layer !== "bg") nextArt[layer] = quoted;
+        onAccepted?.();
         return get().updateNode(activeNode.id, { artwork: nextArt }, "已更新指定海报图层");
       }
       if (task === "edit") {
@@ -315,26 +321,27 @@ export function createCommandActions(context: ActionContext): Actions {
           if (activeNode.directions?.some((d) => d.artwork.isAiGeneratedImage)) {
             if (activeNode.directions.length === 1)
               return get().openImageEdit(activeNode.id, clean, activeNode.directions[0]!.id, scope);
-            return notify("请在具体方向上点「精准修图」，选择要修改的版本");
+            return failPrompt("请在具体方向上点「精准修图」，选择要修改的版本");
           }
           if (main) return get().openImageEdit(main.id, clean, undefined, scope);
         }
         if (activeNode && hasImage) return get().openImageEdit(activeNode.id, clean);
-        return notify("精准修图需要一张原图，请先选中要修改的图片");
+        return failPrompt("精准修图需要一张原图，请先选中要修改的图片");
       }
       const detectedMode: ExploreMode = task === "poster" ? "poster" : "visual";
       if (
         task === "style" &&
         activeNode?.kind !== "generate" &&
-        !mainAsset(nodes.filter((n) => selectedIds.includes(n.id)))
+        !mainAsset(nodes.filter((n) => selectedIds.includes(n.id))) &&
+        !(activeNode?.kind === "asset" && activeNode.image)
       )
-        return notify("风格探索需要唯一主图，请在参考卡上指定用途");
-      if (choice === "auto" && activeNode?.kind === "edit")
-        return notify("请指明海报图层，或选择精准修图");
-      if (activeNode?.branchBase) return notify("该分支仅按快照调整，请使用「调整探索」或新建探索");
+        return failPrompt("风格探索需要一张主图，请先选中一张图片或上传参考图");
+      if (choice === "auto" && activeNode?.kind === "edit" && task === "poster")
+        return failPrompt("当前选中的是纯图编辑节点，如需改图请直接描述视觉修改，或取消选中后新建海报");
+      if (activeNode?.branchBase) return failPrompt("该分支仅按快照调整，请使用「调整探索」或新建探索");
       if (activeNode?.kind === "generate") {
         if (previewFirst && activeNode.status === "running")
-          return notify("当前方向正在生成，请完成或停止后再试");
+          return failPrompt("当前方向正在生成，请完成或停止后再试");
         cancel(activeNode.id);
         submit(activeNode.id, {
           selectedIds,
@@ -372,10 +379,10 @@ export function createCommandActions(context: ActionContext): Actions {
         title: facts.title || briefSummary(clean),
         text: clean,
         lockedCount: 0,
-        idea: detectedMode === "visual" ? "纯净修复" : "沉浸氛围",
+        idea: detectedMode === "visual" ? "忠实精炼" : "沉浸氛围",
         ideas:
           detectedMode === "visual"
-            ? ["纯净修复", "通透玻璃", "哑光浮雕", "色板重塑"]
+            ? ["忠实精炼", "光影跃迁", "材质重塑", "氛围实验"]
             : ["沉浸氛围", "秩序排版", "复古拼贴", "极简留白"],
       };
       const genNode: CanvasNode = {
@@ -401,7 +408,7 @@ export function createCommandActions(context: ActionContext): Actions {
           selectedIds.includes(n.id) && !n.disabled && (n.kind === "asset" || n.kind === "style"),
       );
       if (sources.filter((n) => n.kind === "style").length > 1)
-        return notify("每次探索只连接一张情绪板，请重新选择");
+        return failPrompt("每次探索只连接一张情绪板，请重新选择");
       for (const source of sources) newEdges.push({ from: source.id, to: genId });
       if (sources.length && detectedMode === "poster") {
         delete genNode.layouts;

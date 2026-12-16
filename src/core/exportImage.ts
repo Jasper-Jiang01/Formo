@@ -68,6 +68,52 @@ export async function exportArtworkAsSvg(
   triggerDownload(blob, `${baseName}.svg`);
 }
 
+export async function rasterizeArtworkToDataUrl(
+  spec: ArtworkSpec,
+  scale = 2,
+): Promise<{ dataUrl: string; size?: [number, number] }> {
+  if (spec.mode === "visual" && spec.image?.startsWith("data:image/")) {
+    return { dataUrl: spec.image, size: spec.nativeSize };
+  }
+  if (typeof document === "undefined") {
+    if (spec.image) return { dataUrl: spec.image, size: spec.nativeSize };
+    const [W, H] = artworkDimensions(spec);
+    const svgMarkup = renderArtworkSvg(spec, null);
+    const bytes = new TextEncoder().encode(svgMarkup);
+    const parts: string[] = [];
+    for (let i = 0; i < bytes.length; i += 8192) {
+      parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+    }
+    return { dataUrl: `data:image/svg+xml;base64,${btoa(parts.join(""))}`, size: [W, H] };
+  }
+  const inlined = await ensureInlineImage(spec);
+  if (inlined.mode === "visual" && inlined.image?.startsWith("data:image/")) {
+    return { dataUrl: inlined.image, size: inlined.nativeSize };
+  }
+  const svgMarkup = renderArtworkSvg(inlined, null);
+  const [W, H] = artworkDimensions(inlined);
+
+  const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+  const svgUrl = URL.createObjectURL(svgBlob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("无法渲染画稿图片"));
+      el.src = svgUrl;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    const ctx = canvas.getContext("2d")!;
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, 0, 0, W, H);
+    return { dataUrl: canvas.toDataURL("image/png"), size: [W, H] };
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
+}
+
 export async function exportArtworkAsPng(
   spec: ArtworkSpec,
   baseName = "altera-design",

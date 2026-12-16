@@ -1,5 +1,5 @@
 import { selectNodes } from "@/store/graphIndex.ts";
-import { Download, Pencil } from "lucide-react";
+import { Download, FolderHeart, Pencil } from "lucide-react";
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import { sourceLabel, sameDirection } from "@core/directions.ts";
 import { memo } from "react";
@@ -14,6 +14,7 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
   const openEditor = useCanvasStore((s) => s.openEditor);
   const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
+  const saveEditToLibrary = useCanvasStore((s) => s.saveEditToLibrary);
   const selectedLayer = useCanvasStore((s) => s.selectedLayer);
   const selectLayerTarget = useCanvasStore((s) => s.selectLayerTarget);
   const activeLayer =
@@ -52,15 +53,23 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       <button
         type="button"
         onClick={() => openEditor(node.id)}
-        className="inline-flex items-center gap-1 rounded-lg bg-accent/20 px-2 py-1 text-accent-bright transition hover:bg-accent/30"
+        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
       >
         <Pencil className="h-3 w-3" />
         局部编辑
       </button>
       <button
         type="button"
+        onClick={() => void saveEditToLibrary(node.id)}
+        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
+      >
+        <FolderHeart className="h-3 w-3" />
+        存资产库
+      </button>
+      <button
+        type="button"
         onClick={() => void exportNodeImage(node.id, "png")}
-        className="inline-flex items-center gap-1 rounded-lg bg-accent px-2 py-1 text-white transition hover:bg-accent-bright"
+        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 font-medium text-primary-foreground transition hover:opacity-90"
       >
         <Download className="h-3 w-3" />
         导出 PNG

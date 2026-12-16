@@ -7,6 +7,7 @@ import {
   supportsMultiImageModel,
 } from "./providerAdapters.ts";
 import { compressForVlm, postProxy, type AiCallOutcome } from "./transport.ts";
+import { DIRECTION_BATCH_SIZE, MAX_DIRECTIONS } from "../subscriptions.ts";
 import { dispatchPlatform, type EditIntent } from "../platform.ts";
 import { cropImage, prepareFrame, type FrameMode } from "../imageFrame.ts";
 import { loadBitmap, raster } from "../pixelEdit.ts";
@@ -102,10 +103,32 @@ export async function generateImages(
   options: ImageOptions = {},
 ): Promise<ImageResult[]> {
   const failure = (error: string) => prompts.map(() => ({ data: null, error }));
-  if (!prompts.length || prompts.length > 4) throw new Error("请选择 1 到 4 个方向");
+  if (!prompts.length || prompts.length > MAX_DIRECTIONS)
+    throw new Error(`请选择 1 到 ${MAX_DIRECTIONS} 个方向`);
   if (!cfg.enabled || !cfg.baseUrl.trim()) return failure("请先配置并启用图片模型");
   if ((options.requireSource || options.mask || options.frame === "extend") && !sourceImage)
     return failure("需要原图，已停止发送");
+  if (prompts.length > DIRECTION_BATCH_SIZE) {
+    const allResults: ImageResult[] = [];
+    for (let offset = 0; offset < prompts.length; offset += DIRECTION_BATCH_SIZE) {
+      if (signal?.aborted) {
+        for (let k = offset; k < prompts.length; k++) {
+          allResults.push({ data: null, error: "已取消生成" });
+        }
+        break;
+      }
+      const slice = prompts.slice(offset, offset + DIRECTION_BATCH_SIZE);
+      const batchResults = await generateImages(slice, cfg, sourceImage, signal, {
+        ...options,
+        onProgress: options.onProgress
+          ? (doneInBatch) => options.onProgress?.(offset + doneInBatch, prompts.length)
+          : undefined,
+      });
+      allResults.push(...batchResults);
+      options.onProgress?.(Math.min(offset + slice.length, prompts.length), prompts.length);
+    }
+    return allResults;
+  }
   if (!cfg.platform && prompts.length > 1) {
     let completed = 0;
     return Promise.all(

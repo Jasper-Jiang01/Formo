@@ -7,6 +7,7 @@ import {
   sendPlatformChat,
   type AiCallOutcome,
 } from "./transport.ts";
+import { DIRECTION_BATCH_SIZE, MAX_DIRECTIONS } from "../subscriptions.ts";
 import { dispatchPlatformAgentPlan } from "../platform.ts";
 import type { AiConfig } from "../aiConfig.ts";
 
@@ -120,6 +121,37 @@ export async function generateDirectionsWithAi(
   if (!cfg.enabled) return { data: null };
   if (!cfg.baseUrl.trim() || !cfg.model.trim())
     return { data: null, error: "请填写模型名称和接口地址" };
+  const clampedCount = Math.max(1, Math.min(MAX_DIRECTIONS, Math.round(count)));
+  if (clampedCount > DIRECTION_BATCH_SIZE) {
+    const collected: AiDirectionProposal[] = [];
+    let remaining = clampedCount;
+    while (remaining > 0) {
+      if (signal?.aborted) return { data: collected.length ? collected : null, error: "已取消生成" };
+      const batch = Math.min(DIRECTION_BATCH_SIZE, remaining);
+      const seenConcepts = collected
+        .map((d) => d.concept)
+        .filter(Boolean)
+        .slice(-24);
+      const batchNote = seenConcepts.length
+        ? [input.note, `请提出全新思路，避免与已有方向重复：${seenConcepts.join("、")}`]
+            .filter(Boolean)
+            .join("\n")
+        : input.note;
+      const res = await generateDirectionsWithAi(
+        { ...input, note: batchNote },
+        batch,
+        cfg,
+        signal,
+      );
+      if (!res.data?.length) {
+        return collected.length ? { data: collected, error: res.error } : res;
+      }
+      collected.push(...res.data);
+      remaining -= res.data.length;
+      if (res.data.length < batch) break;
+    }
+    return { data: collected.slice(0, clampedCount) };
+  }
   try {
     const refs = input.references ?? [];
     const request: DirectionTask = {

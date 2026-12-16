@@ -1,6 +1,7 @@
 import { selectNodes } from "@/store/graphIndex.ts";
 import { ArrowUpRight, Check, ImagePlus, Palette, Upload } from "lucide-react";
-import { lazy, memo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
+import { lazy, memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
+import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import {
   buildCssFilter,
   computeAssetCardWidth,
@@ -73,7 +74,39 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   } | null>(null);
 
   const activeDims = node.dimensions ?? ["palette", "composition", "mood"];
-  const colors = node.analyzedColors?.length ? node.analyzedColors : FALLBACK_COLORS;
+  const [extractingColors, setExtractingColors] = useState(false);
+  const colors = node.analyzedColors?.length ? node.analyzedColors : [];
+  const hasRealColors = colors.length > 0;
+
+  useEffect(() => {
+    const imgSrc = node.image;
+    if (!imgSrc || node.analyzedColors?.length) return;
+    let cancelled = false;
+    setExtractingColors(true);
+    void extractColorsFromImage(imgSrc, 5)
+      .then((extracted) => {
+        if (cancelled || !extracted.colors.length) return;
+        useCanvasStore.setState((s) => ({
+          nodes: s.nodes.map((n) =>
+            n.id === node.id && n.image === imgSrc && !n.analyzedColors?.length
+              ? {
+                  ...n,
+                  analyzedColors: extracted.colors,
+                  analyzedLock: n.analyzedLock ?? extracted.lockColor,
+                  analyzedSize: n.analyzedSize ?? [extracted.width, extracted.height],
+                }
+              : n,
+          ),
+        }));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setExtractingColors(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [node.id, node.image, node.analyzedColors?.length]);
   const isIsolatedMember = useCanvasStore((s) => {
     if (node.groupId == null) return false;
     const board = selectNodes(s.nodes).byId.get(node.groupId);
@@ -307,7 +340,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 {/* 04.03.05 Isolated single-image edit indicator when inside a Moodboard */}
                 {isIsolatedMember && selected && (
                   <div className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#10100f]/80 px-2.5 py-1 text-[11px] font-medium text-ink backdrop-blur-md">
-                    <Check className="h-3 w-3 text-[#31d1e9]" />
+                    <Check className="h-3 w-3 text-ink" />
                     <span className="max-w-[160px] truncate">仅改{shortImageName}</span>
                   </div>
                 )}
@@ -351,26 +384,33 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   type="button"
                   onClick={() => togglePanel("color")}
                   title="点击调整提取色彩与锁定主色"
-                  className="flex h-7 flex-1 overflow-hidden rounded-lg border border-line transition hover:border-line-strong"
+                  className="flex h-7 flex-1 overflow-hidden rounded-lg border border-line bg-well transition hover:border-line-strong"
                 >
-                  {colors.slice(0, 5).map((c, idx) => (
-                    <span
-                      key={`${c}-${idx}`}
-                      className="flex-1"
-                      style={{ background: c }}
-                    />
-                  ))}
+                  {hasRealColors ? (
+                    colors.slice(0, 5).map((c, idx) => (
+                      <span
+                        key={`${c}-${idx}`}
+                        className="flex-1"
+                        style={{ background: c }}
+                      />
+                    ))
+                  ) : (
+                    <span className="flex flex-1 items-center justify-center text-[10.5px] text-muted">
+                      {extractingColors ? "正在分析图片色彩…" : "等待提取色板"}
+                    </span>
+                  )}
                 </button>
 
                 <button
                   type="button"
+                  disabled={!hasRealColors}
                   onClick={() =>
                     extractPaletteFromAsset(node.id, colors, node.analyzedLock)
                   }
-                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Palette className="h-3 w-3 shrink-0" />
-                  <span>提取色板</span>
+                  <span>{extractingColors ? "提取中…" : "提取色板"}</span>
                   <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
                 </button>
               </div>
@@ -401,7 +441,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     }
                     className={`nodrag nopan mr-0.5 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-md border px-1.5 text-[10px] font-medium transition ${
                       node.role === "作为主图" || node.role === "已有原稿"
-                        ? "border-amber-400/45 bg-amber-500/15 text-amber-200 hover:border-amber-300/70"
+                        ? "border-line-strong bg-surface-2 text-ink hover:bg-fill-hover"
                         : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
                     }`}
                   >
@@ -412,7 +452,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                         : "参考"}
                   </button>
                   {node.role === "作为主图" || node.role === "已有原稿" ? (
-                    <span className="text-[10.5px] text-amber-200/80">
+                    <span className="text-[10.5px] text-ink-2">
                       作为主体底图直接进入生成（点击左侧可切回参考）
                     </span>
                   ) : (
@@ -435,13 +475,13 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                           }
                           className={`nodrag nopan inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-medium transition active:scale-95 ${
                             active
-                              ? "border-[#31d1e9]/55 bg-[#31d1e9]/15 text-[#b2f2ed] hover:bg-[#31d1e9]/25"
+                              ? "border-primary/60 bg-fill-selected text-ink hover:bg-fill-hover"
                               : "border-line bg-surface/60 text-muted hover:border-line-strong hover:text-ink-2"
                           }`}
                         >
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
-                              active ? "bg-[#31d1e9]" : "bg-muted/40"
+                              active ? "bg-primary" : "bg-muted/40"
                             }`}
                           />
                           {BORROW_DIMENSION_META[dim].short}

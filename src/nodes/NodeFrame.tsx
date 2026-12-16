@@ -56,6 +56,7 @@ export function NodeFrame({
   const toggleGene = useCanvasStore((s) => s.toggleGene);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
+  const selectNode = useCanvasStore((s) => s.selectNode);
   const selectedCount = useCanvasStore((s) => s.selectedIds.length);
   const edgeAwakened = useCanvasStore(
     (s) => s.hoveredEdge?.from === node.id || s.hoveredEdge?.to === node.id,
@@ -110,6 +111,18 @@ export function NodeFrame({
     <section
       data-board-id={node.kind === "style" ? node.id : undefined}
       data-node-card
+      onPointerDownCapture={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (!target?.closest("input, textarea, [contenteditable='true']")) {
+          const active = document.activeElement as HTMLElement | null;
+          if (active && active.matches("input, textarea, [contenteditable='true']")) {
+            active.blur();
+          }
+          if (!selected && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.button === 0) {
+            selectNode(node.id);
+          }
+        }
+      }}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onDoubleClick={(e) => {
@@ -136,7 +149,7 @@ export function NodeFrame({
       }`}
     >
       {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with spring enter & exit */}
-      <NodeToolbar isVisible={toolbarMounted} position={Position.Top} offset={10}>
+      <NodeToolbar isVisible={toolbarMounted} position={Position.Top} offset={12} style={{ zIndex: 40 }}>
         <AnimatePresence onExitComplete={() => setToolbarMounted(false)}>
           {showToolbar && (
             <m.div
@@ -151,7 +164,7 @@ export function NodeFrame({
           {customToolbar ? (
             customToolbar
           ) : (
-            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-xl border border-line-strong px-1.5 py-1 text-[11.5px] font-medium text-ink">
+            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-xl border border-line-strong p-1 text-[11.5px] font-medium text-ink">
               {toolbarActions}
 
               {isGene && (
@@ -161,7 +174,7 @@ export function NodeFrame({
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
                     node.disabled
                       ? "text-muted hover:bg-surface-2 hover:text-ink"
-                      : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                      : "bg-primary font-medium text-primary-foreground hover:opacity-90"
                   }`}
                 >
                   <Check className="h-3 w-3" />
@@ -171,7 +184,7 @@ export function NodeFrame({
 
               {(toolbarActions || isGene) && <span className="mx-0.5 h-3.5 w-px bg-line-strong" />}
 
-              {node.kind !== "export" && !node.branchBase && <button
+              {!disableEditDialog && node.kind !== "export" && !node.branchBase && <button
                 type="button"
                 onClick={() => openEditor(node.id)}
                 aria-label={`编辑「${meta.label}」节点`}
@@ -193,7 +206,7 @@ export function NodeFrame({
               <button
                 type="button"
                 onClick={deleteSelected}
-                title="删除节点"
+                title="删除节点 (Delete / Backspace)"
                 aria-label="删除节点"
                 className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
               >

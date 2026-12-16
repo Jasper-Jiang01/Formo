@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Bookmark,
   Download,
+  FolderHeart,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -30,6 +31,7 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
   const promoteDirectionToAsset = useCanvasStore((s) => s.promoteDirectionToAsset);
   const extractPaletteFromDirection = useCanvasStore((s) => s.extractPaletteFromDirection);
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
+  const saveDirectionToLibrary = useCanvasStore((s) => s.saveDirectionToLibrary);
   const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
   const showToast = useCanvasStore((s) => s.showToast);
   const selectDirectionTarget = useCanvasStore((s) => s.selectDirectionTarget);
@@ -87,7 +89,7 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                   }}
                   title={canPickLayer ? "点击画稿中的文字、按钮或底色以锁定局部修改" : undefined}
                   className={`nodrag nopan overflow-hidden rounded-2xl border bg-well transition ${
-                    activeLayer ? "border-[#31d1e9]/60" : "border-line"
+                    activeLayer ? "border-primary/70" : "border-line"
                   } ${grayscale ? "grayscale" : ""}`}
                 >
                   <ArtworkStage
@@ -109,11 +111,11 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                           onClick={() => selectLayerTarget(node.id, focusedDir.id, key)}
                           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] transition ${
                             active
-                              ? "border-[#31d1e9] bg-[#172e30] text-[#b2f2ed]"
-                              : "border-line bg-surface-2 text-muted hover:text-ink"
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink"
                           }`}
                         >
-                          {active && <Lock className="h-2.5 w-2.5 text-[#31d1e9]" />}
+                          {active && <Lock className="h-2.5 w-2.5" />}
                           {layerShortLabel(key, focusedDir.artwork.cta)}
                         </button>
                       );
@@ -141,7 +143,7 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                   }}
                   className={`h-11 w-9 overflow-hidden rounded-lg border transition ${
                     i === focusedIdx
-                      ? "border-[#a594ff] ring-2 ring-[#8b74ff]/30"
+                      ? "border-primary ring-2 ring-primary/30"
                       : "border-line opacity-65 hover:opacity-100"
                   }`}
                 >
@@ -167,8 +169,8 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
             selectedLayer.directionId === focusedDir.id ? (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-[#b2f2ed]">
-                    <Lock className="h-3.5 w-3.5 text-[#31d1e9]" />
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-ink">
+                    <Lock className="h-3.5 w-3.5 text-ink" />
                     <span>仅改{layerShortLabel(selectedLayer.layer, focusedDir.artwork.cta)}</span>
                   </div>
                   <button
@@ -186,7 +188,7 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
             ) : (
               <>
                 <div className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
-                  <Layers className="h-4 w-4 text-[#a594ff]" />
+                  <Layers className="h-4 w-4 text-ink-2" />
                   <span>
                     {focusedDir.label} · {focusedDir.concept}
                   </span>
@@ -198,9 +200,9 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                   <button
                     type="button"
                     onClick={() => selectLayerTarget(node.id, focusedDir.id, "cta")}
-                    className="mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-[#31d1e9]/60 hover:text-ink"
+                    className="mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
                   >
-                    <MousePointerClick className="h-3.5 w-3.5 text-[#31d1e9]" />
+                    <MousePointerClick className="h-3.5 w-3.5" />
                     选中{layerShortLabel("cta", focusedDir.artwork.cta)}
                   </button>
                 )}
@@ -259,22 +261,30 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
               </button>
               <button
                 type="button"
+                onClick={() => void saveDirectionToLibrary(node.id, focusedIdx)}
+                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+              >
+                <FolderHeart className="h-3 w-3" />
+                存资产库
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   saveCurrentAsTechnique(node.id);
-                  showToast(`已收藏方向 ${focusedDir.label}`);
+                  showToast(`已收藏方向 ${focusedDir.label} 为技法卡`);
                 }}
                 className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
               >
                 <Bookmark className="h-3 w-3" />
-                收藏
+                存技法卡
               </button>
               <button
                 type="button"
                 onClick={() => void exportNodeImage(node.id, "png", focusedIdx)}
-                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                className="col-span-2 inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
               >
                 <Download className="h-3 w-3" />
-                导出
+                导出 PNG
               </button>
             </div>
           </div>

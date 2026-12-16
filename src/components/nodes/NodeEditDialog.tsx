@@ -144,7 +144,7 @@ export function NodeEditDialog() {
                         .then(() => showToast("已导出 2× 高清 PNG 图片"))
                         .catch((err) => showToast(err.message || "导出失败"))
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/22 hover:text-white"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
                   >
                     <Download className="h-3.5 w-3.5" />
                     导出高清 PNG

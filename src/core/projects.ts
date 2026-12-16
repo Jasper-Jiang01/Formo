@@ -6,7 +6,12 @@ import {
 } from "./persistence.ts";
 import { createInitialGraph, DEFAULT_TECHNIQUES } from "./initialGraph.ts";
 
-export type ProjectTemplate = "blank" | "poster-demo" | "icon-color";
+export type ProjectTemplate =
+  | "blank"
+  | "poster-demo"
+  | "icon-color"
+  | "ecommerce-scene"
+  | "ip-style";
 
 export interface ProjectMeta {
   id: string;
@@ -82,6 +87,122 @@ export function buildTemplateWorkspace(
       savedAt: now,
     };
   }
+  if (template === "ecommerce-scene") {
+    return {
+      schema: "altera.workspace.v1",
+      graphVersion: 2,
+      projectName: name,
+      nodes: [
+        {
+          id: 1,
+          kind: "asset",
+          x: 60,
+          y: 70,
+          width: 300,
+          name: "精华液主图（可替换）",
+          image: "/templates/ecommerce-hero.jpg",
+          role: "作为主图",
+          dimensions: ["palette", "composition", "mood"],
+        },
+        {
+          id: 2,
+          kind: "palette",
+          x: 60,
+          y: 480,
+          width: 360,
+          name: "商业光影色系",
+          colors: ["#F4EFE6", "#D9B99B", "#8C5A3C", "#2F3E34", "#181614"],
+          lockColor: "#8C5A3C",
+          lockedColors: [],
+        },
+        {
+          id: 3,
+          kind: "brief",
+          x: 60,
+          y: 710,
+          width: 360,
+          title: "电商主图场景发散",
+          text: "严格保留精华液瓶身结构与琥珀玻璃质感不变，发散 3 组不同氛围的商业场景主图：清晨露珠石台、暖阳木质光影、极简水波倒影。",
+          lockedCount: 0,
+        },
+        {
+          id: 4,
+          kind: "generate",
+          x: 500,
+          y: 120,
+          width: 668,
+          mode: "visual",
+          ratio: "3:4",
+          directionCount: 3,
+          visualTarget: "background",
+          status: "idle",
+          source: "已预置商业样图 · 直接点击「开始探索」，或替换左侧主图为你的产品",
+          directions: [],
+          borrowIdx: 0,
+          keepIdx: 0,
+        },
+      ],
+      edges: [
+        { from: 1, to: 4 },
+        { from: 2, to: 4 },
+        { from: 3, to: 4 },
+      ],
+      techniques: structuredClone(DEFAULT_TECHNIQUES),
+      savedAt: now,
+    };
+  }
+  if (template === "ip-style") {
+    return {
+      schema: "altera.workspace.v1",
+      graphVersion: 2,
+      projectName: name,
+      nodes: [
+        {
+          id: 1,
+          kind: "asset",
+          x: 60,
+          y: 80,
+          width: 300,
+          name: "探险猫角色（可替换）",
+          image: "/templates/ip-character.jpg",
+          role: "作为主图",
+          dimensions: ["composition", "mood", "texture"],
+        },
+        {
+          id: 2,
+          kind: "brief",
+          x: 60,
+          y: 500,
+          width: 360,
+          title: "IP 角色场景与氛围发散",
+          text: "保持角色五官、头盔与服装造型一致，发散 3 组不同世界观场景与光影氛围（赛博霓虹雨夜、梦幻星云花海、暖调治愈书房）。",
+          lockedCount: 0,
+        },
+        {
+          id: 3,
+          kind: "generate",
+          x: 500,
+          y: 120,
+          width: 668,
+          mode: "visual",
+          ratio: "3:4",
+          directionCount: 3,
+          visualTarget: "background",
+          status: "idle",
+          source: "已预置 3D 角色样图 · 直接点击「开始探索」，或替换为你的角色图",
+          directions: [],
+          borrowIdx: 0,
+          keepIdx: 0,
+        },
+      ],
+      edges: [
+        { from: 1, to: 3 },
+        { from: 2, to: 3 },
+      ],
+      techniques: structuredClone(DEFAULT_TECHNIQUES),
+      savedAt: now,
+    };
+  }
   if (template === "icon-color") {
     return {
       schema: "altera.workspace.v1",
@@ -93,8 +214,9 @@ export function buildTemplateWorkspace(
           kind: "asset",
           x: 60,
           y: 80,
-          width: 320,
-          name: "上传图标或主图",
+          width: 300,
+          name: "星盘图标（可替换）",
+          image: "/templates/app-icon.jpg",
           role: "作为主图",
           dimensions: ["palette", "mood"],
         },

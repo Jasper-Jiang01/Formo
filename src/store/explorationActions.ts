@@ -447,6 +447,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       const rejectInput = (reason: string) => {
         if (!pending) return failRun(nodeId, reason);
         jobs.delete(nodeId);
+        pending.onRejected?.(reason);
         notify(reason);
       };
 
@@ -522,7 +523,10 @@ export function createExplorationActions(context: ActionContext): Actions {
             )
           : run.photos;
       if (!approvedPhotos) {
-        if (!signal.aborted) jobs.delete(nodeId);
+        if (!signal.aborted) {
+          jobs.delete(nodeId);
+          pending?.onRejected?.("已取消本次生成。");
+        }
         return;
       }
       if (signal.aborted) return;

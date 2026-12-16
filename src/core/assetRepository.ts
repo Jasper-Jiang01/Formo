@@ -1,10 +1,10 @@
-import type { Collection } from "./assetStorage.ts";
+import type { AssetSourceType, Collection } from "./assetStorage.ts";
 import type { CanvasNode } from "./types.ts";
 import { boardItems, type ImageInput } from "./references.ts";
 import { getGroupMembers } from "./moodboard.ts";
 
 export type AssetMeta = Pick<Collection, "name" | "tags" | "borrowNote">;
-type Filter = { keyword?: string; tag?: string };
+type Filter = { keyword?: string; tag?: string; sourceType?: AssetSourceType };
 
 // Local reads/writes use the in-memory workspace snapshot. Its persistence queue
 // commits the asset blobs and all references together, including undo and reload.
@@ -31,7 +31,15 @@ export function collectAsset(n: CanvasNode, nodes: CanvasNode[]) {
   const items = board
     ? members.length ? members.flatMap(pickImage) : boardItems(n)
     : pickImage(n);
-  return { name: n.name || "本机收藏", board, items, tags: n.tags, strength: n.strength };
+  return {
+    name: n.name || "本机收藏",
+    board,
+    items,
+    tags: n.tags,
+    strength: n.strength,
+    sourceType: (board ? "moodboard" : "upload") as AssetSourceType,
+    createdAt: Date.now(),
+  };
 }
 
 async function previewImage(source: string) {
@@ -63,12 +71,22 @@ export function createLocalAssetRepository(
     return true;
   }
   return {
-    listAssets({ tag, keyword } = {}) {
+    listAssets({ tag, keyword, sourceType } = {}) {
       const q = keyword?.trim().toLowerCase();
-      if (!q && !tag) return read();
-      return read().filter((item) =>
-        (!tag || item.tags?.includes(tag)) &&
-        (!q || [item.name, item.borrowNote, ...(item.tags ?? [])].join(" ").toLowerCase().includes(q)));
+      if (!q && !tag && !sourceType) return read();
+      return read().filter((item) => {
+        const effectiveType: AssetSourceType =
+          item.sourceType ?? (item.board ? "moodboard" : "upload");
+        return (
+          (!sourceType || effectiveType === sourceType) &&
+          (!tag || item.tags?.includes(tag)) &&
+          (!q ||
+            [item.name, item.borrowNote, item.sourceUrl, ...(item.tags ?? [])]
+              .join(" ")
+              .toLowerCase()
+              .includes(q))
+        );
+      });
     },
     getAsset(id) {
       const entry = find(id);
@@ -76,7 +94,12 @@ export function createLocalAssetRepository(
     },
     saveAsset(input) {
       if (!input.items.length) throw new Error("请先添加图片");
-      const entry = { ...structuredClone(input), id: crypto.randomUUID() };
+      const entry: Collection = {
+        ...structuredClone(input),
+        id: crypto.randomUUID(),
+        sourceType: input.sourceType ?? (input.board ? "moodboard" : "upload"),
+        createdAt: input.createdAt ?? Date.now(),
+      };
       commit([entry, ...read()]);
       // A late thumbnail must never restore a deleted favorite or overwrite edits.
       void previewImage(entry.items[0]!.image).then((thumbnail) => {

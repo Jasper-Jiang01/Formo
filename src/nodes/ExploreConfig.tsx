@@ -6,6 +6,7 @@ import {
   FileText,
   Image as ImageIcon,
   LayoutGrid,
+  Lock,
   Palette,
   SlidersHorizontal,
   Sparkles,
@@ -18,6 +19,12 @@ import { type VisualTarget } from "@core/posterSvg.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
+import {
+  calculateAffordableDirections,
+  estimateDirectionUnits,
+  FREE_MAX_DIRECTIONS,
+  MAX_DIRECTIONS,
+} from "@core/subscriptions.ts";
 import { createInputSelector, inferExploreMode } from "@/store/graphHelpers.ts";
 import { LAYOUT_MAP } from "@/store/initialGraph.ts";
 import { EXPLORE_DIMENSIONS } from "./exploreOptions.ts";
@@ -54,6 +61,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   onRun: () => void;
 }) {
   const aiConfig = useCanvasStore((s) => s.aiConfig);
+  const serviceUsage = useCanvasStore((s) => s.service?.usage);
   const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
@@ -62,9 +70,33 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   const [avoidDraft, setAvoidDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [ratioOpen, setRatioOpen] = useState(false);
+  const [countOpen, setCountOpen] = useState(false);
+  const [customCountDraft, setCustomCountDraft] = useState("");
+  const tier = aiConfig.platform?.tier;
+  const maxDirections = tier?.maxDirections ?? MAX_DIRECTIONS;
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
-  const count = node.directionCount || directions.length || 3;
+  const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
+  const perDirUnits = aiConfig.platform
+    ? (aiConfig.platform.routes.edit?.units ?? aiConfig.platform.routes.generate?.units ?? 0)
+    : 0;
+  const planUnits = aiConfig.platform ? (aiConfig.platform.routes.plan?.units ?? 0) : 0;
+  const estimatedUnits = (n: number) => estimateDirectionUnits(n, planUnits, perDirUnits);
+  const availableUnits =
+    aiConfig.platform && typeof serviceUsage?.available === "number"
+      ? serviceUsage.available
+      : undefined;
+  const affordableMax =
+    availableUnits !== undefined
+      ? calculateAffordableDirections(availableUnits, planUnits, perDirUnits, maxDirections)
+      : undefined;
+  const parsedCustom = Math.round(Number(customCountDraft));
+  const customValid = Number.isFinite(parsedCustom) && parsedCustom >= 1 && parsedCustom <= MAX_DIRECTIONS;
+  const customEst = customValid ? estimatedUnits(parsedCustom) : 0;
+  const customOverBudget =
+    customValid && availableUnits !== undefined && customEst > availableUnits;
+  const customTierLocked = customValid && Boolean(tier) && parsedCustom > maxDirections;
   const dimension = node.exploreDimension || "smart";
   const divergence = node.divergence || "balanced";
   const divergenceIdx = DIVERGENCE_STEPS.find((s) => s.id === divergence)?.idx ?? 1;
@@ -88,7 +120,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
       {/* Header: 创意探索 + 高级选项 Popover */}
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[#a594ff]" />
+          <Sparkles className="h-4 w-4 text-ink-2" />
           <span className="text-[14.5px] font-medium text-ink">创意探索</span>
           {hasDirections && (
             <button
@@ -109,7 +141,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               aria-label="高级选项"
               className={`nodrag nopan grid h-7 w-7 place-items-center rounded-xl transition ${
                 advancedOpen
-                  ? "bg-[#8b74ff]/20 text-[#c4b5fd]"
+                  ? "bg-primary text-primary-foreground"
                   : "text-muted hover:bg-fill-hover hover:text-ink"
               }`}
             >
@@ -120,7 +152,9 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             <Popover.Content
               sideOffset={8}
               align="end"
-              className="altera-glass z-50 max-h-[var(--radix-popover-content-available-height)] w-[276px] overflow-y-auto rounded-[20px] border border-line p-4 text-xs text-ink"
+              onPointerDown={(e) => e.stopPropagation()}
+              onCloseAutoFocus={(e) => e.preventDefault()}
+              className="nodrag nopan altera-glass z-50 max-h-[var(--radix-popover-content-available-height)] w-[276px] overflow-y-auto rounded-[20px] border border-line p-4 text-xs text-ink"
             >
               <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -320,14 +354,14 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   key={u.id}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11.5px] ${
                     isEditPrimary || isAssetPrimary
-                      ? "border-amber-400/45 bg-amber-500/12 text-amber-100"
+                      ? "border-line-strong bg-surface-2 text-ink"
                       : u.kind === "style"
-                        ? "border-[#29525a] bg-[#112024] text-[#31d1e9]"
+                        ? "border-line-strong bg-surface-2 text-ink"
                         : "border-line bg-well text-ink-2"
                   }`}
                 >
                   {isEditPrimary ? (
-                    <span className="rounded bg-amber-400/20 px-1 py-0.5 text-[10px] font-semibold text-amber-200">
+                    <span className="rounded bg-primary px-1 py-0.5 text-[10px] font-semibold text-primary-foreground">
                       主图
                     </span>
                   ) : u.kind === "asset" && u.role !== "Logo" ? (
@@ -341,7 +375,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                       }
                       className={`cursor-pointer rounded px-1 py-0.5 text-[10px] font-semibold transition ${
                         isAssetPrimary
-                          ? "bg-amber-400/25 text-amber-200 hover:bg-amber-400/35"
+                          ? "bg-fill-selected text-ink hover:bg-fill-hover"
                           : isAssetRef
                             ? "bg-surface-2 text-ink-2 hover:bg-fill-hover hover:text-ink"
                             : "bg-surface-2 text-muted"
@@ -351,7 +385,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     </button>
                   ) : (
                     <Icon
-                      className={`h-3 w-3 ${u.kind === "style" ? "text-[#31d1e9]" : "text-muted"}`}
+                      className={`h-3 w-3 ${u.kind === "style" ? "text-ink" : "text-muted"}`}
                     />
                   )}
                   <span className="max-w-[150px] truncate">{chipLabel}</span>
@@ -383,7 +417,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
           if (note !== (node.note ?? "")) updateGenerateConstraint(node.id, { note });
         }}
         placeholder="想往什么方向探索？可以补充想法..."
-        className="nodrag nopan w-full resize-none rounded-xl border border-line bg-well p-3 text-[13px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-[#a594ff] focus:outline-none"
+        className="nodrag nopan w-full resize-none rounded-xl border border-line bg-well p-3 text-[13px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-primary focus:outline-none"
       />
 
       </>}
@@ -400,7 +434,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                 onClick={() => updateGenerateConstraint(node.id, { exploreDimension: d.id })}
                 className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border px-3 text-[12px] font-medium transition ${
                   active
-                    ? "border-[#a594ff]/60 bg-[#8b74ff]/20 text-[#d8ccff]"
+                    ? "border-primary bg-primary text-primary-foreground"
                     : "border-line bg-well text-ink-2 hover:border-line-strong hover:text-ink"
                 }`}
               >
@@ -436,7 +470,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             const step = DIVERGENCE_STEPS[Number(e.target.value)];
             if (step) updateGenerateConstraint(node.id, { divergence: step.id });
           }}
-          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-strong accent-[#a594ff]"
+          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-strong accent-primary"
         />
         <div className="mt-1.5 flex items-center justify-between text-[11px]">
           {DIVERGENCE_STEPS.map((s) => (
@@ -458,12 +492,13 @@ export default function ExploreConfig({ node, onClose, onRun }: {
 
       {/* Bottom Ratio & Direction Count Popover Pills */}
       <div className="nodrag nopan mt-4 grid grid-cols-2 gap-2">
-        <Popover.Root>
+        <Popover.Root open={ratioOpen} onOpenChange={setRatioOpen}>
           <Popover.Trigger asChild>
             <button
               type="button"
               disabled={!!node.branchBase}
               aria-label="画幅比例"
+              onPointerDown={(e) => e.stopPropagation()}
               className="flex h-9 w-full items-center justify-between rounded-xl border border-line bg-well px-3 text-[12px] text-ink transition hover:border-line-strong"
             >
               <span>画幅：{RATIOS.find((r) => r.id === (node.ratio || ""))?.label || "自适应"}</span>
@@ -473,18 +508,21 @@ export default function ExploreConfig({ node, onClose, onRun }: {
           <Popover.Portal>
             <Popover.Content
               sideOffset={6}
-              className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
+              onPointerDown={(e) => e.stopPropagation()}
+              onCloseAutoFocus={(e) => e.preventDefault()}
+              className="nodrag nopan altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
             >
               {RATIOS.map((r) => (
                 <button
                   key={r.id || "auto"}
                   type="button"
-                  onClick={() =>
-                    updateGenerateConstraint(node.id, { ratio: r.id || undefined })
-                  }
+                  onClick={() => {
+                    updateGenerateConstraint(node.id, { ratio: r.id || undefined });
+                    setRatioOpen(false);
+                  }}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
                     (node.ratio || "") === r.id
-                      ? "bg-[#8b74ff]/20 text-[#d8ccff]"
+                      ? "bg-primary text-primary-foreground"
                       : "hover:bg-fill-hover"
                   }`}
                 >
@@ -496,35 +534,187 @@ export default function ExploreConfig({ node, onClose, onRun }: {
           </Popover.Portal>
         </Popover.Root>
 
-        <Popover.Root>
+        <Popover.Root open={countOpen} onOpenChange={(open) => {
+          setCountOpen(open);
+          if (open) setCustomCountDraft(String(count));
+        }}>
           <Popover.Trigger asChild>
             <button
               type="button"
               aria-label="方向数量"
+              onPointerDown={(e) => e.stopPropagation()}
               className="flex h-9 w-full items-center justify-between rounded-xl border border-line bg-well px-3 text-[12px] text-ink transition hover:border-line-strong"
             >
-              <span>{count} 个方向</span>
-              <ChevronDown className="h-3.5 w-3.5 text-muted" />
+              <span className="truncate">
+                {count} 个方向
+                {estimatedUnits(count) > 0 && (
+                  <span className="ml-1 text-[10.5px] text-muted">· ~{estimatedUnits(count)}点</span>
+                )}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
               sideOffset={6}
-              className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
+              onPointerDown={(e) => e.stopPropagation()}
+              onCloseAutoFocus={(e) => e.preventDefault()}
+              className="nodrag nopan altera-glass z-50 w-56 rounded-xl border border-line p-1.5 text-xs text-ink"
             >
-              {[1, 2, 3, 4].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => updateGenerateConstraint(node.id, { directionCount: n })}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                    count === n ? "bg-[#8b74ff]/20 text-[#d8ccff]" : "hover:bg-fill-hover"
-                  }`}
-                >
-                  <span>{n} 个方向</span>
-                  {count === n && <Check className="h-3 w-3" />}
-                </button>
-              ))}
+              {availableUnits !== undefined && affordableMax !== undefined && (
+                <div className="mb-1.5 flex items-center justify-between rounded-lg bg-well/90 px-2.5 py-1.5 text-[10.5px] text-ink-2">
+                  <span>剩余 {availableUnits} 点</span>
+                  <span className="font-medium text-[#c4b5fd]">
+                    最多可生 {affordableMax} 个
+                  </span>
+                </div>
+              )}
+              {[1, 2, 3, 4, 6, 8, 12].map((n) => {
+                const isProOption = n > FREE_MAX_DIRECTIONS;
+                const locked = Boolean(tier) && n > maxDirections;
+                const est = estimatedUnits(n);
+                const overBudget =
+                  !locked && availableUnits !== undefined && est > availableUnits;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-disabled={locked || overBudget}
+                    onClick={() => {
+                      if (locked) {
+                        showToast(
+                          `当前「${tier?.label ?? "免费体验"}」单次最多支持 ${maxDirections} 个方向，升级 Pro 或充值积分即可无限发散`,
+                        );
+                        setCountOpen(false);
+                        return;
+                      }
+                      if (overBudget && affordableMax !== undefined) {
+                        showToast(
+                          `当前剩余 ${availableUnits} 点（需约 ${est} 点），最多可生成 ${affordableMax} 个方向`,
+                        );
+                        return;
+                      }
+                      updateGenerateConstraint(node.id, { directionCount: n });
+                      setCountOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                      locked || overBudget
+                        ? "cursor-not-allowed text-muted/65 hover:bg-fill-hover/50"
+                        : count === n
+                          ? "bg-primary text-primary-foreground"
+                          : "hover:bg-fill-hover"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{n} 个方向</span>
+                      {isProOption && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-medium ${
+                            locked
+                              ? "bg-fill-selected text-ink"
+                              : "bg-fill-selected text-ink-2"
+                          }`}
+                        >
+                          {locked && <Lock className="h-2.5 w-2.5" />}
+                          Pro
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] text-muted">
+                      {est > 0 && (
+                        <span className={overBudget ? "text-amber-300/80" : ""}>
+                          ~{est}点
+                        </span>
+                      )}
+                      {!locked && !overBudget && count === n && (
+                        <Check className="h-3 w-3 text-[#d8ccff]" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!customValid) {
+                    showToast(`请输入 1 到 ${MAX_DIRECTIONS} 之间的整数`);
+                    return;
+                  }
+                  if (customTierLocked) {
+                    showToast(
+                      `当前「${tier?.label ?? "免费体验"}」单次最多支持 ${maxDirections} 个方向，升级 Pro 后按积分不限数量`,
+                    );
+                    return;
+                  }
+                  if (customOverBudget && affordableMax !== undefined) {
+                    showToast(
+                      `积分不足：${parsedCustom} 个方向约需 ${customEst} 点，当前剩 ${availableUnits} 点，最多可生 ${affordableMax} 个`,
+                    );
+                    return;
+                  }
+                  updateGenerateConstraint(node.id, { directionCount: parsedCustom });
+                  setCountOpen(false);
+                }}
+                className="mt-1.5 border-t border-line/70 px-1.5 pt-1.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 text-[10.5px] text-muted">自定义</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_DIRECTIONS}
+                    placeholder="数量"
+                    value={customCountDraft}
+                    onChange={(e) => setCustomCountDraft(e.target.value)}
+                    aria-label="自定义方向数量"
+                    className="h-7 w-16 rounded-lg border border-line bg-well px-2 text-center text-[12px] text-ink [appearance:textfield] focus:border-primary focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-7 flex-1 rounded-lg bg-primary px-2 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+                  >
+                    应用
+                  </button>
+                </div>
+                {customValid && (
+                  <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px]">
+                    {customTierLocked ? (
+                      <span className="text-amber-300">
+                        免费版单次限 {maxDirections} 个 · 需 Pro
+                      </span>
+                    ) : customOverBudget && availableUnits !== undefined && affordableMax !== undefined ? (
+                      <>
+                        <span className="text-amber-300">
+                          需 ~{customEst} 点（差 {customEst - availableUnits} 点）
+                        </span>
+                        {affordableMax >= 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomCountDraft(String(affordableMax));
+                              updateGenerateConstraint(node.id, { directionCount: affordableMax });
+                              setCountOpen(false);
+                            }}
+                            className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 font-medium text-amber-200 hover:bg-amber-500/30"
+                          >
+                            填最大 {affordableMax}
+                          </button>
+                        )}
+                      </>
+                    ) : customEst > 0 ? (
+                      <span className="text-muted">
+                        预计消耗 ~{customEst} 点{parsedCustom > 12 ? " · 自动分批生成" : ""}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </form>
+              {tier && maxDirections < MAX_DIRECTIONS && (
+                <div className="mt-1 px-1.5 pb-0.5 text-[10px] text-muted">
+                  免费版限 {maxDirections} 个 · Pro 按积分不限数量
+                </div>
+              )}
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>

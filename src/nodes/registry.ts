@@ -1,4 +1,5 @@
 import { ExportNode } from "@/nodes/ExportNode.tsx";
+import { GroupSectionNode } from "@/nodes/GroupSectionNode.tsx";
 import type { NodeTypes } from "@xyflow/react";
 import { AssetNode } from "@/nodes/AssetNode.tsx";
 import { BriefNode } from "@/nodes/BriefNode.tsx";
@@ -17,4 +18,5 @@ export const NODE_TYPES: NodeTypes = {
   generate: GenerateNode,
   edit: EditNode,
   export: ExportNode,
+  canvasGroup: GroupSectionNode,
 };

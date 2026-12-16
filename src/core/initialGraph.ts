@@ -1,10 +1,11 @@
 import type { ArtworkSpec, IconColorMode, VisualTreatment } from "@core/posterSvg.ts";
 import { syncEditInputs } from "@core/editInputs.ts";
-import type { CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
+import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "@core/types.ts";
 
 export interface Snapshot {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  groups?: CanvasGroup[];
 }
 
 export const LAYOUT_MAP: Record<string, ArtworkSpec["layout"]> = {
@@ -23,10 +24,47 @@ export const CONCEPT_INFO: Record<ArtworkSpec["layout"], { name: string; rationa
 
 export const DEFAULT_TECHNIQUES: TechniqueItem[] = [
   {
+    id: "tech-3d-clay",
+    name: "3D 软萌黏土 · 系列视觉",
+    description: "纯视觉配方 · 换主图即可稳定产出同系列 3D 黏土质感与柔和棚拍光影",
+    badge: "视觉配方",
+    mode: "visual",
+    exploreDimension: "texture",
+    divergence: "balanced",
+    directionCount: 3,
+    styleStrength: "适中融合",
+    styleDnaSummary:
+      "Soft matte 3D clay and vinyl toy rendering, rounded sculpted proportions, gentle studio rim lighting, clean soft-shadow backdrop, playful candy palette harmony.",
+    layouts: [],
+    ratio: "1:1",
+    tags: ["3D黏土质感", "柔和棚拍光", "潮玩材质"],
+    colors: ["#1E1B2E", "#7C6AF6", "#FF8A65", "#4DD0E1", "#FFF4E6"],
+    lockColor: "#7C6AF6",
+  },
+  {
+    id: "tech-editorial-anime",
+    name: "通透手绘插画 · 光影氛围",
+    description: "纯视觉配方 · 保留主体造型，探索自然逆光、通透笔触与空气感氛围",
+    badge: "视觉配方",
+    mode: "visual",
+    exploreDimension: "style",
+    divergence: "balanced",
+    directionCount: 3,
+    styleStrength: "适中融合",
+    styleDnaSummary:
+      "Luminous editorial illustration with delicate crisp linework, soft translucent watercolor shading, warm dappled sunlight, and airy atmospheric depth.",
+    layouts: [],
+    ratio: "3:4",
+    tags: ["细腻手绘感", "通透空气光", "柔和氛围"],
+    colors: ["#263829", "#74B878", "#F6D365", "#94B8F0", "#FFF9ED"],
+    lockColor: "#74B878",
+  },
+  {
     id: "tech-metaphor",
     name: "换个比喻 · 三方向探索",
     description: "同一需求强制拉开氛围沉浸、票面秩序与杂志分栏 3 种构思",
-    badge: "提案必用",
+    badge: "海报配方",
+    mode: "poster",
     layouts: ["大图沉浸", "票面分区", "杂志分栏"],
     ratio: "3:4",
     tags: ["暗调氛围", "高对比光影", "克制留白"],
@@ -37,7 +75,8 @@ export const DEFAULT_TECHNIQUES: TechniqueItem[] = [
     id: "tech-typography",
     name: "排印主导 · 票面秩序",
     description: "大标题 + 高对比信息分区，适合活动票根、市集海报与播客封面",
-    badge: "系列复用",
+    badge: "海报配方",
+    mode: "poster",
     layouts: ["票面分区", "模块网格", "杂志分栏"],
     ratio: "3:4",
     tags: ["复古纸感", "高对比排印", "编号秩序"],
@@ -47,10 +86,10 @@ export const DEFAULT_TECHNIQUES: TechniqueItem[] = [
 ];
 
 export const VISUAL_TREATMENT_INFO: Record<VisualTreatment, { name: string; rationale: string }> = {
-  clean: { name: "纯净修复", rationale: "保留图标主体轮廓，清理杂边并增强居中呼吸感" },
-  glass: { name: "通透玻璃", rationale: "叠加柔和径向光晕与玻璃外框，提升现代通透质感" },
-  matte: { name: "哑光浮雕", rationale: "低饱和卡面与细腻双层描边，强化层次与触感" },
-  duotone: { name: "色板重塑", rationale: "以锁定主色构建高光环与氛围底色，统一视觉识别" },
+  clean: { name: "忠实精炼", rationale: "保留主体形态与辨识度，统一自然光影与细节精致度" },
+  glass: { name: "光影跃迁", rationale: "强化方向性光影、通透高光与空间景深层次" },
+  matte: { name: "材质重塑", rationale: "突出柔和哑光触感与丰富中间调，拉大主体与背景层次" },
+  duotone: { name: "氛围实验", rationale: "放大主辅色彩对比与戏剧化情绪光影，探索更具记忆点的画面" },
 };
 
 export const ICON_COLOR_INFO: Record<IconColorMode, { name: string; rationale: string }> = {

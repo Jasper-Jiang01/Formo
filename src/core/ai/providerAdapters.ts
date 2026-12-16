@@ -257,6 +257,46 @@ export function pngDataUrlDimensions(dataUrl: string): [number, number] | null {
   }
 }
 
+export function jpegDataUrlDimensions(dataUrl: string): [number, number] | null {
+  const match = dataUrl.match(/^data:image\/jpe?g;base64,/);
+  if (!match) return null;
+  try {
+    const bin = atob(dataUrl.slice(match[0].length));
+    const len = bin.length;
+    if (len < 4 || bin.charCodeAt(0) !== 0xff || bin.charCodeAt(1) !== 0xd8) return null;
+    let i = 2;
+    while (i + 3 < len) {
+      while (i < len && bin.charCodeAt(i) !== 0xff) i++;
+      while (i < len && bin.charCodeAt(i) === 0xff) i++;
+      if (i >= len) break;
+      const marker = bin.charCodeAt(i++);
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (i + 1 >= len) break;
+      const segLen = (bin.charCodeAt(i) << 8) | bin.charCodeAt(i + 1);
+      if (segLen < 2 || i + segLen > len) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && segLen >= 7) {
+        const h = (bin.charCodeAt(i + 3) << 8) | bin.charCodeAt(i + 4);
+        const w = (bin.charCodeAt(i + 5) << 8) | bin.charCodeAt(i + 6);
+        return w > 0 && h > 0 ? [w, h] : null;
+      }
+      i += segLen;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function imageDataUrlDimensions(dataUrl: string): [number, number] | null {
+  return pngDataUrlDimensions(dataUrl) ?? jpegDataUrlDimensions(dataUrl);
+}
+
 export function decodeBase64DataUrl(rawB64: string): string {
   const trimmed = rawB64.trim();
   const mime = trimmed.startsWith("/9j/")

@@ -28,9 +28,15 @@ function directions(input: DirectionTask, quality: Quality) {
   const content = references.length
     ? [{ type: "text", text }, ...references.map((r) => photo(r.image))]
     : text;
+  const baseTokens = quality === "high" ? 1400 : 900;
+  const maxTokens =
+    input.directionCount > 3
+      ? Math.min(4096, baseTokens + (input.directionCount - 3) * 260)
+      : baseTokens;
   return {
     messages: messages(system, content),
-    temperature: 0.65, max_tokens: quality === "high" ? 1400 : 900,
+    temperature: 0.65,
+    max_tokens: maxTokens,
   };
 }
 

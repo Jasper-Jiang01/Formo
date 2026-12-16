@@ -170,7 +170,7 @@ export async function runDesignHarness(
   const defaultSteps = input.mode === "poster" ? 4 : 3;
   const maxSteps = Math.min(5, Math.max(1, Math.round(input.maxSteps ?? defaultSteps)));
   const maxToolCalls = Math.min(12, Math.max(1, Math.round(input.maxToolCalls ?? 8)));
-  const directionCount = Math.min(4, Math.max(2, Math.round(input.directionCount ?? 3)));
+  const directionCount = Math.min(12, Math.max(1, Math.round(input.directionCount ?? 3)));
 
   let committedPlan: CommittedDesignPlan | undefined;
   let turns = 0;

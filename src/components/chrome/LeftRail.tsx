@@ -6,6 +6,7 @@ import {
   Box,
   Download,
   FileText,
+  FolderHeart,
   Hand,
   Image,
   LayoutGrid,
@@ -45,6 +46,7 @@ export function LeftRail() {
   const drawerOpen = useCanvasStore((s) => s.drawerOpen);
   const drawerTab = useCanvasStore((s) => s.drawerTab);
   const techniques = useCanvasStore((s) => s.techniques);
+  const collectionCount = useCanvasStore((s) => s.collections.length);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
   const setDrawerTab = useCanvasStore((s) => s.setDrawerTab);
   const addNode = useCanvasStore((s) => s.addNode);
@@ -150,6 +152,29 @@ export function LeftRail() {
           </button>
         </Tooltip>
 
+        <Tooltip label="资产库 (跨项目沉淀)" side="right">
+          <button
+            onClick={() =>
+              drawerOpen && drawerTab === "assets"
+                ? toggleDrawer(false)
+                : toggleDrawer(true, "assets")
+            }
+            aria-label="资产库"
+            className={`relative grid h-10 w-10 place-items-center rounded-2xl transition ${
+              drawerOpen && drawerTab === "assets"
+                ? "bg-fill-selected text-accent-bright"
+                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+            }`}
+          >
+            <FolderHeart className="h-[18px] w-[18px]" />
+            {collectionCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 grid min-w-3.5 place-items-center rounded-full bg-primary px-1 text-[9px] leading-3.5 font-semibold text-primary-foreground">
+                {collectionCount > 99 ? "99+" : collectionCount}
+              </span>
+            )}
+          </button>
+        </Tooltip>
+
         <Tooltip label="我的技法卡 (Techniques)" side="right">
           <button
             onClick={() =>
@@ -216,25 +241,38 @@ export function LeftRail() {
         <>
           <aside
             onMouseLeave={() => setHoveredKind(null)}
-            className="altera-glass altera-panel-enter fixed top-1/2 left-[66px] z-30 max-h-[76vh] w-[292px] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5"
+            className={`altera-glass altera-panel-enter fixed top-1/2 left-[66px] z-30 max-h-[78vh] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5 transition-[width] ${
+              drawerTab === "assets" ? "w-[356px]" : "w-[292px]"
+            }`}
           >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 rounded-xl bg-well p-0.5 text-xs">
+            <div className="flex items-center gap-0.5 rounded-xl bg-well p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setDrawerTab("nodes")}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                className={`rounded-lg px-2 py-1 font-medium transition ${
                   drawerTab === "nodes"
                     ? "bg-surface-2 text-ink shadow-sm"
                     : "text-muted hover:text-ink"
                 }`}
               >
-                添加节点
+                节点
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerTab("assets")}
+                className={`rounded-lg px-2 py-1 font-medium transition ${
+                  drawerTab === "assets"
+                    ? "bg-surface-2 text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                资产库{collectionCount > 0 ? ` (${collectionCount})` : ""}
               </button>
               <button
                 type="button"
                 onClick={() => setDrawerTab("techniques")}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                className={`rounded-lg px-2 py-1 font-medium transition ${
                   drawerTab === "techniques"
                     ? "bg-surface-2 text-ink shadow-sm"
                     : "text-muted hover:text-ink"
@@ -267,20 +305,21 @@ export function LeftRail() {
                   }}
                 />
               </label>
-              <CollectionList center={center} />
               {renderGroup("核心节点", CORE_KINDS)}
               {renderGroup("辅助节点", AUX_KINDS)}
               <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
                 提示：画幅与排版骨架已内置在「探索」节点内；从任意节点右侧拖线松手可快捷创建兼容下游。
               </div>
             </>
+          ) : drawerTab === "assets" ? (
+            <CollectionList center={center} />
           ) : (
             <div className="mt-3 space-y-2.5">
               <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
                   onClick={() => saveCurrentAsTechnique()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/15 px-2.5 py-1.5 text-xs font-medium text-accent-bright transition hover:bg-accent/25"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   收藏当前探索
@@ -326,6 +365,30 @@ export function LeftRail() {
                   <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">
                     {tech.description}
                   </p>
+                  {tech.styleRefs && tech.styleRefs.length > 0 && (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      {tech.styleRefs.slice(0, 4).map((ref, idx) => (
+                        <img
+                          key={idx}
+                          src={ref.image}
+                          alt=""
+                          className="h-9 w-9 rounded-lg border border-line object-cover"
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {tech.tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {tech.tags.slice(0, 3).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded bg-surface-2/80 px-1.5 py-0.5 text-[10px] text-ink-2"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       {tech.colors.slice(0, 5).map((c) => (

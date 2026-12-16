@@ -38,7 +38,7 @@ interface BottomDockProps {
 function ScopeIcon({ kind }: { kind: NonNullable<ReturnType<typeof getScopePresentation>["pillIcon"]> }) {
   const cls =
     kind === "layer"
-      ? "h-3.5 w-3.5 shrink-0 text-[#31d1e9]"
+      ? "h-3.5 w-3.5 shrink-0 text-ink"
       : "h-3.5 w-3.5 shrink-0 text-[#60dcd6]";
   switch (kind) {
     case "brief":
@@ -523,7 +523,7 @@ export function BottomDock({ onFit }: BottomDockProps) {
                 title="对话记录"
                 className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] transition ${
                   chatOpen
-                    ? "bg-[#8b74ff]/20 text-[#c4b5fd]"
+                    ? "bg-primary text-primary-foreground"
                     : "text-ink-2 hover:bg-fill-hover hover:text-ink"
                 }`}
               >

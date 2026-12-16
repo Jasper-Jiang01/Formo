@@ -161,9 +161,29 @@ function WorkspaceShell({
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        const st = useCanvasStore.getState();
+        if (e.shiftKey) {
+          const targetGroupId =
+            st.selectedGroupId ??
+            st.groups.find((g) => st.selectedIds.some((id) => g.nodeIds.includes(id)))?.id;
+          if (targetGroupId) st.ungroupCanvasGroup(targetGroupId);
+        } else if (st.selectedIds.length >= 2) {
+          st.createCanvasGroup(st.selectedIds);
+        }
       } else if (e.ctrlKey || e.metaKey || e.altKey) return;
-      else if (e.key === "Backspace" || e.key === "Delete") {
-        deleteSelected();
+      else if (
+        e.key === "Backspace" ||
+        e.key === "Delete" ||
+        e.code === "Backspace" ||
+        e.code === "Delete"
+      ) {
+        const st = useCanvasStore.getState();
+        if (st.selectedIds.length > 0 || st.selectedGroupId) {
+          e.preventDefault();
+          deleteSelected();
+        }
       } else if (e.key.toLowerCase() === "f") {
         handleFit();
       } else if (e.key.toLowerCase() === "v") {

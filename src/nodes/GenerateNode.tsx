@@ -47,9 +47,20 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const [grayscale, setGrayscale] = useState(false);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [mixBarOpen, setMixBarOpen] = useState(false);
+  const [galleryView, setGalleryView] = useState<"auto" | "compact" | "full">("auto");
+  const [onlySelected, setOnlySelected] = useState(false);
 
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
+  const isManyDirections = directions.length > 8;
+  const compactGallery =
+    galleryView === "compact" || (galleryView === "auto" && isManyDirections);
+  const visibleDirections = useMemo(() => {
+    const indexed = directions.map((dir, i) => ({ dir, i }));
+    if (!onlySelected || selectedDirections.length === 0) return indexed;
+    const selectedSet = new Set(selectedDirections.map((s) => s.directionId));
+    return indexed.filter(({ dir }) => selectedSet.has(dir.id));
+  }, [directions, onlySelected, selectedDirections]);
   const startExplore = () => {
     setConfigOpen(false);
     setFocusedIdx(null);
@@ -110,9 +121,14 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         d.artwork.ratio === "16:9" ||
         (d.artwork.nativeSize && d.artwork.nativeSize[0] > d.artwork.nativeSize[1] * 1.2),
     );
+  const useFourCols = directions.length === 4 || directions.length >= 7;
   const adaptedWidth =
-    hasDirections && !focusedDir && !showConfigPanel && hasWideDirections
-      ? Math.max(node.width, 780)
+    hasDirections && !focusedDir && !showConfigPanel
+      ? useFourCols
+        ? Math.max(node.width, hasWideDirections ? 920 : 820)
+        : hasWideDirections
+          ? Math.max(node.width, 780)
+          : undefined
       : undefined;
 
   const toolbarActions = (
@@ -121,7 +137,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         type="button"
         disabled={isRunning}
         onClick={startExplore}
-        className="inline-flex items-center gap-1 rounded-xl bg-primary px-2.5 py-1 text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
       >
         {isRunning ? (
           <Loader2 className="h-3 w-3 animate-spin" />
@@ -138,9 +154,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             setFocusedIdx(null);
             setConfigOpen((v) => !v);
           })}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 transition ${
+          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
             configOpen
-              ? "bg-[#8b74ff]/20 text-[#c4b5fd]"
+              ? "bg-primary text-primary-foreground"
               : "text-ink-2 hover:bg-fill-hover hover:text-ink"
           }`}
         >
@@ -153,7 +169,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         <button
           type="button"
           onClick={() => saveCurrentAsTechnique(node.id)}
-          className="inline-flex items-center gap-1 rounded-xl px-2 py-1 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
         >
           <BookmarkPlus className="h-3 w-3" />
           存为技法卡
@@ -198,7 +214,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           <div className="p-4">
             <div className="mb-3.5 flex items-center justify-between">
               <span className="inline-flex items-center gap-2 text-[14px] font-medium text-ink">
-                <Sparkles className="h-4 w-4 animate-pulse text-[#a594ff]" />
+                <Sparkles className="h-4 w-4 animate-pulse text-ink" />
                 正在探索 {count} 个方向
                 {elapsedSec > 0 && (
                   <span className="font-mono text-[11.5px] font-normal tabular-nums text-muted">
@@ -226,14 +242,14 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   key={i}
                   className="flex h-[220px] flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-well/70 text-muted"
                 >
-                  <Sparkles className="h-5 w-5 animate-pulse text-[#a594ff]" />
+                  <Sparkles className="h-5 w-5 animate-pulse text-ink" />
                   <span className="text-[12px]">正在生成方向 {"ABCD"[i]}…</span>
                 </div>
               ))}
             </div>
 
             <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-well">
-              <div className="h-full w-1/2 animate-pulse rounded-full bg-[#8b74ff]" />
+              <div className="h-full w-1/2 animate-pulse rounded-full bg-primary" />
             </div>
             {node.runMessage && (
               <p
@@ -256,7 +272,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             <div className="nodrag nopan mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                  <Sparkles className="h-3.5 w-3.5 text-[#a594ff]" />
+                  <Sparkles className="h-3.5 w-3.5 text-ink" />
                   本次方向
                 </span>
                 <span className="truncate text-[11.5px] text-muted">
@@ -280,8 +296,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     aria-pressed={showMixBar}
                     className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] font-medium transition ${
                       showMixBar
-                        ? "border-[#31d1e9]/70 bg-[#172e30] text-[#b2f2ed]"
-                        : "border-accent/40 bg-accent/14 text-accent-bright hover:bg-accent/24"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-line bg-surface-2 text-ink-2 hover:border-line-strong hover:text-ink"
                     }`}
                   >
                     <GitMerge className="h-3 w-3" />
@@ -297,7 +313,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   aria-pressed={multiSelectMode}
                   className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] transition ${
                     multiSelectMode
-                      ? "border-[#31d1e9]/70 bg-[#172e30] text-[#b2f2ed]"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-line bg-well text-muted hover:text-ink"
                   }`}
                 >
@@ -309,7 +325,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   onClick={() => setGrayscale((v) => !v)}
                   className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] transition ${
                     grayscale
-                      ? "border-accent-bright/60 bg-accent/18 text-accent-bright"
+                      ? "border-primary bg-primary font-medium text-primary-foreground"
                       : "border-line bg-well text-muted hover:text-ink"
                   }`}
                 >
@@ -341,9 +357,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     }
                     className={`inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] transition ${
                       slot.conflictCount > 1
-                        ? "border-amber-400/45 bg-amber-500/12 text-amber-200 hover:border-amber-300/70"
+                        ? "border-line-strong bg-surface-2 text-ink hover:border-primary/70"
                         : slot.dim === "subject"
-                          ? "border-accent-bright/40 bg-accent/14 text-accent-bright hover:border-accent-bright/70"
+                          ? "border-white/25 bg-white/12 text-ink hover:border-white/40"
                           : "border-line bg-surface/90 text-ink-2 hover:border-line-strong hover:text-ink"
                     }`}
                   >
@@ -362,7 +378,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                       </span>
                     )}
                     {slot.conflictCount > 1 && (
-                      <span className="rounded bg-amber-400/20 px-1 text-[9.5px] font-medium text-amber-200">
+                      <span className="rounded bg-primary px-1 text-[9.5px] font-medium text-primary-foreground">
                         等{slot.conflictCount}张
                       </span>
                     )}
@@ -387,37 +403,102 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               </div>
             )}
 
-            {/* Direction Cards Grid */}
+            {isManyDirections && (
+              <div className="nodrag nopan mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line/80 bg-well/70 px-2.5 py-1.5 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setOnlySelected(false)}
+                    className={`rounded-lg px-2 py-0.5 font-medium transition ${
+                      !onlySelected
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    全部 ({directions.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedDirections.length === 0}
+                    onClick={() => setOnlySelected(true)}
+                    className={`rounded-lg px-2 py-0.5 font-medium transition disabled:opacity-40 ${
+                      onlySelected
+                        ? "bg-fill-selected text-ink"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    仅看已选 ({selectedDirections.length})
+                  </button>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setGalleryView("compact")}
+                    className={`rounded-lg px-2 py-0.5 transition ${
+                      compactGallery
+                        ? "bg-surface-2 font-medium text-ink"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    紧凑画廊
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGalleryView("full")}
+                    className={`rounded-lg px-2 py-0.5 transition ${
+                      !compactGallery
+                        ? "bg-surface-2 font-medium text-ink"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    完整卡片
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Direction Cards Grid (scrollable inside node when > 8 cards so canvas never stretches) */}
             <div
-              className={`grid items-start gap-2.5 ${
-                directions.length >= 3
-                  ? "grid-cols-3"
-                  : directions.length === 2
-                    ? "grid-cols-2"
-                    : "grid-cols-1"
-              }`}
+              className={
+                isManyDirections
+                  ? "nodrag nowheel max-h-[560px] overflow-y-auto overscroll-contain pr-1"
+                  : ""
+              }
             >
-              {directions.map((dir, i) => (
-                <DirectionTile
-                  key={dir.id}
-                  nodeId={node.id}
-                  dir={dir}
-                  idx={i}
-                  isSelected={selectedDirections.some(
-                    (d) => d.nodeId === node.id && d.directionId === dir.id,
-                  )}
-                  isBorrow={sameDirection(crossMix.color, node.id, dir)}
-                  isKeep={sameDirection(crossMix.layout, node.id, dir)}
-                  grayscale={grayscale}
-                  multiSelectMode={multiSelectMode}
-                  onSelectDirection={(dirId, multi) => selectDirectionTarget(node.id, dirId, multi)}
-                  onFocusDetail={(idx) => {
-                    const target = directions[idx];
-                    if (target) selectDirectionTarget(node.id, target.id, false);
-                    switchPanel(() => setFocusedIdx(idx));
-                  }}
-                />
-              ))}
+              <div
+                className={`grid items-start gap-2.5 ${
+                  useFourCols
+                    ? "grid-cols-4"
+                    : directions.length >= 3
+                      ? "grid-cols-3"
+                      : directions.length === 2
+                        ? "grid-cols-2"
+                        : "grid-cols-1"
+                }`}
+              >
+                {visibleDirections.map(({ dir, i }) => (
+                  <DirectionTile
+                    key={dir.id}
+                    nodeId={node.id}
+                    dir={dir}
+                    idx={i}
+                    compact={compactGallery}
+                    isSelected={selectedDirections.some(
+                      (d) => d.nodeId === node.id && d.directionId === dir.id,
+                    )}
+                    isBorrow={sameDirection(crossMix.color, node.id, dir)}
+                    isKeep={sameDirection(crossMix.layout, node.id, dir)}
+                    grayscale={grayscale}
+                    multiSelectMode={multiSelectMode}
+                    onSelectDirection={(dirId, multi) => selectDirectionTarget(node.id, dirId, multi)}
+                    onFocusDetail={(idx) => {
+                      const target = directions[idx];
+                      if (target) selectDirectionTarget(node.id, target.id, false);
+                      switchPanel(() => setFocusedIdx(idx));
+                    }}
+                  />
+                ))}
+              </div>
             </div>
 
             {/* Inline Slot-Based Cross-Branch Remix Bar */}
@@ -425,11 +506,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               <div
                 onPointerDown={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="nodrag nopan mt-3 rounded-2xl border border-[#31d1e9]/35 bg-[#11191a]/90 p-3"
+                className="nodrag nopan mt-3 rounded-2xl border border-line-strong bg-surface/95 p-3"
               >
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#b2f2ed]">
-                    <GitMerge className="h-3.5 w-3.5 text-[#31d1e9]" />
+                    <GitMerge className="h-3.5 w-3.5 text-ink" />
                     槽位混搭 · 保留一版构图骨架，借用另一版配色方案
                   </span>
                   <button
@@ -461,7 +542,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                             onClick={() => setMixSelection(node.id, "keep", idx)}
                             className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[10.5px] font-medium transition ${
                               active
-                                ? "border-[#31d1e9]/70 bg-[#172e30] text-[#b2f2ed]"
+                                ? "border-primary bg-primary text-primary-foreground"
                                 : "border-line bg-well text-ink-2 hover:border-line-strong hover:text-ink"
                             }`}
                           >

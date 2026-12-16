@@ -143,7 +143,7 @@ export function buildWorkspaceFromShare(recipe: ShareRecipe): {
     width: 680,
     mode: isVisual ? "visual" : "poster",
     ratio: firstDir?.ratio ?? (isVisual ? "1:1" : "3:4"),
-    directionCount: Math.max(2, Math.min(4, recipe.directions.length)),
+    directionCount: Math.max(2, Math.min(100, recipe.directions.length)),
     exploreDimension,
     layouts: uniqueLayouts.length ? uniqueLayouts : ["大图沉浸", "票面分区", "杂志分栏"],
     status: "idle",

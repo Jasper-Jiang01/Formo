@@ -33,12 +33,19 @@ export class Budget implements BudgetRepository {
   personal: number;
   concurrency: number;
   secret: string;
+  unlimitedUsers: Set<string>;
   constructor(path: string, env: Record<string, string>) {
     this.db = new DatabaseSync(path);
-    this.maxTask = limit(env.ALTERA_MAX_TASK_UNITS, 20);
+    this.maxTask = limit(env.ALTERA_MAX_TASK_UNITS, 120);
     this.personal = limit(env.ALTERA_DAILY_GUEST_UNITS, 40);
     this.global = limit(env.ALTERA_DAILY_PLATFORM_UNITS, 400);
     this.concurrency = limit(env.ALTERA_MAX_CONCURRENT, 4);
+    this.unlimitedUsers = new Set(
+      (env.ALTERA_UNLIMITED_USERS || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
     this.db.exec(`PRAGMA busy_timeout=3000;
  CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
  CREATE TABLE IF NOT EXISTS jobs (
@@ -71,6 +78,16 @@ export class Budget implements BudgetRepository {
       .prepare("UPDATE jobs SET status='unknown',units=0 WHERE status='running' AND time<?")
       .run(now - 300000);
   }
+  isUnlimited(user: string): boolean {
+    const clean = user.trim().toLowerCase();
+    return (
+      this.unlimitedUsers.has(clean) ||
+      this.unlimitedUsers.has(clean.replace(/^oidc:/, ""))
+    );
+  }
+  grantUnlimited(user: string): void {
+    this.unlimitedUsers.add(user.trim().toLowerCase());
+  }
   usage(user: string, now = Date.now()): Usage {
     this.releaseExpired(now);
     const d = day(now);
@@ -84,9 +101,10 @@ export class Budget implements BudgetRepository {
         "SELECT id,time,task,status,units,model,backup FROM jobs WHERE user=? AND day=? ORDER BY time DESC,rowid DESC LIMIT 6",
       )
       .all(user, d);
+    const unlimited = this.isUnlimited(user);
     return {
-      limit: this.personal,
-      available: Math.max(0, this.personal - Number(sums.used)),
+      limit: unlimited ? 999999 : this.personal,
+      available: unlimited ? 999999 : Math.max(0, this.personal - Number(sums.used)),
       held: Number(sums.held),
       resetsAt: new Date((d + 1) * DAY - 8 * 3600000).toISOString(),
       recent: recent.map((r) => ({
@@ -117,7 +135,8 @@ export class Budget implements BudgetRepository {
           409,
           previous.hash !== r.hash ? "请求编号与内容不匹配" : "此任务已经受理，请查看用量记录",
         );
-      if (r.units > this.maxTask || r.units < 1)
+      const unlimited = this.isUnlimited(r.user);
+      if ((!unlimited && r.units > this.maxTask) || r.units < 1)
         throw new Rejected(429, "超过单次任务上限，请减少方向数");
       // Never retry an interrupted request. Release user holds after the longest possible run.
       this.releaseExpired(now);
@@ -130,9 +149,9 @@ export class Budget implements BudgetRepository {
         .get(r.user)!;
       if (Number(concurrent.total) >= this.concurrency || Number(concurrent.personal) >= 1)
         throw new Rejected(429, "已有任务运行或平台繁忙，请稍后重试");
-      if (Number(global.used) + r.upper > this.global)
+      if (!unlimited && Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
-      if (this.usage(r.user, now).available < r.units)
+      if (!unlimited && this.usage(r.user, now).available < r.units)
         throw new Rejected(429, "今日可用额度不足，仍可使用本机编辑");
       db.prepare(
         "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model) VALUES (?,?,?,?,?,?,?,?,'running',?)",

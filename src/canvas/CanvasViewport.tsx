@@ -15,16 +15,20 @@ import {
   type OnNodesChange,
   type Viewport,
 } from "@xyflow/react";
-import { LayoutGrid, X } from "lucide-react";
+import { Folder, LayoutGrid, X } from "lucide-react";
 import { useEffect, useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
-import { computeGroupBounds } from "@core/moodboard.ts";
+import {
+  collapsedSectionMemberIds,
+  computeCanvasGroupBounds,
+  expandGroupNodeIds,
+} from "@core/canvasGroups.ts";
 import { indexNodes } from "@/store/graphIndex.ts";
 import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
 import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
 import { NODE_TYPES } from "@/nodes/registry.ts";
-import type { AlteraFlowNode } from "@/nodes/types.ts";
+import type { AlteraFlowNode, AnyCanvasFlowNode } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const EDGE_TYPES: EdgeTypes = {
@@ -43,11 +47,16 @@ const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
 export function CanvasViewport() {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
+  const groups = useCanvasStore((s) => s.groups);
+  const selectedGroupId = useCanvasStore((s) => s.selectedGroupId);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const pan = useCanvasStore((s) => s.selectedIds.length >= 2 ? s.pan : null);
   const scale = useCanvasStore((s) => s.selectedIds.length >= 2 ? s.scale : null);
   const toolMode = useCanvasStore((s) => s.toolMode);
   const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
+  const selectGroup = useCanvasStore((s) => s.selectGroup);
+  const createCanvasGroup = useCanvasStore((s) => s.createCanvasGroup);
+  const moveCanvasGroup = useCanvasStore((s) => s.moveCanvasGroup);
   const moveNodesBatch = useCanvasStore((s) => s.moveNodesBatch);
   const pushUndoSnapshot = useCanvasStore((s) => s.pushUndoSnapshot);
   const connectNodes = useCanvasStore((s) => s.connectNodes);
@@ -110,26 +119,43 @@ export function CanvasViewport() {
     () => indexNodes(content), [content],
   );
 
+  const hiddenSectionMemberIds = useMemo(
+    () => collapsedSectionMemberIds(groups, nodes),
+    [groups, nodes],
+  );
+
+  // All multi-selected visible nodes eligible for canvas grouping (`⌘G`)
+  const selectedCanvasNodes = useMemo(
+    () =>
+      selectedSet.size < 2
+        ? []
+        : nodes.filter(
+            (n) =>
+              selectedSet.has(n.id) &&
+              !hiddenSectionMemberIds.has(n.id) &&
+              !collapsedGroupIds.has(n.groupId ?? -1),
+          ),
+    [nodes, selectedSet, hiddenSectionMemberIds, collapsedGroupIds],
+  );
+
   // Multi-selected ungrouped reference images eligible for creating a moodboard
   const selectedAssetNodes = useMemo(
     () =>
-      selectedSet.size < 2 ? [] : nodes.filter(
-        (n) =>
-          n.kind === "asset" &&
-          selectedSet.has(n.id) &&
-          !n.groupId &&
-          !collapsedGroupIds.has(n.groupId ?? -1),
-      ),
-    [nodes, selectedSet, collapsedGroupIds],
+      selectedCanvasNodes.filter((n) => n.kind === "asset" && !n.groupId),
+    [selectedCanvasNodes],
   );
 
-  // Screen-space anchor for the multi-select floating toolbar (`04.03.01`)
+  // Screen-space anchor for the multi-select floating toolbar
   const multiSelectBarPos = useMemo(() => {
-    if (selectedAssetNodes.length < 2) return null;
+    if (selectedCanvasNodes.length < 2) return null;
     // Depend on pan & scale so the floating bar tracks viewport pan/zoom smoothly
     void pan;
     void scale;
-    const bounds = computeGroupBounds(selectedAssetNodes);
+    const bounds = computeCanvasGroupBounds(nodes, {
+      id: "__preview__",
+      name: "",
+      nodeIds: selectedCanvasNodes.map((n) => n.id),
+    });
     const topCenter = flowToScreenPosition({
       x: bounds.x + bounds.width / 2,
       y: bounds.y + 42,
@@ -138,21 +164,49 @@ export function CanvasViewport() {
       x: Math.max(220, Math.min(window.innerWidth - 220, topCenter.x)),
       y: Math.max(76, Math.min(window.innerHeight - 130, topCenter.y - 22)),
     };
-  }, [selectedAssetNodes, flowToScreenPosition, pan, scale]);
+  }, [selectedCanvasNodes, nodes, flowToScreenPosition, pan, scale]);
 
   // Clear React Flow's internal marquee selection box when selection drops below 2 items
-  // (e.g. after creating a moodboard or clicking "取消") so it never blocks pointer events.
+  // (e.g. after creating a group/moodboard or clicking "取消") so it never blocks pointer events.
   useEffect(() => {
-    if (selectedAssetNodes.length < 2 && optionsStore.getState().nodesSelectionActive) {
+    if (selectedCanvasNodes.length < 2 && optionsStore.getState().nodesSelectionActive) {
       optionsStore.setState({ nodesSelectionActive: false });
     }
-  }, [selectedAssetNodes.length, selectedIds, optionsStore]);
+  }, [selectedCanvasNodes.length, selectedIds, optionsStore]);
 
   // Dragging one card must not replace every other card's React Flow data.
   const nodeCache = useMemo(() => new WeakMap<(typeof nodes)[number], AlteraFlowNode>(), []);
-  const rfNodes = useMemo<AlteraFlowNode[]>(() => {
-    const visible: AlteraFlowNode[] = [];
+  const rfNodes = useMemo<AnyCanvasFlowNode[]>(() => {
+    const visible: AnyCanvasFlowNode[] = [];
+    for (const g of groups) {
+      const bounds = computeCanvasGroupBounds(nodes, g);
+      const expanded = expandGroupNodeIds(nodes, g.nodeIds);
+      const kindLabels = [
+        ...new Set(
+          expanded
+            .map((id) => nodeById.get(id)?.kind)
+            .filter((k): k is Kind => Boolean(k))
+            .map((k) => NODE_META[k].label),
+        ),
+      ].slice(0, 3);
+      visible.push({
+        id: `group:${g.id}`,
+        type: "canvasGroup",
+        position: { x: bounds.x, y: bounds.y },
+        selected: selectedGroupId === g.id,
+        zIndex: g.collapsed ? 2 : -10,
+        connectable: false,
+        data: {
+          group: g,
+          width: bounds.width,
+          height: bounds.height,
+          memberCount: expanded.length,
+          summary: kindLabels.join("、"),
+        },
+      });
+    }
     for (const n of nodes) {
+      if (hiddenSectionMemberIds.has(n.id)) continue;
       if (n.groupId && collapsedGroupIds.has(n.groupId)) continue;
       const selected = selectedSet.has(n.id);
       const isExpandedGroup = n.kind === "style" && members.has(n.id) && !n.collapsed;
@@ -174,7 +228,7 @@ export function CanvasViewport() {
       visible.push(item);
     }
     return visible;
-  }, [nodes, selectedSet, collapsedGroupIds, members, nodeCache]);
+  }, [nodes, groups, selectedGroupId, selectedSet, hiddenSectionMemberIds, collapsedGroupIds, members, nodeById, nodeCache]);
 
   // Historical origins are rendered separately and never propagate changes to a frozen mix.
   const displayEdges = useMemo(() => {
@@ -202,6 +256,7 @@ export function CanvasViewport() {
       const visible = new Set<string>();
       const projected = displayEdges
         .filter((e) => {
+          if (hiddenSectionMemberIds.has(e.from) || hiddenSectionMemberIds.has(e.to)) return false;
           const fromNode = nodeById.get(e.from);
           const toNode = nodeById.get(e.to);
           if (fromNode?.groupId && collapsedGroupIds.has(fromNode.groupId)) return false;
@@ -271,20 +326,23 @@ export function CanvasViewport() {
       for (const id of edgeCache.keys()) if (!visible.has(id)) edgeCache.delete(id);
       return projected;
     },
-    [displayEdges, members, nodeById, collapsedGroupIds, selectedSet, selectedEdgeIds, edgeCache],
+    [displayEdges, members, nodeById, hiddenSectionMemberIds, collapsedGroupIds, selectedSet, selectedEdgeIds, edgeCache],
   );
 
-  const handleNodesChange = useCallback<OnNodesChange<AlteraFlowNode>>(
+  const handleNodesChange = useCallback<OnNodesChange<AnyCanvasFlowNode>>(
     (changes) => {
       const posUpdates: Array<{ id: number; x: number; y: number }> = [];
       for (const ch of changes.getByType("position")) {
-        if (ch.position) {
-          posUpdates.push({
-            id: Number(ch.id),
-            x: ch.position.x,
-            y: ch.position.y,
-          });
+        if (!ch.position) continue;
+        if (ch.id.startsWith("group:")) {
+          moveCanvasGroup(ch.id.slice(6), ch.position.x, ch.position.y);
+          continue;
         }
+        posUpdates.push({
+          id: Number(ch.id),
+          x: ch.position.x,
+          y: ch.position.y,
+        });
       }
       if (posUpdates.length) {
         moveNodesBatch(posUpdates);
@@ -293,16 +351,35 @@ export function CanvasViewport() {
       const selectChanges = changes.getByType("select");
       if (selectChanges.length) {
         const next = new Set(useCanvasStore.getState().selectedIds);
+        let nextGroupId = useCanvasStore.getState().selectedGroupId;
+        let touchedNodes = false;
+        let touchedGroup = false;
         for (const ch of selectChanges) {
+          if (ch.id.startsWith("group:")) {
+            const gid = ch.id.slice(6);
+            touchedGroup = true;
+            if (ch.selected) nextGroupId = gid;
+            else if (nextGroupId === gid) nextGroupId = null;
+            continue;
+          }
           const id = Number(ch.id);
           if (Number.isNaN(id)) continue;
+          touchedNodes = true;
           if (ch.selected) next.add(id);
           else next.delete(id);
         }
-        setSelectedIds(Array.from(next));
+        if (touchedNodes && next.size > 0) {
+          if (nextGroupId) selectGroup(null);
+          setSelectedIds(Array.from(next));
+        } else if (touchedGroup) {
+          selectGroup(nextGroupId);
+          if (touchedNodes) setSelectedIds(Array.from(next));
+        } else if (touchedNodes) {
+          setSelectedIds(Array.from(next));
+        }
       }
     },
-    [moveNodesBatch, setSelectedIds],
+    [moveCanvasGroup, moveNodesBatch, selectGroup, setSelectedIds],
   );
 
   const handleEdgesChange = useCallback<OnEdgesChange<AlteraFlowEdge>>(
@@ -405,7 +482,8 @@ export function CanvasViewport() {
   const handlePaneClick = useCallback(() => {
     toggleDrawer(false);
     setDropMenu(null);
-  }, [toggleDrawer]);
+    selectGroup(null);
+  }, [toggleDrawer, selectGroup]);
 
   const handleContextMenu = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
@@ -506,8 +584,8 @@ export function CanvasViewport() {
             />
           </ReactFlow>
 
-          {/* Multi-select floating toolbar for grouping reference images into a Moodboard (`04.03.01`) */}
-          {multiSelectBarPos && selectedAssetNodes.length >= 2 && (
+          {/* Multi-select floating toolbar for grouping nodes (⌘G) or creating a Moodboard */}
+          {multiSelectBarPos && selectedCanvasNodes.length >= 2 && (
             <div
               style={{ left: multiSelectBarPos.x, top: multiSelectBarPos.y }}
               className="altera-glass altera-toolbar-enter fixed z-40 flex h-12 -translate-x-1/2 -translate-y-full items-center gap-1 rounded-[14px] border border-line-strong px-2 text-xs text-ink shadow-2xl"
@@ -517,15 +595,30 @@ export function CanvasViewport() {
                 type="button"
                 onClick={() => {
                   optionsStore.setState({ nodesSelectionActive: false });
-                  createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
+                  createCanvasGroup(selectedCanvasNodes.map((n) => n.id));
                 }}
                 className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
               >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                创建情绪板
+                <Folder className="h-3.5 w-3.5" />
+                打组
+                <span className="text-[10.5px] opacity-65">⌘G</span>
               </button>
+              {selectedAssetNodes.length >= 2 &&
+                selectedAssetNodes.length === selectedCanvasNodes.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      optionsStore.setState({ nodesSelectionActive: false });
+                      createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
+                    }}
+                    className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] border border-line bg-surface-2 px-3 font-medium text-ink transition hover:border-line-strong hover:bg-fill-hover"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    建情绪板
+                  </button>
+                )}
               <span className="inline-flex h-[34px] items-center px-2.5 text-[12.5px] text-ink-2">
-                已选 {selectedAssetNodes.length} 张
+                已选 {selectedCanvasNodes.length} 个
               </span>
               <button
                 type="button"
@@ -589,7 +682,7 @@ export function CanvasViewport() {
                   optionsStore.setState({ nodesSelectionActive: false });
                   createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
                 }}
-                className="flex cursor-pointer items-center gap-2 rounded-[9px] bg-accent/20 px-2.5 py-2 text-[13px] font-medium text-accent-bright outline-none transition hover:bg-accent/30"
+                className="flex cursor-pointer items-center gap-2 rounded-[9px] bg-primary px-2.5 py-2 text-[13px] font-medium text-primary-foreground outline-none transition hover:opacity-90"
               >
                 <LayoutGrid className="h-4 w-4" />
                 创建情绪板

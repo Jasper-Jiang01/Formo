@@ -6,9 +6,16 @@ import path from "node:path";
 import type { RequestListener } from "node:http";
 import { qualityNames, type CloudTask, type EditIntent, type Quality } from "../src/core/platform.ts";
 import {
+  COMMAND_ROUTER_SYSTEM_PROMPT,
+  commandContextSnapshotSchema,
+  parseCommandToolDecision,
+} from "../src/core/commandRouter.ts";
+import {
   parseSubscriptionTier,
   SUBSCRIPTION_TIERS,
+  tierAllowsDirectionCount,
   tierAllowsQuality,
+  tierMaxDirections,
 } from "../src/core/subscriptions.ts";
 import {
   adaptChatPayload,
@@ -16,8 +23,8 @@ import {
   arkOriginalSize,
   buildOpenRouterImagePayload,
   extractOpenRouterImage,
+  imageDataUrlDimensions,
   isOpenRouterImageEndpoint,
-  pngDataUrlDimensions,
   supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
 import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalog.ts";
@@ -77,7 +84,7 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
   valid(
     Array.isArray(prompts) &&
       prompts.length >= 1 &&
-      prompts.length <= 4 &&
+      prompts.length <= 12 &&
       prompts.every((p) => isText(p, 6000)),
   );
   valid(new Set(prompts).size === prompts.length, "请勿提交相同方向");
@@ -122,7 +129,12 @@ function output(raw: Dict, chat?: ChatPlan) {
       return { data: [{ url: image.url }] };
   }
 }
-function storagePath() {
+function storagePath(customFile?: string) {
+  if (customFile?.trim()) {
+    const resolved = path.resolve(customFile.trim());
+    mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
+    return resolved;
+  }
   const dir = path.resolve("runtime");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return path.join(dir, "altera-usage.sqlite");
@@ -141,11 +153,18 @@ export function createPlatform(
   const { catalog, plans } = buildCatalog(env);
   const tierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
   const authRequired = env.ALTERA_AUTH_REQUIRED === "1";
+  const unlimitedEntries = new Set(
+    (env.ALTERA_UNLIMITED_USERS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
   const tierMeta = tierId
     ? {
         id: tierId,
         label: SUBSCRIPTION_TIERS[tierId].label,
         allowedQualities: SUBSCRIPTION_TIERS[tierId].allowedQualities,
+        maxDirections: SUBSCRIPTION_TIERS[tierId].maxDirections,
       }
     : undefined;
   const transport = options.transport ?? fetch;
@@ -183,7 +202,7 @@ export function createPlatform(
         if (!post && url === "/usage") return send(200, usage);
         throw new Rejected(503, "平台模型尚未接入，可继续在本机编辑");
       }
-      const budget = (tracker ??= new Budget(options.file ?? storagePath(), env));
+      const budget = (tracker ??= new Budget(options.file ?? storagePath(env.ALTERA_USAGE_DB), env));
       const bearer = extractBearerToken(req.headers.authorization);
       let user: string;
       let cookie: string | undefined;
@@ -196,6 +215,21 @@ export function createPlatform(
           const verified = await oidcVerifier.verifyBearer(bearer);
           user = `oidc:${verified.sub}`;
           authenticated = true;
+          const candidates = [
+            verified.sub,
+            user,
+            verified.email,
+            verified.phone,
+            verified.phone?.replace(/^\+86/, ""),
+          ]
+            .filter((v): v is string => Boolean(v))
+            .map((v) => v.trim().toLowerCase());
+          if (
+            candidates.some((c) => unlimitedEntries.has(c)) &&
+            budget instanceof Budget
+          ) {
+            budget.grantUnlimited(user);
+          }
         } catch (err) {
           throw new Rejected(
             401,
@@ -217,11 +251,12 @@ export function createPlatform(
         return send(post && url === "/shares" ? 201 : 200, await shares.handle(req, url, user));
       }
       if (!post) {
+        const isUnlimited = budget instanceof Budget && budget.isUnlimited(user);
         if (url === "/capabilities")
           return send(200, {
             catalog,
             usage: await budget.usage(user),
-            maxTask: budget.maxTask,
+            maxTask: isUnlimited ? 999999 : budget.maxTask,
             agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
             authRequired,
             authenticated,
@@ -237,6 +272,101 @@ export function createPlatform(
         throw new Rejected(401, "请先登录后使用云端 AI 服务");
       }
       if (!authenticated && cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
+      if (url === "/command-route") {
+        let routeSize = 0;
+        const routeChunks: Buffer[] = [];
+        for await (const b of req) {
+          routeSize += b.length;
+          if (routeSize > 32 * 1024) throw new Rejected(413, "请求体过大");
+          routeChunks.push(b);
+        }
+        let body: { text?: unknown; context?: unknown };
+        try {
+          body = JSON.parse(Buffer.concat(routeChunks).toString("utf8"));
+        } catch {
+          throw new Rejected(400, "请求格式无效");
+        }
+        valid(isText(body?.text, 1200), "缺少需求文本");
+        const parsedCtx = commandContextSnapshotSchema.safeParse(body?.context);
+        valid(parsedCtx.success, "画布上下文参数无效");
+        const planOffer = catalog.fast.plan ?? catalog.balanced.plan ?? catalog.high.plan;
+        const planRoute = planOffer ? plans.get(planOffer.version) : undefined;
+        if (!planRoute) return send(200, { fallback: true });
+
+        const ctx = parsedCtx.data;
+        const userMsg = [
+          `当前画布上下文：${JSON.stringify(ctx)}`,
+          `用户输入：${body.text.trim()}`,
+        ].join("\n");
+        const ctrl = new AbortController();
+        res.once("close", () => ctrl.abort());
+
+        const tryRouteCandidate = async (cand: Candidate) => {
+          const rawPayload = adaptChatPayload(cand.url, {
+            model: cand.model,
+            temperature: 0,
+            max_tokens: 220,
+            messages: [
+              { role: "system", content: COMMAND_ROUTER_SYSTEM_PROMPT },
+              { role: "user", content: userMsg },
+            ],
+          }).body;
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + cand.key,
+            ...(cand.url.startsWith("https://openrouter.ai/")
+              ? { "X-Title": "Altera Studio" }
+              : {}),
+          };
+          const upstream = await transport(cand.url + "/chat/completions", {
+            method: "POST",
+            headers,
+            body: JSON.stringify(rawPayload),
+            redirect: "error",
+            signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(8000)]),
+          });
+          if (!upstream.ok) {
+            const errBody = await readUpstreamErrorBody(upstream);
+            const classified = classifyUpstreamError(upstream.status, errBody, {
+              provider: cand.provider,
+              model: cand.model,
+            });
+            console.warn(
+              `[platform/command-route] upstream failed: provider=${cand.provider} model=${cand.model} status=${upstream.status} kind=${classified.kind}${classified.code ? ` code=${classified.code}` : ""}`,
+            );
+            return null;
+          }
+          const json = (await upstream.json()) as {
+            choices?: { message?: { content?: string } }[];
+          };
+          const decision = parseCommandToolDecision(json.choices?.[0]?.message?.content ?? "");
+          if (!decision) return null;
+          // Enforce hard safety rule: never emit edit_image when no image is selected
+          if (decision.tool === "edit_image" && !ctx.hasSelectedImage) {
+            return {
+              decision: {
+                tool: "generate_visual" as const,
+                prompt: decision.prompt,
+                reply: decision.reply,
+              },
+              model: cand.model,
+            };
+          }
+          return { decision, model: cand.model };
+        };
+
+        try {
+          const primaryRes = await tryRouteCandidate(planRoute.primary);
+          if (primaryRes) return send(200, primaryRes);
+          if (!ctrl.signal.aborted && planRoute.backup) {
+            const backupRes = await tryRouteCandidate(planRoute.backup);
+            if (backupRes) return send(200, backupRes);
+          }
+        } catch {
+          // Graceful fallback to local deterministic router
+        }
+        return send(200, { fallback: true });
+      }
       if (url === "/intent") {
         let intentSize = 0;
         const intentChunks: Buffer[] = [];
@@ -393,6 +523,14 @@ export function createPlatform(
             `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请升级订阅或切换为可用档位`,
           );
         }
+        const agentDirectionCount =
+          typeof input.directionCount === "number" ? input.directionCount : 1;
+        if (!tierAllowsDirectionCount(tierId, agentDirectionCount)) {
+          throw new Rejected(
+            403,
+            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数或升级 Pro 专业版`,
+          );
+        }
         const maxSteps = Math.min(5, Math.max(1, Math.round(input.maxSteps ?? 3)));
         const maxUnits = plan.offer.units * maxSteps;
         const record: Reservation = {
@@ -509,6 +647,18 @@ export function createPlatform(
         );
       }
       const work = prepare(task, body, quality);
+      const requestedDirections =
+        task === "plan" || task === "vision"
+          ? typeof body.directionCount === "number"
+            ? body.directionCount
+            : 1
+          : work.bodies.length;
+      if (!tierAllowsDirectionCount(tierId, requestedDirections)) {
+        throw new Rejected(
+          403,
+          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数或升级 Pro 专业版`,
+        );
+      }
       const count = work.bodies.length;
       const record: Reservation = {
         id,
@@ -557,7 +707,7 @@ export function createPlatform(
           !rest.image_size &&
           !rest.size &&
           candidate.url.startsWith("https://ark.cn-beijing.volces.com/")
-            ? pngDataUrlDimensions(rest.image)
+            ? imageDataUrlDimensions(rest.image)
             : null;
         const withSize = dims ? { ...rest, size: arkOriginalSize(dims[0], dims[1]) } : rest;
         const withMulti =
@@ -633,8 +783,17 @@ export function createPlatform(
           task === "edit"
             ? preferCandidateForIntent(plan, quality, body.intent as EditIntent | undefined)
             : { primary: plan.primary, backup: plan.backup };
-        const answers = await Promise.all(
-          work.bodies.map(async (payload) => {
+        // Cap simultaneous upstream image requests (pool of 3) so 6-12 direction batches don't trip provider QPS 429s.
+        const poolLimit = work.path.startsWith("/images/") ? 3 : work.bodies.length;
+        const answers: Array<
+          | { value: NonNullable<ReturnType<typeof output>>; model: string; units: number; error?: undefined }
+          | { error: string; value?: undefined }
+        > = new Array(work.bodies.length);
+        let nextIndex = 0;
+        const worker = async () => {
+          while (nextIndex < work.bodies.length) {
+            const idx = nextIndex++;
+            const payload = work.bodies[idx]!;
             try {
               let answer = await call(routed.primary, payload);
               // Only fall back on definitive pre-execution rejections (zero billing: 429/404/401/402/503).
@@ -643,21 +802,26 @@ export function createPlatform(
                 usedBackup = true;
                 answer = await call(routed.backup, payload);
               }
-              if (answer.result)
-                return { value: answer.result, model: answer.model, units: answer.units };
-              return {
-                error:
-                  answer.classified?.userMessage ??
-                  (answer.status === 429
-                    ? "服务繁忙，请稍后再试"
-                    : answer.status >= 400
-                      ? "模型请求未完成（" + answer.status + "）"
-                      : "模型返回内容无效"),
-              };
+              if (answer.result) {
+                answers[idx] = { value: answer.result, model: answer.model, units: answer.units };
+              } else {
+                answers[idx] = {
+                  error:
+                    answer.classified?.userMessage ??
+                    (answer.status === 429
+                      ? "服务繁忙，请稍后再试"
+                      : answer.status >= 400
+                        ? "模型请求未完成（" + answer.status + "）"
+                        : "模型返回内容无效"),
+                };
+              }
             } catch {
-              return { error: "模型连接中断，未自动重发" };
+              answers[idx] = { error: "模型连接中断，未自动重发" };
             }
-          }),
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(poolLimit, work.bodies.length) }, () => worker()),
         );
         const seen = new Set<string>();
         const items = answers.map((answer) => {

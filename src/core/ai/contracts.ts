@@ -16,7 +16,7 @@ export const styleDnaTask = z.strictObject({
 });
 export const directionTask = z.strictObject({
   operation: z.literal("directions"),
-  directionCount: z.number().int().min(1).max(4),
+  directionCount: z.number().int().min(1).max(12),
   mode: z.enum(["visual", "poster"]),
   visualTarget: target.optional(),
   allowedLayouts: z.array(layout).min(1).max(4).optional(),

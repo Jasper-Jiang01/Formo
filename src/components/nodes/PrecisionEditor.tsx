@@ -5,7 +5,17 @@ import { cutoutRequest } from "@core/imageTask.ts";
 import { QualityNote } from "./VersionList.tsx";
 import { useReactFlow } from "@xyflow/react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Brush, Undo2, X, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  Brush,
+  Check,
+  RotateCcw,
+  Scissors,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Undo2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { generateImageWithAi } from "@core/aiClient.ts";
 import { imageInstruction, inferScope, type EditSession, type EditScope } from "@core/imageTask.ts";
@@ -23,12 +33,12 @@ const scopes: Record<EditScope, string> = {
   region: "手涂选区",
   subject: "仅主体",
   background: "仅背景",
-  both: "整图",
+  both: "整张图片",
 };
 const chip =
-  "inline-flex items-center justify-center gap-1 rounded-lg border border-line px-2 py-1.5 text-ink-2 hover:bg-fill-hover aria-pressed:border-accent-bright/60 aria-pressed:bg-accent/15 aria-pressed:text-accent-bright disabled:opacity-40";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-2/60 px-2.5 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:bg-fill-hover hover:text-ink aria-pressed:border-accent-bright/60 aria-pressed:bg-accent/15 aria-pressed:text-accent-bright disabled:cursor-not-allowed disabled:opacity-40";
 const primary =
-  "w-full rounded-xl bg-primary py-2.5 font-semibold text-primary-foreground disabled:opacity-40";
+  "inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40";
 function regionHint(c: HTMLCanvasElement) {
   const { width: w, height: h } = c;
   const data = c.getContext("2d")!.getImageData(0, 0, w, h).data;
@@ -73,18 +83,20 @@ function Control({
   set: (v: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-ink-2">
-      <span className="w-12 shrink-0">{label}</span>
+    <label className="flex items-center gap-2.5 text-xs text-ink-2">
+      <span className="w-14 shrink-0 whitespace-nowrap">{label}</span>
       <input
         type="range"
         aria-label={label}
-        className="min-w-0 flex-1 accent-accent"
+        className="min-w-0 flex-1 cursor-pointer accent-accent"
         min={min}
         max={max}
         value={value}
         onChange={(e) => set(Number(e.target.value))}
       />
-      <span className="w-7 text-right tabular-nums">{value}</span>
+      <span className="w-8 shrink-0 text-right font-mono text-[11.5px] tabular-nums text-muted">
+        {value}
+      </span>
     </label>
   );
 }
@@ -326,21 +338,25 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
           }}
           className="fixed left-1/2 top-1/2 z-50 max-h-[94dvh] w-[min(1040px,96vw)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[22px] border border-line-strong bg-surface p-5 text-xs text-ink shadow-2xl"
         >
-          <div className="mb-4 flex items-center gap-3">
-            <Dialog.Title className="shrink-0 text-base font-semibold">精准修图</Dialog.Title>
-            <span className="truncate text-ink-2">{session.name}</span>
-            <span className="ml-auto shrink-0 text-muted">
+          <div className="mb-4 flex items-center gap-2.5 border-b border-line/70 pb-3.5">
+            <Dialog.Title className="shrink-0 text-[16px] font-semibold tracking-tight text-ink">
+              局部精修
+            </Dialog.Title>
+            <span className="truncate rounded-md border border-line bg-well px-2 py-0.5 text-[11px] text-ink-2">
+              {session.name}
+            </span>
+            <span className="ml-auto shrink-0 font-mono text-[11.5px] tabular-nums text-muted">
               {image && image.naturalWidth + " × " + image.naturalHeight}
             </span>
             <Dialog.Close
               disabled={busy}
               aria-label="关闭修图"
-              className="rounded-lg p-1 hover:bg-fill-hover"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink"
             >
-              <X size={16} />
+              <X size={15} />
             </Dialog.Close>
           </div>
-          <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_284px]">
+          <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_304px]">
             <div className="flex min-w-0 flex-col">
               <div className="grid min-h-48 flex-1 place-items-center overflow-hidden rounded-2xl border border-line bg-well">
                 {image ? (
@@ -453,14 +469,15 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                     </button>
                   </>
                 ) : (
-                  <p className="text-ink-2">整图调整 · 保留画幅和透明度</p>
+                  <p className="text-xs text-muted">当前为整图调整，将自动保留原图比例与透明通道</p>
                 )}
               </div>
             </div>
-            <div className="flex min-w-0 flex-col gap-3">
-              <fieldset disabled={busy || !!result} className="space-y-4">
-                <div>
-                  <p className="mb-2 font-medium">修改范围</p>
+            <div className="flex min-w-0 flex-col gap-4">
+              <fieldset disabled={busy || !!result} className="space-y-3.5">
+                {/* Section 1: Scope */}
+                <div className="space-y-2">
+                  <p className="text-[11.5px] font-medium text-ink-2">调整范围</p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(Object.keys(scopes) as EditScope[]).map((key) => (
                       <button
@@ -482,14 +499,14 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                   </div>
                 </div>
                 {requiresMask && (
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
                     <button
                       type="button"
                       className={chip}
                       onClick={() => void selectArea()}
                       disabled={!image}
                     >
-                      {scope === "background" ? "智能选背景" : "智能选主体"}
+                      {scope === "background" ? "自动选背景" : "自动选主体"}
                     </button>
                     <button
                       type="button"
@@ -497,7 +514,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       aria-pressed={!erase}
                       onClick={() => setErase(false)}
                     >
-                      补选
+                      涂抹
                     </button>
                     <button
                       type="button"
@@ -505,190 +522,238 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       aria-pressed={erase}
                       onClick={() => setErase(true)}
                     >
-                      擦除
+                      橡皮擦
                     </button>
                   </div>
                 )}
                 {method === "边缘估算" && (
-                  <div className="space-y-1">
-                    <Control label="容差" value={tolerance} min={4} max={120} set={setTolerance} />
-                    <p className="text-muted">
-                      提高容差可选取更多背景。重新智能选择会替换当前选区。
+                  <div className="space-y-1.5 rounded-xl border border-line bg-well/65 p-3">
+                    <Control label="选区容差" value={tolerance} min={4} max={120} set={setTolerance} />
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      调高容差可选中更大范围的背景，重新自动选择会替换当前选区。
                     </p>
                   </div>
                 )}
                 <Dialog.Description
                   id="precision-hint"
-                  className="flex items-start gap-1.5 text-xs leading-relaxed text-ink-2"
+                  className="flex items-start gap-2 rounded-xl border border-line/70 bg-well/65 px-3 py-2 text-[11.5px] leading-relaxed text-ink-2"
                 >
-                  <ShieldCheck size={16} className="shrink-0 text-jade" />
-                  {requiresMask
-                    ? (method ? method + " · 请检查并修正" : "请识别或涂抹要修改的") +
-                      (scope === "region" ? "区域" : scopes[scope].slice(1)) +
-                      "。只替换选区内的像素。"
-                    : "整张图片都可以改变。如需保留背景，请选择「仅主体」并涂抹。"}
+                  <ShieldCheck size={15} className="mt-0.5 shrink-0 text-jade" />
+                  <span>
+                    {requiresMask
+                      ? (method ? `${method}已识别 · ` : "请在左侧涂抹需要修改的") +
+                        (scope === "region" ? "区域" : scopes[scope].slice(1)) +
+                        "，仅替换高亮区域内的画面。"
+                      : "当前会调整整张图片；如需保留背景，可切到「仅主体」或「手涂选区」。"}
+                  </span>
                 </Dialog.Description>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    className={chip}
-                    aria-pressed={!remote && !cutout}
-                    onClick={() => {
-                      setRemote(false);
-                      setCutout(false);
-                      setError("");
-                    }}
-                  >
-                    <SlidersHorizontal size={14} />
-                    本机调色
-                  </button>
-                  <button
-                    className={chip}
-                    aria-pressed={remote}
-                    onClick={() => {
-                      setRemote(true);
-                      setCutout(false);
-                      setError("");
-                    }}
-                  >
-                    <Sparkles size={14} />
-                    模型修图
-                  </button>
-                </div>
-                <button
-                  className={chip + " w-full mt-1"}
-                  aria-pressed={cutout}
-                  onClick={() => {
-                    if (scope !== "background") clearMask();
-                    setScope("background");
-                    setCutout(true);
-                    setRemote(false);
-                  }}
-                >
-                  抠图 · 背景转透明
-                </button>
-                {cutout ? (
-                  <p className="text-ink-2">选区将变透明，未选区域保留原图。请导出 PNG。</p>
-                ) : remote ? (
-                  <div className="space-y-2">
-                    <textarea
-                      aria-label="修图要求"
-                      rows={3}
-                      value={text}
-                      onChange={(e) => {
-                        setText(e.target.value);
+
+                {/* Section 2: Mode */}
+                <div className="space-y-2">
+                  <p className="text-[11.5px] font-medium text-ink-2">处理方式</p>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-well p-1">
+                    <button
+                      type="button"
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-ink-2 transition hover:text-ink aria-pressed:bg-surface-2 aria-pressed:text-ink aria-pressed:shadow-sm"
+                      aria-pressed={!remote && !cutout}
+                      onClick={() => {
+                        setRemote(false);
+                        setCutout(false);
                         setError("");
                       }}
-                      placeholder="描述需要修改的内容，例如改成磨砂陶瓷"
-                      className="w-full resize-none rounded-lg border border-line bg-well p-2.5 leading-relaxed outline-none focus:border-accent-bright"
-                    />
-                    {available ? (
-                      <p className="break-all text-xs leading-relaxed text-ink-2">
-                        {label}
-                        <br />
-                        {nativeMask
-                          ? "将发送整图、指令和 PNG 遮罩。"
-                          : "将发送整图、范围和指令。遮罩仅在本机合成。"}
-                        {!cfg.platform && "可能收费。"}
-                      </p>
-                    ) : (
-                      <p className="text-ink-2">
-                        {quoteError || "未启用图片编辑模型。"}
-                        <button className="underline" onClick={() => settings(true)}>
-                          查看设置
-                        </button>
-                      </p>
-                    )}
+                    >
+                      <SlidersHorizontal size={13} />
+                      快速调色
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-ink-2 transition hover:text-ink aria-pressed:bg-surface-2 aria-pressed:text-ink aria-pressed:shadow-sm"
+                      aria-pressed={remote}
+                      onClick={() => {
+                        setRemote(true);
+                        setCutout(false);
+                        setError("");
+                      }}
+                    >
+                      <Sparkles size={13} />
+                      AI 精修
+                    </button>
                   </div>
-                ) : (
-                  <div className="space-y-3.5">
-                    {session.instruction && (
-                      <div className="space-y-1">
-                        <p className="truncate" title={session.instruction}>
-                          {session.instruction}
-                        </p>
-                        <p className="text-ink-2">
-                          本机只应用下列参数。替换物体或材质请用模型修图。
-                        </p>
-                      </div>
-                    )}
-                    {(
-                      [
-                        ["brightness", "亮度"],
-                        ["contrast", "对比度"],
-                        ["saturation", "饱和度"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <Control
-                        key={key}
-                        label={label}
-                        min={-100}
-                        max={100}
-                        value={adjust[key]}
-                        set={(v) => update({ [key]: v })}
+                  <button
+                    type="button"
+                    className={chip + " w-full"}
+                    aria-pressed={cutout}
+                    onClick={() => {
+                      if (scope !== "background") clearMask();
+                      setScope("background");
+                      setCutout(true);
+                      setRemote(false);
+                    }}
+                  >
+                    <Scissors size={13} />
+                    一键抠图（去除背景）
+                  </button>
+                </div>
+
+                {/* Section 3: Parameters */}
+                <div className="space-y-3 rounded-xl border border-line bg-well/65 p-3.5">
+                  {cutout ? (
+                    <p className="text-[11.5px] leading-relaxed text-ink-2">
+                      选中的背景区域将变为透明，主体完整保留；保存后可导出透明底 PNG。
+                    </p>
+                  ) : remote ? (
+                    <div className="space-y-2.5">
+                      <textarea
+                        aria-label="修图要求"
+                        rows={3}
+                        value={text}
+                        onChange={(e) => {
+                          setText(e.target.value);
+                          setError("");
+                        }}
+                        placeholder="描述你想修改的内容，例如：把衣服换成浅粉色、背景增加柔和阳光…"
+                        className="w-full resize-none rounded-lg border border-line bg-surface p-2.5 text-xs leading-relaxed text-ink placeholder:text-muted/75 outline-none focus:border-accent-bright"
                       />
-                    ))}
-                    <div className="flex items-center justify-between">
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={!!adjust.tint}
-                          onChange={(e) =>
-                            update({ tint: e.target.checked ? "#EF4444" : undefined })
-                          }
-                        />
-                        着色
-                      </label>
-                      <input
-                        type="color"
-                        aria-label="目标颜色"
-                        className="h-6 w-10 cursor-pointer bg-transparent"
-                        value={adjust.tint || "#EF4444"}
-                        onChange={(e) => update({ tint: e.target.value })}
-                      />
-                      <button
-                        className="text-muted hover:text-ink"
-                        onClick={() => setAdjust(suggestedAdjustments(""))}
-                      >
-                        重置参数
-                      </button>
+                      {available ? (
+                        <p className="text-[11px] leading-relaxed text-muted">
+                          {nativeMask
+                            ? "将按选区遮罩进行 AI 局部重绘，未涂抹区域自动保护。"
+                            : "AI 将结合范围与指令重绘，并仅在本地将结果合成到选区内。"}
+                        </p>
+                      ) : (
+                        <p className="text-[11.5px] text-amber-300">
+                          {quoteError || "当前未开启 AI 修图模型。"}
+                          <button
+                            type="button"
+                            className="ml-1 underline underline-offset-2"
+                            onClick={() => settings(true)}
+                          >
+                            前往设置
+                          </button>
+                        </p>
+                      )}
                     </div>
-                    {adjust.tint && (
-                      <Control
-                        label="强度"
-                        min={0}
-                        max={100}
-                        value={adjust.strength}
-                        set={(v) => update({ strength: v })}
-                      />
-                    )}
+                  ) : (
+                    <div className="space-y-3">
+                      {session.instruction && (
+                        <div className="rounded-lg border border-line/70 bg-surface/60 px-2.5 py-2 text-[11px] text-ink-2">
+                          <p className="truncate font-medium text-ink" title={session.instruction}>
+                            {session.instruction}
+                          </p>
+                          <p className="mt-0.5 text-muted">
+                            快速调色仅调整色彩参数；如需换物体或材质请切到「AI 精修」。
+                          </p>
+                        </div>
+                      )}
+                      {(
+                        [
+                          ["brightness", "亮度"],
+                          ["contrast", "对比度"],
+                          ["saturation", "饱和度"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <Control
+                          key={key}
+                          label={label}
+                          min={-100}
+                          max={100}
+                          value={adjust[key]}
+                          set={(v) => update({ [key]: v })}
+                        />
+                      ))}
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            update({ tint: adjust.tint ? undefined : "#EF4444" })
+                          }
+                          className="inline-flex items-center gap-2 text-xs text-ink-2 transition hover:text-ink"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`grid h-4 w-4 shrink-0 place-items-center rounded border transition ${
+                              adjust.tint
+                                ? "border-accent-bright bg-accent text-white"
+                                : "border-line-strong bg-surface text-transparent"
+                            }`}
+                          >
+                            <Check className="h-3 w-3 stroke-[2.5]" />
+                          </span>
+                          <span className="whitespace-nowrap">色调叠加</span>
+                        </button>
+                        <div className="flex items-center gap-2.5">
+                          <label
+                            className="relative grid h-6 w-8 cursor-pointer place-items-center overflow-hidden rounded-md border border-line-strong"
+                            style={{ backgroundColor: adjust.tint || "#EF4444" }}
+                            title="选择叠加色调"
+                          >
+                            <input
+                              type="color"
+                              aria-label="目标颜色"
+                              className="absolute inset-0 cursor-pointer opacity-0"
+                              value={adjust.tint || "#EF4444"}
+                              onChange={(e) => update({ tint: e.target.value })}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] text-muted transition hover:text-ink"
+                            onClick={() => setAdjust(suggestedAdjustments(""))}
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            重置
+                          </button>
+                        </div>
+                      </div>
+                      {adjust.tint && (
+                        <Control
+                          label="叠加浓度"
+                          min={0}
+                          max={100}
+                          value={adjust.strength}
+                          set={(v) => update({ strength: v })}
+                        />
+                      )}
+                    </div>
+                  )}
+                  <div className="border-t border-line/70 pt-3">
+                    <Control
+                      label={remote ? "融合强度" : "整体强度"}
+                      min={1}
+                      max={100}
+                      value={mix}
+                      set={setMix}
+                    />
                   </div>
-                )}
-                <Control label="修改强度" min={1} max={100} value={mix} set={setMix} />
+                </div>
               </fieldset>
               {result && report && (
                 <div>
                   <QualityNote report={report} detailed />
                   {report.warnings.length > 0 && (
-                    <label className="mt-2 flex items-center gap-2">
+                    <label className="mt-2 flex items-center gap-2 text-xs text-ink-2">
                       <input
                         type="checkbox"
                         checked={accepted}
                         onChange={(e) => setAccepted(e.target.checked)}
                       />
-                      已检查提示，仍要保存
+                      已核对提示，仍要保存
                     </label>
                   )}
                 </div>
               )}
               {error && (
-                <p role="alert" className="break-words leading-relaxed text-rose-400">
+                <p
+                  role="alert"
+                  className="break-words rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs leading-relaxed text-rose-300"
+                >
                   {error}
                 </p>
               )}
-              <div className="mt-auto space-y-2">
+              <div className="mt-auto space-y-2 pt-1">
                 {busy ? (
                   <button className={primary} onClick={stop}>
-                    处理中 · 停止等待
+                    正在处理… 点击取消
                   </button>
                 ) : result ? (
                   <>
@@ -697,10 +762,10 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       disabled={!!report?.warnings.length && !accepted}
                       onClick={commit}
                     >
-                      保存为新稿
+                      保存为新版本
                     </button>
                     <button className={chip + " w-full"} onClick={() => setResult("")}>
-                      返回调整
+                      返回继续调整
                     </button>
                   </>
                 ) : (
@@ -710,16 +775,18 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                     onClick={() => void preview()}
                   >
                     {!ready && requiresMask
-                      ? "请先涂抹选区"
+                      ? "请先在左侧涂抹选区"
                       : remote
-                        ? "确认发送 · 生成 1 张"
+                        ? "开始 AI 精修"
                         : cutout
-                          ? "预览透明背景"
-                          : "预览本机调整"}
+                          ? "预览抠图效果"
+                          : "预览调色效果"}
                   </button>
                 )}
-                <p className="text-center text-[11px] text-muted">
-                  {remote ? "已要求模型不加字 · 原图保留" : "本机处理 · 不上传图片"}
+                <p className="text-center text-[11px] text-ink-2/70">
+                  {remote
+                    ? "仅按指令修改 · 原图自动保留可对比"
+                    : "实时本地处理 · 不上传图片、不消耗积分"}
                 </p>
               </div>
             </div>

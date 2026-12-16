@@ -10,6 +10,10 @@ const { buildOidcAuthorizeUrl, isAuthConfigured, startOidcLogin } = await import
 );
 const { OidcVerifier } = await import(new URL("../server/auth.ts", import.meta.url));
 const { createPlatform } = await import(new URL("../server/platform.ts", import.meta.url));
+const { arkOriginalSize, imageDataUrlDimensions } = await import(
+  source("core/ai/providerAdapters.ts")
+);
+const { imageInstruction } = await import(source("core/imageTask.ts"));
 
 function b64url(input) {
   return Buffer.from(input)
@@ -63,9 +67,21 @@ test("project templates build valid blank, icon-color, and poster-demo workspace
   const icon = buildTemplateWorkspace("图标配色", "icon-color");
   assert.ok(icon.nodes.length >= 3);
   assert.ok(icon.edges.length >= 2);
+  const iconAsset = icon.nodes.find((n) => n.kind === "asset");
+  assert.equal(iconAsset?.image, "/templates/app-icon.jpg");
   const gen = icon.nodes.find((n) => n.kind === "generate");
   assert.equal(gen?.mode, "visual");
   assert.equal(gen?.visualTarget, "subject");
+
+  const ecommerce = buildTemplateWorkspace("电商主图", "ecommerce-scene");
+  assert.equal(ecommerce.nodes.find((n) => n.kind === "asset")?.image, "/templates/ecommerce-hero.jpg");
+  assert.equal(ecommerce.nodes.find((n) => n.kind === "generate")?.directionCount, 3);
+  assert.equal(ecommerce.edges.length, 3);
+
+  const ip = buildTemplateWorkspace("IP 角色", "ip-style");
+  assert.equal(ip.nodes.find((n) => n.kind === "asset")?.image, "/templates/ip-character.jpg");
+  assert.equal(ip.nodes.find((n) => n.kind === "generate")?.mode, "visual");
+  assert.equal(ip.edges.length, 2);
 
   const demo = buildTemplateWorkspace("海报示例", "poster-demo");
   assert.ok(demo.nodes.length >= 5);
@@ -273,4 +289,51 @@ test("platform API enforces Bearer JWT when ALTERA_AUTH_REQUIRED=1 and recognize
   });
   assert.equal(editRes.statusCode, 200);
   assert.equal(editRes.json.items.length, 1);
+
+  // JPEG SOF0 dimension parser preserves non-square portrait ratio for Ark size calculation
+  const portraitJpegBytes = Buffer.from([
+    0xff, 0xd8, // SOI
+    0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, // dummy APP0
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x04, 0x00, 0x03, 0x00, 0x01, 0x01, 0x11, 0x00, // SOF0: h=1024 (0x0400), w=768 (0x0300)
+    0xff, 0xd9, // EOI
+  ]);
+  const portraitJpegUrl = `data:image/jpeg;base64,${portraitJpegBytes.toString("base64")}`;
+  assert.deepEqual(imageDataUrlDimensions(portraitJpegUrl), [768, 1024]);
+  assert.equal(arkOriginalSize(768, 1024), "1104x1472");
+});
+
+test("imageInstruction generates distinct isolated inputs for palette, composition, texture, mood, and multi-ref routing", () => {
+  // 1. Composition only
+  const compPrompt = imageInstruction("把主体人物换成这种风格", "subject", true, 0, {
+    styleRefCount: 1,
+    styleRefScopes: ["只作参考 · 构图"],
+    multiImageSupported: true,
+  });
+  assert.match(compPrompt, /\[COMPOSITION from Image 2\]/);
+  assert.match(compPrompt, /Strict isolation:/);
+  assert.doesNotMatch(compPrompt, /Keep the entire background unchanged/);
+  assert.doesNotMatch(compPrompt, /Preserve framing, aspect ratio, geometry/);
+
+  // 2. Palette only (local extracted hex palette, no style image sent)
+  const palPrompt = imageInstruction("换个配色", "both", true, 0, {
+    styleRefCount: 0,
+    paletteName: "莫兰迪冷灰",
+    paletteColors: ["#6B7280", "#A5B4FC", "#F3F4F6"],
+    multiImageSupported: true,
+  });
+  assert.match(palPrompt, /Recolor Image 1 using the target color palette/);
+  assert.match(palPrompt, /\[COLOR PALETTE INPUT\]/);
+  assert.match(palPrompt, /#6B7280/);
+
+  // 3. Multi-ref per-image isolation: Image 2 = composition, Image 3 = texture, Image 4 = mood
+  const multiPrompt = imageInstruction("融合风格", "both", true, 0, {
+    styleRefCount: 3,
+    styleRefScopes: ["只作参考 · 构图", "只作参考 · 质感", "只作参考 · 情绪"],
+    moodTags: ["柔和逆光", "梦幻通透"],
+    multiImageSupported: true,
+  });
+  assert.match(multiPrompt, /\[COMPOSITION from Image 2\]/);
+  assert.match(multiPrompt, /\[TEXTURE & MATERIAL from Image 3\]/);
+  assert.match(multiPrompt, /\[MOOD & LIGHTING from Image 4\]/);
+  assert.match(multiPrompt, /\[MOOD KEYWORDS\]: 柔和逆光, 梦幻通透/);
 });

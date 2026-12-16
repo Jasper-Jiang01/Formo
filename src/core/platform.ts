@@ -48,6 +48,7 @@ export interface Capabilities {
     id: SubscriptionTierId;
     label: string;
     allowedQualities: Quality[];
+    maxDirections: number;
   };
 }
 export interface PlatformConfig {
@@ -56,6 +57,7 @@ export interface PlatformConfig {
   routes: Catalog[Quality];
   maxTask: number;
   agentPlan?: boolean;
+  tier?: Capabilities["tier"];
 }
 export const defaultCatalog = (): Catalog => ({ fast: {}, balanced: {}, high: {} });
 const key = "altera_model_preferences_v1";
@@ -108,6 +110,7 @@ export function effectiveConfig(
             routes,
             maxTask: service?.maxTask ?? 0,
             ...(service?.agentPlan ? { agentPlan: true } : {}),
+            ...(service?.tier ? { tier: service.tier } : {}),
           },
         }
       : {}),
@@ -133,6 +136,7 @@ export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
   };
 }
 import { getAccessToken } from "./auth.ts";
+import type { CommandContextSnapshot, CommandToolDecision } from "./commandRouter.ts";
 
 async function authHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
   const token = await getAccessToken();
@@ -164,8 +168,13 @@ export async function dispatchPlatform(
   signal?: AbortSignal,
   requestId = crypto.randomUUID(),
 ): Promise<PlatformResult> {
-  const { offer } = quote(p, task, Array.isArray(body.prompts) ? body.prompts.length : 1);
-  const timeout = AbortSignal.timeout(task === "plan" || task === "vision" ? 75000 : 250000);
+  const batchCount = Array.isArray(body.prompts) ? body.prompts.length : 1;
+  const { offer } = quote(p, task, batchCount);
+  const timeout = AbortSignal.timeout(
+    task === "plan" || task === "vision"
+      ? 75000
+      : Math.min(600000, Math.max(250000, batchCount * 45000)),
+  );
   try {
     const res = await fetch("/api/v1/explorations", {
       method: "POST",
@@ -276,6 +285,38 @@ export async function classifyIntentWithPlatform(
     });
     if (!res.ok) return { fallback: true };
     return (await res.json()) as SemanticIntentResult;
+  } catch {
+    return { fallback: true };
+  }
+}
+
+export interface CommandRouteResult {
+  decision?: CommandToolDecision;
+  model?: string;
+  fallback?: boolean;
+  error?: string;
+}
+
+export async function routeCommandWithPlatform(
+  text: string,
+  context: CommandContextSnapshot,
+  signal?: AbortSignal,
+): Promise<CommandRouteResult> {
+  const timeout = AbortSignal.timeout(8000);
+  try {
+    const res = await fetch("/api/v1/command-route", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify({ text, context }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (res.status === 401) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      return { fallback: true, error: json.error || "请先登录后使用云端 AI 服务" };
+    }
+    if (!res.ok) return { fallback: true };
+    return (await res.json()) as CommandRouteResult;
   } catch {
     return { fallback: true };
   }

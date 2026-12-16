@@ -273,6 +273,9 @@ export async function checkQuality(
     }
   }
   if (options?.skipOcr) return report;
+  if (typeof location !== "undefined" && !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
+    return report;
+  }
   try {
     const [prev, next] = await Promise.all([
       original && source ? scan(source, original, signal) : [],

@@ -168,10 +168,10 @@ export function QuickExtendButton({
       onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className={`nodrag nopan absolute top-1/2 ${offsetClassName} z-20 flex h-14 w-14 -translate-y-1/2 items-center justify-center transition-opacity duration-200 ${
+      className={`nodrag nopan pointer-events-none absolute top-1/2 ${offsetClassName} z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center transition-opacity duration-200 ${
         visible || awakened
-          ? "pointer-events-auto opacity-100"
-          : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+          ? "opacity-100"
+          : "opacity-0 group-hover:opacity-100"
       }`}
     >
       {/* Dual-wave pulse rings while hovered or awakened by a connected wire */}
@@ -230,18 +230,26 @@ export function QuickExtendButton({
           backgroundImage: hovered ? sheenBg : undefined,
         }}
         className={`relative grid h-9 w-9 cursor-grab place-items-center overflow-hidden rounded-full border shadow-md transition-[background-color,border-color,color,box-shadow] duration-200 active:cursor-grabbing ${
+          visible || awakened
+            ? "pointer-events-auto"
+            : "pointer-events-none group-hover:pointer-events-auto"
+        } ${
           hovered
             ? "border-accent-bright bg-accent text-white shadow-[0_0_18px_-2px_color-mix(in_srgb,var(--al-accent-bright)_65%,transparent)]"
             : awakened
               ? "border-accent-bright bg-surface text-accent-bright shadow-[0_0_16px_-2px_color-mix(in_srgb,var(--al-accent-bright)_55%,transparent)]"
               : accentRing
-                ? "border-[#31d1e9] bg-[#191918] text-ink"
+                ? "border-primary bg-[#191918] text-ink"
                 : "border-line-strong bg-surface text-muted"
         }`}
       >
         <m.span
           style={{ x: iconX, y: iconY }}
-          animate={{ rotate: hovered || awakened ? 90 : 0 }}
+          animate={{
+            rotate: hovered || awakened ? 90 : 0,
+            opacity: hovered ? 0 : 1,
+            scale: hovered ? 0.5 : 1,
+          }}
           transition={POP_SPRING}
           className="grid place-items-center"
         >

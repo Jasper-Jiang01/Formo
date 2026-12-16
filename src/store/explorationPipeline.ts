@@ -320,7 +320,7 @@ export function collectExploreInputs(
       error: "视觉处理需要主图，请将一张目标素材设为「作为主图」或「已有原稿」",
     };
   }
-  const count = Math.max(1, Math.min(4, gen.directionCount || gen.directions?.length || 3));
+  const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
 
   const locked = isVisual ? undefined : brief?.lockedFacts;
   const fallbackNameFromUpstream = gen.note?.slice(0, 12);
@@ -531,6 +531,7 @@ export async function renderAndInspectImagesStage(params: {
         i,
         styles[i],
         (gen.directions?.find((d) => d.label === "ABCD"[i])?.version ?? 0) + 1,
+        { dimension: gen.exploreDimension, divergence: gen.divergence },
       );
       return imageInstruction(request, scope, !!img, i, job.styleContext);
     }),
@@ -796,9 +797,9 @@ export function buildExploreDirections(params: {
       label: "ABCD"[i] || "A",
       version: (previous?.version ?? (previous ? 1 : 0)) + 1,
       concept:
-        (!isVisual && (!ai?.layout || ai.layout === layKey) ? ai?.concept : undefined) || info.name,
+        ((isVisual || !ai?.layout || ai.layout === layKey) ? ai?.concept : undefined) || info.name,
       rationale:
-        (!isVisual && ai?.layout === layKey ? ai?.rationale : undefined) ||
+        ((isVisual || ai?.layout === layKey) ? ai?.rationale : undefined) ||
         `${info.rationale}${uniqueMoodTags[0] ? ` · 融入「${uniqueMoodTags[0]}」` : ""}`,
       artwork: {
         mode: resolvedMode,

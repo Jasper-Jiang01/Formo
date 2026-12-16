@@ -22,7 +22,7 @@ export function AssetFields({ draft, setDraft, reading, handleImageUpload }: Ima
         />
       )}
       <div className="flex items-center gap-3">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/18 px-3.5 py-2 text-xs font-semibold text-[#e0d8ff] transition hover:bg-accent/30 hover:text-white">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 py-2 text-xs font-semibold text-ink-2 transition hover:border-line-strong hover:text-ink">
           <Upload className="h-3.5 w-3.5" />
           上传 / 替换图片
           <input
@@ -83,7 +83,7 @@ export function BoardFields({ draft, setDraft, reading, handleImageUpload }: Ima
         />
       </div>
       <div className="flex items-center gap-3">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-accent-bright/40 bg-accent/18 px-3.5 py-2 text-xs font-semibold text-[#e0d8ff] transition hover:bg-accent/30 hover:text-white">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 py-2 text-xs font-semibold text-ink-2 transition hover:border-line-strong hover:text-ink">
           <Upload className="h-3.5 w-3.5" />
           添加参考图
           <input

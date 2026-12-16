@@ -18,18 +18,23 @@ import {
   loadWorkspaceFromIndexedDb,
   saveWorkspaceToIndexedDb,
 } from "@core/persistence.ts";
+import {
+  loadSharedAssetLibrary,
+  mergeAssetCollections,
+  saveSharedAssetLibrary,
+} from "@core/assetLibraryStorage.ts";
 import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
 import { updateProjectMeta } from "@core/projects.ts";
 import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
-import { collectUpstreamNodes, chooseNode, freeSlot } from "./graphHelpers.ts";
+import { collectUpstreamNodes, chooseNode, freeSlot, inferExploreMode } from "./graphHelpers.ts";
 import {
   createInitialGraph,
   migrateExample,
   DEFAULT_TECHNIQUES,
   type Snapshot,
 } from "./initialGraph.ts";
-import { type ReferencePhoto } from "@core/references.ts";
+import { boardPatch, referencePlan, type ReferencePhoto } from "@core/references.ts";
 import { recordVersion } from "@core/versions.ts";
 import { contentNodes, moveCards } from "./positions.ts";
 import type { CanvasState, ActionContext } from "./canvasState.ts";
@@ -40,6 +45,8 @@ import { createDirectionActions } from "./directionActions.ts";
 import { createCommandActions } from "./commandActions.ts";
 import { createExportActions } from "./exportActions.ts";
 import { createEditorActions } from "./editorActions.ts";
+import { createGroupActions } from "./groupActions.ts";
+import { pruneGroupsForNodes } from "@core/canvasGroups.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 const autoRefreshTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -224,12 +231,15 @@ export const useCanvasStore = create<CanvasState>()(
         ...createCommandActions(context),
         ...createExportActions(context),
         ...createEditorActions(context),
+        ...createGroupActions(context),
         projectId: "default",
         projectName: "月球漫游",
         imageEdit: null,
         approval: null,
         nodes: initial.nodes,
         edges: initial.edges,
+        groups: [],
+        selectedGroupId: null,
         selectedIds: [6],
         pan: [64, 48],
         scale: 0.72,
@@ -618,9 +628,22 @@ export const useCanvasStore = create<CanvasState>()(
         },
 
         applyTechnique: (techniqueId) => {
-          const { techniques, nodes, edges } = get();
+          const { techniques, nodes, edges, selectedIds } = get();
           const tech = techniques.find((t) => t.id === techniqueId);
           if (!tech) return;
+          const techMode = tech.mode ?? "poster";
+          const activeSubject =
+            techMode === "visual" && selectedIds.length === 1
+              ? nodes.find(
+                  (n) =>
+                    n.id === selectedIds[0] &&
+                    !n.disabled &&
+                    ((n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+                      (n.kind === "asset" &&
+                        Boolean(n.image) &&
+                        (n.role === "作为主图" || n.role === "已有原稿"))),
+                )
+              : undefined;
           const maxRight = Math.max(0, ...nodes.map((n) => n.x + n.width));
           const baseId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
           const palId = baseId;
@@ -637,6 +660,18 @@ export const useCanvasStore = create<CanvasState>()(
             colors: [...tech.colors],
             lockColor: tech.lockColor,
           };
+          const stylePatch = tech.styleRefs?.length
+            ? boardPatch(
+                tech.styleRefs.slice(0, 4).map((ref) => ({
+                  image: ref.image,
+                  dimensions: ref.dimensions ? [...ref.dimensions] : undefined,
+                  analyzedColors: ref.analyzedColors ? [...ref.analyzedColors] : undefined,
+                  analyzedLock: ref.analyzedLock,
+                  analyzedMoodTags: ref.analyzedMoodTags ? [...ref.analyzedMoodTags] : undefined,
+                  analyzedLayouts: ref.analyzedLayouts ? [...ref.analyzedLayouts] : undefined,
+                })),
+              )
+            : { images: [], imageSettings: undefined };
           const styleNode: CanvasNode = {
             id: styleId,
             kind: "style",
@@ -644,9 +679,12 @@ export const useCanvasStore = create<CanvasState>()(
             y: 230,
             width: 260,
             name: tech.name,
-            images: [],
+            ...stylePatch,
             tags: [...tech.tags],
-            strength: "适中融合",
+            strength: tech.styleStrength || "适中融合",
+            ...(tech.styleDnaSummary
+              ? { styleDna: { sourceHash: `recipe:${tech.id}`, summary: tech.styleDnaSummary } }
+              : {}),
           };
           const genNode: CanvasNode = {
             id: genId,
@@ -655,23 +693,38 @@ export const useCanvasStore = create<CanvasState>()(
             y: 64,
             width: 668,
             ratio: tech.ratio,
-            layouts: [...tech.layouts],
+            layouts: techMode === "poster" && tech.layouts.length ? [...tech.layouts] : undefined,
+            exploreDimension: tech.exploreDimension,
+            divergence: tech.divergence,
+            directionCount: tech.directionCount ?? 3,
             status: "idle",
-            mode: "poster",
-            source: `已套用技法：${tech.name}`,
+            mode: techMode,
+            source: `已套用配方：${tech.name}`,
             note: "",
             directions: [],
             borrowIdx: 0,
             keepIdx: 1,
           };
+          const nextEdges: CanvasEdge[] = [
+            ...edges,
+            { from: palId, to: genId },
+            { from: styleId, to: genId },
+            ...(activeSubject ? [{ from: activeSubject.id, to: genId }] : []),
+          ];
           set({
             ...pushHistory(),
             nodes: [...nodes, palNode, styleNode, genNode],
-            edges: [...edges, { from: palId, to: genId }, { from: styleId, to: genId }],
+            edges: nextEdges,
             selectedIds: [genId],
             drawerOpen: false,
           });
-          notify(`已套用技法卡「${tech.name}」，点击「结合灵感生成」即可换文案重跑`);
+          notify(
+            activeSubject
+              ? `已套用视觉配方「${tech.name}」并自动接入当前主图，点击「开始探索」即可出同系列图`
+              : techMode === "visual"
+                ? `已套用视觉配方「${tech.name}」，连入任意主图或编辑稿即可生成同系列风格`
+                : `已套用技法卡「${tech.name}」，点击「结合灵感生成」即可换文案重跑`,
+          );
         },
 
         saveCurrentAsTechnique: (genNodeId) => {
@@ -682,32 +735,84 @@ export const useCanvasStore = create<CanvasState>()(
             return;
           }
           const upstream = collectUpstreamNodes(nodes, edges, gen.id);
+          const brief = upstream.find((n) => n.kind === "brief");
           const pal = upstream.find((n) => n.kind === "palette");
+          const style = upstream.find((n) => n.kind === "style");
+          const plan = referencePlan(upstream);
+          const resolvedMode = inferExploreMode(brief, gen);
+          const isVisual = resolvedMode === "visual";
+          const tags = [...new Set([...(style?.tags ?? []), ...plan.moods])].slice(0, 6);
+          const dimLabelMap: Record<string, string> = {
+            smart: "智能发散",
+            style: "风格",
+            composition: "构图",
+            palette: "配色",
+            texture: "材质",
+            concept: "创意概念",
+          };
+          const dimLabel = dimLabelMap[gen.exploreDimension || "smart"] || "智能发散";
+          const count = gen.directionCount || gen.directions?.length || 3;
+          const styleRefs = plan.refs
+            .filter((r) => r.role !== "作为主图" && r.role !== "已有原稿" && r.role !== "Logo")
+            .slice(0, 4)
+            .map((r) => ({
+              image: r.image,
+              dimensions: r.dimensions ? [...r.dimensions] : undefined,
+              analyzedColors: r.analyzedColors ? [...r.analyzedColors] : undefined,
+              analyzedLock: r.analyzedLock,
+              analyzedMoodTags: r.analyzedMoodTags ? [...r.analyzedMoodTags] : undefined,
+              analyzedLayouts: r.analyzedLayouts ? [...r.analyzedLayouts] : undefined,
+            }));
+          const descParts = [
+            isVisual ? "纯视觉配方" : "海报配方",
+            dimLabel,
+            `${count} 方向`,
+            styleRefs.length ? `${styleRefs.length} 张风格参考图` : undefined,
+            !styleRefs.length && style?.styleDna?.summary ? "含风格 DNA" : undefined,
+            tags.length ? tags.slice(0, 2).join(" / ") : "含色板与画幅",
+          ].filter(Boolean);
           const newTech: TechniqueItem = {
             id: `tech-${Date.now()}`,
-            name: `收藏技法 ${techniques.length + 1}`,
-            description: "仅保存构图、比例与色板",
-            badge: "已收藏",
-            layouts: gen.layouts?.length ? [...gen.layouts] : ["大图沉浸", "票面分区", "杂志分栏"],
-            ratio: gen.ratio || "3:4",
-            tags: [],
+            name: `${isVisual ? "视觉配方" : "收藏技法"} ${techniques.length + 1}`,
+            description: descParts.join(" · "),
+            badge: isVisual ? "视觉配方" : "海报配方",
+            mode: resolvedMode,
+            exploreDimension: gen.exploreDimension,
+            divergence: gen.divergence,
+            directionCount: count,
+            styleStrength: style?.strength,
+            styleDnaSummary: style?.styleDna?.summary,
+            styleRefs: styleRefs.length ? styleRefs : undefined,
+            layouts: isVisual
+              ? []
+              : gen.layouts?.length
+                ? [...gen.layouts]
+                : ["大图沉浸", "票面分区", "杂志分栏"],
+            ratio: gen.ratio || (isVisual ? "1:1" : "3:4"),
+            tags,
             colors: pal?.colors?.length
               ? [...pal.colors]
-              : gen.directions?.[0]?.artwork.colors || [
-                  "#0D1229",
-                  "#24306B",
-                  "#6247EF",
-                  "#A594FF",
-                  "#EEF0FF",
-                ],
-            lockColor: pal?.lockColor || gen.directions?.[0]?.artwork.accent || "#6247EF",
+              : plan.color?.analyzedColors?.length
+                ? [...plan.color.analyzedColors]
+                : gen.directions?.[0]?.artwork.colors || [
+                    "#0D1229",
+                    "#24306B",
+                    "#6247EF",
+                    "#A594FF",
+                    "#EEF0FF",
+                  ],
+            lockColor:
+              pal?.lockColor ||
+              plan.color?.analyzedLock ||
+              gen.directions?.[0]?.artwork.accent ||
+              "#6247EF",
           };
           set({
             techniques: [newTech, ...techniques],
             drawerOpen: true,
             drawerTab: "techniques",
           });
-          notify(`已将当前探索存为脱敏技法卡「${newTech.name}」`);
+          notify(`已将当前探索存为脱敏${isVisual ? "视觉配方" : "技法卡"}「${newTech.name}」`);
         },
 
         importRecipeFile: async (file) => {
@@ -790,8 +895,17 @@ export const useCanvasStore = create<CanvasState>()(
           set({ loading: true, saveError: null });
           try {
             const pid = get().projectId;
-            const saved = await loadWorkspaceFromIndexedDb(pid);
-            if (!saved) return set({ hydrated: true, loading: false });
+            const [saved, sharedAssets] = await Promise.all([
+              loadWorkspaceFromIndexedDb(pid),
+              loadSharedAssetLibrary(),
+            ]);
+            if (!saved) {
+              return set({
+                collections: mergeAssetCollections(get().collections, sharedAssets),
+                hydrated: true,
+                loading: false,
+              });
+            }
             const techniques = saved.techniques.map(
               (t, i) =>
                 DEFAULT_TECHNIQUES.find((item) => item.id === t.id) ?? {
@@ -801,12 +915,15 @@ export const useCanvasStore = create<CanvasState>()(
                   tags: [],
                 },
             );
+            const restoredNodes = settledNodes(migrateExample(saved.nodes, saved.edges, initial));
             set({
               projectName: saved.projectName || "月球漫游",
-              nodes: settledNodes(migrateExample(saved.nodes, saved.edges, initial)),
+              nodes: restoredNodes,
               edges: saved.edges,
+              groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
+              selectedGroupId: null,
               selectedIds: [],
-              collections: saved.collections ?? [],
+              collections: mergeAssetCollections(saved.collections ?? [], sharedAssets),
               techniques: techniques.length ? techniques : DEFAULT_TECHNIQUES,
               hydrated: true,
               loading: false,
@@ -837,7 +954,10 @@ export const useCanvasStore = create<CanvasState>()(
             crossMix: {},
           });
           try {
-            const saved = await loadWorkspaceFromIndexedDb(projectId);
+            const [saved, sharedAssets] = await Promise.all([
+              loadWorkspaceFromIndexedDb(projectId),
+              loadSharedAssetLibrary(),
+            ]);
             if (!saved) {
               const fresh = createInitialGraph();
               set({
@@ -845,7 +965,9 @@ export const useCanvasStore = create<CanvasState>()(
                 projectName: fallbackName || "月球漫游",
                 nodes: fresh.nodes,
                 edges: fresh.edges,
-                collections: [],
+                groups: [],
+                selectedGroupId: null,
+                collections: sharedAssets,
                 techniques: DEFAULT_TECHNIQUES,
                 hydrated: true,
                 loading: false,
@@ -861,12 +983,15 @@ export const useCanvasStore = create<CanvasState>()(
                   tags: [],
                 },
             );
+            const restoredNodes = settledNodes(migrateExample(saved.nodes, saved.edges, initial));
             set({
               projectId,
               projectName: saved.projectName || fallbackName || "未命名探索",
-              nodes: settledNodes(migrateExample(saved.nodes, saved.edges, initial)),
+              nodes: restoredNodes,
               edges: saved.edges,
-              collections: saved.collections ?? [],
+              groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
+              selectedGroupId: null,
+              collections: mergeAssetCollections(saved.collections ?? [], sharedAssets),
               techniques: techniques.length ? techniques : DEFAULT_TECHNIQUES,
               hydrated: true,
               loading: false,
@@ -888,8 +1013,11 @@ export const useCanvasStore = create<CanvasState>()(
         },
 
         deleteSelected: () => {
-          const { selectedIds, nodes, edges } = get();
-          if (!selectedIds.length) return;
+          const { selectedIds, selectedGroupId, nodes, edges, groups } = get();
+          if (!selectedIds.length) {
+            if (selectedGroupId) get().ungroupCanvasGroup(selectedGroupId);
+            return;
+          }
           const del = new Set(selectedIds);
           const affected = new Set(
             edges.filter((e) => del.has(e.from) && !del.has(e.to)).map((e) => e.to),
@@ -898,6 +1026,24 @@ export const useCanvasStore = create<CanvasState>()(
             fileReads.delete(id);
             cancel(id);
           }
+          const nextNodes = nodes
+            .filter((n) => !del.has(n.id))
+            .map((n) => {
+              let next = n.groupId && del.has(n.groupId) ? { ...n, groupId: undefined } : n;
+              if (next.sourceRef && del.has(next.sourceRef.nodeId))
+                next = { ...next, sourceRef: { ...next.sourceRef, detached: true } };
+              const origins = next.origins;
+              if (!origins) return next;
+              const { color, layout } = origins;
+              if (!del.has(color.nodeId) && !del.has(layout.nodeId)) return next;
+              return {
+                ...next,
+                origins: {
+                  color: del.has(color.nodeId) ? { ...color, detached: true } : color,
+                  layout: del.has(layout.nodeId) ? { ...layout, detached: true } : layout,
+                },
+              };
+            });
           set({
             ...pushHistory(),
             crossMix:
@@ -905,25 +1051,10 @@ export const useCanvasStore = create<CanvasState>()(
               del.has(get().crossMix.color?.nodeId ?? -1)
                 ? {}
                 : get().crossMix,
-            nodes: nodes
-              .filter((n) => !del.has(n.id))
-              .map((n) => {
-                let next = n.groupId && del.has(n.groupId) ? { ...n, groupId: undefined } : n;
-                if (next.sourceRef && del.has(next.sourceRef.nodeId))
-                  next = { ...next, sourceRef: { ...next.sourceRef, detached: true } };
-                const origins = next.origins;
-                if (!origins) return next;
-                const { color, layout } = origins;
-                if (!del.has(color.nodeId) && !del.has(layout.nodeId)) return next;
-                return {
-                  ...next,
-                  origins: {
-                    color: del.has(color.nodeId) ? { ...color, detached: true } : color,
-                    layout: del.has(layout.nodeId) ? { ...layout, detached: true } : layout,
-                  },
-                };
-              }),
+            nodes: nextNodes,
             edges: edges.filter((e) => !del.has(e.from) && !del.has(e.to)),
+            groups: pruneGroupsForNodes(groups, nextNodes),
+            selectedGroupId: null,
             selectedIds: [],
             selectedDirections: [],
             selectedLayer: null,
@@ -982,6 +1113,8 @@ export const useCanvasStore = create<CanvasState>()(
             editingNodeId: null,
             nodes: fresh.nodes,
             edges: fresh.edges,
+            groups: [],
+            selectedGroupId: null,
             selectedIds: [6],
             selectedDirections: [],
             selectedLayer: null,
@@ -996,6 +1129,7 @@ export const useCanvasStore = create<CanvasState>()(
       partialize: (state): Snapshot => ({
         nodes: snapshotNodes(state.nodes),
         edges: state.edges,
+        groups: state.groups,
       }),
       handleSet: (handle) => (pastState, replace, currentState, deltaState) => {
         if (!pendingHistory.active) return;
@@ -1005,6 +1139,7 @@ export const useCanvasStore = create<CanvasState>()(
         const adjusted: Snapshot = {
           nodes: withBeforeRun(snap?.nodes ?? [], beforeRun),
           edges: snap?.edges ?? [],
+          groups: snap?.groups ?? [],
         };
         (
           handle as (
@@ -1044,6 +1179,7 @@ export const workspaceSave = createAutosave(
         projectName: state.projectName,
         nodes: settledNodes(state.nodes),
         edges: state.edges,
+        groups: state.groups,
         collections: state.collections,
         techniques: state.techniques,
         savedAt: now,
@@ -1069,7 +1205,11 @@ export const workspaceSave = createAutosave(
 
 useCanvasStore.subscribe((state, previous) => {
   if (!state.hydrated || !previous.hydrated) return;
+  if (state.collections !== previous.collections) {
+    void saveSharedAssetLibrary(state.collections);
+  }
   const immediate = state.edges !== previous.edges ||
+    state.groups !== previous.groups ||
     state.collections !== previous.collections || state.techniques !== previous.techniques;
   if (immediate || state.nodes !== previous.nodes || state.projectName !== previous.projectName)
     workspaceSave.changed(immediate);

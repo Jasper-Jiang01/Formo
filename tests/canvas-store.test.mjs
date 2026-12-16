@@ -2281,3 +2281,69 @@ test("16 种排版跨画幅保持图层可编辑，旧稿默认经典，纯视�
     assert.equal(signatures.size, 16);
   }
 });
+
+test("纯视觉配方保留维度、发散度、风格参考图与风格 DNA，剔除主图并自动接入新主图", () => {
+  const styleId = state().addNode("style", 40, 200);
+  const styleRefImg = "data:image/png;base64,U1RZTEVSRUY=";
+  const oldMainImg = "data:image/png;base64,T0xETUFJTg==";
+  patch(styleId, {
+    tags: ["3D黏土质感", "柔和棚拍光"],
+    styleDna: { sourceHash: "abc", summary: "Soft matte 3D clay toy aesthetic with rim light" },
+  });
+  const styleAssetId = state().addNode("asset", 20, 40);
+  patch(styleAssetId, {
+    role: "只作参考",
+    image: styleRefImg,
+    dimensions: ["texture", "palette"],
+  });
+  const oldMainId = state().addNode("asset", 20, 120);
+  patch(oldMainId, {
+    role: "作为主图",
+    image: oldMainImg,
+  });
+  state().connectNodes(styleId, 6);
+  state().connectNodes(styleAssetId, 6);
+  state().connectNodes(oldMainId, 6);
+  patch(6, {
+    mode: "visual",
+    exploreDimension: "texture",
+    divergence: "bold",
+    directionCount: 3,
+    ratio: "1:1",
+    note: "私有项目代号SECRET999",
+  });
+  state().saveCurrentAsTechnique(6);
+  const saved = state().techniques[0];
+  assert.equal(saved.mode, "visual");
+  assert.equal(saved.exploreDimension, "texture");
+  assert.equal(saved.divergence, "bold");
+  assert.equal(saved.directionCount, 3);
+  assert.equal(saved.styleDnaSummary, "Soft matte 3D clay toy aesthetic with rim light");
+  assert.ok(saved.tags.includes("3D黏土质感"));
+  assert.equal(saved.styleRefs?.length, 1);
+  assert.equal(saved.styleRefs[0].image, styleRefImg);
+  assert.deepEqual(saved.styleRefs[0].dimensions, ["texture", "palette"]);
+  // Must NEVER leak client main subject image or private notes into the style recipe
+  assert.ok(!JSON.stringify(saved).includes(oldMainImg));
+  assert.ok(!JSON.stringify(saved).includes("SECRET999"));
+
+  // Select a new main subject asset and apply the visual recipe
+  const newSubjectId = state().addNode("asset", 100, 100);
+  patch(newSubjectId, { role: "作为主图", image: "data:image/png;base64,QUJD" });
+  state().selectNode(newSubjectId);
+  state().applyTechnique(saved.id);
+
+  const createdGen = find(state().selectedIds[0]);
+  assert.equal(createdGen.kind, "generate");
+  assert.equal(createdGen.mode, "visual");
+  assert.equal(createdGen.exploreDimension, "texture");
+  assert.equal(createdGen.divergence, "bold");
+  assert.equal(createdGen.directionCount, 3);
+  assert.ok(state().edges.some((e) => e.from === newSubjectId && e.to === createdGen.id));
+  const createdStyle = state().nodes.find(
+    (n) => n.kind === "style" && n.id !== styleId && state().edges.some((e) => e.from === n.id && e.to === createdGen.id),
+  );
+  assert.equal(createdStyle?.styleDna?.summary, "Soft matte 3D clay toy aesthetic with rim light");
+  assert.deepEqual(createdStyle?.images, [styleRefImg]);
+  assert.deepEqual(createdStyle?.imageSettings?.[0]?.dimensions, ["texture", "palette"]);
+});

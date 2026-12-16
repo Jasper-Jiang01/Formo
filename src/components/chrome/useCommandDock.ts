@@ -12,6 +12,12 @@ import {
   type CostConfirmationSpec,
 } from "@core/commandBar.ts";
 import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
+import {
+  fallbackCommandDecision,
+  type CommandContextSnapshot,
+  type CommandToolDecision,
+} from "@core/commandRouter.ts";
+import { routeCommandWithPlatform } from "@core/platform.ts";
 import { getGroupMembers } from "@core/moodboard.ts";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -34,6 +40,7 @@ export function useCommandDock() {
   const [attachedImages, setAttachedImages] = useState<AttachedDockImage[]>([]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const prevRunningRef = useRef(false);
+  const routingRef = useRef(false);
 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const mode = useCanvasStore((s) => s.serviceMode);
@@ -76,13 +83,19 @@ export function useCommandDock() {
       const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
         .reverse()
         .find((n) => n.kind === "generate");
+      const errMsg =
+        latestGen?.status === "error"
+          ? latestGen.lastRunMeta?.error || "生成未完成，请检查模型配置或登录状态"
+          : undefined;
       setChatMessages((prev) =>
         prev.map((m) =>
           m.pending
             ? {
                 ...m,
                 pending: false,
-                text: "已生成新方案并更新到画布。",
+                text: errMsg
+                  ? `未能生成方向：${errMsg}`
+                  : `已生成 ${latestGen?.directions?.length || 0} 个方向并更新到画布。`,
                 targetNodeId: m.targetNodeId ?? latestGen?.id,
                 targetLabel: m.targetLabel ?? (latestGen ? "定位到探索节点" : undefined),
               }
@@ -203,6 +216,108 @@ export function useCommandDock() {
   };
   const predicted = phrase.trim() ? resolveTask(phrase, choice, singleImage) : choice;
 
+  const updatePendingChatText = (text: string, opts?: { targetNodeId?: number; targetLabel?: string }) => {
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.pending
+          ? {
+              ...m,
+              text,
+              ...(opts?.targetNodeId !== undefined ? { targetNodeId: opts.targetNodeId } : {}),
+              ...(opts?.targetLabel !== undefined ? { targetLabel: opts.targetLabel } : {}),
+            }
+          : m,
+      ),
+    );
+  };
+
+  const settlePendingChat = (
+    message: string,
+    opts?: { targetNodeId?: number; targetLabel?: string },
+  ) => {
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.pending
+          ? {
+              ...m,
+              pending: false,
+              text: message,
+              ...(opts?.targetNodeId !== undefined ? { targetNodeId: opts.targetNodeId } : {}),
+              ...(opts?.targetLabel !== undefined ? { targetLabel: opts.targetLabel } : {}),
+            }
+          : m,
+      ),
+    );
+  };
+
+  const dispatchToolDecision = (decision: CommandToolDecision) => {
+    switch (decision.tool) {
+      case "chat_reply":
+        settlePendingChat(decision.reply);
+        clearSubmitted();
+        return;
+      case "extract_palette":
+        if (scope.kind === "asset") {
+          extractPaletteFromAsset(scope.nodeId);
+          settlePendingChat(decision.reply || "已从该参考图提取色板并放到画布上。", {
+            targetNodeId: scope.nodeId,
+            targetLabel: "定位到参考图",
+          });
+          clearSubmitted();
+          return;
+        }
+        settlePendingChat("请先在画布上选中一张参考图，再提取色板。");
+        return;
+      case "create_moodboard":
+        if (scope.kind === "assets") {
+          const boardId = createMoodboardFromAssets(scope.nodeIds);
+          settlePendingChat(
+            decision.reply || `已将 ${scope.nodeIds.length} 张参考图合并为情绪板。`,
+            { targetNodeId: boardId ?? undefined, targetLabel: "定位到情绪板" },
+          );
+          clearSubmitted();
+          return;
+        }
+        settlePendingChat("请先框选或按住 Shift 多选至少 2 张参考图，再合并为情绪板。");
+        return;
+      case "edit_image":
+        updatePendingChatText(decision.reply || "正在打开局部精修视图…");
+        quickExploreFromPrompt(
+          decision.prompt,
+          "edit",
+          () => {
+            settlePendingChat(decision.reply || "已基于所选图片打开局部精修。");
+            clearSubmitted();
+          },
+          settlePendingChat,
+        );
+        if (useCanvasStore.getState().imageEdit) {
+          settlePendingChat(decision.reply || "已基于所选图片打开局部精修。");
+          clearSubmitted();
+        }
+        return;
+      case "design_poster":
+        updatePendingChatText(decision.reply || "已准备海报探索链路，请确认后开始生成…");
+        quickExploreFromPrompt(decision.prompt, "poster", clearSubmitted, settlePendingChat);
+        if (contentNodes(useCanvasStore.getState().nodes) !== nodes) {
+          clearSubmitted();
+        }
+        return;
+      case "generate_visual":
+        updatePendingChatText(
+          decision.reply ||
+            (scope.kind === "generate"
+              ? "已更新本轮探索指令，请确认后开始生成…"
+              : "已准备「需求 → 探索」视觉链路，请确认后开始生成…"),
+        );
+        quickExploreFromPrompt(decision.prompt, "visual", clearSubmitted, settlePendingChat);
+        if (contentNodes(useCanvasStore.getState().nodes) !== nodes) {
+          clearSubmitted();
+        }
+        return;
+    }
+  };
+
   const clearSubmitted = () => {
     setPhrase("");
     setChoice("auto");
@@ -215,14 +330,15 @@ export function useCommandDock() {
     if (scope.kind === "style") {
       if (spec.phrase === "使用当前情绪板整组探索") {
         connectMoodboardToExplore(scope.nodeId);
+        settlePendingChat("已连接当前情绪板并开始探索。");
         clearSubmitted();
         return;
       }
-      quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted);
+      quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted, settlePendingChat);
       if (contentNodes(useCanvasStore.getState().nodes) !== nodes) clearSubmitted();
       return;
     }
-    quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted);
+    quickExploreFromPrompt(spec.phrase, spec.choice, clearSubmitted, settlePendingChat);
     if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
       clearSubmitted();
     }
@@ -248,11 +364,17 @@ export function useCommandDock() {
       const target =
         scope.kind === "style" ? { boardId: scope.nodeId } : { x: 180, y: 180 };
       const coldStartMode: TaskChoice = /海报|排版|活动卡/.test(clean) ? "poster" : "visual";
-      void importImages(filesToImport, target).then(() => {
-        if (clean) {
-          quickExploreFromPrompt(clean, coldStartMode, clearSubmitted);
-        }
-      });
+      void importImages(filesToImport, target)
+        .then(() => {
+          if (clean) {
+            quickExploreFromPrompt(clean, coldStartMode, clearSubmitted, settlePendingChat);
+          }
+        })
+        .catch((err) => {
+          settlePendingChat(
+            `导入参考图失败：${err instanceof Error ? err.message : "请重试"}`,
+          );
+        });
       appendChatTurn(
         clean || `上传了 ${filesToImport.length} 张参考图`,
         clean
@@ -278,6 +400,8 @@ export function useCommandDock() {
           targetLabel: "定位到该稿件",
         });
         clearSubmitted();
+      } else {
+        appendChatTurn(clean, "未识别到具体修改内容，请输入颜色或用引号标出新文案。");
       }
       return;
     }
@@ -328,7 +452,9 @@ export function useCommandDock() {
           return;
         }
       }
-      showToast("可描述如「借 A 配色，留 B 版式」或点击上方快捷操作");
+      const hint = "当前多选了多个方向，可输入「借 A 配色，留 B 版式」或点击上方快捷操作。";
+      showToast(hint);
+      appendChatTurn(clean, hint);
       return;
     }
 
@@ -344,12 +470,24 @@ export function useCommandDock() {
       }
       const task = resolveTask(clean, choice, Boolean(selectedNode?.image));
       if (task === "edit") {
-        appendChatTurn(clean, "已基于所选参考图进入修改流程。", {
+        appendChatTurn(clean, "已基于所选参考图打开局部修图。", {
+          pending: true,
           targetNodeId: scope.nodeId,
           targetLabel: "定位到参考图",
         });
-        quickExploreFromPrompt(clean, choice, clearSubmitted);
-        if (useCanvasStore.getState().imageEdit) clearSubmitted();
+        quickExploreFromPrompt(
+          clean,
+          choice,
+          () => {
+            settlePendingChat("已基于所选参考图打开局部修图。");
+            clearSubmitted();
+          },
+          settlePendingChat,
+        );
+        if (useCanvasStore.getState().imageEdit) {
+          settlePendingChat("已基于所选参考图打开局部修图。");
+          clearSubmitted();
+        }
         return;
       }
     }
@@ -440,11 +578,15 @@ export function useCommandDock() {
           });
           clearSubmitted();
         } else {
-          showToast("请选择具体图层，或输入「只改配色」「只改构图」等单项指令");
+          const hint = "当前聚焦单个方向：可输入「只改配色」「只改构图」「继续探索」，或点选具体图层再修改。";
+          showToast(hint);
+          appendChatTurn(clean, hint);
         }
         return;
       }
     }
+
+    if (routingRef.current) return;
 
     // Cloud runs show the actual route, photos and cost in the store approval.
     const preview = aiConfig.enabled && scope.kind !== "direction"
@@ -454,21 +596,68 @@ export function useCommandDock() {
       return;
     }
 
-    appendChatTurn(
-      clean,
-      scope.kind === "generate"
-        ? "已更新本轮探索指令，正在重新生成方向…"
-        : "已为你建好「需求 → 探索」链路，正在生成方向…",
-      {
-        pending: true,
-        targetNodeId: scope.kind === "generate" ? scope.nodeId : undefined,
-        targetLabel: "定位到探索节点",
-      },
-    );
-    quickExploreFromPrompt(clean, choice, clearSubmitted);
-    if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
-      clearSubmitted();
+    // Explicit user-selected mode bypasses LLM router
+    if (choice !== "auto") {
+      appendChatTurn(
+        clean,
+        scope.kind === "generate"
+          ? "已更新本轮探索指令，请确认后开始生成…"
+          : "已准备「需求 → 探索」链路，请确认后开始生成…",
+        {
+          pending: true,
+          targetNodeId: scope.kind === "generate" ? scope.nodeId : undefined,
+          targetLabel: "定位到探索节点",
+        },
+      );
+      quickExploreFromPrompt(clean, choice, clearSubmitted, settlePendingChat);
+      if (useCanvasStore.getState().imageEdit || contentNodes(useCanvasStore.getState().nodes) !== nodes) {
+        clearSubmitted();
+      }
+      return;
     }
+
+    // Unified Tool-Calling Router + State Machine
+    const contextSnapshot: CommandContextSnapshot = {
+      scopeKind: scope.kind,
+      selectedNodeKind: selectedNode?.kind,
+      selectedNodeName: selectedNode?.name || selectedNode?.title,
+      hasSelectedImage: singleImage,
+      selectedCount: selectedIds.length,
+      hasCanvasPrimaryImage: nodes.some(
+        (n) =>
+          (n.kind === "asset" && n.image && (n.role === "作为主图" || n.role === "已有原稿")) ||
+          (n.kind === "edit" && Boolean(n.artwork?.image || n.image)),
+      ),
+    };
+
+    appendChatTurn(clean, "正在理解你的指令…", {
+      pending: true,
+      targetNodeId: scope.kind === "generate" ? scope.nodeId : undefined,
+      targetLabel: "定位到探索节点",
+    });
+
+    if (aiConfig.enabled && aiConfig.platform) {
+      routingRef.current = true;
+      void routeCommandWithPlatform(clean, contextSnapshot)
+        .then((res) => {
+          if (res.error) {
+            settlePendingChat(res.error);
+            showToast(res.error);
+            return;
+          }
+          const decision = res.decision ?? fallbackCommandDecision(clean, contextSnapshot);
+          dispatchToolDecision(decision);
+        })
+        .catch(() => {
+          dispatchToolDecision(fallbackCommandDecision(clean, contextSnapshot));
+        })
+        .finally(() => {
+          routingRef.current = false;
+        });
+      return;
+    }
+
+    dispatchToolDecision(fallbackCommandDecision(clean, contextSnapshot));
   };
 
   const handleChipClick = (chipId: CommandChipActionId) => {
@@ -708,7 +897,7 @@ export function useCommandDock() {
     costConfirm || ambiguousPrompt || isStaleLayer
       ? "border-[#8e70de]"
       : presentation.variant === "layer"
-        ? "border-[#31d1e9]"
+        ? "border-primary"
         : "border-line focus-within:border-accent-bright";
 
   return {

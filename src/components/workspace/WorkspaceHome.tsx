@@ -25,7 +25,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
 import type { ProjectMeta, ProjectTemplate } from "@core/projects.ts";
-import { NODE_ICON_SRC } from "@/components/chrome/NodePreviewCard.tsx";
 import { ProjectTile } from "./ProjectTile.tsx";
 
 interface WorkspaceHomeProps {
@@ -40,27 +39,36 @@ interface WorkspaceHomeProps {
   onSignOut: () => Promise<void>;
 }
 
-const templates = [
+const showcaseTemplates = [
   {
-    id: "blank",
-    title: "空白画布",
-    desc: "从零搭建你的探索流程",
-    icon: NODE_ICON_SRC.generate,
-    name: "新灵感探索",
+    id: "ecommerce-scene" as const,
+    tag: "电商 · 小红书",
+    title: "产品主图场景发散",
+    desc: "锁住瓶身结构，一键发散 3 组商业光影场景",
+    cover: "/templates/ecommerce-hero.jpg",
+    imgClass: "h-full w-full object-cover object-[center_20%]",
+    frameClass: "bg-[#1a1816]",
+    name: "电商主图发散",
   },
   {
-    id: "icon-color",
-    title: "图标调色",
-    desc: "上传图标，尝试不同配色",
-    icon: NODE_ICON_SRC.palette,
+    id: "ip-style" as const,
+    tag: "IP · 角色视觉",
+    title: "角色场景与氛围发散",
+    desc: "保持角色造型，快速探索多世界观与光影氛围",
+    cover: "/templates/ip-character.jpg",
+    imgClass: "h-full w-full object-cover object-[center_18%]",
+    frameClass: "bg-[#12141a]",
+    name: "IP 角色视觉发散",
+  },
+  {
+    id: "icon-color" as const,
+    tag: "App 图标 · 品牌",
+    title: "图标配色与材质发散",
+    desc: "连入色板控色，批量探索玻璃与金属质感方案",
+    cover: "/templates/app-icon.jpg",
+    imgClass: "h-full w-full object-contain p-3",
+    frameClass: "bg-[#09090c]",
     name: "图标配色探索",
-  },
-  {
-    id: "poster-demo",
-    title: "海报探索",
-    desc: "对比三版海报，自由混搭",
-    icon: NODE_ICON_SRC.style,
-    name: "活动海报探索",
   },
 ] as const;
 
@@ -471,26 +479,46 @@ export function WorkspaceHome({
           )}
           {!keyword && (home || page === "画布模板") && (
             <section>
-              <h2 className="mb-4 text-base font-medium">快速开始</h2>
-              <div className="grid gap-3 lg:grid-cols-3 xl:gap-5">
-                {templates.map((tpl) => (
+              <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <h2 className="text-[15px] font-semibold tracking-tight text-ink">快速开始</h2>
+                  <span className="text-xs text-muted">
+                    自带商业样图 · 打开点「开始探索」或替换成你的图
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:gap-4">
+                {showcaseTemplates.map((tpl) => (
                   <button
                     type="button"
                     key={tpl.id}
                     disabled={creating}
                     onClick={() => void create(tpl.id, tpl.name)}
-                    className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-4 text-left hover:border-line-strong hover:bg-surface-2 xl:gap-4 xl:p-5"
+                    className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface-2 hover:shadow-[0_14px_32px_-18px_rgba(0,0,0,0.75)]"
                   >
-                    <img
-                      src={tpl.icon}
-                      alt=""
-                      className="size-11 rounded-xl transition-transform motion-safe:group-hover:scale-105 xl:size-12"
-                    />
-                    <span className="flex-1 text-sm font-medium">
-                      {tpl.title}
-                      <span className="mt-1 block text-xs leading-5 font-normal text-ink-2">{tpl.desc}</span>
-                    </span>
-                    <ArrowUpRight size={16} className="text-muted group-hover:text-ink" />
+                    <div className={`relative h-36 w-full overflow-hidden ${tpl.frameClass}`}>
+                      <img
+                        src={tpl.cover}
+                        alt={tpl.title}
+                        className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/55 to-transparent" />
+                      <span className="absolute top-2.5 left-2.5 rounded-full border border-white/12 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur-md">
+                        {tpl.tag}
+                      </span>
+                    </div>
+                    <div className="flex flex-1 flex-col justify-between px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13.5px] font-medium text-ink">
+                          {tpl.title}
+                        </span>
+                        <ArrowUpRight
+                          size={14}
+                          className="shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink"
+                        />
+                      </div>
+                      <p className="mt-1 line-clamp-1 text-[11.5px] text-ink-2">{tpl.desc}</p>
+                    </div>
                   </button>
                 ))}
               </div>
@@ -544,7 +572,9 @@ export function WorkspaceHome({
               )}
               <div
                 className={
-                  list ? "" : "grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+                  list
+                    ? ""
+                    : "grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 xl:gap-4"
                 }
               >
                 {visible.map((project) => (
@@ -571,9 +601,9 @@ export function WorkspaceHome({
                     type="button"
                     onClick={newProject}
                     disabled={creating}
-                    className={`flex aspect-[1.9] flex-col items-center justify-center gap-2 self-start rounded-xl border border-dashed border-line-strong text-[13px] text-ink-2 hover:bg-fill-hover hover:text-ink ${visible.length === 3 ? "lg:max-2xl:hidden" : ""}`}
+                    className="flex min-h-[196px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong text-[13px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
                   >
-                    <Plus size={24} strokeWidth={1.5} />
+                    <Plus size={22} strokeWidth={1.5} />
                     新建项目
                   </button>
                 )}

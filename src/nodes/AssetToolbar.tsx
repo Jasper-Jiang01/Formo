@@ -45,7 +45,7 @@ export function AssetRoleMenu({
           onClick={(e) => e.stopPropagation()}
           className={`nodrag nopan inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] font-medium transition ${
             roleOption.value === "作为主图" || roleOption.value === "已有原稿"
-              ? "border border-amber-400/40 bg-amber-500/15 text-amber-200 hover:border-amber-300/65"
+              ? "border border-line-strong bg-surface-2 text-ink hover:bg-fill-hover"
               : "text-ink-2 hover:bg-fill-hover hover:text-ink"
           }`}
         >
@@ -126,7 +126,7 @@ export function AssetToolbar({
             onClick={() => onTogglePanel("analyze")}
             className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
               panel === "analyze"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+                ? "bg-primary font-medium text-primary-foreground"
                 : "text-ink-2 hover:bg-fill-hover hover:text-ink"
             }`}
           >
@@ -139,7 +139,7 @@ export function AssetToolbar({
             onClick={() => onTogglePanel("adjust")}
             className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
               panel === "adjust"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+                ? "bg-primary font-medium text-primary-foreground"
                 : "text-ink-2 hover:bg-fill-hover hover:text-ink"
             }`}
           >
@@ -152,7 +152,7 @@ export function AssetToolbar({
             onClick={() => onTogglePanel("crop")}
             className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
               panel === "crop"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+                ? "bg-primary font-medium text-primary-foreground"
                 : "text-ink-2 hover:bg-fill-hover hover:text-ink"
             }`}
           >
@@ -165,7 +165,7 @@ export function AssetToolbar({
             onClick={() => onTogglePanel("color")}
             className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
               panel === "color"
-                ? "border border-accent-bright/45 bg-accent/18 text-accent-bright"
+                ? "bg-primary font-medium text-primary-foreground"
                 : "text-ink-2 hover:bg-fill-hover hover:text-ink"
             }`}
           >

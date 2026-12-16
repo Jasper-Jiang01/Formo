@@ -1,5 +1,7 @@
 import type { PersistedWorkspace } from "./persistence.ts";
 import type { ImageInput } from "./references.ts";
+export type AssetSourceType = "generated" | "web" | "upload" | "moodboard";
+
 export interface Collection {
   id: string;
   name: string;
@@ -9,6 +11,9 @@ export interface Collection {
   borrowNote?: string;
   tags?: string[];
   strength?: string;
+  sourceType?: AssetSourceType;
+  sourceUrl?: string;
+  createdAt?: number;
 }
 export interface PackedWorkspace {
   schema: "altera.assets.v1";

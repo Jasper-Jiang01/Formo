@@ -217,8 +217,49 @@ export function createDirectionActions(context: ActionContext): Actions {
       const dir = parent?.directions?.[dirIdx];
       if (!parent || !dir) return;
       if (dir.artwork.mode === "visual") {
-        if (dir.artwork.image) return get().openImageEdit(nodeId, "", dir.id);
-        return notify("请先生成可编辑的图片");
+        if (!dir.artwork.image) return notify("请先生成可继续探索的图片");
+        const nextId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+        const editId = nextId;
+        const genId = nextId + 1;
+        const editPos = editPosition(nodes, parent, dir.artwork);
+        const editNode: CanvasNode = {
+          id: editId,
+          kind: "edit",
+          ...editPos,
+          status: "ready",
+          reason: `跟随 ${dir.label}`,
+          editLink: { sourceId: nodeId, label: dir.label, version: dir.version ?? 1 },
+          artwork: structuredClone(dir.artwork),
+        };
+        const genX = position?.x ?? editNode.x + editNode.width + 72;
+        const genY = freeSlot([...nodes, editNode], genX, position?.y ?? editNode.y, 472, 520);
+        const childGen: CanvasNode = {
+          id: genId,
+          kind: "generate",
+          x: genX,
+          y: genY,
+          width: 472,
+          mode: "visual",
+          ratio: dir.artwork.ratio,
+          exploreDimension: axis ?? parent.exploreDimension ?? "smart",
+          divergence: parent.divergence,
+          directionCount: parent.directionCount ?? 3,
+          source: "待探索",
+          status: "idle",
+          directions: [],
+          borrowIdx: 0,
+          keepIdx: 0,
+        };
+        set({
+          ...pushHistory(),
+          nodes: [...nodes, editNode, childGen],
+          edges: [...edges, { from: nodeId, to: editId }, { from: editId, to: genId }],
+          selectedIds: [genId],
+          selectedDirections: [],
+          selectedLayer: null,
+        });
+        notify(`已基于方向 ${dir.label} 创建下一轮探索，可连入新参考图后开始探索`);
+        return;
       }
       const inputs = collectUpstreamNodes(nodes, edges, nodeId);
       const base = structuredClone({ ...dir, locks: dir.locks ?? directionLocks(

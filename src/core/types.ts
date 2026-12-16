@@ -12,11 +12,27 @@ export const BORROW_DIMENSION_META: Record<BorrowDimension, { label: string; sho
   mood: { label: "情绪氛围", short: "情绪" },
 };
 
+export interface TechniqueStyleRef {
+  image: string;
+  dimensions?: BorrowDimension[];
+  analyzedColors?: string[];
+  analyzedLock?: string;
+  analyzedMoodTags?: string[];
+  analyzedLayouts?: string[];
+}
+
 export interface TechniqueItem {
   id: string;
   name: string;
   description: string;
   badge: string;
+  mode?: ExploreMode;
+  exploreDimension?: CanvasNode["exploreDimension"];
+  divergence?: CanvasNode["divergence"];
+  directionCount?: number;
+  styleStrength?: string;
+  styleDnaSummary?: string;
+  styleRefs?: TechniqueStyleRef[];
   layouts: string[];
   ratio: string;
   tags: string[];
@@ -197,6 +213,16 @@ export interface CanvasNode {
 export interface CanvasEdge {
   from: number;
   to: number;
+}
+
+export interface CanvasGroup {
+  id: string;
+  name: string;
+  nodeIds: number[];
+  collapsed?: boolean;
+  /** Stored anchor coordinates when collapsed so dragging a collapsed group shifts members accurately. */
+  x?: number;
+  y?: number;
 }
 
 export interface AlteraRecipeFile {

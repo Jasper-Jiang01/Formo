@@ -278,7 +278,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         }}
         className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-ink transition hover:bg-fill-hover"
       >
-        <GitBranch className="h-3.5 w-3.5 text-[#31d1e9]" />
+        <GitBranch className="h-3.5 w-3.5 text-ink-2" />
         连接创意探索
       </button>
       <button
@@ -316,8 +316,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         style={{ width: COLLAPSED_BOARD_WIDTH }}
         className={`group relative rounded-[17px] border bg-[#112024]/95 transition-colors duration-200 ${
           selected
-            ? "border-[#31d1e9] shadow-[0_0_0_1px_rgba(49,209,233,0.3)]"
-            : "border-[#29525a] hover:border-[#31d1e9]/65"
+            ? "border-primary shadow-[0_0_0_1px_rgba(250,250,242,0.22)]"
+            : "border-line-strong hover:border-primary/65"
         }`}
       >
         <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
@@ -333,7 +333,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             <button
               type="button"
               onClick={() => connectMoodboardToExplore(node.id)}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-accent/20 px-3.5 font-medium text-accent-bright transition hover:bg-accent/30"
+              className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
             >
               <GitBranch className="h-3.5 w-3.5" />
               整组连接
@@ -360,8 +360,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
               className="nodrag nopan flex w-full items-center gap-2"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex flex-1 items-center gap-2 rounded-[9px] border border-[#31d1e9] bg-[#10100f]/90 px-2.5 py-1.5">
-                <LayoutGrid className="h-4 w-4 shrink-0 text-[#31d1e9]" />
+              <div className="flex flex-1 items-center gap-2 rounded-[9px] border border-primary bg-[#10100f]/90 px-2.5 py-1.5">
+                <LayoutGrid className="h-4 w-4 shrink-0 text-ink-2" />
                 <input
                   ref={inputRef}
                   type="text"
@@ -395,7 +395,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 title="点击修改情绪板名称"
                 className="nodrag nopan flex min-w-0 items-center gap-2 text-left transition hover:opacity-85"
               >
-                <LayoutGrid className="h-4 w-4 shrink-0 text-[#31d1e9]" />
+                <LayoutGrid className="h-4 w-4 shrink-0 text-ink-2" />
                 <span className="truncate text-[14.5px] font-semibold text-ink">{boardTitle}</span>
               </button>
               <button
@@ -404,7 +404,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   e.stopPropagation();
                   toggleMoodboardCollapse(node.id);
                 }}
-                className="nodrag nopan inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-[9px] bg-accent/20 px-3 text-[12.5px] font-medium text-accent-bright transition hover:bg-accent/30"
+                className="nodrag nopan inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-[9px] bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
               >
                 <ChevronsUpDown className="h-3.5 w-3.5" />
                 展开
@@ -465,7 +465,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 e.stopPropagation();
                 connectMoodboardToExplore(node.id);
               }}
-              className="nodrag nopan inline-flex h-[32px] items-center gap-1.5 rounded-[9px] border border-line bg-[#222221] px-3 text-[12.5px] font-medium text-ink transition hover:border-[#31d1e9]/60 hover:text-[#31d1e9]"
+              className="nodrag nopan inline-flex h-[32px] items-center gap-1.5 rounded-[9px] border border-line bg-[#222221] px-3 text-[12.5px] font-medium text-ink transition hover:border-line-strong hover:bg-fill-hover"
             >
               <GitBranch className="h-3.5 w-3.5" />
               整组连接
@@ -477,7 +477,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         <Handle
           type="source"
           position={Position.Right}
-          className="altera-handle !-right-1.5 !border-[#31d1e9] !bg-[#191918]"
+          className="altera-handle !-right-1.5 !border-primary/70 !bg-[#191918]"
         />
         <QuickExtendButton
           visible
@@ -501,8 +501,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       }}
       className={`group relative rounded-[22px] border bg-[#112024]/55 transition-colors duration-200 ${
         selected
-          ? "border-[#31d1e9] shadow-[0_0_0_1px_rgba(49,209,233,0.28)]"
-          : "border-[#29525a] hover:border-[#31d1e9]/60"
+          ? "border-primary shadow-[0_0_0_1px_rgba(250,250,242,0.22)]"
+          : "border-line-strong hover:border-primary/65"
       }`}
     >
       <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
@@ -526,7 +526,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           <button
             type="button"
             onClick={() => connectMoodboardToExplore(node.id)}
-            className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-accent/20 px-3.5 font-medium text-accent-bright transition hover:bg-accent/30"
+            className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
           >
             <GitBranch className="h-3.5 w-3.5" />
             整组连接
@@ -553,8 +553,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             className="nodrag nopan flex items-center gap-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-[36px] w-[228px] items-center gap-2 rounded-[9px] border border-[#31d1e9] bg-[#10100f]/90 px-3">
-              <LayoutGrid className="h-4 w-4 shrink-0 text-[#31d1e9]" />
+            <div className="flex h-[36px] w-[228px] items-center gap-2 rounded-[9px] border border-primary bg-[#10100f]/90 px-3">
+              <LayoutGrid className="h-4 w-4 shrink-0 text-ink-2" />
               <input
                 ref={inputRef}
                 type="text"
@@ -589,7 +589,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 title="点击修改情绪板名称"
                 className="nodrag nopan flex min-w-0 items-center gap-2 text-left transition hover:opacity-85"
               >
-                <LayoutGrid className="h-[18px] w-[18px] shrink-0 text-[#31d1e9]" />
+                <LayoutGrid className="h-[18px] w-[18px] shrink-0 text-ink-2" />
                 <span className="truncate text-[15.5px] font-semibold text-ink">{boardTitle}</span>
               </button>
               <span className="shrink-0 text-[13px] text-ink-2">{members.length} 张参考</span>
@@ -629,7 +629,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       <Handle
         type="source"
         position={Position.Right}
-        className="altera-handle !-right-1.5 !border-[#31d1e9] !bg-[#191918]"
+        className="altera-handle !-right-1.5 !border-primary/70 !bg-[#191918]"
       />
       <QuickExtendButton
         visible

@@ -170,7 +170,7 @@ test("来源、模型版本、任务和图片不匹配时零调用", async (t) =
     f.job("edit", { prompts: ["a"] }),
     f.job("generate", { image: png, prompts: ["a"] }),
     f.job("generate", { prompts: ["a", "a"] }),
-    f.job("plan", { ...body, directionCount: 5 }),
+    f.job("plan", { ...body, directionCount: 13 }),
   ]) {
     assert.equal((await f.post(req)).status, 400);
   }
@@ -853,4 +853,48 @@ test("统一 AI 网关模式（New API / LiteLLM）优先路由虚拟模型别�
   assert.equal(JSON.parse(f.calls[0].body).model, "altera-plan-balanced");
   assert.equal(f.calls[1].url, "https://ark.cn-beijing.volces.com/api/v3/chat/completions");
   assert.equal(res.data.backup, true);
+});
+
+test("高并发疯狂发散：支持最高 12 个方向动态扩容 max_tokens，生图按 3 并发池排队防限流", async (t) => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const f = await fixture(t, { ...both, ALTERA_DAILY_GUEST_UNITS: "200" }, async (_i, options) => {
+    const reqBody = JSON.parse(options.body);
+    if (reqBody.messages) {
+      assert.ok(reqBody.max_tokens > 900, "多方向规划应动态扩容 max_tokens");
+      const many = Array.from({ length: 6 }, (_, idx) => ({
+        concept: "方向" + idx,
+        rationale: "差异理由" + idx,
+        layout: ["hero", "ticket", "split", "grid"][idx % 4],
+        title: "活动",
+        sub: "",
+        cta: "",
+        badge: "",
+        idea: "春日",
+      }));
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ directions: many }) } }],
+      });
+    }
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 15));
+    inFlight--;
+    const idx = Number(reqBody.prompt.replace(/\D/g, "")) || 0;
+    return Response.json({ data: [{ url: `https://cdn.example.com/img-${idx}.png` }] });
+  });
+
+  const planRes = await f.post(f.job("plan", { ...body, directionCount: 6 }, "balanced"));
+  assert.equal(planRes.status, 200);
+
+  const imgRes = await f.post(
+    f.job(
+      "generate",
+      { prompts: ["dir 1", "dir 2", "dir 3", "dir 4", "dir 5", "dir 6", "dir 7", "dir 8"] },
+      "balanced",
+    ),
+  );
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.data.items.length, 8);
+  assert.ok(maxInFlight <= 3, `生图并发池应限制 <= 3，实测 ${maxInFlight}`);
 });

@@ -146,7 +146,7 @@ export function assignLayoutVariants(gen: CanvasNode, items: DirectionItem[], re
 
 export function branchVariants(gen: CanvasNode, retry?: number): DirectionItem[] {
   const base = gen.branchBase!;
-  const count = Math.max(1, Math.min(4, gen.directionCount || gen.directions?.length || 2));
+  const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 2));
   const items = Array.from({ length: count }, (_, index) => {
     const prev = gen.directions?.[index];
     if (retry !== undefined && retry !== index && prev) return prev;

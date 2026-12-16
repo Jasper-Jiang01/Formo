@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { isLocalBaseUrl } from "./src/core/aiConfig.ts";
 import { localVision } from "./server/vision.ts";
+import { handleAssetFetch } from "./server/assetFetch.ts";
 import { resolveEnvApiKey } from "./server/modelKeys.ts";
 
 function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandleFunction {
@@ -144,11 +145,17 @@ function alteraAiProxy(env: Record<string, string>): Plugin {
     configureServer(server) {
       if (platform) server.middlewares.use("/api/v1", platform);
       server.middlewares.use("/api/vision", localVision);
+      server.middlewares.use("/api/asset-fetch", (req, res) => {
+        void handleAssetFetch(req, res);
+      });
       server.middlewares.use("/api/ai-proxy", middleware);
     },
     configurePreviewServer(server) {
       if (platform) server.middlewares.use("/api/v1", platform);
       server.middlewares.use("/api/vision", localVision);
+      server.middlewares.use("/api/asset-fetch", (req, res) => {
+        void handleAssetFetch(req, res);
+      });
       server.middlewares.use("/api/ai-proxy", middleware);
     },
   };

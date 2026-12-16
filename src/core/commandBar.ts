@@ -571,7 +571,7 @@ export function buildCostConfirmation(
   const count =
     scope.kind === "direction"
       ? 2
-      : Math.max(1, Math.min(4, targetGen?.directionCount || targetGen?.directions?.length || 3));
+      : Math.max(1, Math.min(100, targetGen?.directionCount || targetGen?.directions?.length || 3));
 
   const credits = aiConfig.enabled ? undefined : 0;
   const costNote = aiConfig.enabled

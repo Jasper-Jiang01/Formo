@@ -11,6 +11,7 @@ import { type SelectedDirectionRef, type SelectedLayerRef } from "@core/commandB
 import type {
   BorrowDimension,
   CanvasEdge,
+  CanvasGroup,
   CanvasNode,
   CrossMixState,
   DirectionItem,
@@ -54,15 +55,24 @@ export interface CanvasState {
   projectName: string;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  groups: CanvasGroup[];
+  selectedGroupId: string | null;
   selectedIds: number[];
   pan: [number, number];
   scale: number;
   drawerOpen: boolean;
-  drawerTab: "nodes" | "techniques";
+  drawerTab: "nodes" | "assets" | "techniques";
   techniques: TechniqueItem[];
   collections: Collection[];
   assets: AssetRepository;
   saveCollection: (id: number) => void;
+  saveDirectionToLibrary: (genNodeId: number, dirIdx: number) => Promise<void>;
+  saveEditToLibrary: (editNodeId: number) => Promise<void>;
+  importAssetFromUrl: (
+    url: string,
+    options?: { insertToCanvas?: { x: number; y: number } },
+  ) => Promise<boolean>;
+  importFilesToLibrary: (files: File[]) => Promise<void>;
   removeCollection: (id: string) => void;
   restoreCollection: (id: string, x: number, y: number) => void;
   crossMix: CrossMixState;
@@ -120,6 +130,13 @@ export interface CanvasState {
   toggleMoodboardCollapse: (boardId: number) => void;
   ungroupMoodboard: (boardId: number) => void;
   connectMoodboardToExplore: (boardId: number) => void;
+  selectGroup: (groupId: string | null) => void;
+  createCanvasGroup: (nodeIds: number[], defaultName?: string) => string | null;
+  ungroupCanvasGroup: (groupId: string) => void;
+  renameCanvasGroup: (groupId: string, name: string) => void;
+  toggleCanvasGroupCollapse: (groupId: string) => void;
+  moveCanvasGroup: (groupId: string, nextX: number, nextY: number) => void;
+  duplicateCanvasGroup: (groupId: string) => string | null;
   openEditor: (id: number) => void;
   closeEditor: () => void;
   setSettingsOpen: (open: boolean) => void;
@@ -138,8 +155,8 @@ export interface CanvasState {
   setViewportState: (pan: [number, number], scale: number) => void;
   zoomBy: (factor: number) => void;
   fitView: (vw: number, vh: number) => void;
-  toggleDrawer: (open?: boolean, tab?: "nodes" | "techniques") => void;
-  setDrawerTab: (tab: "nodes" | "techniques") => void;
+  toggleDrawer: (open?: boolean, tab?: "nodes" | "assets" | "techniques") => void;
+  setDrawerTab: (tab: "nodes" | "assets" | "techniques") => void;
   focusPromptBar: () => void;
   showToast: (msg: string) => void;
 
@@ -206,7 +223,11 @@ export interface CanvasState {
   runExplore: (
     nodeId: number,
     automatic?: boolean,
-    pending?: Snapshot & { selectedIds: number[]; onAccepted?: () => void },
+    pending?: Snapshot & {
+      selectedIds: number[];
+      onAccepted?: () => void;
+      onRejected?: (reason: string) => void;
+    },
   ) => Promise<void>;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
   branchDirection: (nodeId: number, dirIdx: number, axis?: CanvasNode["exploreDimension"], position?: { x: number; y: number }) => void;
@@ -227,7 +248,12 @@ export interface CanvasState {
   hydrateFromStorage: () => Promise<void>;
   openProject: (projectId: string, fallbackName?: string) => Promise<void>;
   setProjectName: (name: string) => void;
-  quickExploreFromPrompt: (phrase: string, choice?: TaskChoice, onAccepted?: () => void) => void;
+  quickExploreFromPrompt: (
+    phrase: string,
+    choice?: TaskChoice,
+    onAccepted?: () => void,
+    onRejected?: (reason: string) => void,
+  ) => void;
   deleteSelected: () => void;
   undo: () => void;
   redo: () => void;

@@ -32,6 +32,35 @@ function fileToDataUrl(file: File): Promise<string> {
 }
 
 /**
+ * 轻量级纯前端取色：直接从图片 URL / dataUrl 采样 88x88 缩略像素并通过 OKLab 提取真实 5 色板，
+ * 不重编码大图 PNG，适合为模板图或历史未分析节点自动补全真实色板。
+ */
+export async function extractColorsFromImage(
+  src: string,
+  count = 5,
+): Promise<{ colors: string[]; lockColor: string; width: number; height: number }> {
+  const [img, { quantizeRgbaToSwatches }] = await Promise.all([
+    loadImage(src),
+    import("../features/exploration/imagePalette.ts"),
+  ]);
+  const sample = document.createElement("canvas");
+  sample.width = 88;
+  sample.height = 88;
+  const sctx = sample.getContext("2d")!;
+  sctx.drawImage(img, 0, 0, 88, 88);
+  const rgba = sctx.getImageData(0, 0, 88, 88).data;
+  const swatches = quantizeRgbaToSwatches(rgba, count);
+  const colors = swatches.map((sw) => sw.hex);
+  const lockColor = colors[Math.min(2, colors.length - 1)] || colors[0] || "#8C5A3C";
+  return {
+    colors,
+    lockColor,
+    width: img.naturalWidth || 800,
+    height: img.naturalHeight || 800,
+  };
+}
+
+/**
  * 纯前端零成本图片解析：
  * 1. 缩放并转为标准 PNG dataURL（确保后续导出 PNG/SVG 时无跨域污染）
  * 2. 调用核心 OKLab 量化器提取 5 色阶与主色

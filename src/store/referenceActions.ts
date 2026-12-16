@@ -1,5 +1,7 @@
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { collectAsset, createLocalAssetRepository } from "@core/assetRepository.ts";
+import { rasterizeArtworkToDataUrl } from "@core/exportImage.ts";
+import { fetchExternalWebAsset } from "@core/webAssetImport.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { quote } from "@core/platform.ts";
 import type { AiConfig } from "@core/aiConfig.ts";
@@ -8,7 +10,7 @@ import { connection, NODE_META } from "@core/graph.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
 import type { CanvasNode, Kind } from "@core/types.ts";
 import { collectUpstreamNodes, freeSlot } from "./graphHelpers.ts";
-import { boardPatch, appendToBoard, readImages } from "@core/references.ts";
+import { asReference, boardPatch, appendToBoard, defaultDimensions, readImages } from "@core/references.ts";
 import { generatePaletteBranches, shufflePalettePreservingLocks } from "@core/paletteTools.ts";
 import {
   COLLAPSED_BOARD_HEIGHT,
@@ -20,6 +22,10 @@ import {
 type Actions = Pick<CanvasState,
   | "assets"
   | "saveCollection"
+  | "saveDirectionToLibrary"
+  | "saveEditToLibrary"
+  | "importAssetFromUrl"
+  | "importFilesToLibrary"
   | "removeCollection"
   | "restoreCollection"
   | "createMoodboardFromAssets"
@@ -60,8 +66,144 @@ export function createReferenceActions(context: ActionContext): Actions {
       const input = collectAsset(n, nodes);
       if (!input.items.length) return notify("请先添加图片");
       assets.saveAsset(input);
-      set({ drawerOpen: true, drawerTab: "nodes" });
-      notify("已加入本机收藏，原图不随配方导出");
+      set({ drawerOpen: true, drawerTab: "assets" });
+      notify("已存入资产库，原图不随配方导出");
+    },
+    saveDirectionToLibrary: async (genNodeId, dirIdx) => {
+      const gen = get().nodes.find((n) => n.id === genNodeId && n.kind === "generate");
+      const dir = gen?.directions?.[dirIdx];
+      if (!gen || !dir) return notify("未找到可保存的生成方向");
+      try {
+        const { dataUrl, size } = await rasterizeArtworkToDataUrl(dir.artwork);
+        const existing = get().collections.find((c) => !c.board && c.items[0]?.image === dataUrl);
+        if (existing) {
+          notify(`「${existing.name}」已在资产库中`, {
+            label: "查看资产库",
+            onClick: () => set({ drawerOpen: true, drawerTab: "assets" }),
+          });
+          return;
+        }
+        const name = `${dir.label} · ${dir.concept || "AI 生成方向"}`.slice(0, 80);
+        assets.saveAsset({
+          name,
+          board: false,
+          sourceType: "generated",
+          createdAt: Date.now(),
+          tags: ["AI生成", dir.artwork.mode === "visual" ? "纯视觉" : "版式海报"],
+          items: [
+            {
+              image: dataUrl,
+              name,
+              dimensions: [...defaultDimensions],
+              analyzedColors: dir.artwork.colors,
+              analyzedLock: dir.artwork.accent,
+              analyzedRatio: dir.artwork.ratio,
+              analyzedSize: size ?? dir.artwork.nativeSize,
+            },
+          ],
+        });
+        notify(`已一键存入资产库「${name}」`, {
+          label: "查看资产库",
+          onClick: () => set({ drawerOpen: true, drawerTab: "assets" }),
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存生成图片失败");
+      }
+    },
+    saveEditToLibrary: async (editNodeId) => {
+      const node = get().nodes.find((n) => n.id === editNodeId && n.kind === "edit");
+      if (!node?.artwork) return notify("该编辑节点暂无可保存的画面");
+      try {
+        const { dataUrl, size } = await rasterizeArtworkToDataUrl(node.artwork);
+        const existing = get().collections.find((c) => !c.board && c.items[0]?.image === dataUrl);
+        if (existing) {
+          notify(`「${existing.name}」已在资产库中`, {
+            label: "查看资产库",
+            onClick: () => set({ drawerOpen: true, drawerTab: "assets" }),
+          });
+          return;
+        }
+        const name = (node.artwork.title || node.reason || `精修稿 #${node.id}`).slice(0, 80);
+        assets.saveAsset({
+          name,
+          board: false,
+          sourceType: "generated",
+          createdAt: Date.now(),
+          tags: ["精修稿", node.artwork.mode === "visual" ? "纯视觉" : "版式海报"],
+          items: [
+            {
+              image: dataUrl,
+              name,
+              dimensions: [...defaultDimensions],
+              analyzedColors: node.artwork.colors,
+              analyzedLock: node.artwork.accent,
+              analyzedRatio: node.artwork.ratio,
+              analyzedSize: size ?? node.artwork.nativeSize,
+            },
+          ],
+        });
+        notify(`已一键存入资产库「${name}」`, {
+          label: "查看资产库",
+          onClick: () => set({ drawerOpen: true, drawerTab: "assets" }),
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存精修稿失败");
+      }
+    },
+    importAssetFromUrl: async (rawUrl, options) => {
+      try {
+        notify("正在从外部网站采集图片…");
+        const fetched = await fetchExternalWebAsset(rawUrl);
+        let item;
+        try {
+          item = asReference(await analyzeImageSource(fetched.dataUrl, fetched.title));
+        } catch {
+          item = {
+            image: fetched.dataUrl,
+            name: fetched.title,
+            dimensions: [...defaultDimensions],
+          };
+        }
+        assets.saveAsset({
+          name: fetched.title,
+          board: false,
+          sourceType: "web",
+          sourceUrl: fetched.sourceUrl || undefined,
+          createdAt: Date.now(),
+          tags: [fetched.hostname, "网页采集"],
+          items: [item],
+        });
+        if (options?.insertToCanvas) {
+          get().insertImages([item], options.insertToCanvas);
+        }
+        notify(`已从 ${fetched.hostname} 存入资产库「${fetched.title}」`);
+        return true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "外部链接采集失败");
+        return false;
+      }
+    },
+    importFilesToLibrary: async (files) => {
+      if (!files.length) return;
+      notify("正在解析并存入资产库…");
+      const { images, failed } = await readImages(files);
+      for (const img of images) {
+        assets.saveAsset({
+          name: img.name || "本地素材",
+          board: false,
+          sourceType: "upload",
+          createdAt: Date.now(),
+          tags: img.analyzedMoodTags?.slice(0, 3) ?? ["本地上传"],
+          items: [img],
+        });
+      }
+      const msg = [
+        images.length ? `已存入 ${images.length} 张素材到资产库` : "",
+        failed.length ? `读取失败：${failed.join("、")}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      notify(msg || "请选择图片文件");
     },
     removeCollection: (id) => assets.deleteAsset(id),
     restoreCollection: (id, x, y) => {

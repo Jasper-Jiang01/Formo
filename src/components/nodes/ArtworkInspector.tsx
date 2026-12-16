@@ -222,7 +222,7 @@ export function ArtworkInspector({ draft, setDraft, sourceChanged, selectedLayer
                 <button
                   type="button"
                   onClick={applyLocalInstruction}
-                  className="inline-flex items-center gap-1 rounded-xl border border-accent-bright/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-[#e0d8ff] hover:bg-accent/35 hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs font-semibold text-ink-2 transition hover:border-line-strong hover:text-ink"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   应用

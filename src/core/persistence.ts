@@ -10,7 +10,7 @@ import {
   type PackedWorkspace,
 } from "./assetStorage.ts";
 import { restoreGraph, validGraph } from "./recipe.ts";
-import type { CanvasEdge, CanvasNode, TechniqueItem } from "./types.ts";
+import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "./types.ts";
 
 export interface PersistedWorkspace {
   schema: "altera.workspace.v1";
@@ -18,6 +18,7 @@ export interface PersistedWorkspace {
   projectName: string;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  groups?: CanvasGroup[];
   techniques: TechniqueItem[];
   collections?: Collection[];
   savedAt: number;
@@ -44,6 +45,14 @@ const persistedWorkspaceSchema = z.object({
   projectName: z.string(),
   nodes: z.array(z.unknown()),
   edges: z.array(z.unknown()),
+  groups: z.optional(z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    nodeIds: z.array(z.number()),
+    collapsed: z.optional(z.boolean()),
+    x: z.optional(z.number()),
+    y: z.optional(z.number()),
+  }))),
   techniques: z.array(z.object({ id: z.union([z.string(), z.number()]) })),
   collections: z.optional(z.array(z.object({
     name: z.string(),
@@ -51,6 +60,14 @@ const persistedWorkspaceSchema = z.object({
     thumbnail: z.optional(z.string()),
     tags: z.optional(z.array(z.string())),
     borrowNote: z.optional(z.string()),
+    sourceType: z.optional(z.union([
+      z.literal("generated"),
+      z.literal("web"),
+      z.literal("upload"),
+      z.literal("moodboard"),
+    ])),
+    sourceUrl: z.optional(z.string()),
+    createdAt: z.optional(z.number()),
   }))),
   savedAt: z.number(),
 });

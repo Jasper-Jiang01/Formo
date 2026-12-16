@@ -172,6 +172,8 @@ export function BriefToolbar({
         <Popover.Trigger asChild>
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             aria-label="更多操作"
             className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
           >
