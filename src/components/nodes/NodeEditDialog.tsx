@@ -138,7 +138,7 @@ export function NodeEditDialog() {
                     onClick={() =>
                       void exportArtworkAsPng(
                         draft.artwork!,
-                        draft.artwork!.title || "altera-design",
+                        draft.artwork!.title || "formo-design",
                         2,
                       )
                         .then(() => showToast("已导出 2× 高清 PNG 图片"))
@@ -154,7 +154,7 @@ export function NodeEditDialog() {
                     onClick={() =>
                       void exportArtworkAsSvg(
                         draft.artwork!,
-                        draft.artwork!.title || "altera-design",
+                        draft.artwork!.title || "formo-design",
                       )
                         .then(() => showToast("已导出矢量 SVG 文件"))
                         .catch((err) => showToast(err.message || "导出失败"))

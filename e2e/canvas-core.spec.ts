@@ -15,26 +15,61 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("2. 画布左栏添加「配色」与「混搭」节点并渲染正常", async ({ page }) => {
+  test("2. 画布左栏添加「配色」与「混搭」节点在 1280×720 与 1440×900 下均自动入镜可见", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
+    for (const vp of [
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto("/");
+      await page.getByRole("button", { name: "新建项目" }).first().click();
+      await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
+
+      // Open node picker drawer and add Palette node
+      await page.getByRole("button", { name: "添加节点" }).click();
+      await expect(page.getByText("辅助节点")).toBeVisible();
+      await page.locator("aside, nav").getByRole("button", { name: /^配色/ }).first().click();
+      const paletteEl = page.getByText(/新色板|独立色板|配色 ·/).first();
+      await expect(paletteEl).toBeVisible({ timeout: 10_000 });
+
+      // Open node picker drawer and add Mix node
+      await page.getByRole("button", { name: "添加节点" }).click();
+      await expect(page.getByText("辅助节点")).toBeVisible();
+      await page.locator("aside, nav").getByRole("button", { name: /^混搭/ }).first().click();
+      const mixEl = page.getByText(/混搭 ·|多来源融合|N → 1/).first();
+      await expect(mixEl).toBeVisible({ timeout: 10_000 });
+
+      // Wait briefly for smooth pan animation and assert the Mix node is inside viewport bounds
+      await page.waitForTimeout(350);
+      const box = await mixEl.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height);
+    }
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("4. 首页切换「森林剪纸 + 票面分栏」点击试一次混搭后带入画布", async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.getByRole("button", { name: "新建项目" }).first().click();
+    await page.getByRole("button", { name: /A1 · 落日橘海/ }).click();
+    await expect(page.getByRole("button", { name: /A2 · 森林剪纸/ })).toBeVisible();
+    await page.getByRole("button", { name: /B1 · 居中展演/ }).click();
+    await expect(page.getByRole("button", { name: /B2 · 票面分栏/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "试一次混搭" }).click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
-
-    // Open node picker drawer and add Palette node
-    await page.getByRole("button", { name: "添加节点" }).click();
-    await expect(page.getByText("辅助节点")).toBeVisible();
-    await page.locator("aside, nav").getByRole("button", { name: /^配色/ }).first().click();
-    await expect(page.getByText(/新色板|独立色板|配色 ·/).first()).toBeVisible({ timeout: 10_000 });
-
-    // Open node picker drawer and add Mix node
-    await page.getByRole("button", { name: "添加节点" }).click();
-    await expect(page.getByText("辅助节点")).toBeVisible();
-    await page.locator("aside, nav").getByRole("button", { name: /^混搭/ }).first().click();
-    await expect(page.getByText(/混搭 ·|多来源融合|N → 1/).first()).toBeVisible({ timeout: 10_000 });
-
+    await expect(page.getByText(/纸上春天/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/混搭 ·/).first()).toBeVisible({ timeout: 10_000 });
     expect(pageErrors).toEqual([]);
   });
 

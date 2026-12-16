@@ -6,6 +6,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+ARG VITE_AUTHING_ISSUER=""
+ARG VITE_AUTHING_CLIENT_ID=""
+ENV VITE_AUTHING_ISSUER=${VITE_AUTHING_ISSUER} \
+    VITE_AUTHING_CLIENT_ID=${VITE_AUTHING_CLIENT_ID}
 RUN npm run build
 
 # Stage 2: Production runtime (Node 22 native TypeScript + built dist/)

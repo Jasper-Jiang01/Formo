@@ -5,6 +5,14 @@ import {
   type PersistedWorkspace,
 } from "./persistence.ts";
 import { createInitialGraph, DEFAULT_TECHNIQUES } from "./initialGraph.ts";
+import { collectMixCandidates, composeMixedArtwork } from "./mixEngine.ts";
+import type { ArtworkSpec } from "./posterSvg.ts";
+import type { CanvasEdge, CanvasNode } from "./types.ts";
+
+export interface HeroRemixPreset {
+  colorId: "sunset" | "paper";
+  layoutId: "editorial" | "ticket";
+}
 
 export type ProjectTemplate =
   | "blank"
@@ -70,13 +78,219 @@ function writeProjects(list: ProjectMeta[]): ProjectMeta[] {
   return sorted;
 }
 
+function buildHeroRemixGraph(preset: HeroRemixPreset): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
+  const isPaper = preset.colorId === "paper";
+  const isTicket = preset.layoutId === "ticket";
+
+  const colorTheme = isPaper
+    ? {
+        paletteName: "森林剪纸",
+        bg: "#143125",
+        fg: "#F4F1E8",
+        accent: "#E09F3E",
+        colors: ["#143125", "#2D6A4F", "#E09F3E", "#84C7A5", "#F4F1E8"],
+        motif: "papercut" as const,
+        texture: "linen" as const,
+        title: "纸上春天",
+        sub: "4 月 18 日 10:00 · 杭州良渚艺术中心",
+        badge: "SPRING FAIR",
+        cta: "免费预约",
+        briefText: "「纸上春天」独立出版市集，4月18日 10:00，杭州良渚艺术中心，森林剪纸绿配暖纸色，按钮：免费预约",
+      }
+    : {
+        paletteName: "落日橘海",
+        bg: "#10243B",
+        fg: "#FFF3E4",
+        accent: "#F25C3B",
+        colors: ["#10243B", "#1E4B70", "#F25C3B", "#FFB169", "#FFF3E4"],
+        motif: "sunset" as const,
+        texture: "dots" as const,
+        title: "海风来信",
+        sub: "8 月 16 日 19:30 · 青岛金沙滩",
+        badge: "SUMMER LIVE",
+        cta: "立即购票",
+        briefText: "「海风来信」夏日海边音乐节，8月16日 19:30，青岛金沙滩，落日橘红与海蓝配色，按钮：立即购票",
+      };
+
+  const altTheme = isPaper
+    ? {
+        bg: "#F4F1E8",
+        fg: "#143125",
+        accent: "#C84B31",
+        colors: ["#F4F1E8", "#D8E8DC", "#C84B31", "#2D6A4F", "#143125"],
+      }
+    : {
+        bg: "#FFF3E4",
+        fg: "#10243B",
+        accent: "#D94426",
+        colors: ["#FFF3E4", "#FFD9B3", "#D94426", "#1E4B70", "#10243B"],
+      };
+
+  const targetLayout: ArtworkSpec["layout"] = isTicket ? "ticket" : "hero";
+  const otherLayout: ArtworkSpec["layout"] = isTicket ? "hero" : "ticket";
+
+  const dirA: ArtworkSpec = {
+    mode: "poster",
+    layout: otherLayout,
+    ratio: "3:4",
+    bg: colorTheme.bg,
+    fg: colorTheme.fg,
+    accent: colorTheme.accent,
+    colors: colorTheme.colors,
+    visualMotif: colorTheme.motif,
+    texture: colorTheme.texture,
+    title: colorTheme.title,
+    sub: colorTheme.sub,
+    badge: colorTheme.badge,
+    cta: colorTheme.cta,
+    idea: colorTheme.paletteName,
+  };
+  const dirB: ArtworkSpec = {
+    mode: "poster",
+    layout: targetLayout,
+    ratio: "3:4",
+    bg: altTheme.bg,
+    fg: altTheme.fg,
+    accent: altTheme.accent,
+    colors: altTheme.colors,
+    visualMotif: isPaper ? "editorial" : "vinyl",
+    texture: colorTheme.texture,
+    title: colorTheme.title,
+    sub: colorTheme.sub,
+    badge: colorTheme.badge,
+    cta: colorTheme.cta,
+    idea: isTicket ? "票面分栏" : "居中展演",
+  };
+  const dirC: ArtworkSpec = {
+    mode: "poster",
+    layout: "split",
+    ratio: "3:4",
+    bg: "#161B22",
+    fg: "#F4F6FA",
+    accent: colorTheme.accent,
+    colors: ["#161B22", "#283240", colorTheme.accent, colorTheme.colors[3]!, "#F4F6FA"],
+    visualMotif: "gallery",
+    title: colorTheme.title,
+    sub: colorTheme.sub,
+    badge: colorTheme.badge,
+    cta: colorTheme.cta,
+    idea: "编辑分栏",
+  };
+
+  const briefNode: CanvasNode = {
+    id: 1,
+    kind: "brief",
+    x: 40,
+    y: 48,
+    width: 360,
+    title: colorTheme.title,
+    text: colorTheme.briefText,
+    lockedCount: 4,
+    lockedFacts: {
+      title: colorTheme.title,
+      sub: colorTheme.sub,
+      badge: colorTheme.badge,
+      cta: colorTheme.cta,
+    },
+    lockedSnippets: [],
+    savedAt: Date.now(),
+  };
+
+  const paletteNode: CanvasNode = {
+    id: 2,
+    kind: "palette",
+    x: 40,
+    y: 380,
+    width: 360,
+    name: colorTheme.paletteName,
+    colors: colorTheme.colors,
+    lockColor: colorTheme.accent,
+    lockedColors: [],
+  };
+
+  const genNode: CanvasNode = {
+    id: 3,
+    kind: "generate",
+    x: 472,
+    y: 48,
+    width: 668,
+    mode: "poster",
+    ratio: "3:4",
+    layouts: isTicket ? ["大图沉浸", "票面分区", "杂志分栏"] : ["票面分区", "大图沉浸", "杂志分栏"],
+    status: "ready",
+    source: `已继承首页选择：${colorTheme.paletteName} + ${isTicket ? "票面分栏" : "居中展演"}`,
+    borrowIdx: 0,
+    keepIdx: 1,
+    directions: [
+      {
+        id: "d-a",
+        label: "A",
+        concept: `${colorTheme.paletteName} · 主色方向`,
+        rationale: `提供你选中的「${colorTheme.paletteName}」核心配色`,
+        artwork: dirA,
+      },
+      {
+        id: "d-b",
+        label: "B",
+        concept: isTicket ? "票面分栏 · 骨架方向" : "居中展演 · 骨架方向",
+        rationale: `提供你选中的「${isTicket ? "票面分栏" : "居中展演"}」版式骨架`,
+        artwork: dirB,
+      },
+      {
+        id: "d-c",
+        label: "C",
+        concept: "编辑分栏 · 对照方向",
+        rationale: "提供克制分栏对照组，方便继续跨稿混搭",
+        artwork: dirC,
+      },
+    ],
+  };
+
+  const mixPicks = {
+    palette: "gen:3:d-a",
+    layout: "gen:3:d-b",
+    copy: "gen:3:d-a",
+  };
+  const mixStub: CanvasNode = {
+    id: 4,
+    kind: "mix",
+    x: 1212,
+    y: 48,
+    width: 360,
+    status: "ready",
+    reason: `借 A 的「${colorTheme.paletteName}」配色 + 留 B 的「${isTicket ? "票面分栏" : "居中展演"}」版式`,
+    mixPicks,
+  };
+  const edges: CanvasEdge[] = [
+    { from: 1, to: 3 },
+    { from: 2, to: 3 },
+    { from: 3, to: 4 },
+  ];
+  const candidates = collectMixCandidates([briefNode, paletteNode, genNode, mixStub], edges, 4);
+  const composed = composeMixedArtwork(candidates, mixPicks);
+  const mixNode: CanvasNode = {
+    ...mixStub,
+    artwork: composed.artwork ?? {
+      ...dirB,
+      bg: dirA.bg,
+      fg: dirA.fg,
+      accent: dirA.accent,
+      colors: dirA.colors,
+      visualMotif: dirA.visualMotif,
+    },
+  };
+
+  return { nodes: [briefNode, paletteNode, genNode, mixNode], edges };
+}
+
 export function buildTemplateWorkspace(
   name: string,
   template: ProjectTemplate,
+  remixPreset?: HeroRemixPreset,
 ): PersistedWorkspace {
   const now = Date.now();
   if (template === "poster-demo") {
-    const g = createInitialGraph();
+    const g = remixPreset ? buildHeroRemixGraph(remixPreset) : createInitialGraph();
     return {
       schema: "altera.workspace.v1",
       graphVersion: 2,
@@ -307,10 +521,11 @@ export function buildTemplateWorkspace(
 export async function createProject(
   name: string,
   template: ProjectTemplate = "blank",
+  remixPreset?: HeroRemixPreset,
 ): Promise<{ meta: ProjectMeta; projects: ProjectMeta[] }> {
   const cleanName = name.trim() || "未命名探索";
   const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const workspace = buildTemplateWorkspace(cleanName, template);
+  const workspace = buildTemplateWorkspace(cleanName, template, remixPreset);
   await saveWorkspaceToIndexedDb(workspace, id);
   const now = Date.now();
   const list = listProjects();

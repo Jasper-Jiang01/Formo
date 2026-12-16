@@ -24,6 +24,7 @@ import {
   buildOpenRouterImagePayload,
   extractOpenRouterImage,
   imageDataUrlDimensions,
+  isChatImageModel,
   isOpenRouterImageEndpoint,
   supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
@@ -762,7 +763,7 @@ export function createPlatform(
         }
         if (work.path !== "/images/generations") return payload;
         const { styleImages, ...rest } = payload;
-        if (isOpenRouterImageEndpoint(candidate.url)) {
+        if (isChatImageModel(candidate.url, candidate.model)) {
           const images: string[] = [];
           if (typeof rest.image === "string") images.push(rest.image);
           if (
@@ -811,7 +812,7 @@ export function createPlatform(
           ? { response_format: responseFormat(work.chat.schema) } : {};
         const adapted = adaptPayload(candidate, payload);
         const requestPath =
-          work.path === "/images/generations" && isOpenRouterImageEndpoint(candidate.url)
+          work.path === "/images/generations" && isChatImageModel(candidate.url, candidate.model)
             ? "/chat/completions"
             : work.path;
         const data = serializeRequest(requestPath, { ...adapted, ...format, model: candidate.model }, headers);

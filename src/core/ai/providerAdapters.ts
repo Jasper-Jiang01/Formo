@@ -22,6 +22,11 @@ export function isOpenRouterImageEndpoint(baseUrl: string): boolean {
   return detectProvider(baseUrl) === "openrouter";
 }
 
+export function isChatImageModel(baseUrl: string, model: string): boolean {
+  if (isOpenRouterImageEndpoint(baseUrl)) return true;
+  return /gemini[^/]*-image/i.test(model.trim());
+}
+
 export function supportsMultiImageModel(baseUrl: string, model: string): boolean {
   const provider = detectProvider(baseUrl);
   const id = model.trim();
@@ -31,6 +36,9 @@ export function supportsMultiImageModel(baseUrl: string, model: string): boolean
   }
   if (provider === "openrouter") {
     return !/^black-forest-labs\//i.test(id);
+  }
+  if (/gemini[^/]*-image/i.test(id)) {
+    return true;
   }
   return false;
 }
@@ -75,6 +83,12 @@ export function extractOpenRouterImage(
             images?: Array<
               string | { url?: string; b64_json?: string; image_url?: { url?: string } }
             >;
+            multi_mod_content?: Array<{
+              inline_data?: { data?: string; mime_type?: string };
+              inlineData?: { data?: string; mimeType?: string };
+              image_url?: { url?: string };
+              url?: string;
+            }>;
             content?: unknown;
           };
         }[]
@@ -104,6 +118,18 @@ export function extractOpenRouterImage(
         const hit = normalize(item.image_url?.url ?? item.url);
         if (hit) return hit;
       }
+    }
+  }
+
+  if (Array.isArray(msg.multi_mod_content)) {
+    for (const part of msg.multi_mod_content) {
+      if (!part || typeof part !== "object") continue;
+      const inline = part.inline_data?.data ?? part.inlineData?.data;
+      if (typeof inline === "string" && inline.trim()) {
+        return { b64_json: inline.trim() };
+      }
+      const hit = normalize(part.image_url?.url ?? part.url);
+      if (hit) return hit;
     }
   }
 

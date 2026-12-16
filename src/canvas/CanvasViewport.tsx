@@ -28,7 +28,7 @@ import {
   DEFAULT_GRID_SIZE,
   type NodeBox,
 } from "@core/canvasAlignment.ts";
-import { estimatedHeight } from "@/store/graphHelpers.ts";
+import { estimatedHeight, isNodeOutsideViewport } from "@/store/graphHelpers.ts";
 import { indexNodes } from "@/store/graphIndex.ts";
 import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
@@ -73,10 +73,33 @@ export function CanvasViewport() {
   const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
   const toggleDrawer = useCanvasStore((s) => s.toggleDrawer);
   const setViewportState = useCanvasStore((s) => s.setViewportState);
+  const lastAddedNode = useCanvasStore((s) => s.lastAddedNode);
   const setHoveredEdge = useCanvasStore((s) => s.setHoveredEdge);
   const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
 
-  const { screenToFlowPosition, flowToScreenPosition, getNodes } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition, getNodes, getViewport, setCenter } =
+    useReactFlow();
+  const [highlightedNodeId, setHighlightedNodeId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!lastAddedNode) return;
+    const node = useCanvasStore.getState().nodes.find((n) => n.id === lastAddedNode.id);
+    if (!node) return;
+    setHighlightedNodeId(node.id);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedNodeId((cur) => (cur === node.id ? null : cur));
+    }, 1300);
+    const vp = getViewport();
+    if (
+      typeof window !== "undefined" &&
+      isNodeOutsideViewport(node, [vp.x, vp.y], vp.zoom, window.innerWidth, window.innerHeight)
+    ) {
+      const cx = node.x + node.width / 2;
+      const cy = node.y + estimatedHeight(node) / 2;
+      void setCenter(cx, cy, { zoom: vp.zoom, duration: 280 });
+    }
+    return () => window.clearTimeout(clearTimer);
+  }, [lastAddedNode, getViewport, setCenter]);
   const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {
@@ -216,10 +239,19 @@ export function CanvasViewport() {
       if (hiddenSectionMemberIds.has(n.id)) continue;
       if (n.groupId && collapsedGroupIds.has(n.groupId)) continue;
       const selected = selectedSet.has(n.id);
+      const highlighted = n.id === highlightedNodeId;
       const isExpandedGroup = n.kind === "style" && members.has(n.id) && !n.collapsed;
       const zIndex = isExpandedGroup ? -1 : n.groupId ? (selected ? 14 : 10) : selected ? 4 : 1;
+      const highlightClass = highlighted
+        ? "ring-2 ring-accent/80 ring-offset-2 ring-offset-canvas rounded-2xl transition-shadow duration-300"
+        : undefined;
       const cached = nodeCache.get(n);
-      if (cached && cached.selected === selected && cached.zIndex === zIndex) {
+      if (
+        cached &&
+        cached.selected === selected &&
+        cached.zIndex === zIndex &&
+        cached.className === highlightClass
+      ) {
         visible.push(cached);
         continue;
       }
@@ -229,13 +261,14 @@ export function CanvasViewport() {
         position: { x: n.x, y: n.y },
         selected,
         zIndex,
+        className: highlightClass,
         data: cached?.data ?? { node: n },
       };
       nodeCache.set(n, item);
       visible.push(item);
     }
     return visible;
-  }, [nodes, groups, selectedGroupId, selectedSet, hiddenSectionMemberIds, collapsedGroupIds, members, nodeById, nodeCache]);
+  }, [nodes, groups, selectedGroupId, selectedSet, highlightedNodeId, hiddenSectionMemberIds, collapsedGroupIds, members, nodeById, nodeCache]);
 
   // Historical origins are rendered separately and never propagate changes to a frozen mix.
   const displayEdges = useMemo(() => {

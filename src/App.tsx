@@ -10,6 +10,7 @@ import {
   duplicateProject,
   listProjects,
   updateProjectMeta,
+  type HeroRemixPreset,
   type ProjectMeta,
   type ProjectTemplate,
 } from "@core/projects.ts";
@@ -401,8 +402,8 @@ export function App() {
   );
 
   const handleCreateProject = useCallback(
-    async (name: string, template: ProjectTemplate) => {
-      const { meta, projects: next } = await createProject(name, template);
+    async (name: string, template: ProjectTemplate, remixPreset?: HeroRemixPreset) => {
+      const { meta, projects: next } = await createProject(name, template, remixPreset);
       setProjects(next);
       navigate({ view: "canvas", projectId: meta.id });
     },

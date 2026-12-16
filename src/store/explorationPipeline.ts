@@ -28,7 +28,7 @@ import { checkArtworkText, planLayouts } from "../core/directions.ts";
 import {
   buildLocalDirectionMeta,
   inferSemanticLayoutOrder,
-  inferSemanticMotif,
+  inferSemanticMotifSequence,
   inferSemanticPalette,
   inferSemanticTexture,
   type SemanticPaletteResult,
@@ -323,15 +323,27 @@ export function collectExploreInputs(
   ]
     .filter(Boolean)
     .join(" ");
-  const hasExplicitColorSource = Boolean(pal?.colors?.length || colorAsset?.analyzedColors?.length);
-  const semanticPalette = hasExplicitColorSource ? undefined : inferSemanticPalette(semanticQuery);
+  const inferredSemantic = inferSemanticPalette(semanticQuery);
+  const hasLockedPalette = Boolean(pal?.colors?.length);
+  const hasRefColor = Boolean(colorAsset?.analyzedColors?.length);
+  // Priority: 1. Locked palette node > 2. Explicit user color/style constraint > 3. Reference image color > 4. Genre default > 5. Fallback
+  const useExplicitSemantic = !hasLockedPalette && inferredSemantic.priority === "explicit";
+  const semanticPalette =
+    hasLockedPalette || (hasRefColor && !useExplicitSemantic) ? undefined : inferredSemantic;
   const baseColors = pal?.colors?.length
     ? pal.colors
-    : colorAsset?.analyzedColors?.length
-      ? colorAsset.analyzedColors
-      : semanticPalette!.colors;
+    : useExplicitSemantic
+      ? inferredSemantic.colors
+      : colorAsset?.analyzedColors?.length
+        ? colorAsset.analyzedColors
+        : inferredSemantic.colors;
   const accent =
-    pal?.lockColor || colorAsset?.analyzedLock || semanticPalette?.accent || baseColors[2] || "#8B74FF";
+    pal?.lockColor ||
+    (useExplicitSemantic ? inferredSemantic.accent : undefined) ||
+    colorAsset?.analyzedLock ||
+    semanticPalette?.accent ||
+    baseColors[2] ||
+    "#8B74FF";
   const ratio = gen.ratio || lay?.ratio || compAsset?.analyzedRatio || "3:4";
   const hasLockedOrAnalyzedLayouts = Boolean(
     gen.layouts?.length || lay?.layouts?.length || compAsset?.analyzedLayouts?.length,
@@ -834,12 +846,32 @@ export function buildExploreDirections(params: {
     const iconHueRotate: number | undefined =
       iconColorIntent && !usedImageGen ? iconHueSteps[i % iconHueSteps.length] : undefined;
     const th = themeSets[i % themeSets.length]!;
+    const aiImg = generatedImages[i];
+    const previous = gen.directions?.find((d) => d.label === "ABCD"[i]);
+    if (
+      imageErrors[i] &&
+      previous?.artwork.mode === resolvedMode &&
+      previous.artwork.isAiGeneratedImage
+    ) {
+      return { ...previous, error: imageErrors[i] };
+    }
+    if (imageErrors[i]) return null;
+    const finalImg = aiImg || img;
+    const isColorOnlyExplore = gen.exploreDimension === "palette";
+    const motifSequence = !isVisual && !finalImg ? inferSemanticMotifSequence(semanticQuery) : undefined;
+    const inferredMotif = motifSequence
+      ? isColorOnlyExplore
+        ? motifSequence[0]
+        : motifSequence[i % motifSequence.length]
+      : undefined;
     const localPosterMeta = !isVisual
       ? buildLocalDirectionMeta(
           layKey,
           semanticQuery,
           pal?.name || semanticPalette?.name,
           uniqueMoodTags[0],
+          inferredMotif,
+          isColorOnlyExplore,
         )
       : undefined;
     const info =
@@ -852,18 +884,9 @@ export function buildExploreDirections(params: {
             : localPosterMeta
               ? { name: localPosterMeta.concept, rationale: localPosterMeta.rationale }
               : CONCEPT_INFO[layKey];
-    const aiImg = generatedImages[i];
-    const previous = gen.directions?.find((d) => d.label === "ABCD"[i]);
-    if (
-      imageErrors[i] &&
-      previous?.artwork.mode === resolvedMode &&
-      previous.artwork.isAiGeneratedImage
-    ) {
-      return { ...previous, error: imageErrors[i] };
-    }
-    if (imageErrors[i]) return null;
-    const finalImg = aiImg || img;
-    const inferredMotif = !isVisual && !finalImg ? inferSemanticMotif(semanticQuery) : undefined;
+    const typographyCycle: ArtworkSpec["typography"][] = ["display", "balanced", "compact"];
+    const resolvedTypography =
+      gen.typography || (!isVisual && !isColorOnlyExplore ? typographyCycle[i % typographyCycle.length] : undefined);
     const rawArtwork: ArtworkSpec = {
       mode: resolvedMode,
       visualTreatment: treat,
@@ -877,7 +900,7 @@ export function buildExploreDirections(params: {
       texture: inferredMotif ? inferSemanticTexture(inferredMotif) : undefined,
       visualMotif: inferredMotif,
       layout: layKey,
-      typography: gen.typography,
+      typography: resolvedTypography,
       ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
       bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
       fg: th.fg,

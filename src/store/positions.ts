@@ -1,5 +1,5 @@
-import { computeGroupBounds } from "@core/moodboard.ts";
-import type { CanvasNode } from "@core/types.ts";
+import { computeGroupBounds } from "../core/moodboard.ts";
+import type { CanvasNode } from "../core/types.ts";
 import { selectNodes } from "./graphIndex.ts";
 
 type Position = Pick<CanvasNode, "id" | "x" | "y">;

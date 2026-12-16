@@ -252,3 +252,31 @@ export function findVisibleViewportSlot(
 
   return { x: Math.round(cx), y: Math.round(cy) };
 }
+
+/**
+ * Returns true if any edge of `node` falls outside the comfortable visible viewport area.
+ */
+export function isNodeOutsideViewport(
+  node: Pick<CanvasNode, "kind" | "x" | "y" | "width" | "directions">,
+  pan: [number, number],
+  scale: number,
+  viewportW: number,
+  viewportH: number,
+): boolean {
+  const safeScale = Math.max(0.15, scale || 1);
+  const h = estimatedHeight(node);
+  const left = node.x * safeScale + pan[0];
+  const top = node.y * safeScale + pan[1];
+  const right = (node.x + node.width) * safeScale + pan[0];
+  const bottom = (node.y + h) * safeScale + pan[1];
+  const marginLeft = 80;
+  const marginRight = 32;
+  const marginTop = 68;
+  const marginBottom = 104;
+  return (
+    left < marginLeft ||
+    right > viewportW - marginRight ||
+    top < marginTop ||
+    bottom > viewportH - marginBottom
+  );
+}

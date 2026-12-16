@@ -1,6 +1,7 @@
 import { posterGeometry, type LayoutVariant, type PosterLayout } from "../features/exploration/posterLayouts.ts";
 import { fitLine, titleLines, fontFamily } from "./typography.ts";
 import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
+import { inferSemanticMotif } from "./localSemantics.ts";
 
 export type LayerKey = "bg" | "title" | "sub" | "badge" | "cta";
 export type ExploreMode = "visual" | "poster";
@@ -12,6 +13,10 @@ export type VisualMotif =
   | "vinyl"
   | "neon"
   | "gallery"
+  | "waveform"
+  | "collage"
+  | "kinetic"
+  | "botanical"
   | "abstract";
 export type IconColorMode = "vivid" | "recolor" | "warm" | "cool";
 export type VisualTarget = "auto" | "subject" | "background" | "both";
@@ -91,6 +96,11 @@ export function dimensionsForRatio(ratio: string): [number, number] {
   return [720, 960]; // default 3:4
 }
 
+export interface RenderSvgOptions {
+  /** Include internal direction note (`spec.idea`) inside the poster SVG; false by default for clean delivery files. */
+  includeDesignNote?: boolean;
+}
+
 /**
  * 生成可局部选中（data-layer）且可直接渲染为高清 PNG / SVG 的真实海报矢量图
  */
@@ -98,8 +108,9 @@ export function renderArtworkSvg(
   spec: ArtworkSpec,
   selectedLayer?: LayerKey | null,
   scope?: string,
+  options?: RenderSvgOptions,
 ): string {
-  const markup = renderSvg(spec, selectedLayer);
+  const markup = renderSvg(spec, selectedLayer, options);
   if (!scope) return markup;
   const prefix = scope.replace(/[^a-zA-Z0-9_-]/g, "_") + "_";
   return markup.replace(/( id="|="url\(#)([a-zA-Z0-9_]+)/g, (_, attr, id) => attr + prefix + id);
@@ -108,13 +119,7 @@ export function renderArtworkSvg(
 function resolvePosterMotif(spec: ArtworkSpec): VisualMotif {
   if (spec.visualMotif) return spec.visualMotif;
   const text = `${spec.title || ""} ${spec.sub || ""} ${spec.idea || ""}`;
-  if (/夕阳|日落|落日|海风|沙滩|海蓝|音乐节|吉他|夏夜|海边|演出/.test(text)) return "sunset";
-  if (/剪纸|拼贴|森林|植物|草木|春日|春天|生态|茶|自然|纸艺/.test(text)) return "papercut";
-  if (/出版|杂志|书展|期刊|市集|书店|编辑|特辑|画册/.test(text)) return "editorial";
-  if (/复古|黑胶|咖啡|胶片|爵士|怀旧|烘焙|手作/.test(text)) return "vinyl";
-  if (/赛博|霓虹|科技|电音|未来|AI|数字|先锋|极客|发布会/.test(text)) return "neon";
-  if (/画廊|艺术展|极简|建筑|摄影展|美术馆|当代|奢华/.test(text)) return "gallery";
-  return "abstract";
+  return inferSemanticMotif(text);
 }
 
 function renderProceduralVisual(
@@ -183,6 +188,49 @@ function renderProceduralVisual(
       <rect x="${archX}" y="${y + 34}" width="${archW}" height="${h - 68}" rx="${Math.round(archW / 2)}" fill="${c2}" fill-opacity="0.24" stroke="${fg}" stroke-opacity="0.34" stroke-width="2"/>
       <circle cx="${cx}" cy="${Math.round(y + h * 0.36)}" r="${Math.round(rMain * 0.55)}" fill="${accent}" fill-opacity="0.85"/>
       <line x1="${x + 28}" y1="${y + h - 36}" x2="${x + w - 28}" y2="${y + h - 36}" stroke="${fg}" stroke-opacity="0.25" stroke-width="1.5"/>`;
+  } else if (motif === "waveform") {
+    const barCount = 15;
+    const barGap = Math.max(6, Math.round((w - 64) / barCount));
+    const barW = Math.max(4, Math.round(barGap * 0.48));
+    const heights = [0.22, 0.42, 0.68, 0.35, 0.84, 0.58, 0.92, 0.48, 0.78, 0.62, 0.38, 0.72, 0.5, 0.3, 0.2];
+    const bars = heights
+      .map((ratioH, idx) => {
+        const bh = Math.round(h * 0.56 * ratioH);
+        const bx = x + 32 + idx * barGap;
+        const by = Math.round(cy - bh / 2);
+        const fill = idx % 3 === 1 ? accent : fg;
+        const op = idx % 3 === 1 ? "0.86" : "0.34";
+        return `<rect x="${bx}" y="${by}" width="${barW}" height="${bh}" rx="${Math.round(barW / 2)}" fill="${fill}" fill-opacity="${op}"/>`;
+      })
+      .join("");
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.22"/>
+      <line x1="${x + 24}" y1="${cy}" x2="${x + w - 24}" y2="${cy}" stroke="${fg}" stroke-opacity="0.24" stroke-width="1.5" stroke-dasharray="4 6"/>
+      ${bars}
+      <path d="M ${x + 20} ${Math.round(y + h * 0.8)} C ${Math.round(x + w * 0.3)} ${Math.round(y + h * 0.68)}, ${Math.round(x + w * 0.65)} ${Math.round(y + h * 0.92)}, ${x + w - 20} ${Math.round(y + h * 0.76)}" fill="none" stroke="${accent}" stroke-opacity="0.6" stroke-width="2.5"/>`;
+  } else if (motif === "collage") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.2"/>
+      <polygon points="${x},${y + Math.round(h * 0.14)} ${x + Math.round(w * 0.78)},${y + Math.round(h * 0.04)} ${x + Math.round(w * 0.68)},${y + Math.round(h * 0.52)} ${x},${y + Math.round(h * 0.62)}" fill="${accent}" fill-opacity="0.78"/>
+      <rect x="${Math.round(x + w * 0.34)}" y="${Math.round(y + h * 0.28)}" width="${Math.round(w * 0.54)}" height="${Math.round(h * 0.44)}" rx="6" transform="rotate(-6 ${cx} ${cy})" fill="${bg}" fill-opacity="0.82" stroke="${fg}" stroke-opacity="0.45" stroke-width="2.5"/>
+      <polygon points="${x + Math.round(w * 0.12)},${y + Math.round(h * 0.72)} ${x + Math.round(w * 0.92)},${y + Math.round(h * 0.62)} ${x + Math.round(w * 0.88)},${y + Math.round(h * 0.86)} ${x + Math.round(w * 0.08)},${y + Math.round(h * 0.92)}" fill="${c3}" fill-opacity="0.34"/>
+      <circle cx="${Math.round(x + w * 0.78)}" cy="${Math.round(y + h * 0.22)}" r="${Math.round(rMain * 0.36)}" fill="${fg}" fill-opacity="0.32"/>`;
+  } else if (motif === "kinetic") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.26"/>
+      <polygon points="${x + Math.round(w * 0.08)},${y + h} ${x + Math.round(w * 0.64)},${y} ${x + Math.round(w * 0.82)},${y} ${x + Math.round(w * 0.28)},${y + h}" fill="${accent}" fill-opacity="0.78"/>
+      <polygon points="${x + Math.round(w * 0.36)},${y + h} ${x + Math.round(w * 0.88)},${y} ${x + Math.round(w * 0.96)},${y} ${x + Math.round(w * 0.46)},${y + h}" fill="${fg}" fill-opacity="0.24"/>
+      <polyline points="${x + 36},${Math.round(y + h * 0.34)} ${x + 76},${Math.round(y + h * 0.26)} ${x + 36},${Math.round(y + h * 0.18)}" fill="none" stroke="${fg}" stroke-opacity="0.55" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${x + 68},${Math.round(y + h * 0.34)} ${x + 108},${Math.round(y + h * 0.26)} ${x + 68},${Math.round(y + h * 0.18)}" fill="none" stroke="${accent}" stroke-opacity="0.88" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="${x + 24}" y1="${Math.round(y + h * 0.78)}" x2="${x + w - 24}" y2="${Math.round(y + h * 0.78)}" stroke="${fg}" stroke-opacity="0.32" stroke-width="2"/>`;
+  } else if (motif === "botanical") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.18"/>
+      <rect x="${x + 28}" y="${y + 24}" width="${w - 56}" height="${h - 48}" rx="8" fill="none" stroke="${fg}" stroke-opacity="0.3" stroke-width="1.5"/>
+      <path d="M ${cx} ${y + h - 40} Q ${cx - 18} ${cy} ${cx + 10} ${y + 52}" fill="none" stroke="${fg}" stroke-opacity="0.62" stroke-width="2.5"/>
+      <ellipse cx="${cx - 34}" cy="${Math.round(cy + 16)}" rx="36" ry="18" transform="rotate(-32 ${cx - 34} ${Math.round(cy + 16)})" fill="${accent}" fill-opacity="0.72"/>
+      <ellipse cx="${cx + 38}" cy="${Math.round(cy - 18)}" rx="40" ry="20" transform="rotate(28 ${cx + 38} ${Math.round(cy - 18)})" fill="${c3}" fill-opacity="0.48"/>
+      <ellipse cx="${cx - 26}" cy="${Math.round(cy - 54)}" rx="28" ry="14" transform="rotate(-24 ${cx - 26} ${Math.round(cy - 54)})" fill="${fg}" fill-opacity="0.28"/>`;
   } else {
     shapes = `
       <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.24"/>
@@ -206,7 +254,11 @@ export function artworkDimensions(spec: ArtworkSpec): [number, number] {
     return size;
   return dimensionsForRatio(spec.ratio);
 }
-function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
+function renderSvg(
+  spec: ArtworkSpec,
+  selectedLayer?: LayerKey | null,
+  options?: RenderSvgOptions,
+): string {
   const [W, H] = artworkDimensions(spec);
   const bg = normalizeHex(spec.layerColors?.bg || spec.bg) || "#12162E";
   const fg = safeTextOn(spec.fg || contrastInk(bg), bg);
@@ -224,7 +276,7 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
   const safeSub = spec.sub ? escXml(spec.sub.trim()) : "";
   const safeBadge = spec.badge ? escXml(spec.badge.trim()) : "";
   const safeCta = spec.cta ? escXml(spec.cta.trim()) : "";
-  const safeIdea = spec.idea ? escXml(spec.idea.trim()) : "";
+  const safeIdea = options?.includeDesignNote && spec.idea ? escXml(spec.idea.trim()) : "";
 
   // Pure Visual / Icon Mode: NEVER overlay poster title, sub, badge, or CTA button!
   if (spec.mode === "visual") {

@@ -10,7 +10,10 @@ const field = (labels: string) =>
 const clip = (value?: string) => value?.trim().replace(/^[「“"【]|[」”"】]$/g, "").trim() || undefined;
 
 const NON_PLACE_PREFIX =
-  /^(?:要求|希望|需要|想要|风格|配色|颜色|色调|主视觉|画面|元素|按钮|行动按钮|角标|主?标题|副标题|不要|避免|禁止|做成|设计|生成|画|出|制作|海报|报名卡|邀请函|适合|面向|突出|强调|保留|使用|采用|融入|整体|偏向|偏|主打|核心|文案|CTA)/i;
+  /^(?:要求|希望|需要|想要|风格|配色|颜色|色调|主视觉|画面|元素|按钮|行动按钮|角标|主?标题|副标题|不要|避免|禁止|做成|设计|生成|画|出|制作|海报|报名卡|邀请函|适合|面向|突出|强调|保留|使用|采用|融入|整体|偏向|偏|主打|核心|文案|CTA|限额|限量|仅限|名额|人数|门票|票价|早鸟|费用|免费|收费)/i;
+
+const NON_PLACE_CONTENT =
+  /(?:为主|配色|色系|色调|极简|黑白|黑底|白底|白字|黑字|黑金|霓虹|赛博|国潮|复古|剪纸|拼贴|留白|限额\s*\d|限量\s*\d|仅限\s*\d|\d+\s*人(?:以内|限定|封顶)?|\d+\s*元|免费(?:参加|参与|入场|开放)|(?:粉色|粉红|红色|蓝色|绿色|黄色|橙色|橘红|海蓝|紫色|金色|冷色|暖色|彩色)(?:为主|基调|风格|调性|背景)?$)/i;
 
 const NATURAL_CTA =
   /(立即报名|免费报名|马上报名|扫码报名|立即预约|免费预约|预约席位|立即购票|立即抢票|马上参加|立即参与|立即领取|查看详情)/;
@@ -22,69 +25,118 @@ function cleanPlaceCandidate(raw?: string): string | undefined {
     .trim();
   if (!cleaned || cleaned.length < 2 || cleaned.length > 16) return undefined;
   if (NON_PLACE_PREFIX.test(cleaned)) return undefined;
+  if (NON_PLACE_CONTENT.test(cleaned)) return undefined;
   if (NATURAL_CTA.test(cleaned)) return undefined;
   if (/^\d{1,2}[:：]\d{2}$/.test(cleaned)) return undefined;
   return cleaned;
 }
 
-export function extractBriefFacts(text: string): LockedFacts {
-  const facts: LockedFacts = {};
+const WEEKDAY_PART =
+  "(?:\\s*[（(]?(?:周[一二三四五六日天]|星期[一二三四五六日天])[）)]?)?";
+const TIME_CLOCK_PART =
+  "(?:上午|下午|晚上|晚|早|早上|傍晚|中午|凌晨)?\\s*(?:\\d{1,2}\\s*[:：]\\s*\\d{2}(?:\\s*[-~～至到]\\s*(?:上午|下午|晚上|晚)?\\s*\\d{1,2}\\s*[:：]\\s*\\d{2})?|\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?(?:\\s*[-~～至到]\\s*(?:上午|下午|晚上|晚)?\\s*\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?)?)";
+const DATE_RANGE_END_PART =
+  "(?:\\s*(?:至|到|[-~～])\\s*(?:\\d{4}\\s*[年./-]\\s*)?(?:\\d{1,2}\\s*[月./-]\\s*)?\\d{1,2}\\s*[日号]?)?";
+
+// Order matters: match full 4-digit year dates (YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD, YYYY年M月D日)
+// BEFORE short M/D or M-D patterns so `2027-03-06` is never truncated to `27-03`.
+const FULL_DATE_PATTERN = new RegExp(
+  `(?:\\d{4}\\s*年\\s*\\d{1,2}\\s*月\\s*\\d{1,2}\\s*[日号]?|\\d{4}\\s*[-/.]\\s*\\d{1,2}\\s*[-/.]\\s*\\d{1,2}|(?<!\\d)\\d{1,2}\\s*月\\s*\\d{1,2}\\s*[日号]?|(?<!\\d)\\d{1,2}\\s*[./-]\\s*\\d{1,2}(?!\\s*[./-]\\s*\\d))${DATE_RANGE_END_PART}${WEEKDAY_PART}(?:\\s*${TIME_CLOCK_PART})?`,
+);
+
+export interface ExtractedBriefParts {
+  title?: string;
+  date?: string;
+  time?: string;
+  dateTime?: string;
+  place?: string;
+  sub?: string;
+  badge?: string;
+  cta?: string;
+}
+
+export function extractBriefParts(text: string): ExtractedBriefParts {
+  const parts: ExtractedBriefParts = {};
   const sub = text.match(field("副标题"));
   const title = text.replace(/副标题/g, "").match(field("主标题|标题|活动名称?|名称|主题"));
   const cta = text.match(field("行动按钮|按钮(?:文案)?|CTA"));
   const badge = text.match(field("角标|标签|期号"));
-  facts.title = clip(title?.[1] ?? title?.[2]);
-  facts.cta = clip(cta?.[1] ?? cta?.[2]);
-  facts.badge = clip(badge?.[1] ?? badge?.[2]);
-  facts.sub = clip(sub?.[1] ?? sub?.[2]);
-  if (!facts.sub) {
-    const dateMatch = text.match(
-      /(?:\d{4}\s*年\s*)?\d{1,2}\s*[月./-]\s*\d{1,2}\s*[日号]?(?:\s*(?:周[一二三四五六日天]|星期[一二三四五六日天]))?(?:\s*(?:上午|下午|晚上|晚)?\s*\d{1,2}\s*[:：]\s*\d{2}(?:\s*[-~～]\s*\d{1,2}\s*[:：]\s*\d{2})?)?/,
+  parts.title = clip(title?.[1] ?? title?.[2]);
+  parts.cta = clip(cta?.[1] ?? cta?.[2]);
+  parts.badge = clip(badge?.[1] ?? badge?.[2]);
+
+  const dateMatch = text.match(FULL_DATE_PATTERN);
+  const labeledTime = text.match(/(?:时间|日期)\s*(?:为|是|[：:])\s*([^，,。；;\n]{2,28})/)?.[1];
+  const rawDateTime = (dateMatch?.[0] || labeledTime)?.replace(/\s+/g, " ").trim();
+  if (rawDateTime) {
+    parts.dateTime = rawDateTime;
+    const timeTail = rawDateTime.match(new RegExp(`(${TIME_CLOCK_PART})$`))?.[1]?.trim();
+    if (timeTail && rawDateTime.length > timeTail.length) {
+      parts.time = timeTail;
+      parts.date = rawDateTime.slice(0, rawDateTime.length - timeTail.length).trim();
+    } else {
+      parts.date = rawDateTime;
+    }
+  }
+
+  let place =
+    cleanPlaceCandidate(
+      text.match(/(?:地点|地址|场馆|场地|位置)\s*(?:为|是|在|[：:])\s*([^，,。；;/|\n]{2,16})/)?.[1],
+    ) ??
+    cleanPlaceCandidate(
+      text.match(/(?:地点|地址|场馆|场地|位置)\s+([^，,。；;/|\n]{2,16})/)?.[1],
+    ) ??
+    cleanPlaceCandidate(
+      text.match(/(?:^|[\s，,。·•/])在\s*([^，,。；;！!？?/|\n在]{2,14}?)(?:集合|举行|举办|开展|开演|开幕|[，,。；;/|\n]|$)/)?.[1],
+    ) ??
+    cleanPlaceCandidate(
+      text.match(/[·•]\s*([^，,。；;/|\n·•]{2,14}?)(?:集合|举行|举办|开展|开演|开幕)/)?.[1],
     );
-    const labeledTime = text.match(/(?:时间|日期)\s*(?:为|是|[：:])\s*([^，,。；;\n]{2,20})/)?.[1];
-    const date = (dateMatch?.[0] || labeledTime)?.replace(/\s+/g, " ").trim();
 
-    let place =
-      cleanPlaceCandidate(
-        text.match(/(?:地点|地址|场馆|场地|位置)\s*(?:为|是|在|[：:])\s*([^，,。；;/|\n]{2,16})/)?.[1],
-      ) ??
-      cleanPlaceCandidate(
-        text.match(/(?:地点|地址|场馆|场地|位置)\s+([^，,。；;/|\n]{2,16})/)?.[1],
-      ) ??
-      cleanPlaceCandidate(
-        text.match(/(?:^|[\s，,。·•/])在\s*([^，,。；;！!？?/|\n在]{2,14}?)(?:集合|举行|举办|开展|开演|开幕|[，,。；;/|\n]|$)/)?.[1],
-      ) ??
-      cleanPlaceCandidate(
-        text.match(/[·•]\s*([^，,。；;/|\n·•]{2,14}?)(?:集合|举行|举办|开展|开演|开幕)/)?.[1],
-      );
-
-    // Support natural comma/space/newline-separated location right after date/time,
-    // e.g. "8月16日 19:30，青岛金沙滩" or "8月16日 19:30 / 青岛金沙滩 / 立即购票"
-    if (!place && dateMatch && dateMatch.index !== undefined) {
-      const afterDate = text.slice(dateMatch.index + dateMatch[0].length);
-      const naturalFollow = afterDate.match(/^\s*[，,、·•/|\n\s]\s*([^，,。；;！!？?/|\n]{2,16})/)?.[1];
-      place = cleanPlaceCandidate(naturalFollow);
-    }
-
-    // Fallback: capture explicit Chinese landmark phrases anywhere in the brief (e.g. "青岛金沙滩", "佘山天文台")
-    if (!place) {
-      const landmark = text.match(
-        /([\u4e00-\u9fa5A-Za-z0-9]{2,10}(?:沙滩|海滩|公园|广场|美术馆|博物馆|书店|书局|园区|中心|剧场|剧院|礼堂|展馆|空间|天台|草坪|天文台|码头|大厅|会展|文化馆|艺术区|文创园|创意园))/,
-      )?.[1];
-      place = cleanPlaceCandidate(landmark);
-    }
-
-    const parts = [date, place].filter(Boolean);
-    if (parts.length) facts.sub = parts.join(" · ");
+  // Support natural comma/space/newline-separated location right after date/time,
+  // e.g. "8月16日 19:30，青岛金沙滩" or "8月16日 19:30 / 青岛金沙滩 / 立即购票"
+  if (!place && dateMatch && dateMatch.index !== undefined) {
+    const afterDate = text.slice(dateMatch.index + dateMatch[0].length);
+    const naturalFollow = afterDate.match(/^\s*[，,、·•/|\n\s]\s*([^，,。；;！!？?/|\n]{2,16})/)?.[1];
+    place = cleanPlaceCandidate(naturalFollow);
   }
-  if (!facts.cta) {
+
+  // Fallback: capture explicit Chinese landmark phrases anywhere in the brief (e.g. "青岛金沙滩", "佘山天文台")
+  if (!place) {
+    const landmark = text.match(
+      /([\u4e00-\u9fa5A-Za-z0-9]{2,10}(?:沙滩|海滩|公园|广场|美术馆|博物馆|书店|书局|园区|中心|剧场|剧院|礼堂|展馆|空间|天台|草坪|天文台|码头|大厅|会展|文化馆|艺术区|文创园|创意园))/,
+    )?.[1];
+    place = cleanPlaceCandidate(landmark);
+  }
+  parts.place = place;
+
+  const explicitSub = clip(sub?.[1] ?? sub?.[2]);
+  if (explicitSub) {
+    parts.sub = explicitSub;
+  } else {
+    const subParts = [parts.dateTime, parts.place].filter(Boolean);
+    if (subParts.length) parts.sub = subParts.join(" · ");
+  }
+
+  if (!parts.cta) {
     const naturalCta = text.match(NATURAL_CTA)?.[1];
-    if (naturalCta) facts.cta = naturalCta;
+    if (naturalCta) parts.cta = naturalCta;
   }
-  if (!facts.title) {
+  if (!parts.title) {
     const quoted = text.match(/[「“"【](.+?)[」”"】]/)?.[1];
-    if (quoted && quoted !== facts.cta && quoted !== facts.badge) facts.title = clip(quoted);
+    if (quoted && quoted !== parts.cta && quoted !== parts.badge) parts.title = clip(quoted);
   }
+  return parts;
+}
+
+export function extractBriefFacts(text: string): LockedFacts {
+  const parts = extractBriefParts(text);
+  const facts: LockedFacts = {
+    title: parts.title,
+    sub: parts.sub,
+    badge: parts.badge,
+    cta: parts.cta,
+  };
   for (const key of Object.keys(facts) as (keyof LockedFacts)[])
     if (!facts[key]) delete facts[key];
   return facts;
@@ -163,14 +215,35 @@ export function checkExportLockedFacts(
   if (!artwork || artwork.mode === "visual") return { draftLabel: "", missing: [] };
 
   const brief = upstream.find((n) => n.kind === "brief");
+  let sourceDir = dir;
+  if (!sourceDir && node.kind === "mix") {
+    const copyKey = node.mixPicks?.copy;
+    if (copyKey?.startsWith("gen:")) {
+      const parts = copyKey.split(":");
+      const srcNodeId = Number(parts[1]);
+      const srcDirId = parts.slice(2).join(":");
+      const copyNode = upstream.find((n) => n.id === srcNodeId);
+      sourceDir =
+        copyNode?.directions?.find((d) => d.id === srcDirId) ??
+        copyNode?.directions?.[copyNode.keepIdx ?? 0] ??
+        copyNode?.directions?.[0];
+    }
+    if (!sourceDir) {
+      const genUp = upstream.find((n) => n.kind === "generate" && n.directions?.length);
+      sourceDir = genUp?.directions?.[genUp.keepIdx ?? 0] ?? genUp?.directions?.[0];
+    }
+  } else if (!sourceDir && node.kind === "edit") {
+    const genUp = upstream.find((n) => n.kind === "generate" && n.directions?.length);
+    sourceDir = genUp?.directions?.[genUp.keepIdx ?? 0] ?? genUp?.directions?.[0];
+  }
   const lockedFacts = {
     ...(brief?.lockedFacts ?? {}),
-    ...(dir?.locks?.lockedFacts ?? {}),
+    ...(sourceDir?.locks?.lockedFacts ?? {}),
   };
   const lockedSnippets = [
     ...new Set([
       ...(brief?.lockedSnippets ?? []),
-      ...(dir?.locks?.lockedSnippets ?? []),
+      ...(sourceDir?.locks?.lockedSnippets ?? []),
     ]),
   ];
   const draftLabel = dir

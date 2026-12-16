@@ -5,6 +5,9 @@ import { imageInstruction, inferScope, isPageStructureChangeRequest } from "../s
 import {
   adaptChatPayload,
   clearRejectedParamsCache,
+  extractOpenRouterImage,
+  isChatImageModel,
+  supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
 import {
   AI_PRESETS,
@@ -540,4 +543,24 @@ test("complete user intent taxonomy classifies add/remove/replace/retouch/camera
     assert.equal(res.category, expectedCategory, `category mismatch for: ${text}`);
     assert.equal(needsVisual(text), expectedTask !== "poster", `needsVisual mismatch for: ${text}`);
   }
+});
+
+test("Gemini chat-image models on gateways support multi-image refs and extract multi_mod_content", () => {
+  assert.equal(isChatImageModel("https://aihubmix.com/v1", "gemini-3-pro-image"), true);
+  assert.equal(isChatImageModel("https://aihubmix.com/v1", "gemini-3.1-flash-image"), true);
+  assert.equal(isChatImageModel("https://aihubmix.com/v1", "gpt-image-1"), false);
+  assert.equal(supportsMultiImageModel("https://aihubmix.com/v1", "gemini-3-pro-image"), true);
+  const extracted = extractOpenRouterImage({
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          multi_mod_content: [
+            { inline_data: { mime_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" } },
+          ],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(extracted, { b64_json: "iVBORw0KGgoAAAANSUhEUg==" });
 });

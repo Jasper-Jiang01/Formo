@@ -255,6 +255,7 @@ export const useCanvasStore = create<CanvasState>()(
         hydrated: false,
         loading: false,
         promptFocusTick: 0,
+        lastAddedNode: null,
         editingNodeId: null,
         pendingEdit: null,
         saveError: null,
@@ -638,6 +639,7 @@ export const useCanvasStore = create<CanvasState>()(
             ...pushHistory(),
             nodes: [...nodes, base],
             selectedIds: [id],
+            lastAddedNode: { id, seq: (get().lastAddedNode?.seq ?? 0) + 1 },
             drawerOpen: false,
           });
           notify(`已添加「${NODE_META[kind].label}」节点`);

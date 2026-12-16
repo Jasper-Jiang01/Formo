@@ -79,6 +79,7 @@ export interface CanvasState {
   hydrated: boolean;
   loading: boolean;
   promptFocusTick: number;
+  lastAddedNode: { id: number; seq: number } | null;
   editingNodeId: number | null;
   pendingEdit: (CanvasNode & { parentId: number }) | null;
   saveError: string | null;

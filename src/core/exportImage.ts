@@ -1,5 +1,10 @@
 import { makeBlob } from "./assetStorage.ts";
-import { artworkDimensions, renderArtworkSvg, type ArtworkSpec } from "./posterSvg.ts";
+import {
+  artworkDimensions,
+  renderArtworkSvg,
+  type ArtworkSpec,
+  type RenderSvgOptions,
+} from "./posterSvg.ts";
 import type { DirectionItem } from "./types.ts";
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -39,8 +44,8 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
   }
 }
 
-export async function editableSvg(spec: ArtworkSpec) {
-  const markup = renderArtworkSvg(await ensureInlineImage(spec), null);
+export async function editableSvg(spec: ArtworkSpec, options?: RenderSvgOptions) {
+  const markup = renderArtworkSvg(await ensureInlineImage(spec), null, undefined, options);
   let cleaned = markup
     .replaceAll(' style="cursor:pointer"', "")
     .replace(/data-layer="(bg|title|sub|badge|cta)"/g, 'id="altera-$1"');
@@ -76,8 +81,9 @@ export async function copyArtworkSvg(spec: ArtworkSpec) {
 export async function exportArtworkAsSvg(
   spec: ArtworkSpec,
   baseName = "formo-design",
+  options?: RenderSvgOptions,
 ): Promise<void> {
-  const svgMarkup = await editableSvg(spec);
+  const svgMarkup = await editableSvg(spec, options);
   const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
   triggerDownload(blob, `${baseName}.svg`);
 }
@@ -132,6 +138,7 @@ export async function exportArtworkAsPng(
   spec: ArtworkSpec,
   baseName = "formo-design",
   scale = 2,
+  options?: RenderSvgOptions,
 ): Promise<void> {
   if (
     spec.mode === "visual" &&
@@ -142,7 +149,7 @@ export async function exportArtworkAsPng(
     return;
   }
   const inlined = await ensureInlineImage(spec);
-  const svgMarkup = renderArtworkSvg(inlined, null);
+  const svgMarkup = renderArtworkSvg(inlined, null, undefined, options);
   const [W, H] = artworkDimensions(inlined);
 
   const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
@@ -315,6 +322,6 @@ export async function exportReviewPosterPng(
   const pngBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("评审图编码失败"))), "image/png");
   });
-  const slug = projectName.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "altera";
+  const slug = projectName.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "formo";
   triggerDownload(pngBlob, `${slug}-review-board.png`);
 }
