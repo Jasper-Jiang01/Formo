@@ -118,7 +118,19 @@ export function NodeFrame({
           if (active && active.matches("input, textarea, [contenteditable='true']")) {
             active.blur();
           }
-          if (!selected && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.button === 0) {
+          // Do not trigger a synchronous selection re-render when the user is clicking
+          // an interactive button/control inside an unselected node, so first-click executes immediately.
+          const isInteractiveControl = Boolean(
+            target?.closest("button, a, [role='button'], [role='menuitem'], select, label"),
+          );
+          if (
+            !isInteractiveControl &&
+            !selected &&
+            !e.shiftKey &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            e.button === 0
+          ) {
             selectNode(node.id);
           }
         }

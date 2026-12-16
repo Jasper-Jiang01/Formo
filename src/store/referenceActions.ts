@@ -1,4 +1,5 @@
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
+import { placeNonOverlappingBatch } from "@core/canvasAlignment.ts";
 import { collectAsset, createLocalAssetRepository } from "@core/assetRepository.ts";
 import { rasterizeArtworkToDataUrl } from "@core/exportImage.ts";
 import { fetchExternalWebAsset } from "@core/webAssetImport.ts";
@@ -718,34 +719,24 @@ export function createReferenceActions(context: ActionContext): Actions {
       if (!count) return notify(message || "请选择图片");
       const first = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const origin = "x" in target ? target : { x: board!.x + board!.width + 32, y: board!.y };
-      const additions: CanvasNode[] = [];
-      let cursorX = origin.x;
-      let cursorY = origin.y;
-      let rowMaxH = 0;
-      for (let i = 0; i < loose.length; i++) {
-        const image = loose[i]!;
-        if (i > 0 && i % 3 === 0) {
-          cursorX = origin.x;
-          cursorY += Math.max(420, rowMaxH) + 40;
-          rowMaxH = 0;
-        }
+      const batchMetrics = loose.map((image) => {
         const cardW = computeAssetCardWidth(image.analyzedSize);
         const aspectH =
           image.analyzedSize && image.analyzedSize[0] > 0 && image.analyzedSize[1] > 0
-            ? Math.round((cardW * image.analyzedSize[1]) / image.analyzedSize[0]) + 84
-            : 420;
-        additions.push({
-          ...image,
-          id: first + i,
-          kind: "asset",
-          role: "只作参考",
-          width: cardW,
-          x: cursorX,
-          y: cursorY,
-        });
-        cursorX += cardW + 32;
-        rowMaxH = Math.max(rowMaxH, aspectH);
-      }
+            ? Math.round((cardW * image.analyzedSize[1]) / image.analyzedSize[0]) + 140
+            : 460;
+        return { width: cardW, height: aspectH };
+      });
+      const placedPositions = placeNonOverlappingBatch(nodes, batchMetrics, origin);
+      const additions: CanvasNode[] = loose.map((image, i) => ({
+        ...image,
+        id: first + i,
+        kind: "asset",
+        role: "只作参考",
+        width: batchMetrics[i]!.width,
+        x: placedPositions[i]!.x,
+        y: placedPositions[i]!.y,
+      }));
       set({
         ...pushHistory(),
         nodes: [

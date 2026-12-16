@@ -132,3 +132,43 @@ test("findVisibleViewportSlot always spawns new nodes inside the visible screen 
   assert.ok(screenRight <= vw - 30, `expected right <= ${vw - 30}, got ${screenRight}`);
   assert.ok(screenBottom <= vh - 100, `expected bottom <= ${vh - 100}, got ${screenBottom}`);
 });
+
+test("findVisibleViewportSlot never overlaps existing cards when viewport is packed after auto-layout", async () => {
+  const { estimatedHeight, findVisibleViewportSlot } = await import("../src/store/graphHelpers.ts");
+  const { computeAutoLayout } = await import("../src/core/canvasAlignment.ts");
+  const nodes: CanvasNode[] = [
+    { id: 1, kind: "asset", x: 0, y: 0, width: 320, name: "ref-1", analyzedRatio: "3:4" },
+    { id: 2, kind: "asset", x: 0, y: 0, width: 320, name: "ref-2", analyzedRatio: "3:4" },
+    { id: 3, kind: "asset", x: 0, y: 0, width: 320, name: "ref-3", analyzedRatio: "3:4" },
+    { id: 4, kind: "generate", x: 0, y: 0, width: 668, status: "ready" },
+  ];
+  const edges = [
+    { from: 1, to: 4 },
+    { from: 2, to: 4 },
+    { from: 3, to: 4 },
+  ];
+  const laid = computeAutoLayout(nodes, edges);
+  const laidNodes = nodes.map((n) => {
+    const pos = laid.find((u) => u.id === n.id)!;
+    return { ...n, x: pos.x, y: pos.y };
+  });
+
+  // Simulate tight viewport fitted around the auto-laid-out nodes
+  const width = 360;
+  const height = estimatedHeight({ kind: "mix", width });
+  const slot = findVisibleViewportSlot(laidNodes, [0, 0], 1, 1280, 760, width, height);
+
+  for (const existing of laidNodes) {
+    const eh = estimatedHeight(existing);
+    const overlaps =
+      slot.x < existing.x + existing.width &&
+      existing.x < slot.x + width &&
+      slot.y < existing.y + eh &&
+      existing.y < slot.y + height;
+    assert.equal(
+      overlaps,
+      false,
+      `new node at (${slot.x}, ${slot.y}, ${width}x${height}) overlapped node ${existing.id} at (${existing.x}, ${existing.y}, ${existing.width}x${eh})`,
+    );
+  }
+});

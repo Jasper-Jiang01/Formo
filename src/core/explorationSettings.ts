@@ -85,8 +85,8 @@ export function constrainDirection(
       artwork.fg === art.fg && JSON.stringify(artwork.layerColors) === JSON.stringify(art.layerColors ?? {});
     const hint = unchanged ? " · 可见颜色已锁定" :
       similarPalette(art, artwork) ? " · 底色和强调色与原版接近" : "";
-    return variant(artwork, "配色 · " + artwork.bg,
-      "保留构图、文案和图片，仅调整未锁定颜色" + warning + hint);
+    return variant(artwork, "配色变体 · " + artwork.bg,
+      "仅色彩变化（配色变体），保留构图、文案和图片，仅调整未锁定颜色" + warning + hint);
   }
   const order = layouts.filter((key) => key !== art.layout);
   if (level === "bold") order.reverse();

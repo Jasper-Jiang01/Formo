@@ -115,13 +115,24 @@ export function chooseNode(
 }
 
 // Rough on-canvas height. Image cards grow with their ratio; text cards stay compact.
-export function estimatedHeight(n: Pick<CanvasNode, "kind" | "height" | "artwork" | "analyzedRatio" | "width">) {
-  if (n.kind === "generate") return 520;
+export function estimatedHeight(
+  n: Pick<CanvasNode, "kind" | "height" | "artwork" | "analyzedRatio" | "analyzedSize" | "width">,
+) {
+  if (n.kind === "generate") return 580;
+  if (n.kind === "mix") return 480;
   if (n.kind === "style" && n.height) return n.height;
-  const ratio = n.artwork?.ratio || n.analyzedRatio || (n.kind === "asset" ? "1:1" : "");
-  const [w, h] = ratio.split(":").map(Number);
-  const media = w && h ? (n.width * h) / w : 0;
-  return Math.max(n.kind === "edit" || n.kind === "asset" ? 300 : 260, media + 140);
+  if (n.kind === "brief") return 340;
+  if (n.kind === "palette") return 300;
+  const w = n.width || 320;
+  let media = 0;
+  if (n.analyzedSize && n.analyzedSize[0] > 0 && n.analyzedSize[1] > 0) {
+    media = Math.round((w * n.analyzedSize[1]) / n.analyzedSize[0]);
+  } else {
+    const ratio = n.artwork?.ratio || n.analyzedRatio || (n.kind === "asset" ? "1:1" : "");
+    const [rw, rh] = ratio.split(":").map(Number);
+    media = rw && rh ? Math.round((w * rh) / rw) : 0;
+  }
+  return Math.max(n.kind === "edit" || n.kind === "asset" ? 320 : 280, media + 140);
 }
 
 // Use the same rectangle search as the original branch engine, with card heights
@@ -188,9 +199,10 @@ export function findVisibleViewportSlot(
   const cx = clamp((visLeft + visRight - width) / 2, minX, maxX);
   const cy = clamp((visTop + visBottom - height) / 2, minY, maxY);
 
-  const gap = 24;
+  const freeNodes = nodes.filter((n) => n.groupId == null);
+  const gap = 28;
   const collides = (x: number, y: number) =>
-    nodes.some(
+    freeNodes.some(
       (n) =>
         x < n.x + n.width + gap &&
         n.x < x + width + gap &&
@@ -201,7 +213,7 @@ export function findVisibleViewportSlot(
   // Spiral search inside visible bounds starting from viewport center
   const stepX = Math.max(48, Math.round(width * 0.35));
   const stepY = Math.max(44, Math.round(height * 0.3));
-  const maxRing = 5;
+  const maxRing = 6;
   for (let ring = 0; ring <= maxRing; ring++) {
     for (let dx = -ring; dx <= ring; dx++) {
       for (let dy = -ring; dy <= ring; dy++) {
@@ -216,10 +228,27 @@ export function findVisibleViewportSlot(
     }
   }
 
-  // Viewport is packed: place near center with a subtle cascade offset, strictly clamped on-screen
-  const offset = (nodes.length % 5) * 28;
-  return {
-    x: Math.round(clamp(cx + offset - 40, minX, maxX)),
-    y: Math.round(clamp(cy + offset - 40, minY, maxY)),
-  };
+  // Viewport is densely packed (e.g. right after auto-layout):
+  // Never overlap existing cards—place cleanly adjacent to the occupied cluster.
+  if (freeNodes.length > 0) {
+    const minNodeX = Math.min(...freeNodes.map((n) => n.x));
+    const minNodeY = Math.min(...freeNodes.map((n) => n.y));
+    const maxNodeX = Math.max(...freeNodes.map((n) => n.x + n.width));
+    const maxNodeY = Math.max(...freeNodes.map((n) => n.y + estimatedHeight(n)));
+    const perimeterCandidates = [
+      { x: Math.round(maxNodeX + gap + 24), y: Math.round(clamp(cy, minNodeY, maxNodeY)) },
+      { x: Math.round(clamp(cx, minNodeX, maxNodeX)), y: Math.round(maxNodeY + gap + 24) },
+      { x: Math.round(minNodeX), y: Math.round(maxNodeY + gap + 24) },
+      { x: Math.round(maxNodeX + gap + 24), y: Math.round(minNodeY) },
+    ];
+    for (const cand of perimeterCandidates) {
+      if (!collides(cand.x, cand.y)) return cand;
+    }
+    return {
+      x: Math.round(minNodeX),
+      y: Math.round(freeSlot(freeNodes, minNodeX, maxNodeY + gap + 24, width, height)),
+    };
+  }
+
+  return { x: Math.round(cx), y: Math.round(cy) };
 }

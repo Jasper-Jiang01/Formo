@@ -24,7 +24,15 @@ import {
 } from "./graphHelpers.ts";
 import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan, type ReferencePhoto } from "../core/references.ts";
-import { planLayouts } from "../core/directions.ts";
+import { checkArtworkText, planLayouts } from "../core/directions.ts";
+import {
+  buildLocalDirectionMeta,
+  inferSemanticLayoutOrder,
+  inferSemanticMotif,
+  inferSemanticPalette,
+  inferSemanticTexture,
+  type SemanticPaletteResult,
+} from "../core/localSemantics.ts";
 import {
   visualPlan,
   visualRequest,
@@ -265,6 +273,8 @@ export interface ExploreInputs {
   photos: ReferencePhoto[];
   baseColors: string[];
   accent: string;
+  semanticPalette?: SemanticPaletteResult;
+  semanticQuery: string;
   ratio: string;
   layoutSequence: ArtworkSpec["layout"][];
   resolvedMode: "visual" | "poster";
@@ -304,14 +314,31 @@ export function collectExploreInputs(
 
   const { color: colorAsset, composition: compAsset, moods, photos, refs: planRefs } =
     referencePlan(upstream);
+  const semanticQuery = [
+    brief?.title,
+    brief?.text,
+    gen.note,
+    ...(style?.tags || []),
+    ...moods,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const hasExplicitColorSource = Boolean(pal?.colors?.length || colorAsset?.analyzedColors?.length);
+  const semanticPalette = hasExplicitColorSource ? undefined : inferSemanticPalette(semanticQuery);
   const baseColors = pal?.colors?.length
     ? pal.colors
     : colorAsset?.analyzedColors?.length
       ? colorAsset.analyzedColors
-      : ["#12162E", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"];
-  const accent = pal?.lockColor || colorAsset?.analyzedLock || baseColors[2] || "#8B74FF";
+      : semanticPalette!.colors;
+  const accent =
+    pal?.lockColor || colorAsset?.analyzedLock || semanticPalette?.accent || baseColors[2] || "#8B74FF";
   const ratio = gen.ratio || lay?.ratio || compAsset?.analyzedRatio || "3:4";
-  const layoutSequence = allowedLayouts(gen, lay, compAsset?.analyzedLayouts);
+  const hasLockedOrAnalyzedLayouts = Boolean(
+    gen.layouts?.length || lay?.layouts?.length || compAsset?.analyzedLayouts?.length,
+  );
+  const layoutSequence = hasLockedOrAnalyzedLayouts
+    ? allowedLayouts(gen, lay, compAsset?.analyzedLayouts)
+    : inferSemanticLayoutOrder(semanticQuery);
 
   if (
     !gen.note?.trim() &&
@@ -371,6 +398,8 @@ export function collectExploreInputs(
       photos,
       baseColors,
       accent,
+      semanticPalette,
+      semanticQuery,
       ratio,
       layoutSequence,
       resolvedMode,
@@ -701,6 +730,8 @@ export function buildExploreDirections(params: {
     main,
     baseColors,
     accent,
+    semanticPalette,
+    semanticQuery,
     ratio,
     layoutSequence,
     resolvedMode,
@@ -718,27 +749,28 @@ export function buildExploreDirections(params: {
   } = inputs;
 
   const usedImageGen = generatedImages.some(Boolean);
-  const themeSets: { bg: string; fg: string; accent: string; colors: string[] }[] = [
-    { bg: baseColors[0] || "#12162E", fg: "#F5F7FF", accent, colors: baseColors },
-    {
-      bg: baseColors[4] || "#FFF1DA",
-      fg: baseColors[0] || "#18181B",
-      accent,
-      colors: baseColors,
-    },
-    {
-      bg: baseColors[1] || "#102320",
-      fg: "#F4F7FA",
-      accent: pal?.lockColor || baseColors[3] || accent,
-      colors: baseColors,
-    },
-    {
-      bg: "#1A1724",
-      fg: "#F8F7FC",
-      accent,
-      colors: baseColors,
-    },
-  ];
+  const themeSets: { bg: string; fg: string; accent: string; colors: string[] }[] =
+    semanticPalette?.themes ?? [
+      { bg: baseColors[0] || "#12162E", fg: "#F5F7FF", accent, colors: baseColors },
+      {
+        bg: baseColors[4] || "#FFF1DA",
+        fg: baseColors[0] || "#18181B",
+        accent,
+        colors: baseColors,
+      },
+      {
+        bg: baseColors[1] || "#102320",
+        fg: "#F4F7FA",
+        accent: pal?.lockColor || baseColors[3] || accent,
+        colors: baseColors,
+      },
+      {
+        bg: "#1A1724",
+        fg: "#F8F7FC",
+        accent,
+        colors: baseColors,
+      },
+    ];
 
   const treatmentSequence: VisualTreatment[] = ["clean", "glass", "matte", "duotone"];
   const iconColorSequence: IconColorMode[] = ["vivid", "recolor", "warm", "cool"];
@@ -802,6 +834,14 @@ export function buildExploreDirections(params: {
     const iconHueRotate: number | undefined =
       iconColorIntent && !usedImageGen ? iconHueSteps[i % iconHueSteps.length] : undefined;
     const th = themeSets[i % themeSets.length]!;
+    const localPosterMeta = !isVisual
+      ? buildLocalDirectionMeta(
+          layKey,
+          semanticQuery,
+          pal?.name || semanticPalette?.name,
+          uniqueMoodTags[0],
+        )
+      : undefined;
     const info =
       iconHueRotate !== undefined
         ? iconHueLabels[i % iconHueLabels.length]!
@@ -809,7 +849,9 @@ export function buildExploreDirections(params: {
           ? ICON_COLOR_INFO[iconColorMode]
           : isVisual
             ? VISUAL_TREATMENT_INFO[treat]
-            : CONCEPT_INFO[layKey];
+            : localPosterMeta
+              ? { name: localPosterMeta.concept, rationale: localPosterMeta.rationale }
+              : CONCEPT_INFO[layKey];
     const aiImg = generatedImages[i];
     const previous = gen.directions?.find((d) => d.label === "ABCD"[i]);
     if (
@@ -821,6 +863,35 @@ export function buildExploreDirections(params: {
     }
     if (imageErrors[i]) return null;
     const finalImg = aiImg || img;
+    const inferredMotif = !isVisual && !finalImg ? inferSemanticMotif(semanticQuery) : undefined;
+    const rawArtwork: ArtworkSpec = {
+      mode: resolvedMode,
+      visualTreatment: treat,
+      visualTarget: effectiveTarget,
+      nativeSize: sizes[i],
+      quality: reports[i],
+      isAiGeneratedImage: Boolean(aiImg),
+      iconColorMode: aiImg ? undefined : iconColorMode,
+      iconTint: !aiImg && iconColorMode ? wantedIconHex || accent : undefined,
+      iconHueRotate: aiImg ? undefined : iconHueRotate,
+      texture: inferredMotif ? inferSemanticTexture(inferredMotif) : undefined,
+      visualMotif: inferredMotif,
+      layout: layKey,
+      typography: gen.typography,
+      ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
+      bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
+      fg: th.fg,
+      accent: th.accent,
+      colors: th.colors,
+      image: finalImg,
+      title: isVisual ? "" : locked?.title || ai?.title || title,
+      sub: isVisual ? "" : locked?.sub || ai?.sub || sub,
+      badge: isVisual ? "" : locked?.badge || ai?.badge || badgeDefault,
+      cta: isVisual ? "" : locked?.cta || ai?.cta || ctaDefault,
+      idea: isVisual ? "" : ai?.idea || localPosterMeta?.idea || idea,
+      layerColors: {},
+    };
+    const checkedArtwork = isVisual ? rawArtwork : checkArtworkText(rawArtwork, () => false).artwork;
     return {
       error: imageErrors[i],
       locks: directionLocks(brief, pal),
@@ -831,32 +902,10 @@ export function buildExploreDirections(params: {
         ((isVisual || !ai?.layout || ai.layout === layKey) ? ai?.concept : undefined) || info.name,
       rationale:
         ((isVisual || ai?.layout === layKey) ? ai?.rationale : undefined) ||
-        `${info.rationale}${uniqueMoodTags[0] ? ` · 融入「${uniqueMoodTags[0]}」` : ""}`,
-      artwork: {
-        mode: resolvedMode,
-        visualTreatment: treat,
-        visualTarget: effectiveTarget,
-        nativeSize: sizes[i],
-        quality: reports[i],
-        isAiGeneratedImage: Boolean(aiImg),
-        iconColorMode: aiImg ? undefined : iconColorMode,
-        iconTint: !aiImg && iconColorMode ? wantedIconHex || accent : undefined,
-        iconHueRotate: aiImg ? undefined : iconHueRotate,
-        layout: layKey,
-        typography: gen.typography,
-        ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
-        bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
-        fg: th.fg,
-        accent: th.accent,
-        colors: th.colors,
-        image: finalImg,
-        title: isVisual ? "" : locked?.title || ai?.title || title,
-        sub: isVisual ? "" : locked?.sub || ai?.sub || sub,
-        badge: isVisual ? "" : locked?.badge || ai?.badge || badgeDefault,
-        cta: isVisual ? "" : locked?.cta || ai?.cta || ctaDefault,
-        idea: isVisual ? "" : ai?.idea || idea,
-        layerColors: {},
-      },
+        (localPosterMeta
+          ? localPosterMeta.rationale
+          : `${info.rationale}${uniqueMoodTags[0] ? ` · 融入「${uniqueMoodTags[0]}」` : ""}`),
+      artwork: checkedArtwork,
     };
   }).filter((d): d is DirectionItem => d !== null);
 

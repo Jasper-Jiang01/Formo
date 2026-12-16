@@ -5,9 +5,10 @@ import {
   exportPaletteJson,
   copyArtworkSvg,
 } from "@core/exportImage.ts";
+import { checkExportLockedFacts } from "@core/briefFacts.ts";
 import { buildRecipeFile, downloadRecipeJson } from "@core/recipe.ts";
 import type { CanvasNode } from "@core/types.ts";
-import { chooseNode } from "./graphHelpers.ts";
+import { chooseNode, collectUpstreamNodes } from "./graphHelpers.ts";
 
 type Actions = Pick<CanvasState,
   | "exportNodeImage"
@@ -23,10 +24,33 @@ export function createExportActions(context: ActionContext): Actions {
   } = context;
   return {
     exportNodeImage: async (nodeId, format, index) => {
-      const node = get().nodes.find((n) => n.id === nodeId);
+      const state = get();
+      const node = state.nodes.find((n) => n.id === nodeId);
       const artwork = node?.artwork || node?.directions?.[index ?? node.keepIdx ?? 0]?.artwork;
       if (!artwork) return notify("当前节点暂无可导出的画面");
-      const baseName = (artwork.title || get().projectName || "altera-design").replace(
+
+      const upstream = node ? collectUpstreamNodes(state.nodes, state.edges, node.id) : [];
+      const check = checkExportLockedFacts(node, upstream, index);
+      if (check.missing.length > 0 && typeof window !== "undefined") {
+        const detail = check.missing
+          .map((m) => `· ${m.label}：应保留「${m.expected}」${m.actual ? `（当前为「${m.actual}」）` : "（当前缺失）"}`)
+          .join("\n");
+        const { confirmAction } = await import("@/components/ui/ConfirmDialog.tsx");
+        const proceed = await confirmAction({
+          title: `导出前核对：${check.draftLabel} 遗漏必留信息`,
+          description: `${detail}\n\n建议先补齐后再导出，避免交付漏字。`,
+          confirmLabel: "仍要导出",
+          cancelLabel: "去修改",
+        });
+        if (!proceed) {
+          state.selectNode(nodeId);
+          if (node?.artwork) state.openEditor(nodeId);
+          else notify(`已定位到 ${check.draftLabel}，请补齐遗漏的必留信息`);
+          return;
+        }
+      }
+
+      const baseName = (artwork.title || state.projectName || "formo-design").replace(
         /[^\w\u4e00-\u9fa5-]+/g,
         "-",
       );

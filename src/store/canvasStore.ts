@@ -27,7 +27,7 @@ import {
 import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
 import { updateProjectMeta } from "@core/projects.ts";
 import type { BorrowDimension, CanvasNode } from "@core/types.ts";
-import { findVisibleViewportSlot, freeSlot } from "./graphHelpers.ts";
+import { estimatedHeight, findVisibleViewportSlot, freeSlot } from "./graphHelpers.ts";
 import {
   createInitialGraph,
   migrateExample,
@@ -567,7 +567,7 @@ export const useCanvasStore = create<CanvasState>()(
                     : kind === "asset"
                       ? 320
                       : 260;
-          const estH = kind === "generate" ? 440 : 280;
+          const estH = estimatedHeight({ kind, width });
           let posX: number;
           let posY: number;
           if (x !== undefined && y !== undefined) {

@@ -255,8 +255,13 @@ export function MixPanel() {
       aria-label="混搭预览"
       className="altera-glass fixed right-4 top-[76px] z-30 max-h-[calc(100dvh-166px)] w-[min(280px,90vw)] overflow-auto rounded-2xl border border-line-strong p-4 text-xs text-ink shadow-2xl"
     >
-      <div className="mb-2 flex items-center justify-between">
-        <b className="text-sm">混搭预览</b>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <b className="text-sm">混搭预览</b>
+          <span className="rounded-md border border-jade/30 bg-jade/10 px-1.5 py-0.5 text-[10px] font-medium text-jade">
+            确定性换色
+          </span>
+        </div>
         <button className="rounded-lg p-1 text-ink-2 hover:bg-fill-hover" onClick={clear}>
           取消
         </button>
@@ -270,7 +275,9 @@ export function MixPanel() {
         </p>
       </div>
       {(layout?.artwork.isAiGeneratedImage || layout?.artwork.nativeSize) && (
-        <p className="mt-3">整张位图无法替换独立配色，请选择可编辑版式。</p>
+        <p className="mt-3 rounded-lg border border-line bg-surface-2/80 p-2 leading-relaxed text-ink-2">
+          整张位图不支持确定性独立换色。如需融合位图画面与配色，请使用画布中的「混搭」节点执行 AI 视觉融合，或改选可编辑版式。
+        </p>
       )}
       {valid && (
         <>

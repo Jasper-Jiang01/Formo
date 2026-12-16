@@ -230,7 +230,10 @@ export const DirectionTile = memo(function DirectionTile({
       {!compact && (
         <>
           {/* Bottom Action Row: 查看方向 / 继续探索 */}
-          <div className="nodrag nopan mt-2.5 flex items-center gap-1.5">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="nodrag nopan mt-2.5 flex items-center gap-1.5"
+          >
             <button
               type="button"
               onClick={(e) => {
@@ -256,7 +259,10 @@ export const DirectionTile = memo(function DirectionTile({
           </div>
 
           {/* Secondary Action Row: visual cards get 选进编辑 / 存为参考; poster cards get 借配色 / 留版式 */}
-          <div className="nodrag nopan mt-1.5 flex items-center gap-1 opacity-75 transition group-hover/tile:opacity-100">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="nodrag nopan mt-1.5 flex items-center gap-1 opacity-75 transition group-hover/tile:opacity-100"
+          >
             {isVisualTile ? (
               <>
                 <button

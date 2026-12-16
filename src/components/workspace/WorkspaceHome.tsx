@@ -8,6 +8,7 @@ import {
   Copy,
   FolderClosed,
   FolderOpen,
+  GitMerge,
   HardDrive,
   House,
   LayoutGrid,
@@ -27,6 +28,17 @@ import { useEffect, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
 import type { ProjectMeta, ProjectTemplate } from "@core/projects.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
+import { MoonPosters } from "./WorkspaceShowcase.tsx";
+
+const HERO_COLOR_PRESETS = [
+  { id: "sunset", label: "A1 · 落日橘海", bg: "#10243B", text: "#FFF3E4", accent: "#F25C3B", sub: "#FFB169" },
+  { id: "paper", label: "A2 · 森林剪纸", bg: "#143125", text: "#F4F1E8", accent: "#E09F3E", sub: "#84C7A5" },
+] as const;
+
+const HERO_LAYOUT_PRESETS = [
+  { id: "editorial", label: "B1 · 居中展演", align: "center" as const },
+  { id: "ticket", label: "B2 · 票面分栏", align: "split" as const },
+] as const;
 
 interface WorkspaceHomeProps {
   projects: ProjectMeta[];
@@ -42,8 +54,20 @@ interface WorkspaceHomeProps {
 
 const showcaseTemplates = [
   {
+    id: "poster-demo" as const,
+    tag: "海报 · 报名卡",
+    engineBadge: "本机即用 · 可混搭",
+    title: "多方案海报与跨稿混搭",
+    desc: "借 A 稿配色、留 B 稿版式，替换文案即可导出 SVG",
+    cover: "",
+    imgClass: "",
+    frameClass: "bg-gradient-to-br from-[#16192c] via-[#1c2338] to-[#2b1f26]",
+    name: "活动海报混搭",
+  },
+  {
     id: "ecommerce-scene" as const,
     tag: "电商 · 小红书",
+    engineBadge: "需云端生图",
     title: "产品主图场景发散",
     desc: "锁住瓶身结构，一键发散 3 组商业光影场景",
     cover: "/templates/ecommerce-hero.jpg",
@@ -54,6 +78,7 @@ const showcaseTemplates = [
   {
     id: "ip-style" as const,
     tag: "IP · 角色视觉",
+    engineBadge: "需云端生图",
     title: "角色场景与氛围发散",
     desc: "保持角色造型，快速探索多世界观与光影氛围",
     cover: "/templates/ip-character.jpg",
@@ -64,6 +89,7 @@ const showcaseTemplates = [
   {
     id: "icon-color" as const,
     tag: "App 图标 · 品牌",
+    engineBadge: "需云端生图",
     title: "图标配色与材质发散",
     desc: "连入色板控色，批量探索玻璃与金属质感方案",
     cover: "/templates/app-icon.jpg",
@@ -186,9 +212,21 @@ export function WorkspaceHome({
   }
 
   const newProject = () => void create("blank", `未命名探索 ${projects.length + 1}`);
+  const startRemixDemo = () => {
+    const existingDemo = projects.find((p) => p.template === "poster-demo");
+    if (existingDemo) {
+      onOpenProject(existingDemo.id);
+      return;
+    }
+    void create("poster-demo", "跨稿混搭示例");
+  };
   const session = user?.name || user?.email || "本机游客";
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [heroColorIdx, setHeroColorIdx] = useState(0);
+  const [heroLayoutIdx, setHeroLayoutIdx] = useState(0);
+  const heroColor = HERO_COLOR_PRESETS[heroColorIdx]!;
+  const heroLayout = HERO_LAYOUT_PRESETS[heroLayoutIdx]!;
 
   const commitSidebarRename = (id: string) => {
     const clean = renameDraft.trim();
@@ -489,17 +527,144 @@ export function WorkspaceHome({
               <X size={14} />
             </button>
           )}
+          {!keyword && home && (
+            <section className="mb-7 overflow-hidden rounded-2xl border border-line bg-surface p-5 sm:p-6">
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="max-w-2xl space-y-3">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 py-0.5 text-[11px] font-medium text-accent-bright">
+                    <GitMerge className="h-3 w-3" />
+                    无需配置模型 · 60 秒体验跨稿混搭
+                  </span>
+                  <h2 className="text-[20px] font-semibold leading-snug tracking-tight text-ink sm:text-[22px]">
+                    喜欢 A 的配色、B 的构图？把它们组合成你的下一稿。
+                  </h2>
+                  <p className="text-[13px] leading-relaxed text-ink-2">
+                    帮设计师更快找到下一稿：放入参考、比较不同方向、保留喜欢的部分，组合成可继续编辑的 SVG / PNG 设计稿。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11.5px] text-muted">
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">1. 选 A 配色 + B 版式</span>
+                    <span>→</span>
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">2. 滑动预览生成 D 稿</span>
+                    <span>→</span>
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">3. 换文案导出可编辑文件</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      disabled={creating}
+                      onClick={startRemixDemo}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[13.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                    >
+                      <GitMerge size={15} />
+                      试一次混搭
+                    </button>
+                    <button
+                      type="button"
+                      disabled={creating}
+                      onClick={newProject}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                    >
+                      <Plus size={15} />
+                      从我的需求开始
+                    </button>
+                  </div>
+                </div>
+
+                {/* Interactive mini A + B -> D remix preview */}
+                <div className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-line/80 bg-well/75 p-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setHeroColorIdx((i) => (i + 1) % HERO_COLOR_PRESETS.length)}
+                      title="点击切换借用的配色方案"
+                      className="group flex h-28 w-24 flex-col justify-between rounded-lg border border-white/15 p-2.5 text-left transition hover:border-accent/60"
+                      style={{ backgroundColor: heroColor.bg }}
+                    >
+                      <span className="text-[10px] font-medium" style={{ color: heroColor.sub }}>
+                        {heroColor.label}
+                      </span>
+                      <div className="space-y-1.5">
+                        <div className="flex gap-1">
+                          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: heroColor.accent }} />
+                          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: heroColor.sub }} />
+                          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: heroColor.text }} />
+                        </div>
+                        <span className="block text-[9px] text-white/60 group-hover:text-white/90">点击换配色</span>
+                      </div>
+                    </button>
+                    <span className="text-xs font-medium text-muted">+</span>
+                    <button
+                      type="button"
+                      onClick={() => setHeroLayoutIdx((i) => (i + 1) % HERO_LAYOUT_PRESETS.length)}
+                      title="点击切换保留的版式骨架"
+                      className="group flex h-28 w-24 flex-col justify-between rounded-lg border border-line bg-surface-2 p-2.5 text-left transition hover:border-accent/60"
+                    >
+                      <span className="text-[10px] font-medium text-ink-2">{heroLayout.label}</span>
+                      {heroLayout.align === "center" ? (
+                        <div className="flex flex-col items-center gap-1.5">
+                          <div className="h-2.5 w-12 rounded-sm bg-ink/35" />
+                          <div className="h-1.5 w-14 rounded-sm bg-ink/18" />
+                          <div className="h-4 w-10 rounded-full bg-ink/18" />
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-1">
+                          <div className="col-span-2 space-y-1">
+                            <div className="h-2.5 w-full rounded-sm bg-ink/35" />
+                            <div className="h-1.5 w-4/5 rounded-sm bg-ink/18" />
+                            <div className="h-3.5 w-full rounded-sm bg-ink/18" />
+                          </div>
+                          <div className="rounded-sm border border-dashed border-ink/25 bg-ink/10" />
+                        </div>
+                      )}
+                      <span className="block text-[9px] text-muted group-hover:text-ink-2">点击换版式</span>
+                    </button>
+                    <span className="text-xs font-medium text-muted">→</span>
+                    <div
+                      className="flex h-28 w-28 flex-col justify-between rounded-lg border border-accent/50 p-2.5 shadow-lg transition-colors duration-200"
+                      style={{ backgroundColor: heroColor.bg }}
+                    >
+                      <span className="text-[10px] font-semibold" style={{ color: heroColor.text }}>
+                        D · 组合稿
+                      </span>
+                      {heroLayout.align === "center" ? (
+                        <div className="flex flex-col items-center gap-1.5">
+                          <div className="h-2.5 w-14 rounded-sm" style={{ backgroundColor: heroColor.text }} />
+                          <div className="h-1.5 w-16 rounded-sm opacity-80" style={{ backgroundColor: heroColor.sub }} />
+                          <div className="h-4 w-12 rounded-full" style={{ backgroundColor: heroColor.accent }} />
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-1">
+                          <div className="col-span-2 space-y-1">
+                            <div className="h-2.5 w-full rounded-sm" style={{ backgroundColor: heroColor.text }} />
+                            <div className="h-1.5 w-4/5 rounded-sm opacity-80" style={{ backgroundColor: heroColor.sub }} />
+                            <div className="h-3.5 w-full rounded-sm" style={{ backgroundColor: heroColor.accent }} />
+                          </div>
+                          <div
+                            className="rounded-sm border border-dashed opacity-70"
+                            style={{ borderColor: heroColor.sub, backgroundColor: `${heroColor.accent}33` }}
+                          />
+                        </div>
+                      )}
+                      <span className="text-[9px] opacity-80" style={{ color: heroColor.sub }}>
+                        确定性换色 · SVG 可编辑
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
           {!keyword && (home || page === "画布模板") && (
             <section>
               <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                  <h2 className="text-[15px] font-semibold tracking-tight text-ink">快速开始</h2>
+                  <h2 className="text-[15px] font-semibold tracking-tight text-ink">场景模板</h2>
                   <span className="text-xs text-muted">
-                    自带商业样图 · 打开点「开始探索」或替换成你的图
+                    海报模板支持本机零配置体验，商业生图模板开启云端模型后效果更佳
                   </span>
                 </div>
               </div>
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:gap-4">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 xl:gap-4">
                 {showcaseTemplates.map((tpl) => (
                   <button
                     type="button"
@@ -509,14 +674,23 @@ export function WorkspaceHome({
                     className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface-2 hover:shadow-[0_14px_32px_-18px_rgba(0,0,0,0.75)]"
                   >
                     <div className={`relative h-36 w-full overflow-hidden ${tpl.frameClass}`}>
-                      <img
-                        src={tpl.cover}
-                        alt={tpl.title}
-                        className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
-                      />
+                      {tpl.cover ? (
+                        <img
+                          src={tpl.cover}
+                          alt={tpl.title}
+                          className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center px-3 pt-4 transition-transform duration-500 ease-out motion-safe:group-hover:scale-105">
+                          <MoonPosters />
+                        </div>
+                      )}
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/55 to-transparent" />
                       <span className="absolute top-2.5 left-2.5 rounded-full border border-white/12 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur-md">
                         {tpl.tag}
+                      </span>
+                      <span className="absolute top-2.5 right-2.5 rounded-full border border-white/12 bg-black/55 px-2 py-0.5 text-[10px] text-white/80 backdrop-blur-md">
+                        {tpl.engineBadge}
                       </span>
                     </div>
                     <div className="flex flex-1 flex-col justify-between px-3.5 py-3">

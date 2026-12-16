@@ -33,6 +33,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const clearCrossMix = useCanvasStore((s) => s.clearCrossMix);
   const composeCrossBranchMix = useCanvasStore((s) => s.composeCrossBranchMix);
   const selectNode = useCanvasStore((s) => s.selectNode);
+  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const runExplore = useCanvasStore((s) => s.runExplore);
   const cancelExplore = useCanvasStore((s) => s.cancelExplore);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
@@ -384,6 +385,23 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     )}
                   </button>
                 ))}
+              </div>
+            )}
+
+            {node.lastRunMeta?.engine === "local" && !node.branchBase && (
+              <div className="nodrag nopan mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-line bg-well/55 px-3 py-1.5 text-[11px] text-ink-2">
+                <span>
+                  {directions.some((d) => d.artwork.mode === "visual")
+                    ? "本机滤镜预览 · 未调用云端生图模型，仅调整色调与质感"
+                    : "本机版式与配色预览 · 未生成新插画/照片，可上传主图或切换云端生图"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="shrink-0 font-medium text-accent-bright underline-offset-2 hover:underline"
+                >
+                  切换云端模型
+                </button>
               </div>
             )}
 

@@ -791,14 +791,41 @@ export default function ExploreConfig({ node, onClose, onRun }: {
         </Popover.Root>
       </div>
 
+      {/* Local vs Cloud Capability Boundary Notice */}
+      {!aiConfig.enabled && !node.branchBase && (
+        <div className="nodrag nopan mt-3 flex items-center justify-between gap-2 rounded-xl border border-line bg-well/60 px-2.5 py-2 text-[11px] text-ink-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <span className="truncate">
+              {effectiveMode === "visual"
+                ? "本机滤镜与调色预览（不会生成新场景）"
+                : "本机版式与配色预览（不生成新主视觉图）"}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="shrink-0 font-medium text-accent-bright underline-offset-2 hover:underline"
+          >
+            开启云端模型
+          </button>
+        </div>
+      )}
+
       {/* Primary Start Explore CTA */}
       <button
         type="button"
         onClick={onRun}
-        className="nodrag nopan mt-3 inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
+        className="nodrag nopan mt-2.5 inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
       >
         <Sparkles className="h-3.5 w-3.5" />
-        <span>开始探索</span>
+        <span>
+          {!aiConfig.enabled && !node.branchBase
+            ? effectiveMode === "visual"
+              ? "本机滤镜预览"
+              : "本机版式预览"
+            : "开始探索"}
+        </span>
         {aiConfig.enabled && !node.branchBase && (
           <span className="text-[12px] opacity-70">· 发送前确认</span>
         )}

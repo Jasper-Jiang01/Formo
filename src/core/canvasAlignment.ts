@@ -167,7 +167,7 @@ export function computeAutoLayout(
   // Assign column depth via longest-path BFS with cycle protection
   const col = new Map<number, number>();
   const kindBaseCol = (kind: CanvasNode["kind"]) =>
-    kind === "edit" || kind === "export" ? 2 : kind === "generate" ? 1 : 0;
+    kind === "edit" || kind === "export" || kind === "mix" ? 2 : kind === "generate" ? 1 : 0;
 
   for (const n of freeNodes) {
     col.set(n.id, incoming.get(n.id)!.length === 0 ? kindBaseCol(n.kind) : 0);
@@ -231,4 +231,103 @@ export function computeAutoLayout(
   }
 
   return results;
+}
+
+interface BoxRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function rectsOverlap(a: BoxRect, b: BoxRect, pad = 24): boolean {
+  return !(
+    a.x + a.width + pad <= b.x ||
+    b.x + b.width + pad <= a.x ||
+    a.y + a.height + pad <= b.y ||
+    b.y + b.height + pad <= a.y
+  );
+}
+
+/**
+ * Places a batch of newly imported cards (up to 3 per row) near `preferredOrigin`
+ * while guaranteeing zero overlap with existing canvas nodes.
+ */
+export function placeNonOverlappingBatch(
+  existingNodes: CanvasNode[],
+  items: Array<{ width: number; height: number }>,
+  preferredOrigin: { x: number; y: number },
+  cols = 3,
+  colGap = 32,
+  rowGap = 40,
+): Array<{ x: number; y: number }> {
+  if (!items.length) return [];
+
+  const relOffsets: Array<{ dx: number; dy: number; width: number; height: number }> = [];
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowMaxH = 0;
+  let totalW = 0;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (i > 0 && i % cols === 0) {
+      cursorX = 0;
+      cursorY += Math.max(420, rowMaxH) + rowGap;
+      rowMaxH = 0;
+    }
+    relOffsets.push({ dx: cursorX, dy: cursorY, width: item.width, height: item.height });
+    cursorX += item.width + colGap;
+    totalW = Math.max(totalW, cursorX - colGap);
+    rowMaxH = Math.max(rowMaxH, item.height);
+  }
+  const totalH = cursorY + rowMaxH;
+
+  const occupied: BoxRect[] = existingNodes
+    .filter((n) => n.groupId == null)
+    .map((n) => ({
+      x: n.x,
+      y: n.y,
+      width: Math.max(220, n.width || 320),
+      height: Math.max(120, estimatedHeight(n)),
+    }));
+
+  const collidesAt = (ox: number, oy: number) =>
+    relOffsets.some((r) => {
+      const box: BoxRect = { x: ox + r.dx, y: oy + r.dy, width: r.width, height: r.height };
+      return occupied.some((occ) => rectsOverlap(box, occ));
+    });
+
+  let chosenX = preferredOrigin.x;
+  let chosenY = preferredOrigin.y;
+
+  if (occupied.length > 0 && collidesAt(chosenX, chosenY)) {
+    const minX = Math.min(...occupied.map((o) => o.x));
+    const minY = Math.min(...occupied.map((o) => o.y));
+    const maxX = Math.max(...occupied.map((o) => o.x + o.width));
+    const maxY = Math.max(...occupied.map((o) => o.y + o.height));
+
+    const overlappingAtOrigin = occupied.filter((occ) =>
+      rectsOverlap({ x: preferredOrigin.x, y: preferredOrigin.y, width: totalW, height: totalH }, occ),
+    );
+    const localMaxBottom = overlappingAtOrigin.length
+      ? Math.max(...overlappingAtOrigin.map((o) => o.y + o.height))
+      : maxY;
+
+    const candidates: Array<{ x: number; y: number }> = [
+      { x: preferredOrigin.x, y: snapToGridValue(localMaxBottom + 48, DEFAULT_GRID_SIZE) },
+      { x: preferredOrigin.x, y: snapToGridValue(maxY + 56, DEFAULT_GRID_SIZE) },
+      { x: snapToGridValue(minX, DEFAULT_GRID_SIZE), y: snapToGridValue(maxY + 56, DEFAULT_GRID_SIZE) },
+      { x: snapToGridValue(maxX + 64, DEFAULT_GRID_SIZE), y: snapToGridValue(minY, DEFAULT_GRID_SIZE) },
+      { x: snapToGridValue(minX - totalW - 64, DEFAULT_GRID_SIZE), y: snapToGridValue(minY, DEFAULT_GRID_SIZE) },
+    ];
+
+    const free = candidates.find((c) => !collidesAt(c.x, c.y)) ?? candidates[1]!;
+    chosenX = free.x;
+    chosenY = free.y;
+  }
+
+  return relOffsets.map((r) => ({
+    x: Math.round(chosenX + r.dx),
+    y: Math.round(chosenY + r.dy),
+  }));
 }

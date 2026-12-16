@@ -41,9 +41,23 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
 
 export async function editableSvg(spec: ArtworkSpec) {
   const markup = renderArtworkSvg(await ensureInlineImage(spec), null);
-  return markup
+  let cleaned = markup
     .replaceAll(' style="cursor:pointer"', "")
     .replace(/data-layer="(bg|title|sub|badge|cta)"/g, 'id="altera-$1"');
+  // Mirror <image href="..."> to xlink:href="..." with xmlns:xlink for Adobe Illustrator compatibility
+  if (/<image\b[^>]*\shref="/.test(cleaned)) {
+    if (!cleaned.includes("xmlns:xlink=")) {
+      cleaned = cleaned.replace(
+        '<svg xmlns="http://www.w3.org/2000/svg"',
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"',
+      );
+    }
+    cleaned = cleaned.replace(
+      /(<image\b[^>]*?)\shref="([^"]+)"/g,
+      '$1 href="$2" xlink:href="$2"',
+    );
+  }
+  return cleaned;
 }
 
 export async function copyArtworkSvg(spec: ArtworkSpec) {
@@ -61,7 +75,7 @@ export async function copyArtworkSvg(spec: ArtworkSpec) {
 
 export async function exportArtworkAsSvg(
   spec: ArtworkSpec,
-  baseName = "altera-design",
+  baseName = "formo-design",
 ): Promise<void> {
   const svgMarkup = await editableSvg(spec);
   const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
@@ -116,7 +130,7 @@ export async function rasterizeArtworkToDataUrl(
 
 export async function exportArtworkAsPng(
   spec: ArtworkSpec,
-  baseName = "altera-design",
+  baseName = "formo-design",
   scale = 2,
 ): Promise<void> {
   if (
@@ -169,7 +183,7 @@ export function exportPaletteJson(name: string, colors: string[], lockColor?: st
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: "application/json;charset=utf-8",
   });
-  const slug = name.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "altera-palette";
+  const slug = name.replace(/[^\w\u4e00-\u9fa5-]+/g, "-") || "formo-palette";
   triggerDownload(blob, `${slug}.palette.json`);
 }
 

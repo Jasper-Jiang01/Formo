@@ -5,6 +5,14 @@ import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils
 export type LayerKey = "bg" | "title" | "sub" | "badge" | "cta";
 export type ExploreMode = "visual" | "poster";
 export type VisualTreatment = "clean" | "glass" | "matte" | "duotone";
+export type VisualMotif =
+  | "sunset"
+  | "papercut"
+  | "editorial"
+  | "vinyl"
+  | "neon"
+  | "gallery"
+  | "abstract";
 export type IconColorMode = "vivid" | "recolor" | "warm" | "cool";
 export type VisualTarget = "auto" | "subject" | "background" | "both";
 
@@ -24,6 +32,8 @@ export interface ArtworkSpec {
   iconHueRotate?: number;
   texture?: "dots" | "linen" | "lines" | "mesh";
   typography?: "balanced" | "display" | "compact";
+  /** Semantic procedural vector motif rendered when poster mode has no uploaded/AI bitmap */
+  visualMotif?: VisualMotif;
   layout: PosterLayout;
   layoutVariant?: LayoutVariant;
   ratio: string;
@@ -93,6 +103,97 @@ export function renderArtworkSvg(
   if (!scope) return markup;
   const prefix = scope.replace(/[^a-zA-Z0-9_-]/g, "_") + "_";
   return markup.replace(/( id="|="url\(#)([a-zA-Z0-9_]+)/g, (_, attr, id) => attr + prefix + id);
+}
+
+function resolvePosterMotif(spec: ArtworkSpec): VisualMotif {
+  if (spec.visualMotif) return spec.visualMotif;
+  const text = `${spec.title || ""} ${spec.sub || ""} ${spec.idea || ""}`;
+  if (/夕阳|日落|落日|海风|沙滩|海蓝|音乐节|吉他|夏夜|海边|演出/.test(text)) return "sunset";
+  if (/剪纸|拼贴|森林|植物|草木|春日|春天|生态|茶|自然|纸艺/.test(text)) return "papercut";
+  if (/出版|杂志|书展|期刊|市集|书店|编辑|特辑|画册/.test(text)) return "editorial";
+  if (/复古|黑胶|咖啡|胶片|爵士|怀旧|烘焙|手作/.test(text)) return "vinyl";
+  if (/赛博|霓虹|科技|电音|未来|AI|数字|先锋|极客|发布会/.test(text)) return "neon";
+  if (/画廊|艺术展|极简|建筑|摄影展|美术馆|当代|奢华/.test(text)) return "gallery";
+  return "abstract";
+}
+
+function renderProceduralVisual(
+  spec: ArtworkSpec,
+  slot: { x: number; y: number; w: number; h: number; rx: number },
+  bg: string,
+  fg: string,
+  accent: string,
+): string {
+  const motif = resolvePosterMotif(spec);
+  const c1 = normalizeHex(spec.colors[1] || "") || accent;
+  const c2 = normalizeHex(spec.colors[2] || "") || accent;
+  const c3 = normalizeHex(spec.colors[3] || "") || fg;
+  const { x, y, w, h, rx } = slot;
+  const cx = Math.round(x + w * 0.5);
+  const cy = Math.round(y + h * 0.44);
+  const rMain = Math.round(Math.min(w, h) * 0.28);
+
+  let shapes = "";
+  if (motif === "sunset") {
+    const horizonY = Math.round(y + h * 0.62);
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.28"/>
+      <circle cx="${cx}" cy="${Math.round(horizonY - rMain * 0.35)}" r="${rMain}" fill="${accent}" fill-opacity="0.88"/>
+      <circle cx="${cx}" cy="${Math.round(horizonY - rMain * 0.35)}" r="${Math.round(rMain * 1.32)}" fill="${c3}" fill-opacity="0.18"/>
+      <path d="M ${x} ${horizonY} Q ${Math.round(x + w * 0.25)} ${horizonY - 22} ${cx} ${horizonY} T ${x + w} ${horizonY} L ${x + w} ${y + h} L ${x} ${y + h} Z" fill="${bg}" fill-opacity="0.72"/>
+      <path d="M ${x} ${horizonY + 26} Q ${Math.round(x + w * 0.3)} ${horizonY + 10} ${cx} ${horizonY + 28} T ${x + w} ${horizonY + 22}" fill="none" stroke="${c3}" stroke-opacity="0.45" stroke-width="3"/>
+      <path d="M ${x + Math.round(w * 0.14)} ${horizonY + 54} Q ${cx} ${horizonY + 38} ${x + Math.round(w * 0.86)} ${horizonY + 54}" fill="none" stroke="${accent}" stroke-opacity="0.55" stroke-width="2.5"/>
+      <path d="M ${Math.round(x + w * 0.72)} ${y + Math.round(h * 0.18)} L ${Math.round(x + w * 0.72)} ${horizonY + 18}" stroke="${fg}" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="${Math.round(x + w * 0.72)}" cy="${horizonY + 18}" r="${Math.round(rMain * 0.34)}" fill="${fg}" fill-opacity="0.22" stroke="${fg}" stroke-opacity="0.5" stroke-width="3"/>`;
+  } else if (motif === "papercut") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.22"/>
+      <path d="M ${x - 20} ${y + Math.round(h * 0.72)} C ${x + Math.round(w * 0.22)} ${y + Math.round(h * 0.42)}, ${x + Math.round(w * 0.48)} ${y + Math.round(h * 0.85)}, ${x + w + 20} ${y + Math.round(h * 0.52)} L ${x + w + 20} ${y + h + 20} L ${x - 20} ${y + h + 20} Z" fill="${c1}" fill-opacity="0.65"/>
+      <path d="M ${x - 20} ${y + Math.round(h * 0.36)} C ${x + Math.round(w * 0.35)} ${y + Math.round(h * 0.12)}, ${x + Math.round(w * 0.58)} ${y + Math.round(h * 0.54)}, ${x + w + 20} ${y + Math.round(h * 0.26)} L ${x + w + 20} ${y - 20} L ${x - 20} ${y - 20} Z" fill="${c3}" fill-opacity="0.32"/>
+      <path d="M ${cx} ${y + Math.round(h * 0.16)} C ${cx + rMain} ${y + Math.round(h * 0.24)}, ${cx + rMain} ${y + Math.round(h * 0.62)}, ${cx} ${y + Math.round(h * 0.74)} C ${cx - rMain} ${y + Math.round(h * 0.62)}, ${cx - rMain} ${y + Math.round(h * 0.24)}, ${cx} ${y + Math.round(h * 0.16)} Z" fill="${accent}" fill-opacity="0.82"/>
+      <line x1="${cx}" y1="${y + Math.round(h * 0.2)}" x2="${cx}" y2="${y + Math.round(h * 0.72)}" stroke="${bg}" stroke-opacity="0.55" stroke-width="3"/>`;
+  } else if (motif === "editorial") {
+    const colW = Math.round(w * 0.38);
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.24"/>
+      <rect x="${x + 24}" y="${y + 24}" width="${colW}" height="${Math.round(h * 0.56)}" rx="10" fill="${accent}" fill-opacity="0.82"/>
+      <rect x="${x + colW + 40}" y="${y + Math.round(h * 0.14)}" width="${Math.max(40, w - colW - 64)}" height="${Math.round(h * 0.44)}" rx="10" fill="${c3}" fill-opacity="0.28" stroke="${fg}" stroke-opacity="0.3" stroke-width="2"/>
+      <rect x="${x + Math.round(w * 0.16)}" y="${y + Math.round(h * 0.52)}" width="${Math.round(w * 0.68)}" height="${Math.round(h * 0.3)}" rx="8" fill="${bg}" fill-opacity="0.72" stroke="${accent}" stroke-opacity="0.55" stroke-width="2.5"/>
+      <line x1="${x + 24}" y1="${y + Math.round(h * 0.88)}" x2="${x + w - 24}" y2="${y + Math.round(h * 0.88)}" stroke="${fg}" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="8 6"/>`;
+  } else if (motif === "vinyl") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.26"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(rMain * 1.25)}" fill="${bg}" fill-opacity="0.78" stroke="${fg}" stroke-opacity="0.26" stroke-width="2"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(rMain * 0.96)}" fill="none" stroke="${c3}" stroke-opacity="0.32" stroke-width="2"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(rMain * 0.72)}" fill="none" stroke="${c3}" stroke-opacity="0.25" stroke-width="1.5"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(rMain * 0.44)}" fill="${accent}" fill-opacity="0.9"/>
+      <circle cx="${cx}" cy="${cy}" r="10" fill="${bg}"/>`;
+  } else if (motif === "neon") {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.32"/>
+      <polygon points="${cx},${y + 28} ${x + w - 32},${cy} ${cx},${y + h - 28} ${x + 32},${cy}" fill="${accent}" fill-opacity="0.18" stroke="${accent}" stroke-opacity="0.78" stroke-width="3"/>
+      <polygon points="${cx},${y + 68} ${x + w - 72},${cy} ${cx},${y + h - 68} ${x + 72},${cy}" fill="${c2}" fill-opacity="0.22" stroke="${c3}" stroke-opacity="0.65" stroke-width="2"/>
+      <line x1="${x}" y1="${cy}" x2="${x + w}" y2="${cy}" stroke="${accent}" stroke-opacity="0.45" stroke-width="2"/>
+      <line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + h}" stroke="${c3}" stroke-opacity="0.35" stroke-width="2"/>`;
+  } else if (motif === "gallery") {
+    const archW = Math.round(w * 0.56);
+    const archX = Math.round(cx - archW / 2);
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.18"/>
+      <rect x="${archX}" y="${y + 34}" width="${archW}" height="${h - 68}" rx="${Math.round(archW / 2)}" fill="${c2}" fill-opacity="0.24" stroke="${fg}" stroke-opacity="0.34" stroke-width="2"/>
+      <circle cx="${cx}" cy="${Math.round(y + h * 0.36)}" r="${Math.round(rMain * 0.55)}" fill="${accent}" fill-opacity="0.85"/>
+      <line x1="${x + 28}" y1="${y + h - 36}" x2="${x + w - 28}" y2="${y + h - 36}" stroke="${fg}" stroke-opacity="0.25" stroke-width="1.5"/>`;
+  } else {
+    shapes = `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.24"/>
+      <circle cx="${Math.round(x + w * 0.68)}" cy="${Math.round(y + h * 0.34)}" r="${rMain}" fill="${accent}" fill-opacity="0.72"/>
+      <rect x="${x + 28}" y="${Math.round(y + h * 0.42)}" width="${Math.round(w * 0.52)}" height="${Math.round(h * 0.38)}" rx="18" fill="${c3}" fill-opacity="0.24" stroke="${fg}" stroke-opacity="0.28" stroke-width="2"/>`;
+  }
+
+  return `<g data-motif="${motif}">
+    <clipPath id="motifClip"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/></clipPath>
+    <g clip-path="url(#motifClip)">${shapes}</g>
+  </g>`;
 }
 
 export function artworkDimensions(spec: ArtworkSpec): [number, number] {
@@ -277,7 +378,19 @@ function renderSvg(spec: ArtworkSpec, selectedLayer?: LayerKey | null): string {
              <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${ticketH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#ticketClip)"/>`
           : `<clipPath id="gridClip"><rect x="${gridX}" y="136" width="${gridW}" height="${gridH}" rx="24"/></clipPath>
              <image href="${escXml(spec.image)}" x="${gridX}" y="136" width="${gridW}" height="${gridH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
-    : "";
+    : renderProceduralVisual(
+        spec,
+        spec.layout === "hero"
+          ? { x: 0, y: 0, w: W, h: H, rx: 28 }
+          : spec.layout === "split"
+            ? { x: splitX, y: 44, w: splitW, h: H - 170, rx: 26 }
+            : spec.layout === "ticket"
+              ? { x: 44, y: 44, w: W - 88, h: ticketH, rx: 24 }
+              : { x: gridX, y: 136, w: gridW, h: gridH, rx: 24 },
+        bg,
+        fg,
+        ctaColor,
+      );
 
   const isTicket = spec.layout === "ticket";
   const isSplit = spec.layout === "split";

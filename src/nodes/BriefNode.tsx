@@ -44,6 +44,8 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const [viewingOriginal, setViewingOriginal] = useState(false);
   const [polishOpen, setPolishOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [editingFact, setEditingFact] = useState<keyof typeof labels | null>(null);
+  const [factDraft, setFactDraft] = useState("");
 
   const doc = node.document;
   const hasReadyDoc = Boolean(doc && doc.status === "ready");
@@ -55,10 +57,34 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const lockedSnippets = node.lockedSnippets || [];
   const setBriefFact = useCanvasStore((s) => s.setBriefFact);
   const suggestions = extractBriefFacts(briefContent(node));
-  const labels = { title: "标题", sub: "副标题", badge: "角标", cta: "按钮" };
-  const fields = (Object.keys(labels) as (keyof typeof labels)[]).filter(
+  const labels = { title: "标题", sub: "时间地点", badge: "角标", cta: "按钮" } as const;
+  const allFactKeys = Object.keys(labels) as (keyof typeof labels)[];
+  const fields = allFactKeys.filter(
     (key) => node.lockedFacts?.[key] || suggestions[key],
   );
+  const missingFactKeys = allFactKeys.filter(
+    (key) => !node.lockedFacts?.[key] && !suggestions[key],
+  );
+  const unlockedSuggestions = allFactKeys.filter(
+    (key) => !node.lockedFacts?.[key] && Boolean(suggestions[key]),
+  );
+  const beginEditFact = (key: keyof typeof labels) => {
+    setEditingFact(key);
+    setFactDraft(node.lockedFacts?.[key] || suggestions[key] || "");
+  };
+  const commitEditFact = () => {
+    if (!editingFact) return;
+    const trimmed = factDraft.trim();
+    setBriefFact(node.id, editingFact, trimmed || undefined);
+    setEditingFact(null);
+    setFactDraft("");
+  };
+  const lockAllSuggestions = () => {
+    for (const key of unlockedSuggestions) {
+      const val = suggestions[key];
+      if (val) setBriefFact(node.id, key, val);
+    }
+  };
 
   const triggerFilePicker = () => {
     fileInputRef.current?.click();
@@ -315,29 +341,119 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 </div>
               )}
 
-              {fields.length > 0 && !showSuggestionPreview && (
-                <div className="nodrag nopan flex flex-wrap gap-1.5">
-                  {fields.map((key) => {
-                    const locked = node.lockedFacts?.[key];
-                    const value = locked || suggestions[key];
-                    const action = locked ? "解锁" : "锁定";
-                    return (
+              {hasContent && !showSuggestionPreview && (
+                <div className="nodrag nopan space-y-1.5 rounded-xl border border-line/70 bg-well/40 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-medium text-muted">
+                      必留信息确认
+                    </span>
+                    {unlockedSuggestions.length > 0 && (
                       <button
-                        key={key}
                         type="button"
-                        aria-pressed={!!locked}
-                        title={action + labels[key] + "「" + value + "」"}
-                        onClick={() => setBriefFact(node.id, key, locked ? undefined : value)}
-                        className={`inline-flex max-w-full items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
-                          locked ? "border-accent/35 bg-accent/12 text-accent-bright" : "border-line text-ink-2"
-                        }`}
+                        onClick={lockAllSuggestions}
+                        className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent-bright transition hover:bg-accent/25"
                       >
-                        {locked && <Lock className="h-3 w-3 shrink-0" />}
-                        <span className="truncate">{labels[key]} · {value}</span>
-                        <span className="shrink-0">{action}</span>
+                        <Lock className="h-2.5 w-2.5" />
+                        一键锁定 ({unlockedSuggestions.length})
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
+
+                  {fields.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {fields.map((key) => {
+                        const locked = node.lockedFacts?.[key];
+                        const value = locked || suggestions[key];
+                        const action = locked ? "解锁" : "锁定";
+                        return (
+                          <div
+                            key={key}
+                            className={`inline-flex max-w-full items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
+                              locked ? "border-accent/35 bg-accent/12 text-accent-bright" : "border-line text-ink-2"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={!!locked}
+                              title={action + labels[key] + "「" + value + "」"}
+                              onClick={() => setBriefFact(node.id, key, locked ? undefined : value)}
+                              className="inline-flex min-w-0 items-center gap-1 text-left"
+                            >
+                              {locked && <Lock className="h-3 w-3 shrink-0" />}
+                              <span className="truncate">{labels[key]} · {value}</span>
+                              <span className="shrink-0 opacity-80">{action}</span>
+                            </button>
+                            <button
+                              type="button"
+                              title={`修改${labels[key]}`}
+                              onClick={() => beginEditFact(key)}
+                              className="ml-0.5 shrink-0 rounded px-1 text-[10px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                            >
+                              改
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {missingFactKeys.length > 0 && editingFact === null && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[10px] text-muted/80">补填：</span>
+                      {missingFactKeys.map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => beginEditFact(key)}
+                          className="rounded-md border border-dashed border-line px-1.5 py-0.5 text-[10.5px] text-muted transition hover:border-line-strong hover:text-ink"
+                        >
+                          + {labels[key]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {editingFact && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        commitEditFact();
+                      }}
+                      className="flex items-center gap-1.5 pt-0.5"
+                    >
+                      <span className="shrink-0 text-[10.5px] text-muted">{labels[editingFact]}</span>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={factDraft}
+                        onChange={(e) => setFactDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setEditingFact(null);
+                            setFactDraft("");
+                          }
+                        }}
+                        placeholder={`输入必留${labels[editingFact]}…`}
+                        className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-[11.5px] text-ink placeholder:text-muted/70 focus:border-primary focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="h-7 shrink-0 rounded-lg bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                      >
+                        锁定
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFact(null);
+                          setFactDraft("");
+                        }}
+                        className="h-7 shrink-0 rounded-lg px-1.5 text-[11px] text-muted hover:text-ink"
+                      >
+                        取消
+                      </button>
+                    </form>
+                  )}
                 </div>
               )}
 
@@ -386,7 +502,10 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
             </div>
 
             {/* Bottom Action Footer */}
-            <div className="nodrag nopan mt-4 flex items-center justify-between gap-2 border-t border-line pt-3">
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="nodrag nopan mt-4 flex items-center justify-between gap-2 border-t border-line pt-3"
+            >
               <div className="flex min-w-0 items-center gap-1.5">
                 <button
                   type="button"

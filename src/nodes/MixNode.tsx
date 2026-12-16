@@ -158,10 +158,14 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                 className={`absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md ${
                   isAiFused
                     ? "bg-white/92 text-[#111110]"
-                    : "bg-black/60 text-white/85"
+                    : "bg-black/65 text-white/90"
                 }`}
               >
-                {isAiFused ? "AI 融合新图" : "实时预览"}
+                {isAiFused
+                  ? "AI 视觉融合（重绘）"
+                  : node.artwork.mode === "visual" || node.artwork.nativeSize
+                    ? "待 AI 视觉融合"
+                    : "确定性排版预览"}
               </span>
               {node.stale && (
                 <span className="absolute top-2 right-2 rounded-md bg-amber-500/85 px-1.5 py-0.5 text-[10px] font-medium text-black">
