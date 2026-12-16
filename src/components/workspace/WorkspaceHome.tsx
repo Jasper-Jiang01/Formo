@@ -227,7 +227,7 @@ export function WorkspaceHome({
             onClick={() => navigate("首页")}
           >
             <BrandEmblem />
-            Altera
+            Formo
           </button>
           <button
             type="button"

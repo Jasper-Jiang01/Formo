@@ -79,7 +79,7 @@ export function composePixels(
   mask: Uint8ClampedArray | undefined,
   adjust: Adjustments,
   candidate?: Uint8ClampedArray,
-  options: { strength?: number; cutout?: boolean } = {},
+  options: { strength?: number; cutout?: boolean; allowNoChange?: boolean } = {},
 ) {
   if (
     (mask && mask.length !== original.length) ||
@@ -118,7 +118,8 @@ export function composePixels(
       if (pixels[i + j] !== value) changed = true;
     }
   }
-  if (!changed) throw new Error("未检测到画面变化，请检查选区、调节参数或模型结果");
+  if (!changed && !options.allowNoChange)
+    throw new Error("未检测到画面变化，请检查选区、调节参数或模型结果");
   return pixels;
 }
 

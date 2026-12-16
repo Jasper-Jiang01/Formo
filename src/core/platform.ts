@@ -98,7 +98,7 @@ export function effectiveConfig(
     provider: "custom",
     apiKey: "",
     rememberKey: false,
-    baseUrl: enabled ? "Altera 平台" : "本机处理",
+    baseUrl: enabled ? "Formo 平台" : "本机处理",
     model: routes.plan?.model ?? routes.vision?.model ?? "",
     imageModel: routes.edit?.model ?? "",
     textImageModel: routes.generate?.model ?? "",

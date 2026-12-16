@@ -153,3 +153,73 @@ export function freeSlot(nodes: CanvasNode[], x: number, y: number, width: numbe
   }
   return top;
 }
+
+/**
+ * Finds a clean spawn position strictly inside the user's currently visible screen viewport.
+ * Searches outward from the viewport center to avoid covering existing nodes; if the viewport
+ * is densely packed, falls back to a gently cascaded position clamped inside the visible area.
+ */
+export function findVisibleViewportSlot(
+  nodes: CanvasNode[],
+  pan: [number, number],
+  scale: number,
+  viewportW: number,
+  viewportH: number,
+  width: number,
+  height = 300,
+): { x: number; y: number } {
+  const safeScale = Math.max(0.15, scale || 1);
+  const marginLeft = 88;
+  const marginRight = 36;
+  const marginTop = 72;
+  const marginBottom = 112;
+
+  const visLeft = (marginLeft - pan[0]) / safeScale;
+  const visTop = (marginTop - pan[1]) / safeScale;
+  const visRight = (Math.max(marginLeft + 240, viewportW - marginRight) - pan[0]) / safeScale;
+  const visBottom = (Math.max(marginTop + 200, viewportH - marginBottom) - pan[1]) / safeScale;
+
+  const minX = visLeft;
+  const maxX = Math.max(visLeft, visRight - width);
+  const minY = visTop;
+  const maxY = Math.max(visTop, visBottom - height);
+
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const cx = clamp((visLeft + visRight - width) / 2, minX, maxX);
+  const cy = clamp((visTop + visBottom - height) / 2, minY, maxY);
+
+  const gap = 24;
+  const collides = (x: number, y: number) =>
+    nodes.some(
+      (n) =>
+        x < n.x + n.width + gap &&
+        n.x < x + width + gap &&
+        y < n.y + estimatedHeight(n) + gap &&
+        n.y < y + height + gap,
+    );
+
+  // Spiral search inside visible bounds starting from viewport center
+  const stepX = Math.max(48, Math.round(width * 0.35));
+  const stepY = Math.max(44, Math.round(height * 0.3));
+  const maxRing = 5;
+  for (let ring = 0; ring <= maxRing; ring++) {
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        if (ring > 0 && Math.abs(dx) !== ring && Math.abs(dy) !== ring) continue;
+        const candX = Math.round(cx + dx * stepX);
+        const candY = Math.round(cy + dy * stepY);
+        if (candX < minX || candX > maxX || candY < minY || candY > maxY) continue;
+        if (!collides(candX, candY)) {
+          return { x: candX, y: candY };
+        }
+      }
+    }
+  }
+
+  // Viewport is packed: place near center with a subtle cascade offset, strictly clamped on-screen
+  const offset = (nodes.length % 5) * 28;
+  return {
+    x: Math.round(clamp(cx + offset - 40, minX, maxX)),
+    y: Math.round(clamp(cy + offset - 40, minY, maxY)),
+  };
+}

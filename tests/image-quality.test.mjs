@@ -102,6 +102,8 @@ test("抠图只改选区透明度，本机和模型强度共用合成规则", ()
   );
   const mixed = pixel.composePixels(p, mask, adjust(""), other, { strength: 50 });
   assert.deepEqual([...mixed], [60, 65, 75, 255, 5, 10, 15, 128]);
+  const liveSame = pixel.composePixels(p, undefined, adjust(""), undefined, { allowNoChange: true });
+  assert.deepEqual([...liveSame], [...p]);
   assert.equal(editScope("把人物抠出来"), "background");
 });
 test("独立背景、透明边界、低置信度场景和前后变化", () => {

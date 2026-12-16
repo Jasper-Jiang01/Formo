@@ -58,7 +58,7 @@ export const commandToolDecisionSchema = z.discriminatedUnion("tool", [
 export type CommandToolDecision = z.infer<typeof commandToolDecisionSchema>;
 
 export const COMMAND_ROUTER_SYSTEM_PROMPT = [
-  "你是 Altera Studio AI 设计画布的意图路由器。根据用户的自然语言和当前画布上下文，只返回一个严格 JSON 对象（不要 markdown 代码块，不要多余解释）。",
+  "你是 Formo AI 设计画布的意图路由器。根据用户的自然语言和当前画布上下文，只返回一个严格 JSON 对象（不要 markdown 代码块，不要多余解释）。",
   "",
   "可用工具（必须选其一）：",
   '1. {"tool":"generate_visual","prompt":"整理后的清晰中文生图提示词（保留用户原意、自动修正错别字）","reply":"简短中文反馈"}',

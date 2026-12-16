@@ -95,7 +95,7 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           <div className="mb-3 grid h-11 w-11 place-items-center rounded-2xl border border-line bg-surface-2 shadow-sm">
             <BrandEmblem />
           </div>
-          <h1 className="text-[19px] font-semibold tracking-tight text-ink">登录 Altera Studio</h1>
+          <h1 className="text-[19px] font-semibold tracking-tight text-ink">登录 Formo</h1>
           <p className="mt-1 text-[12.5px] text-muted">
             支持微信扫码、手机号与 QQ 登录（Authing 统一认证），未登录也可本机离线使用
           </p>

@@ -59,7 +59,7 @@ function GuestView({ example }: { example: Example }) {
 
   return <main className="mx-auto max-w-6xl px-5 py-10 sm:px-10">
     <header className="mb-8 flex flex-wrap items-center justify-between gap-3 text-sm">
-      <strong className="text-base">Altera　<span className="font-normal text-muted">只读示例</span></strong>
+      <strong className="text-base">Formo　<span className="font-normal text-muted">只读示例</span></strong>
       <span className="text-muted">{new Date(example.expiresAt).toLocaleDateString()} 到期</span>
     </header>
     <h1 className="text-3xl font-semibold tracking-tight">{result ? "我的海报副本" : "设计思考轨迹与方向对比"}</h1>
@@ -143,7 +143,7 @@ function SharedPage({ id }: { id: string }) {
   }, [id]);
   if (example) return <GuestView example={example} />;
   return <main className="grid min-h-dvh place-content-center gap-4 text-center">
-    <h1 className="text-xl font-medium">Altera · 只读示例</h1>
+    <h1 className="text-xl font-medium">Formo · 只读示例</h1>
     <p role="status" className="text-sm text-ink-2">{error || "正在读取示例…"}</p>
     {error && <button className={secondary} onClick={() => location.reload()}>重试</button>}
   </main>;

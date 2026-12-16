@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { CanvasNode } from "@core/types.ts";
+import { computeAutoLayout } from "@core/canvasAlignment.ts";
 import { useReactFlow } from "@xyflow/react";
-import { Minus, Plus } from "lucide-react";
+import { LayoutGrid, Minus, Plus } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
@@ -110,11 +111,32 @@ function CanvasMinimap({
 }
 
 export function CanvasControls({ onFit }: BottomDockProps) {
-  const { zoomIn, zoomOut } = useReactFlow();
+  const { zoomIn, zoomOut, getNodes } = useReactFlow();
   const scale = useCanvasStore((s) => s.scale);
   const pan = useCanvasStore((s) => s.pan);
   const nodes = useCanvasStore((s) => s.nodes);
+  const edges = useCanvasStore((s) => s.edges);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const pushUndoSnapshot = useCanvasStore((s) => s.pushUndoSnapshot);
+  const moveNodesBatch = useCanvasStore((s) => s.moveNodesBatch);
+  const showToast = useCanvasStore((s) => s.showToast);
+
+  const handleAutoTidy = () => {
+    if (!nodes.length) return;
+    const measured = new Map<number, { width: number; height: number }>();
+    for (const rn of getNodes()) {
+      const id = Number(rn.id);
+      if (!Number.isNaN(id) && rn.measured?.width && rn.measured?.height) {
+        measured.set(id, { width: rn.measured.width, height: rn.measured.height });
+      }
+    }
+    const updates = computeAutoLayout(nodes, edges, measured);
+    if (!updates.length) return;
+    pushUndoSnapshot();
+    moveNodesBatch(updates);
+    showToast("已自动整齐排列画布节点（⌘Z 可撤销）");
+    requestAnimationFrame(() => onFit());
+  };
 
   return (
     <>
@@ -129,30 +151,44 @@ export function CanvasControls({ onFit }: BottomDockProps) {
         />
       </div>
 
-      {/* Bottom Right: FLORA-style Compact Zoom Pill */}
-      <div className="altera-glass fixed right-2.5 bottom-2.5 z-20 flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
-        <button
-          onClick={() => void zoomOut({ duration: 180 })}
-          aria-label="缩小"
-          className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </button>
-        <button
-          onClick={onFit}
-          title="点击适应画布视野 (F)"
-          aria-label={`当前缩放 ${Math.round(scale * 100)}%，点击适应画布视野`}
-          className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          {Math.round(scale * 100)}%
-        </button>
-        <button
-          onClick={() => void zoomIn({ duration: 180 })}
-          aria-label="放大"
-          className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+      {/* Bottom Right: Auto-Tidy + FLORA-style Compact Zoom Pill */}
+      <div className="fixed right-2.5 bottom-2.5 z-20 flex items-center gap-1.5">
+        <Tooltip label="一键整理对齐所有节点 (⌘Z 可撤销)" side="top">
+          <button
+            type="button"
+            onClick={handleAutoTidy}
+            aria-label="整理对齐画布节点"
+            className="altera-glass inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line px-3 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            <span>整理对齐</span>
+          </button>
+        </Tooltip>
+
+        <div className="altera-glass flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
+          <button
+            onClick={() => void zoomOut({ duration: 180 })}
+            aria-label="缩小"
+            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={onFit}
+            title="点击适应画布视野 (F)"
+            aria-label={`当前缩放 ${Math.round(scale * 100)}%，点击适应画布视野`}
+            className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            onClick={() => void zoomIn({ duration: 180 })}
+            aria-label="放大"
+            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     </>
   );

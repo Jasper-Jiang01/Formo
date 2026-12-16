@@ -110,3 +110,25 @@ test("canvasStore group actions: create, rename, move, collapse, duplicate (with
     });
   }
 });
+
+test("findVisibleViewportSlot always spawns new nodes inside the visible screen after pan/zoom", async () => {
+  const { findVisibleViewportSlot } = await import("../src/store/graphHelpers.ts");
+  // User panned far away to flow x ~ 3000, y ~ 2000 at zoom 0.8
+  const pan: [number, number] = [-2400, -1600];
+  const scale = 0.8;
+  const vw = 1440;
+  const vh = 900;
+  const width = 320;
+  const height = 280;
+
+  const slot = findVisibleViewportSlot([], pan, scale, vw, vh, width, height);
+  const screenLeft = slot.x * scale + pan[0];
+  const screenTop = slot.y * scale + pan[1];
+  const screenRight = (slot.x + width) * scale + pan[0];
+  const screenBottom = (slot.y + height) * scale + pan[1];
+
+  assert.ok(screenLeft >= 80, `expected left >= 80, got ${screenLeft}`);
+  assert.ok(screenTop >= 68, `expected top >= 68, got ${screenTop}`);
+  assert.ok(screenRight <= vw - 30, `expected right <= ${vw - 30}, got ${screenRight}`);
+  assert.ok(screenBottom <= vh - 100, `expected bottom <= ${vh - 100}, got ${screenBottom}`);
+});

@@ -4,6 +4,7 @@ import { NODE_ICON_SRC, NodePreviewCard } from "./NodePreviewCard.tsx";
 import {
   Bookmark,
   Box,
+  Combine,
   Download,
   FileText,
   FolderHeart,
@@ -34,6 +35,7 @@ const KIND_ICON: Record<Kind, typeof Image> = {
   layout: LayoutGrid,
   style: Box,
   generate: Sparkles,
+  mix: Combine,
   edit: Pencil,
   export: Layers,
 };

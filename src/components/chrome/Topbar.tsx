@@ -99,7 +99,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           <button
             onClick={onFit}
             title="回到画布全景"
-            aria-label="Altera 首页"
+            aria-label="Formo 首页"
             className="grid h-8 w-8 shrink-0 place-items-center rounded-xl transition hover:bg-fill-hover"
           >
             <BrandEmblem />
@@ -110,7 +110,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           <div className="flex h-8 items-center gap-0.5">
             <span className="px-1.5 text-sm font-medium text-ink">{projectName}</span>
           </div>
-          <span className="-mt-1 px-1.5 text-[11.5px] text-muted">Altera · 灵感探索工作台</span>
+          <span className="-mt-1 px-1.5 text-[11.5px] text-muted">Formo · 灵感探索工作台</span>
         </div>
       </div>
 

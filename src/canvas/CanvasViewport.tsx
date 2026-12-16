@@ -23,6 +23,12 @@ import {
   computeCanvasGroupBounds,
   expandGroupNodeIds,
 } from "@core/canvasGroups.ts";
+import {
+  computeSmartSnap,
+  DEFAULT_GRID_SIZE,
+  type NodeBox,
+} from "@core/canvasAlignment.ts";
+import { estimatedHeight } from "@/store/graphHelpers.ts";
 import { indexNodes } from "@/store/graphIndex.ts";
 import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
@@ -41,6 +47,7 @@ const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
   style: "/node-icons/moodboard.png",
   generate: "/node-icons/explore.png",
   palette: "/node-icons/palette.png",
+  mix: "/node-icons/mix.png",
   edit: "/node-icons/edit.png",
 };
 
@@ -69,7 +76,7 @@ export function CanvasViewport() {
   const setHoveredEdge = useCanvasStore((s) => s.setHoveredEdge);
   const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
 
-  const { screenToFlowPosition, flowToScreenPosition } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition, getNodes } = useReactFlow();
   const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {
@@ -329,10 +336,75 @@ export function CanvasViewport() {
     [displayEdges, members, nodeById, hiddenSectionMemberIds, collapsedGroupIds, selectedSet, selectedEdgeIds, edgeCache],
   );
 
+  const altPressedRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Alt") altPressedRef.current = true;
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt") altPressedRef.current = false;
+    };
+    const onBlur = () => {
+      altPressedRef.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectedEdgeIds.size === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const state = useCanvasStore.getState();
+      if (
+        !state.hydrated ||
+        state.editingNodeId !== null ||
+        state.imageEdit ||
+        state.settingsOpen ||
+        state.approval ||
+        document.querySelector('[role="dialog"]') ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      ) {
+        return;
+      }
+      if ((e.target as HTMLElement)?.closest("input,textarea,[contenteditable='true']")) return;
+      if (
+        e.key === "Backspace" ||
+        e.key === "Delete" ||
+        e.code === "Backspace" ||
+        e.code === "Delete"
+      ) {
+        e.preventDefault();
+        for (const edgeId of selectedEdgeIds) {
+          const [fromStr, toStr] = edgeId.split("->");
+          const from = Number(fromStr);
+          const to = Number(toStr);
+          if (!Number.isNaN(from) && !Number.isNaN(to)) {
+            removeEdge(from, to);
+          }
+        }
+        setSelectedEdgeIds(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedEdgeIds, removeEdge]);
+
   const handleNodesChange = useCallback<OnNodesChange<AnyCanvasFlowNode>>(
     (changes) => {
-      const posUpdates: Array<{ id: number; x: number; y: number }> = [];
-      for (const ch of changes.getByType("position")) {
+      const posChanges = changes.getByType("position");
+      const posUpdates: Array<{ id: number; x: number; y: number; dragging?: boolean }> = [];
+      for (const ch of posChanges) {
         if (!ch.position) continue;
         if (ch.id.startsWith("group:")) {
           moveCanvasGroup(ch.id.slice(6), ch.position.x, ch.position.y);
@@ -342,10 +414,45 @@ export function CanvasViewport() {
           id: Number(ch.id),
           x: ch.position.x,
           y: ch.position.y,
+          dragging: ch.dragging,
         });
       }
       if (posUpdates.length) {
-        moveNodesBatch(posUpdates);
+        if (posUpdates.length === 1 && posUpdates[0]!.dragging && !altPressedRef.current) {
+          const item = posUpdates[0]!;
+          const storeNodes = useCanvasStore.getState().nodes;
+          const rfList = getNodes();
+          const measuredMap = new Map(
+            rfList.map((rn) => [
+              Number(rn.id),
+              {
+                width: rn.measured?.width,
+                height: rn.measured?.height,
+              },
+            ]),
+          );
+          const toBox = (n: (typeof storeNodes)[number], override?: { x: number; y: number }): NodeBox => {
+            const m = measuredMap.get(n.id);
+            return {
+              id: n.id,
+              x: override ? override.x : n.x,
+              y: override ? override.y : n.y,
+              width: Math.round(m?.width || n.width || 320),
+              height: Math.round(m?.height || estimatedHeight(n)),
+            };
+          };
+          const targetNode = storeNodes.find((n) => n.id === item.id);
+          if (targetNode && targetNode.groupId == null) {
+            const draggingBox = toBox(targetNode, { x: item.x, y: item.y });
+            const others = storeNodes
+              .filter((n) => n.id !== item.id && n.groupId == null)
+              .map((n) => toBox(n));
+            const snapped = computeSmartSnap(draggingBox, others);
+            item.x = snapped.x;
+            item.y = snapped.y;
+          }
+        }
+        moveNodesBatch(posUpdates.map(({ id, x, y }) => ({ id, x, y })));
       }
 
       const selectChanges = changes.getByType("select");
@@ -379,7 +486,7 @@ export function CanvasViewport() {
         }
       }
     },
-    [moveCanvasGroup, moveNodesBatch, selectGroup, setSelectedIds],
+    [getNodes, moveCanvasGroup, moveNodesBatch, selectGroup, setSelectedIds],
   );
 
   const handleEdgesChange = useCallback<OnEdgesChange<AlteraFlowEdge>>(
@@ -483,6 +590,7 @@ export function CanvasViewport() {
     toggleDrawer(false);
     setDropMenu(null);
     selectGroup(null);
+    setSelectedEdgeIds(new Set());
   }, [toggleDrawer, selectGroup]);
 
   const handleContextMenu = useCallback(
@@ -555,10 +663,16 @@ export function CanvasViewport() {
             }}
             onEdgeMouseLeave={(_, edge) => clearHoveredEdge(edge.id)}
             onNodeDragStart={pushUndoSnapshot}
+            snapToGrid
+            snapGrid={[DEFAULT_GRID_SIZE, DEFAULT_GRID_SIZE]}
             onConnect={handleConnect}
             onConnectStart={handleConnectStart}
             onConnectEnd={handleConnectEnd}
             isValidConnection={isValidConnection}
+            onInit={(inst) => {
+              const vp = inst.getViewport();
+              setViewportState([vp.x, vp.y], vp.zoom);
+            }}
             onMove={handleMove}
             onPaneClick={handlePaneClick}
             fitView

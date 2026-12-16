@@ -6,6 +6,7 @@ import { BriefNode } from "@/nodes/BriefNode.tsx";
 import { EditNode } from "@/nodes/EditNode.tsx";
 import { GenerateNode } from "@/nodes/GenerateNode.tsx";
 import { LayoutNode } from "@/nodes/LayoutNode.tsx";
+import { MixNode } from "@/nodes/MixNode.tsx";
 import { PaletteNode } from "@/nodes/PaletteNode.tsx";
 import { StyleNode } from "@/nodes/StyleNode.tsx";
 
@@ -16,6 +17,7 @@ export const NODE_TYPES: NodeTypes = {
   palette: PaletteNode,
   layout: LayoutNode,
   generate: GenerateNode,
+  mix: MixNode,
   edit: EditNode,
   export: ExportNode,
   canvasGroup: GroupSectionNode,

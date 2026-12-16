@@ -1,0 +1,248 @@
+{
+  "version": "1.0",
+  "description": "Altera Golden Eval Suite — 24 core regression cases for intent routing, Design IR arbitration, mix/color prompt compilation, and provider adapters.",
+  "cases": [
+    {
+      "id": "intent-01",
+      "category": "intent",
+      "name": "仅改图标主体颜色",
+      "input": { "text": "把图标主体改成松林绿，保持背景不变" },
+      "expect": { "scope": "subject", "isPageRedesign": false, "hasRequestedColor": true }
+    },
+    {
+      "id": "intent-02",
+      "category": "intent",
+      "name": "仅换背景环境光影",
+      "input": { "text": "保留主体不变，把背景换成极简暗色摄影棚" },
+      "expect": { "scope": "background", "isPageRedesign": false }
+    },
+    {
+      "id": "intent-03",
+      "category": "intent",
+      "name": "页面风格改版（保留结构）",
+      "input": { "text": "保持页面结构不变，把首页风格改成暗黑磨砂玻璃质感" },
+      "expect": { "scope": "both", "isPageRedesign": true, "isStructureChange": false }
+    },
+    {
+      "id": "intent-04",
+      "category": "intent",
+      "name": "页面结构重构改版",
+      "input": { "text": "参考情绪板重构页面布局和卡片排版，改成杂志网格风格" },
+      "expect": { "scope": "both", "isPageRedesign": true, "isStructureChange": true }
+    },
+    {
+      "id": "intent-05",
+      "category": "intent",
+      "name": "英文主体换色指令",
+      "input": { "text": "recolor the icon subject to emerald green, keep background unchanged" },
+      "expect": { "scope": "subject", "isPageRedesign": false }
+    },
+    {
+      "id": "intent-06",
+      "category": "intent",
+      "name": "英文背景替换指令",
+      "input": { "text": "replace the background with a misty pine forest, keep subject untouched" },
+      "expect": { "scope": "background", "isPageRedesign": false }
+    },
+    {
+      "id": "intent-07",
+      "category": "intent",
+      "name": "整体光影氛围调整",
+      "input": { "text": "整体调成冷调电影感，增强玻璃反光" },
+      "expect": { "scope": "both", "isPageRedesign": false }
+    },
+    {
+      "id": "intent-08",
+      "category": "intent",
+      "name": "识别中文目标颜色词（橙色）",
+      "input": { "text": "把主图标改成活力橙色" },
+      "expect": { "scope": "subject", "hasRequestedColor": true }
+    },
+    {
+      "id": "intent-09",
+      "category": "intent",
+      "name": "识别十六进制目标色",
+      "input": { "text": "把图标本体校准成 #14B89A" },
+      "expect": { "scope": "subject", "requestedColor": "#14B89A" }
+    },
+    {
+      "id": "intent-10",
+      "category": "intent",
+      "name": "纯视觉商品静物重塑",
+      "input": { "text": "给琥珀精华瓶换上清透水波光影与暗绿松林背景" },
+      "expect": { "scope": "background", "isPageRedesign": false }
+    },
+    {
+      "id": "ir-01",
+      "category": "design_ir",
+      "name": "独立配色节点优先于参考图自动取色",
+      "input": {
+        "isVisual": true,
+        "upstream": [
+          { "id": 1, "kind": "asset", "name": "暖棕瓶", "dimensions": ["palette"], "analyzedColors": ["#211B19", "#D97706"] },
+          { "id": 2, "kind": "palette", "name": "松林绿", "colors": ["#0E231E", "#14B89A", "#E4FCF7"], "lockColor": "#14B89A" }
+        ]
+      },
+      "expect": { "paletteKind": "palette", "accent": "#14B89A", "overrideCount": 1, "forbidText": true }
+    },
+    {
+      "id": "ir-02",
+      "category": "design_ir",
+      "name": "禁用态配色节点不参与仲裁",
+      "input": {
+        "isVisual": true,
+        "upstream": [
+          { "id": 1, "kind": "asset", "name": "暖棕瓶", "dimensions": ["palette"], "analyzedColors": ["#211B19", "#D97706"], "analyzedLock": "#D97706" },
+          { "id": 2, "kind": "palette", "name": "松林绿", "disabled": true, "colors": ["#0E231E", "#14B89A"], "lockColor": "#14B89A" }
+        ]
+      },
+      "expect": { "paletteKind": "asset", "accent": "#D97706", "overrideCount": 0, "forbidText": true }
+    },
+    {
+      "id": "ir-03",
+      "category": "design_ir",
+      "name": "纯视觉模式严格清空锁定海报文案",
+      "input": {
+        "isVisual": true,
+        "brief": { "id": 3, "kind": "brief", "lockedFacts": { "title": "不应出现", "cta": "立即报名" } },
+        "upstream": []
+      },
+      "expect": { "forbidText": true, "hasLockedTitle": false }
+    },
+    {
+      "id": "ir-04",
+      "category": "design_ir",
+      "name": "海报模式保留全部锁定事实",
+      "input": {
+        "isVisual": false,
+        "brief": { "id": 3, "kind": "brief", "lockedFacts": { "title": "月球漫游", "cta": "立即报名" } },
+        "upstream": []
+      },
+      "expect": { "forbidText": false, "hasLockedTitle": true }
+    },
+    {
+      "id": "ir-05",
+      "category": "design_ir",
+      "name": "情绪板标签与参考图标签去重合并",
+      "input": {
+        "isVisual": true,
+        "upstream": [
+          { "id": 1, "kind": "style", "name": "冷调", "tags": ["磨砂玻璃", "高对比"], "strength": "高度贴合" },
+          { "id": 2, "kind": "asset", "name": "图1", "dimensions": ["mood"], "analyzedMoodTags": ["高对比", "清透"] }
+        ]
+      },
+      "expect": { "moodCount": 3, "strength": "高度贴合" }
+    },
+    {
+      "id": "mix-01",
+      "category": "mix_prompt",
+      "name": "松林绿色板换色生成自然语言色名与强重调光指令",
+      "input": {
+        "colors": ["#0E231E", "#194C42", "#14B89A", "#7CEAD5", "#E4FCF7"],
+        "accent": "#14B89A",
+        "paletteName": "松林绿",
+        "note": "保留瓶身造型，整体换冷绿氛围"
+      },
+      "expect": {
+        "promptIncludes": ["emerald teal green", "#14B89A", "Recolor and re-light", "Do not add any text", "保留瓶身造型"]
+      }
+    },
+    {
+      "id": "mix-02",
+      "category": "mix_prompt",
+      "name": "色卡图指令禁止抄袭矩形色条",
+      "input": {
+        "mode": "swatch_instruction",
+        "colors": ["#0E231E", "#14B89A"],
+        "paletteName": "松林绿"
+      },
+      "expect": {
+        "promptIncludes": ["[COLOR SWATCH CARD from Image 2]", "Do NOT copy Image 2's rectangular color bars", "emerald teal green"]
+      }
+    },
+    {
+      "id": "mix-03",
+      "category": "mix_prompt",
+      "name": "单图仅借构图时严格隔离原图配色与质感",
+      "input": {
+        "mode": "ref_isolation",
+        "scope": "构图"
+      },
+      "expect": {
+        "promptIncludes": ["[COMPOSITION from Image 2]", "Strict isolation"]
+      }
+    },
+    {
+      "id": "mix-04",
+      "category": "mix_prompt",
+      "name": "单图仅借质感时保留原构图与配色",
+      "input": {
+        "mode": "ref_isolation",
+        "scope": "质感"
+      },
+      "expect": {
+        "promptIncludes": ["[TEXTURE & MATERIAL from Image 2]", "composition and pose"]
+      }
+    },
+    {
+      "id": "mix-05",
+      "category": "mix_prompt",
+      "name": "纯色板无图输入保留 COLOR PALETTE INPUT 契约",
+      "input": {
+        "mode": "palette_only",
+        "colors": ["#111827", "#F59E0B", "#FEF3C7"],
+        "paletteName": "黑金"
+      },
+      "expect": {
+        "promptIncludes": ["[COLOR PALETTE INPUT] (黑金): #111827, #F59E0B, #FEF3C7"]
+      }
+    },
+    {
+      "id": "adapter-01",
+      "category": "adapter",
+      "name": "火山方舟 doubao-seed 自动关闭深度思考",
+      "input": {
+        "type": "chat",
+        "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+        "body": { "model": "doubao-seed-1-6-250615", "messages": [] }
+      },
+      "expect": { "thinkingDisabled": true }
+    },
+    {
+      "id": "adapter-02",
+      "category": "adapter",
+      "name": "阿里云百炼 Qwen3 自动关闭 enable_thinking",
+      "input": {
+        "type": "chat",
+        "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "body": { "model": "qwen3-vl-plus", "messages": [] }
+      },
+      "expect": { "enableThinkingFalse": true }
+    },
+    {
+      "id": "adapter-03",
+      "category": "adapter",
+      "name": "OpenAI 生图将 image_size 自动转为 size",
+      "input": {
+        "type": "image",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "gpt-image-1",
+        "body": { "prompt": "test", "image_size": "768x1024" }
+      },
+      "expect": { "hasSize": true, "hasImageSize": false }
+    },
+    {
+      "id": "adapter-04",
+      "category": "adapter",
+      "name": "OpenRouter 多图生图构造 chat modalities 协议",
+      "input": {
+        "type": "openrouter_image",
+        "model": "google/gemini-2.5-flash-image",
+        "prompt": "recolor",
+        "images": ["data:image/png;base64,AA", "data:image/png;base64,BB"],
+        "imageSize": "768x1024"
+      },
+      "expect": { "aspectRatio": "3:4", "contentParts": 3 }
+    }
+  ]
+}

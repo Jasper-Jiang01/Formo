@@ -6,6 +6,7 @@ export type Kind =
   | "layout"
   | "style"
   | "generate"
+  | "mix"
   | "edit"
   | "export";
 type NodeRef = { id: number; kind: Kind };
@@ -17,11 +18,13 @@ export const inputs: Record<Kind, Kind[]> = {
   layout: ["asset"],
   style: ["asset", "brief", "edit"],
   generate: ["asset", "brief", "palette", "layout", "style", "edit"],
-  edit: ["asset", "generate"],
-  export: ["generate", "edit"],
+  mix: ["generate", "palette", "asset", "style", "edit"],
+  edit: ["asset", "generate", "mix"],
+  export: ["generate", "edit", "mix"],
 };
 export function inputLimit(from: Kind, to: Kind) {
   if ((from === "asset" || from === "edit") && to === "style") return 4;
+  if (to === "mix") return 4;
   if (from === "asset" && to === "generate") return Infinity;
   return 1;
 }
@@ -44,12 +47,17 @@ export function connection(nodes: NodeRef[], edges: Wire[], from: number, to: nu
           (n.kind === a.kind ||
             b.kind === "edit" ||
             b.kind === "export" ||
+            b.kind === "mix" ||
             (b.kind === "palette" && isMedia(a.kind) && isMedia(n.kind)) ||
             (b.kind === "style" && isMedia(a.kind) && isMedia(n.kind))),
       ),
   );
   const limit = inputLimit(a.kind, b.kind);
-  if (limit > 1 && incoming.length >= limit) return { error: "风格最多引用 4 张图" };
+  if (limit > 1 && incoming.length >= limit) {
+    return {
+      error: b.kind === "mix" ? "混搭最多连接 4 个上游来源" : "风格最多引用 4 张图",
+    };
+  }
   return { replace: limit > 1 ? undefined : incoming[0] };
 }
 export function downstream(edges: Wire[], from: number) {

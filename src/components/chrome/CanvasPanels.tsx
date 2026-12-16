@@ -39,7 +39,7 @@ function summarizeModelInfo(baseUrl: string, model: string): string {
     .map((s) => s.trim())
     .filter(Boolean);
   // Platform label format: "均衡 · 原图编辑 · 火山方舟 / model · 最多 15 点 · 3 张"
-  if (parts.length >= 3 && /Altera\s*平台/.test(baseUrl)) {
+  if (parts.length >= 3 && /(?:Formo|Altera)\s*平台/.test(baseUrl)) {
     const quality = parts[0];
     const countPart = parts.find((p) => /^\d+\s*张$/.test(p));
     return [quality ? `${quality}档位` : "", countPart ? `生成 ${countPart}` : ""]

@@ -9,6 +9,7 @@ import {
   type Capabilities,
 } from "@core/platform.ts";
 import { canFollowEdit, editInputChanged, snapshotOrigin, syncEditInputs } from "@core/editInputs.ts";
+import { syncMixNodes } from "@core/mixEngine.ts";
 import { temporal } from "zundo";
 import { create } from "zustand";
 import { loadAiConfig, saveAiConfig } from "@core/aiConfig.ts";
@@ -27,7 +28,7 @@ import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAsset
 import { updateProjectMeta } from "@core/projects.ts";
 import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
-import { collectUpstreamNodes, chooseNode, freeSlot, inferExploreMode } from "./graphHelpers.ts";
+import { collectUpstreamNodes, chooseNode, findVisibleViewportSlot, freeSlot, inferExploreMode } from "./graphHelpers.ts";
 import {
   createInitialGraph,
   migrateExample,
@@ -91,7 +92,8 @@ export const useCanvasStore = create<CanvasState>()(
           const patch = typeof update === "function" ? update(state) : update;
           if (patch === state || (!patch.nodes && !patch.edges)) return patch;
           const nodes = patch.nodes ?? state.nodes;
-          const synced = syncEditInputs(nodes, patch.edges ?? state.edges);
+          const edges = patch.edges ?? state.edges;
+          const synced = syncEditInputs(syncMixNodes(nodes, edges), edges);
           return synced === nodes ? patch : { ...patch, nodes: synced };
         });
       const initial = createInitialGraph();
@@ -462,12 +464,27 @@ export const useCanvasStore = create<CanvasState>()(
             ? edges.filter((e) => e.to !== toId || (!singleBase && e.from !== check.replace!.from))
             : [...edges];
           nextEdges.push({ from: fromId, to: toId });
+          const fromNode = nodes.find((n) => n.id === fromId);
+          const nextNodes =
+            target?.kind === "mix" && fromNode
+              ? nodes.map((n) => {
+                  if (n.id !== toId) return n;
+                  const patch =
+                    fromNode.kind === "palette"
+                      ? { palette: `pal:${fromId}` }
+                      : fromNode.kind === "style"
+                        ? { palette: `style:${fromId}` }
+                        : fromNode.kind === "asset"
+                          ? { image: `asset:${fromId}` }
+                          : null;
+                  return patch ? { ...n, mixPicks: { ...n.mixPicks, ...patch } } : n;
+                })
+              : nodes;
           set({
             ...pushHistory(),
-
+            nodes: nextNodes,
             edges: nextEdges,
           });
-          const fromNode = nodes.find((n) => n.id === fromId);
           const toNode = nodes.find((n) => n.id === toId);
           if (toNode?.kind === "edit") {
             notify(get().nodes.find((n) => n.id === toId)?.reason || "已连接编辑预览");
@@ -541,7 +558,7 @@ export const useCanvasStore = create<CanvasState>()(
 
         review: null,
         addNode: (kind, x, y) => {
-          const { nodes } = get();
+          const { nodes, pan, scale } = get();
           const id = Math.max(0, ...nodes.map((n) => n.id)) + 1;
           const width =
             kind === "generate"
@@ -550,14 +567,33 @@ export const useCanvasStore = create<CanvasState>()(
                 ? 428
                 : kind === "brief"
                   ? 380
-                  : kind === "asset"
-                    ? 320
-                    : 260;
-          const posX = x ?? 120 + (nodes.length % 3) * 48;
-          const posY =
-            y !== undefined
-              ? y
-              : freeSlot(nodes, posX, 120 + (nodes.length % 2) * 36, width, kind === "generate" ? 440 : 280);
+                  : kind === "mix"
+                    ? 360
+                    : kind === "asset"
+                      ? 320
+                      : 260;
+          const estH = kind === "generate" ? 440 : 280;
+          let posX: number;
+          let posY: number;
+          if (x !== undefined && y !== undefined) {
+            posX = x;
+            posY = y;
+          } else if (typeof window !== "undefined" && window.innerWidth > 0 && window.innerHeight > 0) {
+            const slot = findVisibleViewportSlot(
+              nodes,
+              pan,
+              scale,
+              window.innerWidth,
+              window.innerHeight,
+              width,
+              estH,
+            );
+            posX = x ?? slot.x;
+            posY = y ?? slot.y;
+          } else {
+            posX = x ?? 120 + (nodes.length % 3) * 48;
+            posY = y !== undefined ? y : freeSlot(nodes, posX, 120 + (nodes.length % 2) * 36, width, estH);
+          }
           const base: CanvasNode = {
             id,
             kind,
@@ -595,6 +631,11 @@ export const useCanvasStore = create<CanvasState>()(
               directions: [],
               borrowIdx: 0,
               keepIdx: 0,
+            }),
+            ...(kind === "mix" && {
+              status: "idle",
+              reason: "从左侧「探索 / 配色 / 参考」拖线连入，按维度自由混搭",
+              mixPicks: {},
             }),
             ...(kind === "edit" && { reason: "等待上游方案", verifiedCount: 0 }),
           };

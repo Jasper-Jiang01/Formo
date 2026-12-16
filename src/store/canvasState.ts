@@ -217,6 +217,7 @@ export interface CanvasState {
     },
   ) => void;
   cancelExplore: (nodeId: number) => void;
+  runMix: (nodeId: number) => Promise<void>;
   extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
   promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
   decomposeAsset: (id: number) => Promise<void>;

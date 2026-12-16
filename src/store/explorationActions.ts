@@ -23,6 +23,7 @@ import {
 import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
+import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import {
   allowedLayouts,
@@ -38,7 +39,7 @@ import {
 
 type Actions = Pick<
   CanvasState,
-  "updateGenerateConstraint" | "cancelExplore" | "retryDirectionSlot" | "runExplore"
+  "updateGenerateConstraint" | "cancelExplore" | "retryDirectionSlot" | "runExplore" | "runMix"
 >;
 
 export function createExplorationActions(context: ActionContext): Actions {
@@ -685,6 +686,162 @@ export function createExplorationActions(context: ActionContext): Actions {
                 : `已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`,
         );
       }
+    },
+
+    runMix: async (nodeId) => {
+      const { nodes, edges, aiConfig: base } = get();
+      const mix = nodes.find((n) => n.id === nodeId);
+      if (!mix || mix.kind !== "mix" || mix.status === "running") return;
+      if (mix.disabled) return notify("请先启用该混搭节点");
+
+      const candidates = collectMixCandidates(nodes, edges, nodeId);
+      const spec = buildMixGenerationSpec(candidates, mix.mixPicks, mix.note);
+      if (!spec.fallbackArtwork && !spec.sourceImage) {
+        return notify("请先连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点");
+      }
+
+      const signal = begin(nodeId);
+      const photos = [
+        ...(spec.sourceImage ? [{ image: spec.sourceImage, scope: "混搭构图主图", required: true }] : []),
+        ...spec.styleImages,
+      ];
+      let run;
+      try {
+        run = canvasRequest(base, photos, true, spec.sourceImage, false, 1);
+      } catch (e) {
+        return failRun(nodeId, (e as Error).message);
+      }
+      const { cfg: aiConfig, directImage } = run;
+
+      if (!aiConfig.enabled) {
+        jobs.delete(nodeId);
+        if (spec.fallbackArtwork) {
+          set((s) => ({
+            ...pushHistory(),
+            nodes: s.nodes.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    artwork: spec.fallbackArtwork,
+                    reason: spec.reason,
+                    status: "ready",
+                    stale: false,
+                    runMessage: undefined,
+                    lastRunMeta: { engine: "local" },
+                  }
+                : n,
+            ),
+          }));
+        }
+        return notify("已在本机更新维度混搭预览；开启云端生图模型可生成像素级 AI 融合新图");
+      }
+
+      const modelRes = resolveVisualModel(aiConfig, mix, true, spec.sourceImage, spec.prompt);
+      if (!modelRes.ok) return failRun(nodeId, modelRes.error);
+      const model = modelRes.model;
+      if (!model) {
+        return failRun(nodeId, "未配置图片模型，请在右上角「模型」中开启智能选择或填写图片模型");
+      }
+
+      const approvedPhotos =
+        typeof document !== "undefined"
+          ? await approve(
+              run.photos,
+              signal,
+              run.label || `${model} · 混搭融合 × 1`,
+              run.cost,
+              directImage,
+            )
+          : run.photos;
+      if (!approvedPhotos) {
+        if (!signal.aborted) jobs.delete(nodeId);
+        return;
+      }
+      if (signal.aborted) return;
+
+      const t0 = performance.now();
+      set((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === nodeId
+            ? { ...n, status: "running", runMessage: "正在融合上游基因生成新图…" }
+            : n,
+        ),
+      }));
+
+      let client;
+      try {
+        client = loadedModelClient ?? (await loadModelClient());
+      } catch (error) {
+        if (!signal.aborted) return failRun(nodeId, (error as Error).message);
+        return;
+      }
+      if (signal.aborted) return;
+
+      const styleRefs = approvedPhotos.filter((p) => p.image !== spec.sourceImage);
+      const imageRes = await client.generateImageWithAi(
+        spec.prompt,
+        aiConfig,
+        spec.sourceImage,
+        signal,
+        {
+          ratio: spec.ratio,
+          frame: spec.sourceImage ? "original" : "crop",
+          styleImages: styleRefs,
+          intent: "page_style",
+        },
+      );
+      if (signal.aborted) return;
+      if (!imageRes.data) {
+        return failRun(nodeId, imageRes.error || "混搭融合生图失败，请重试");
+      }
+
+      const latencyMs = Math.round(performance.now() - t0);
+      const baseArt = spec.fallbackArtwork ?? {
+        mode: "visual" as const,
+        layout: "hero" as const,
+        ratio: spec.ratio,
+        bg: "#161615",
+        fg: "#F5F7FF",
+        accent: "#EC4899",
+        colors: [],
+        title: "",
+        sub: "",
+        badge: "",
+        cta: "",
+      };
+      const fusedArtwork = {
+        ...baseArt,
+        image: imageRes.data,
+        nativeSize: imageRes.size,
+        isAiGeneratedImage: true,
+        iconColorMode: undefined,
+        iconTint: undefined,
+      };
+
+      jobs.delete(nodeId);
+      set((s) => ({
+        ...pushHistory(),
+        nodes: s.nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                artwork: fusedArtwork,
+                reason: spec.reason,
+                status: "ready",
+                stale: false,
+                runMessage: undefined,
+                lastRunMeta: {
+                  engine: "ai",
+                  model: imageRes.actualModel || model,
+                  imageModel: imageRes.actualModel || model,
+                  usedImageGen: true,
+                  latencyMs,
+                },
+              }
+            : n,
+        ),
+      }));
+      notify("混搭融合新图已生成！可直接导出 PNG 或转入精修编辑");
     },
   };
 }

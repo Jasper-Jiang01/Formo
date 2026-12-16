@@ -36,6 +36,8 @@ import {
 import { hexToHsv } from "../core/paletteTools.ts";
 import { explorationBrief, briefSummary, extractBriefFacts } from "../core/briefFacts.ts";
 import { hasUpstreamContent } from "../core/nodeRegistry.ts";
+import { compileDesignIR } from "../core/designIr.ts";
+import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
 import type { QualityReport } from "../core/imageQuality.ts";
 import type { ModelClient } from "./loadModelClient.ts";
 
@@ -82,29 +84,41 @@ export function styleTransferJob(input: {
   multiImageSupported: boolean;
 }) {
   const { img, instruction, scope, gen, pal, style, colorRef } = input;
-  const styleRefs = input.photos.filter((p) => p.image !== img);
+  const ir = compileDesignIR(
+    [...(pal ? [pal] : []), ...(style ? [style] : [])],
+    { isVisual: gen.mode === "visual", brief: input.brief, styleDnaSummary: formatStyleDna(input.styleDna) },
+  );
+  const baseStyleRefs = input.photos.filter((p) => p.image !== img);
+  const swatchRef =
+    input.multiImageSupported &&
+    ir.palette?.explicitOverride &&
+    baseStyleRefs.length < 3
+      ? buildSwatchReference(ir.palette.colors, ir.palette.accent)
+      : undefined;
+  const styleRefs = swatchRef ? [...baseStyleRefs, swatchRef] : baseStyleRefs;
   return {
+    designIr: ir,
     styleRefs,
     styleContext: {
       styleRefCount: styleRefs.length,
       styleRefScopes: styleRefs.map((r) => r.scope),
-      paletteName: pal?.name || colorRef?.analyzedPaletteName,
-      paletteColors: pal?.colors?.length ? pal.colors : colorRef?.analyzedColors,
+      paletteName: ir.palette?.name || colorRef?.analyzedPaletteName,
+      paletteColors: ir.palette?.colors?.length ? ir.palette.colors : colorRef?.analyzedColors,
       moodTags: input.moodTags,
-      styleStrength: style?.strength,
+      styleStrength: ir.style.strength ?? style?.strength,
       styleDna: formatStyleDna(input.styleDna),
       multiImageSupported: input.multiImageSupported,
     },
     frame: img
       ? (gen.frameMode ??
-        (isPageRedesignRequest(instruction) || styleRefs.length > 0
+        (isPageRedesignRequest(instruction) || baseStyleRefs.length > 0
           ? ("original" as const)
           : undefined))
       : ("crop" as const),
-    intent: inferEditIntent(instruction, styleRefs.length, scope, input.brief, gen),
+    intent: inferEditIntent(instruction, baseStyleRefs.length, scope, input.brief, gen),
     qualityOptions: {
       skipOcr: isPageRedesignRequest(instruction),
-      styleImages: styleRefs.map((r) => r.image),
+      styleImages: baseStyleRefs.filter((r) => r.scope !== SWATCH_SCOPE).map((r) => r.image),
     },
   };
 }

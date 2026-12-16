@@ -12,7 +12,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { selectEdges } from "@/store/graphIndex.ts";
 import { type VisualTarget } from "@core/posterSvg.ts";
@@ -98,6 +98,26 @@ export default function ExploreConfig({ node, onClose, onRun }: {
     customValid && availableUnits !== undefined && customEst > availableUnits;
   const customTierLocked = customValid && Boolean(tier) && parsedCustom > maxDirections;
   const dimension = node.exploreDimension || "smart";
+  const dimBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [dimIndicator, setDimIndicator] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    ready: boolean;
+  }>({ left: 0, top: 0, width: 0, height: 0, ready: false });
+
+  useLayoutEffect(() => {
+    const el = dimBtnRefs.current[dimension];
+    if (!el) return;
+    setDimIndicator((prev) => ({
+      left: el.offsetLeft,
+      top: el.offsetTop,
+      width: el.offsetWidth,
+      height: el.offsetHeight,
+      ready: prev.width > 0 || prev.ready,
+    }));
+  }, [dimension]);
   const divergence = node.divergence || "balanced";
   const divergenceIdx = DIVERGENCE_STEPS.find((s) => s.id === divergence)?.idx ?? 1;
   const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
@@ -421,24 +441,42 @@ export default function ExploreConfig({ node, onClose, onRun }: {
       />
 
       </>}
-      {/* Explore Dimension Pills */}
+      {/* Explore Dimension Pills with gliding monochrome indicator */}
       <div className="nodrag nopan mt-3.5">
         <div className="mb-2 text-[11.5px] text-muted">探索维度</div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="relative flex flex-wrap gap-1.5">
+          {dimIndicator.width > 0 && (
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${dimIndicator.left}px, ${dimIndicator.top}px, 0)`,
+                width: dimIndicator.width,
+                height: dimIndicator.height,
+              }}
+              className={`pointer-events-none absolute top-0 left-0 z-0 rounded-xl bg-primary shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45)] ${
+                dimIndicator.ready
+                  ? "transition-[transform,width,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  : ""
+              }`}
+            />
+          )}
           {EXPLORE_DIMENSIONS.map((d) => {
             const active = dimension === d.id;
             return (
               <button
                 key={d.id}
+                ref={(el) => {
+                  dimBtnRefs.current[d.id] = el;
+                }}
                 type="button"
                 onClick={() => updateGenerateConstraint(node.id, { exploreDimension: d.id })}
-                className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border px-3 text-[12px] font-medium transition ${
+                className={`relative z-10 inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border px-3 text-[12px] font-medium transition-[color,border-color,background-color,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] ${
                   active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-line bg-well text-ink-2 hover:border-line-strong hover:text-ink"
+                    ? "border-transparent bg-transparent text-primary-foreground"
+                    : "border-line bg-well/85 text-ink-2 hover:border-line-strong hover:bg-fill-hover hover:text-ink"
                 }`}
               >
-                {active && <Check className="h-3 w-3 shrink-0" />}
+                {active && <Check className="altera-check-pop h-3 w-3 shrink-0" />}
                 {d.label}
               </button>
             );
@@ -456,33 +494,66 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             ? "本机以色调和版式近似表现概念，保留原图。" : "保留必留信息，调整未锁定部分。"}
         {!aiConfig.enabled && !node.branchBase && " 本机无法解析自由文本避用要求。"}
       </p>
-      {/* 3-Step Divergence Slider */}
+      {/* 3-Step Divergence Slider with smooth animated progress track */}
       <div className="nodrag nopan mt-4">
-        <div className="mb-2 text-[11.5px] text-muted">发散程度</div>
-        <input
-          type="range"
-          min={0}
-          max={2}
-          step={1}
-          value={divergenceIdx}
-          aria-label="发散程度"
-          onChange={(e) => {
-            const step = DIVERGENCE_STEPS[Number(e.target.value)];
-            if (step) updateGenerateConstraint(node.id, { divergence: step.id });
-          }}
-          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-strong accent-primary"
-        />
+        <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
+          <span className="text-muted">发散程度</span>
+          <span className="font-medium text-ink">{DIVERGENCE_STEPS[divergenceIdx]?.label}</span>
+        </div>
+        <div className="group/slider relative flex h-5 items-center">
+          {/* Base track */}
+          <div className="pointer-events-none relative h-1.5 w-full overflow-hidden rounded-full bg-line-strong/70">
+            {/* Animated progress fill */}
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ width: `${(divergenceIdx / 2) * 100}%` }}
+            />
+          </div>
+          {/* Step tick dots */}
+          <div className="pointer-events-none absolute inset-x-0 flex items-center justify-between px-[3px]">
+            {DIVERGENCE_STEPS.map((s, idx) => (
+              <span
+                key={s.id}
+                className={`h-1.5 w-1.5 rounded-full transition-colors duration-300 ${
+                  idx <= divergenceIdx ? "bg-primary" : "bg-muted/45"
+                }`}
+              />
+            ))}
+          </div>
+          {/* Smooth gliding thumb */}
+          <div
+            className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full bg-primary shadow-[0_2px_8px_rgba(0,0,0,0.55)] ring-2 ring-surface transition-[left,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/slider:scale-110"
+            style={{
+              left: `${(divergenceIdx / 2) * 100}%`,
+              transform: `translate(${divergenceIdx === 0 ? "0%" : divergenceIdx === 1 ? "-50%" : "-100%"}, -50%)`,
+            }}
+          />
+          {/* Accessible full-hit-area native range input */}
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={1}
+            value={divergenceIdx}
+            aria-label="发散程度"
+            onChange={(e) => {
+              const step = DIVERGENCE_STEPS[Number(e.target.value)];
+              if (step) updateGenerateConstraint(node.id, { divergence: step.id });
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+        </div>
         <div className="mt-1.5 flex items-center justify-between text-[11px]">
           {DIVERGENCE_STEPS.map((s) => (
             <button
               key={s.id}
               type="button"
               onClick={() => updateGenerateConstraint(node.id, { divergence: s.id })}
-              className={
+              className={`transition-colors duration-200 ${
                 divergence === s.id
-                  ? "font-medium text-[#c4b5fd]"
+                  ? "font-medium text-ink"
                   : "text-muted hover:text-ink-2"
-              }
+              }`}
             >
               {s.label}
             </button>

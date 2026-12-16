@@ -8,6 +8,7 @@ export const NODE_ICON_SRC: Partial<Record<Kind, string>> = {
   style: "/node-icons/moodboard.png",
   generate: "/node-icons/explore.png",
   palette: "/node-icons/palette.png",
+  mix: "/node-icons/mix.png",
   edit: "/node-icons/edit.png",
 };
 
@@ -53,6 +54,12 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
     description:
       "承接探索节点或参考图生成独立精修稿，支持点选标题、副标题、按钮与底色单独改字换色，保留版本记录并导出 2× PNG 或可编辑 SVG。",
     hint: "点击添加「编辑」节点 · 不影响上游探索原稿",
+  },
+  mix: {
+    subtitle: "跨方向按维度显式合成新稿",
+    description:
+      "最多连入 4 个上游来源（探索 / 配色 / 参考 / 编辑），分别挑选版式、配色、画面与文案来源，实时合成带血缘标注的新稿并支持继续下游精修。",
+    hint: "点击添加「混搭」节点 · 借 A 配色 + 留 B 版式 + 换 C 画面",
   },
 };
 
@@ -154,6 +161,23 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
           <span className="inline-flex items-center gap-0.5 rounded-md bg-primary px-1.5 py-0.5 font-medium text-primary-foreground">
             应用到画稿
           </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === "mix") {
+    return (
+      <div className="w-[228px] rounded-xl border border-line-strong bg-surface p-2.5 shadow-xl">
+        <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-pink-300">
+          <span>借 A 配色 · 留 B 版式</span>
+          <span className="rounded bg-pink-500/15 px-1.5 py-0.5 text-[9px]">混搭</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 text-[9.5px] text-ink-2">
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">版式 · B 票面秩序</div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">配色 · A 氛围沉浸</div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">画面 · 月夜摄影</div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">文案 · B 票面秩序</div>
         </div>
       </div>
     );

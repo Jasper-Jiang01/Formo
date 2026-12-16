@@ -1,5 +1,6 @@
 import { quote } from "@core/platform.ts";
 import { subjectMask, checkQuality, type QualityReport } from "@core/imageQuality.ts";
+import { runNeuralCutout } from "@core/smartCutout.ts";
 import { maskPng } from "@core/imageFrame.ts";
 import { cutoutRequest } from "@core/imageTask.ts";
 import { QualityNote } from "./VersionList.tsx";
@@ -20,8 +21,10 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { generateImageWithAi } from "@core/aiClient.ts";
 import { imageInstruction, inferScope, type EditSession, type EditScope } from "@core/imageTask.ts";
 import {
+  composePixels,
   loadBitmap,
   paintMask,
+  raster,
   renderEdit,
   suggestedAdjustments,
   type Stroke,
@@ -113,6 +116,11 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const active = useRef<Stroke | null>(null);
   const mask = useRef<HTMLCanvasElement>(null);
+  const liveCanvas = useRef<HTMLCanvasElement>(null);
+  const previewBase = useRef<{ width: number; height: number; data: Uint8ClampedArray } | null>(
+    null,
+  );
+  const previewMask = useRef<HTMLCanvasElement | null>(null);
   const [text, setText] = useState(session.instruction);
   const [adjust, setAdjust] = useState(() => suggestedAdjustments(session.instruction));
   const [baseMask, setBaseMask] = useState<HTMLCanvasElement>();
@@ -137,9 +145,10 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   const [percent, setPercent] = useState(100);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cutoutStatus, setCutoutStatus] = useState("");
   const job = useRef<AbortController | null>(null);
-  const requiresMask = scope !== "both";
-  const ready = !!image && (!requiresMask || !!baseMask || strokes.some((s) => !s.erase));
+  const requiresMask = scope !== "both" && !cutout;
+  const ready = !!image && (cutout || !requiresMask || !!baseMask || strokes.some((s) => !s.erase));
   const nativeMask = !!cfg.maskModel?.trim() && requiresMask;
   const model = nativeMask ? cfg.maskModel! : cfg.imageModel;
   function clearMask() {
@@ -148,6 +157,44 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
     setMethod("");
     setErase(false);
     setError("");
+  }
+  async function runSmartCutout(targetImage = image) {
+    if (!targetImage) return;
+    job.current?.abort();
+    const ctrl = new AbortController();
+    job.current = ctrl;
+    setBusy(true);
+    setError("");
+    setResult("");
+    setCutoutStatus("正在启动本机 AI 神经抠图…");
+    try {
+      const { dataUrl, method: usedMethod } = await runNeuralCutout(session.image, {
+        model: "isnet_fp16",
+        signal: ctrl.signal,
+        onProgress: (msg) => {
+          if (!ctrl.signal.aborted) setCutoutStatus(msg);
+        },
+      });
+      ctrl.signal.throwIfAborted();
+      setBaseMask(undefined);
+      setMethod(usedMethod);
+      setStrokes([]);
+      setErase(false);
+      setReport(undefined);
+      setAccepted(false);
+      setPercent(100);
+      setResult(dataUrl);
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setError((e instanceof Error ? e.message : "智能抠图失败") + "，请检查网络或重试");
+      }
+    } finally {
+      if (job.current === ctrl) {
+        job.current = null;
+        setBusy(false);
+        setCutoutStatus("");
+      }
+    }
   }
   async function selectArea() {
     if (!image || job.current) return;
@@ -188,11 +235,14 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   const dirty = Boolean(
     adjust.brightness || adjust.contrast || adjust.saturation || (adjust.tint && adjust.strength),
   );
+  const localGrading = !remote && !cutout;
+  const livePreviewActive = localGrading && ready && dirty && !result;
   const undo = () => {
     if (!busy && !result) setStrokes((old) => old.slice(0, -1));
   };
   useEffect(() => {
     let live = true;
+    previewBase.current = null;
     loadBitmap(session.image)
       .then((img) => {
         if (!live) return;
@@ -201,7 +251,25 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
           Math.max(img.naturalWidth, img.naturalHeight) > 8192
         )
           return setError("图片过大，请先缩小原图");
+        try {
+          const maxEdge = 720;
+          const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+          const pw = Math.max(1, Math.round(img.naturalWidth * scale));
+          const ph = Math.max(1, Math.round(img.naturalHeight * scale));
+          const ctx = raster(img, pw, ph);
+          previewBase.current = {
+            width: pw,
+            height: ph,
+            data: ctx.getImageData(0, 0, pw, ph).data,
+          };
+        } catch (e) {
+          previewBase.current = null;
+          setError(e instanceof Error ? e.message : "无法读取图片像素用于实时预览");
+        }
         setImage(img);
+        if (cutoutRequest(session.instruction)) {
+          void runSmartCutout(img);
+        }
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -219,6 +287,45 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
     if (baseMask) ctx.drawImage(baseMask, 0, 0, c.width, c.height);
     for (const s of strokes) paintMask(ctx, s);
   }, [strokes, image, baseMask]);
+  useEffect(() => {
+    if (!livePreviewActive) return;
+    const raf = requestAnimationFrame(() => {
+      const canvas = liveCanvas.current;
+      const base = previewBase.current;
+      if (!canvas || !base) return;
+      if (canvas.width !== base.width || canvas.height !== base.height) {
+        canvas.width = base.width;
+        canvas.height = base.height;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      let maskData: Uint8ClampedArray | undefined;
+      if (requiresMask && mask.current) {
+        let pm = previewMask.current;
+        if (!pm) {
+          pm = document.createElement("canvas");
+          previewMask.current = pm;
+        }
+        if (pm.width !== base.width || pm.height !== base.height) {
+          pm.width = base.width;
+          pm.height = base.height;
+        }
+        const mctx = pm.getContext("2d");
+        if (mctx) {
+          mctx.clearRect(0, 0, base.width, base.height);
+          mctx.drawImage(mask.current, 0, 0, base.width, base.height);
+          maskData = mctx.getImageData(0, 0, base.width, base.height).data;
+        }
+      }
+      const nextPixels = composePixels(base.data, maskData, adjust, undefined, {
+        strength: mix,
+        cutout: false,
+        allowNoChange: true,
+      });
+      ctx.putImageData(new ImageData(nextPixels, base.width, base.height), 0, 0);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [livePreviewActive, image, adjust, mix, requiresMask, baseMask, strokes]);
   function point(e: PointerEvent<HTMLCanvasElement>): [number, number] {
     const c = e.currentTarget,
       rect = c.getBoundingClientRect();
@@ -238,9 +345,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
     setAdjust((v) => ({ ...v, ...patch }));
     setError("");
   }
-  function commit() {
-    if (!image || !result) return;
-    save(session, result, [image.naturalWidth, image.naturalHeight], remote, report);
+  function finishSave() {
     const { selectedIds, imageEdit } = useCanvasStore.getState();
     if (!imageEdit && selectedIds.length === 1)
       requestAnimationFrame(
@@ -253,6 +358,27 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
           }),
       );
   }
+  function commit() {
+    if (!image || !result) return;
+    save(session, result, [image.naturalWidth, image.naturalHeight], remote, report);
+    finishSave();
+  }
+  function commitLocal() {
+    if (!ready || !image || !dirty || busy) return;
+    const paint = requiresMask ? mask.current : undefined;
+    if (requiresMask && !paint) return setError("选区不可用");
+    setError("");
+    try {
+      const output = renderEdit(image, paint ?? undefined, adjust, undefined, {
+        strength: mix,
+        cutout: false,
+      });
+      save(session, output, [image.naturalWidth, image.naturalHeight], false, undefined);
+      finishSave();
+    } catch (e) {
+      setError((e instanceof Error ? e.message : "调色保存失败") + "，已保留原图");
+    }
+  }
   function stop() {
     job.current?.abort();
     job.current = null;
@@ -260,6 +386,10 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
     setError(remote ? "已停止等待，已提交的请求仍可能计费" : "已停止本机处理");
   }
   async function preview() {
+    if (cutout) {
+      await runSmartCutout();
+      return;
+    }
     if (!ready || !image || busy || job.current) return;
     const paint = requiresMask ? mask.current : undefined;
     if (requiresMask && !paint) return setError("选区不可用");
@@ -376,8 +506,28 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       alt="待编辑原图"
                       draggable={false}
                       className="block max-h-[54dvh] max-w-full object-contain"
-                      style={result ? { clipPath: "inset(0 0 0 " + percent + "%)" } : undefined}
+                      style={
+                        result || livePreviewActive
+                          ? { clipPath: "inset(0 0 0 " + percent + "%)" }
+                          : undefined
+                      }
                     />
+                    {livePreviewActive && (
+                      <>
+                        <canvas
+                          ref={liveCanvas}
+                          aria-label="实时调色预览"
+                          className="pointer-events-none absolute inset-0 h-full w-full"
+                          style={{ clipPath: "inset(0 " + (100 - percent) + "% 0 0)" }}
+                        />
+                        {percent > 0 && percent < 100 && (
+                          <span
+                            className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary"
+                            style={{ left: percent + "%" }}
+                          />
+                        )}
+                      </>
+                    )}
                     <canvas
                       ref={mask}
                       width={image.naturalWidth}
@@ -438,7 +588,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                 )}
               </div>
               <div className="mt-3 flex min-h-8 items-center gap-3">
-                {result ? (
+                {result || (livePreviewActive && !requiresMask) ? (
                   <>
                     <button onClick={() => setPercent(0)}>原图</button>
                     <input
@@ -468,6 +618,12 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       清空
                     </button>
                   </>
+                ) : cutout ? (
+                  <p className="text-xs text-muted">
+                    {busy
+                      ? cutoutStatus || "正在使用 ISNet 神经网络智能抠图…"
+                      : "本机 ISNet 神经抠图，不上传原图、不消耗积分，自动输出透明底 PNG"}
+                  </p>
                 ) : (
                   <p className="text-xs text-muted">当前为整图调整，将自动保留原图比例与透明通道</p>
                 )}
@@ -475,78 +631,82 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
             </div>
             <div className="flex min-w-0 flex-col gap-4">
               <fieldset disabled={busy || !!result} className="space-y-3.5">
-                {/* Section 1: Scope */}
-                <div className="space-y-2">
-                  <p className="text-[11.5px] font-medium text-ink-2">调整范围</p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(Object.keys(scopes) as EditScope[]).map((key) => (
-                      <button
-                        key={key}
-                        className={chip}
-                        disabled={cutout && key !== "background"}
-                        aria-pressed={scope === key}
-                        onClick={() => {
-                          if (key !== scope) {
-                            setScope(key);
-                            clearMask();
-                            setError("");
-                          }
-                        }}
-                      >
-                        {scopes[key]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {requiresMask && (
-                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
-                    <button
-                      type="button"
-                      className={chip}
-                      onClick={() => void selectArea()}
-                      disabled={!image}
+                {/* Section 1: Scope (hidden in smart cutout mode — no manual brushing needed) */}
+                {!cutout && (
+                  <>
+                    <div className="space-y-2">
+                      <p className="text-[11.5px] font-medium text-ink-2">调整范围</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(Object.keys(scopes) as EditScope[]).map((key) => (
+                          <button
+                            key={key}
+                            className={chip}
+                            aria-pressed={scope === key}
+                            onClick={() => {
+                              if (key !== scope) {
+                                setScope(key);
+                                clearMask();
+                                setPercent(100);
+                                setError("");
+                              }
+                            }}
+                          >
+                            {scopes[key]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {requiresMask && (
+                      <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
+                        <button
+                          type="button"
+                          className={chip}
+                          onClick={() => void selectArea()}
+                          disabled={!image}
+                        >
+                          {scope === "background" ? "自动选背景" : "自动选主体"}
+                        </button>
+                        <button
+                          type="button"
+                          className={chip}
+                          aria-pressed={!erase}
+                          onClick={() => setErase(false)}
+                        >
+                          涂抹
+                        </button>
+                        <button
+                          type="button"
+                          className={chip}
+                          aria-pressed={erase}
+                          onClick={() => setErase(true)}
+                        >
+                          橡皮擦
+                        </button>
+                      </div>
+                    )}
+                    <Dialog.Description
+                      id="precision-hint"
+                      className="flex items-start gap-2 rounded-xl border border-line/70 bg-well/65 px-3 py-2 text-[11.5px] leading-relaxed text-ink-2"
                     >
-                      {scope === "background" ? "自动选背景" : "自动选主体"}
-                    </button>
-                    <button
-                      type="button"
-                      className={chip}
-                      aria-pressed={!erase}
-                      onClick={() => setErase(false)}
-                    >
-                      涂抹
-                    </button>
-                    <button
-                      type="button"
-                      className={chip}
-                      aria-pressed={erase}
-                      onClick={() => setErase(true)}
-                    >
-                      橡皮擦
-                    </button>
-                  </div>
+                      <ShieldCheck size={15} className="mt-0.5 shrink-0 text-jade" />
+                      <span>
+                        {requiresMask
+                          ? (method ? `${method}已识别 · ` : "请在左侧涂抹需要修改的") +
+                            (scope === "region" ? "区域" : scopes[scope].slice(1)) +
+                            "，仅替换高亮区域内的画面。"
+                          : "当前会调整整张图片；如需保留背景，可切到「仅主体」或「手涂选区」。"}
+                      </span>
+                    </Dialog.Description>
+                  </>
                 )}
                 {method === "边缘估算" && (
                   <div className="space-y-1.5 rounded-xl border border-line bg-well/65 p-3">
                     <Control label="选区容差" value={tolerance} min={4} max={120} set={setTolerance} />
                     <p className="text-[11px] leading-relaxed text-muted">
-                      调高容差可选中更大范围的背景，重新自动选择会替换当前选区。
+                      调高容差可选中更大范围的背景，重新抠图即可生效。
                     </p>
                   </div>
                 )}
-                <Dialog.Description
-                  id="precision-hint"
-                  className="flex items-start gap-2 rounded-xl border border-line/70 bg-well/65 px-3 py-2 text-[11.5px] leading-relaxed text-ink-2"
-                >
-                  <ShieldCheck size={15} className="mt-0.5 shrink-0 text-jade" />
-                  <span>
-                    {requiresMask
-                      ? (method ? `${method}已识别 · ` : "请在左侧涂抹需要修改的") +
-                        (scope === "region" ? "区域" : scopes[scope].slice(1)) +
-                        "，仅替换高亮区域内的画面。"
-                      : "当前会调整整张图片；如需保留背景，可切到「仅主体」或「手涂选区」。"}
-                  </span>
-                </Dialog.Description>
 
                 {/* Section 2: Mode */}
                 <div className="space-y-2">
@@ -559,6 +719,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       onClick={() => {
                         setRemote(false);
                         setCutout(false);
+                        setPercent(100);
                         setError("");
                       }}
                     >
@@ -572,6 +733,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       onClick={() => {
                         setRemote(true);
                         setCutout(false);
+                        setPercent(100);
                         setError("");
                       }}
                     >
@@ -584,10 +746,11 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                     className={chip + " w-full"}
                     aria-pressed={cutout}
                     onClick={() => {
-                      if (scope !== "background") clearMask();
+                      clearMask();
                       setScope("background");
                       setCutout(true);
                       setRemote(false);
+                      if (image) void runSmartCutout(image);
                     }}
                   >
                     <Scissors size={13} />
@@ -598,9 +761,13 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                 {/* Section 3: Parameters */}
                 <div className="space-y-3 rounded-xl border border-line bg-well/65 p-3.5">
                   {cutout ? (
-                    <p className="text-[11.5px] leading-relaxed text-ink-2">
-                      选中的背景区域将变为透明，主体完整保留；保存后可导出透明底 PNG。
-                    </p>
+                    <Dialog.Description
+                      id="precision-hint"
+                      className="text-[11.5px] leading-relaxed text-ink-2"
+                    >
+                      {method ? `已通过${method}分离前景主体，` : "点击即可自动识别前景主体并去除背景，"}
+                      保存后可导出透明底 PNG，无需手动涂抹。
+                    </Dialog.Description>
                   ) : remote ? (
                     <div className="space-y-2.5">
                       <textarea
@@ -698,7 +865,12 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                           <button
                             type="button"
                             className="inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] text-muted transition hover:text-ink"
-                            onClick={() => setAdjust(suggestedAdjustments(""))}
+                            onClick={() => {
+                              setAdjust(suggestedAdjustments(""));
+                              setMix(100);
+                              setPercent(100);
+                              setError("");
+                            }}
                           >
                             <RotateCcw className="h-3 w-3" />
                             重置
@@ -753,7 +925,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
               <div className="mt-auto space-y-2 pt-1">
                 {busy ? (
                   <button className={primary} onClick={stop}>
-                    正在处理… 点击取消
+                    {cutout && cutoutStatus ? cutoutStatus : "正在处理… 点击取消"}
                   </button>
                 ) : result ? (
                   <>
@@ -768,19 +940,25 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       返回继续调整
                     </button>
                   </>
+                ) : localGrading ? (
+                  <button
+                    className={primary}
+                    disabled={!ready || !dirty}
+                    onClick={commitLocal}
+                  >
+                    {!ready && requiresMask ? "请先在左侧涂抹选区" : "保存为新版本"}
+                  </button>
                 ) : (
                   <button
                     className={primary}
-                    disabled={!ready || (remote ? !available || !text.trim() : !dirty && !cutout)}
+                    disabled={!ready || (remote ? !available || !text.trim() : !cutout)}
                     onClick={() => void preview()}
                   >
                     {!ready && requiresMask
                       ? "请先在左侧涂抹选区"
-                      : remote
-                        ? "开始 AI 精修"
-                        : cutout
-                          ? "预览抠图效果"
-                          : "预览调色效果"}
+                      : cutout
+                        ? "一键智能抠图"
+                        : "开始 AI 精修"}
                   </button>
                 )}
                 <p className="text-center text-[11px] text-ink-2/70">

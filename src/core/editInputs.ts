@@ -74,6 +74,7 @@ function previewReason(
   if (!source) return card.artwork ? "已断开，保留上次预览" : "请连接探索卡或参考图";
   if (source.disabled || card.disabled) return "输入已暂停";
   if (source.kind === "asset") return source.image ? "跟随参考图 #" + source.id : "等待上传图片";
+  if (source.kind === "mix") return source.artwork ? "跟随混搭稿 #" + source.id : "等待混搭生成结果";
   if (!dir?.artwork) return label ? "方向 " + label + " 暂不可用，请切换方向" : "等待探索生成方向";
   if (dir.error) return "本次生成失败，保留上次方向";
   if (source.status === "running") return "正在生成，暂时显示上一版";
@@ -91,7 +92,7 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
   const inputs = new Map<number, CanvasNode | null>();
   for (const edge of edges) {
     const source = byId.get(edge.from);
-    if (source?.kind !== "generate" && source?.kind !== "asset") continue;
+    if (source?.kind !== "generate" && source?.kind !== "asset" && source?.kind !== "mix") continue;
     inputs.set(edge.to, inputs.has(edge.to) ? null : source);
   }
   let changed = false;
@@ -112,7 +113,9 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
       src && !src.disabled && !n.disabled
         ? src.kind === "asset"
           ? assetArtwork(src, n.artwork)
-          : dir?.artwork
+          : src.kind === "mix"
+            ? src.artwork
+            : dir?.artwork
         : undefined;
     const artwork = art ?? (same || !src ? n.artwork : undefined);
     const unavailable = !art || src?.stale || src?.status === "running" || src?.status === "error" || !!dir?.error;

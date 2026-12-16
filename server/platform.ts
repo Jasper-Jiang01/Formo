@@ -31,6 +31,7 @@ import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalo
 import { Budget, Rejected, type Reservation } from "./budget.ts";
 import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./auth.ts";
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
+import { createLangfuseTracer, type LangfuseTracer } from "./observability.ts";
 import { serializeRequest } from "./requestBody.ts";
 import { runDesignHarness, type DesignHarnessInput } from "./harness/designAgent.ts";
 import {
@@ -148,6 +149,7 @@ export function createPlatform(
     budget?: BudgetRepository;
     shareStore?: ShareStore;
     oidcVerifier?: OidcVerifier | null;
+    tracer?: LangfuseTracer;
   } = {},
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
@@ -168,6 +170,7 @@ export function createPlatform(
       }
     : undefined;
   const transport = options.transport ?? fetch;
+  const tracer = options.tracer ?? createLangfuseTracer(env, transport);
   const oidcVerifier =
     options.oidcVerifier !== undefined ? options.oidcVerifier : createOidcVerifier(env, transport);
   let tracker: BudgetRepository | undefined = options.budget;
@@ -543,6 +546,7 @@ export function createPlatform(
           model: plan.primary.model,
         };
         await budget.reserve(record);
+        const agentStart = Date.now();
         const ctrl = new AbortController();
         res.once("close", () => ctrl.abort());
         let finished = false;
@@ -582,15 +586,30 @@ export function createPlatform(
           }
           spend = Math.min(maxUnits, Math.max(1, result.turns) * activeCandidate.units);
           const charge = ctrl.signal.aborted ? 0 : spend;
+          const agentStatus = ctrl.signal.aborted ? "cancelled" : "ready";
           await budget.finish(
             record,
-            ctrl.signal.aborted ? "cancelled" : "ready",
+            agentStatus,
             charge,
             spend,
             activeCandidate.model,
             usedAgentBackup,
           );
           finished = true;
+          void tracer.recordGeneration({
+            requestId: id,
+            userId: user,
+            name: "altera.agent.plan",
+            task: "agent_plan",
+            quality,
+            model: activeCandidate.model,
+            backup: usedAgentBackup,
+            status: agentStatus,
+            latencyMs: Date.now() - agentStart,
+            units: charge,
+            input: { mode: input.mode, briefText: input.briefText, directionCount: input.directionCount },
+            output: { turns: result.turns, directions: result.plan?.directions?.length ?? 0 },
+          });
           return send(200, {
             requestId: id,
             result,
@@ -599,6 +618,20 @@ export function createPlatform(
         } catch (err) {
           await budget.finish(record, "failed", 0, spend, activeCandidate.model, usedAgentBackup);
           finished = true;
+          void tracer.recordGeneration({
+            requestId: id,
+            userId: user,
+            name: "altera.agent.plan",
+            task: "agent_plan",
+            quality,
+            model: activeCandidate.model,
+            backup: usedAgentBackup,
+            status: "failed",
+            latencyMs: Date.now() - agentStart,
+            units: 0,
+            input: { mode: input.mode, briefText: input.briefText },
+            error: err instanceof Error ? err.message : "设计规划 Agent 执行失败",
+          });
           return send(502, {
             error: err instanceof Error ? err.message : "设计规划 Agent 执行失败",
             requestId: id,
@@ -670,6 +703,7 @@ export function createPlatform(
         model: plan.primary.model,
       };
       await budget.reserve(record);
+      const runStart = Date.now();
       const ctrl = new AbortController();
       res.once("close", () => ctrl.abort());
       let spend = 0,
@@ -851,6 +885,21 @@ export function createPlatform(
           plan.primary.model;
         await budget.finish(record, state, ctrl.signal.aborted ? 0 : charge, spend, model, usedBackup);
         finished = true;
+        void tracer.recordGeneration({
+          requestId: id,
+          userId: user,
+          name: `altera.exploration.${task}`,
+          task,
+          quality,
+          model,
+          backup: usedBackup,
+          status: state,
+          latencyMs: Date.now() - runStart,
+          units: ctrl.signal.aborted ? 0 : charge,
+          input: { task, count, intent: body.intent, hasImage: Boolean(body.image) },
+          output: { successful, count },
+          error: !successful ? (items[0] as { error?: string })?.error ?? "没有有效结果" : undefined,
+        });
         if (!successful)
           return send(502, {
             error: (items[0] as { error?: string })?.error ?? "没有有效结果",

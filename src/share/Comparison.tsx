@@ -24,7 +24,7 @@ export function Comparison({ recipe, artworks, downloadable = false }: {
     setError("");
     try {
       const { exportArtworkAsSvg, exportArtworkAsPng } = await import("../core/exportImage.ts");
-      await (png ? exportArtworkAsPng : exportArtworkAsSvg)(art, "Altera-" + "ABCD"[index]);
+      await (png ? exportArtworkAsPng : exportArtworkAsSvg)(art, "Formo-" + "ABCD"[index]);
     } catch { setError("未能导出，请重试或选择其他格式"); }
   }
   return <>

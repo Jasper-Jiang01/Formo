@@ -16,7 +16,7 @@ export interface AlteraLogoLoaderProps {
 }
 
 export function AlteraLogoLoader({
-  title = "Altera Studio",
+  title = "Formo",
   subtitle = "正在加载画布",
   error,
   onRetry,

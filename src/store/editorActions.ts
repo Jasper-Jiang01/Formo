@@ -131,8 +131,13 @@ export function createEditorActions(context: ActionContext): Actions {
     },
     openEditor: (id) => {
       const item = get().nodes.find((n) => n.id === id);
-      if (item?.kind === "edit" && !item.artwork) return notify("请先连接有结果的探索卡或参考图");
-      if (item?.artwork?.mode === "visual" && item.artwork.image) return get().openImageEdit(id);
+      if (!item) return;
+      if (item.kind === "mix") {
+        set({ selectedIds: [id] });
+        return notify("混搭节点可直接点击卡片内的维度下拉框与指令输入框调整");
+      }
+      if (item.kind === "edit" && !item.artwork) return notify("请先连接有结果的探索卡或参考图");
+      if (item.artwork?.mode === "visual" && item.artwork.image) return get().openImageEdit(id);
       set({ editingNodeId: id, pendingEdit: null, selectedIds: [id] });
     },
 

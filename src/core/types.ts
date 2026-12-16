@@ -202,6 +202,13 @@ export interface CanvasNode {
   directionCount?: number;
   borrowIdx?: number;
   keepIdx?: number;
+  // Mix (cross-direction gene synthesis)
+  mixPicks?: {
+    layout?: string;
+    palette?: string;
+    image?: string;
+    copy?: string;
+  };
   // Edit
   editLink?: { sourceId?: number; label?: string; version?: number; directionId?: string };
   origins?: Required<CrossMixState>;

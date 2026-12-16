@@ -145,7 +145,7 @@ function mapClaimsToUser(
     (typeof claims.username === "string" && claims.username.trim()) ||
     (phone ? `${phone.slice(0, 3)}****${phone.slice(-4)}` : undefined) ||
     email?.split("@")[0] ||
-    "Altera 用户";
+    "Formo 用户";
   const avatarUrl =
     (typeof claims.picture === "string" && claims.picture.trim()) ||
     (typeof claims.photo === "string" && claims.photo.trim()) ||

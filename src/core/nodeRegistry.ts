@@ -91,6 +91,21 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
     inputs: inputs.generate,
     hasExploreContent: (n) => Boolean(n.note?.trim() || n.directions?.length),
   },
+  mix: {
+    kind: "mix",
+    label: "混搭",
+    color: "#ec4899",
+    tip: "从多个探索方向按维度（配色 / 版式 / 画面 / 文案）显式合成新稿",
+    group: "aux",
+    inputs: inputs.mix,
+    hasExploreContent: (n) => Boolean(n.artwork),
+    describeUpstream: (n) => (n.artwork ? `混搭:${n.reason || "跨稿合成"}` : null),
+    toPromptContext: (n) => ({
+      hasMedia: Boolean(n.artwork?.image),
+      paletteColors: n.artwork?.colors,
+      ratio: n.artwork?.ratio,
+    }),
+  },
   palette: {
     kind: "palette",
     label: "配色",

@@ -1,5 +1,6 @@
 import type { CanvasNode, VisualTarget } from "./types.ts";
 import type { LayerKey } from "./posterSvg.ts";
+import { describePalette, SWATCH_SCOPE } from "./paletteSwatch.ts";
 
 export type TaskChoice = "auto" | "edit" | "visual" | "style" | "poster";
 export type EditScope = "subject" | "background" | "region" | "both";
@@ -554,6 +555,9 @@ function parseRefDimensions(scopeText: string): ParsedRefDimensions {
 }
 
 function describeSingleReference(refLabel: string, scopeText: string): string {
+  if (scopeText === SWATCH_SCOPE) {
+    return `[COLOR SWATCH CARD from ${refLabel}]: ${refLabel} is a pure color palette swatch card (NOT a scene or layout). Strictly re-grade Image 1's ambient lighting, backdrop, surfaces, shadows, and accents to match the exact hues and tonal balance shown in ${refLabel}, completely replacing any conflicting original color cast. Do NOT copy ${refLabel}'s rectangular color bars.`;
+  }
   const dims = parseRefDimensions(scopeText);
   const parts: string[] = [];
   const keepFromSource: string[] = [];
@@ -665,8 +669,9 @@ export function imageInstruction(
     );
   }
   if (styleContext?.paletteColors?.length) {
+    const names = describePalette(styleContext.paletteColors);
     styleLines.push(
-      `[COLOR PALETTE INPUT]${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}. Apply these hues cleanly as the primary/accent palette.`,
+      `[COLOR PALETTE INPUT]${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}${names.length ? ` — ${names.join(", ")}` : ""}. Apply these hues cleanly as the primary/accent palette.`,
     );
   }
   if (styleContext?.moodTags?.length) {

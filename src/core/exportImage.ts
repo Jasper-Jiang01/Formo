@@ -296,7 +296,7 @@ export async function exportReviewPosterPng(
   // Subtle footer watermark
   ctx.fillStyle = "#7c7b74";
   ctx.font = '500 12px "Inter", "PingFang SC", sans-serif';
-  ctx.fillText("Explored with Altera · 设计方向探索画布", padX, totalH - 22, totalW - 2 * padX);
+  ctx.fillText("Explored with Formo · formo.art", padX, totalH - 22, totalW - 2 * padX);
 
   const pngBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("评审图编码失败"))), "image/png");
