@@ -301,6 +301,13 @@ test("editableSvg includes xmlns:xlink and xlink:href for embedded images (Figma
   assert.match(svg, /id="altera-title"/);
 });
 
+test("imageInstruction forbids hallucinating fake labels or text onto blank source subjects", async () => {
+  const { imageInstruction } = await import("../src/core/imageTask.ts");
+  const prompt = imageInstruction("保持玻璃瓶身不变，替换成温暖午后光影场景", "background", true, 0);
+  assert.match(prompt, /fake labels/i);
+  assert.match(prompt, /blank or unlabeled surfaces/i);
+});
+
 test("extractBriefFacts captures landmarks across space-separated, slash-separated, and unlabeled phrasings", () => {
   const spaceLabeled = extractBriefFacts("夏日音乐节，时间 8月16日 19:30，地点 青岛金沙滩，按钮 立即购票");
   assert.match(spaceLabeled.sub ?? "", /8月16日 19:30/);

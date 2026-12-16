@@ -696,7 +696,11 @@ export function imageInstruction(
       : "",
     isPage
       ? "Do not add watermarks or unrelated decorative text. Keep all existing UI elements crisp and well-aligned."
-      : "Do not add any text, letters, numbers, captions, typography, signs or UI. No poster layout. " +
+      : "Do not add any text, letters, numbers, captions, typography, signs or UI." +
+        (hasSource
+          ? " Never invent or hallucinate brand names or fake labels on blank or unlabeled surfaces of Image 1; keep blank surfaces completely clean and unprinted."
+          : "") +
+        " No poster layout. " +
         area,
   ]
     .filter(Boolean)

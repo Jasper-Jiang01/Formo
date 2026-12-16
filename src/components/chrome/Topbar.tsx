@@ -183,7 +183,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           <button
             onClick={() => setSettingsOpen(true)}
             aria-label="模型配置"
-            className="inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line bg-floating-control px-3 text-[13px] font-normal text-ink transition hover:bg-floating-control-hover"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl border border-line bg-floating-control px-3 text-[13px] font-normal text-ink transition hover:bg-floating-control-hover"
           >
             <Cpu className="h-3.5 w-3.5 text-ink-2" />
             <span>{mode === "local" ? modeNames.local : qualityNames[quality]}</span>
@@ -265,7 +265,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           <Popover.Trigger asChild>
             <button
               type="button"
-              className="ml-0.5 inline-flex h-9 items-center gap-1.5 rounded-2xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
+              className="ml-0.5 inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
             >
               <Download className="h-3.5 w-3.5" />
               导出
