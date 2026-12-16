@@ -28,6 +28,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { buildHeroRemixGraph, type HeroRemixPreset, type ProjectMeta, type ProjectTemplate } from "@core/projects.ts";
+import { SmoothImage, preloadImages } from "@/components/ui/SmoothImage.tsx";
+import { trackEvent } from "@core/telemetry.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
@@ -45,6 +47,7 @@ interface WorkspaceHomeProps {
   projects: ProjectMeta[];
   user: AuthUser | null;
   onOpenProject: (id: string) => void;
+  onOpenFocusMode: (demoPreset?: HeroRemixPreset) => void;
   onCreateProject: (
     name: string,
     template: ProjectTemplate,
@@ -136,21 +139,15 @@ function BrandEmblem() {
     </svg>
   );
 }
-const warmedCovers = new Set<string>();
 function preloadTemplateCovers() {
-  if (typeof window === "undefined") return;
-  for (const tpl of showcaseTemplates) {
-    if (!tpl.cover || warmedCovers.has(tpl.cover)) continue;
-    warmedCovers.add(tpl.cover);
-    const img = new Image();
-    img.src = tpl.cover;
-  }
+  preloadImages(showcaseTemplates.map((tpl) => tpl.cover).filter(Boolean));
 }
 
 export function WorkspaceHome({
   projects,
   user,
   onOpenProject,
+  onOpenFocusMode,
   onCreateProject,
   onRenameProject,
   onDuplicateProject,
@@ -178,6 +175,7 @@ export function WorkspaceHome({
 
   useEffect(() => {
     preloadTemplateCovers();
+    trackEvent("landing_view");
     function keydown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -249,9 +247,7 @@ export function WorkspaceHome({
     };
   }, [heroColor, heroLayout]);
   const startRemixDemo = () => {
-    const colorName = heroColor.label.replace(/^A\d\s*·\s*/, "");
-    const layoutName = heroLayout.label.replace(/^B\d\s*·\s*/, "");
-    void create("poster-demo", `${colorName} × ${layoutName}`, {
+    onOpenFocusMode({
       colorId: heroColor.id,
       layoutId: heroLayout.id,
     });
@@ -590,7 +586,7 @@ export function WorkspaceHome({
                     <button
                       type="button"
                       disabled={creating}
-                      onClick={newProject}
+                      onClick={() => onOpenFocusMode()}
                       className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
                     >
                       <Plus size={15} />
@@ -604,7 +600,10 @@ export function WorkspaceHome({
                   <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setHeroColorIdx((i) => (i + 1) % HERO_COLOR_PRESETS.length)}
+                      onClick={() => {
+                        trackEvent("demo_interact", { meta: { slot: "A_color" } });
+                        setHeroColorIdx((i) => (i + 1) % HERO_COLOR_PRESETS.length);
+                      }}
                       title="点击切换借用的配色方案"
                       className="group flex w-[88px] flex-col gap-1.5 text-left"
                     >
@@ -624,7 +623,10 @@ export function WorkspaceHome({
                     <span className="pb-4 text-xs font-medium text-muted">+</span>
                     <button
                       type="button"
-                      onClick={() => setHeroLayoutIdx((i) => (i + 1) % HERO_LAYOUT_PRESETS.length)}
+                      onClick={() => {
+                        trackEvent("demo_interact", { meta: { slot: "B_layout" } });
+                        setHeroLayoutIdx((i) => (i + 1) % HERO_LAYOUT_PRESETS.length);
+                      }}
                       title="点击切换保留的版式骨架"
                       className="group flex w-[88px] flex-col gap-1.5 text-left"
                     >
@@ -682,11 +684,10 @@ export function WorkspaceHome({
                   >
                     <div className={`relative h-36 w-full overflow-hidden ${tpl.frameClass}`}>
                       {tpl.cover ? (
-                        <img
+                        <SmoothImage
                           src={tpl.cover}
                           alt={tpl.title}
                           loading="eager"
-                          decoding="sync"
                           className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
                         />
                       ) : (

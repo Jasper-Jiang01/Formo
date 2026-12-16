@@ -28,6 +28,8 @@ import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts
 import { inferSemanticPalette } from "@core/localSemantics.ts";
 import { compileDesignIR } from "@core/designIr.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
+import { formatGenerationFailure } from "@core/userErrors.ts";
+import { trackEvent } from "@core/telemetry.ts";
 import {
   allowedLayouts,
   buildExploreDirections,
@@ -77,8 +79,21 @@ export function createExplorationActions(context: ActionContext): Actions {
 
   const failRun = (id: number, reason: string) => {
     jobs.delete(id);
-    const gen = get().nodes.find((n) => n.id === id);
-    const model = get().aiConfig.model;
+    const state = get();
+    const gen = state.nodes.find((n) => n.id === id);
+    const model = state.aiConfig.model;
+    const isCloud = Boolean(state.aiConfig.enabled);
+    const friendly = formatGenerationFailure(reason, {
+      isCloud,
+      preservedPrevious: Boolean(gen?.directions?.length || gen?.artwork),
+    });
+    if (isCloud && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("altera-usage"));
+    }
+    trackEvent("generate_fail", {
+      reason: friendly.category,
+      meta: { kind: gen?.kind ?? "unknown", cloud: isCloud },
+    });
     set((s) => ({
       nodes: s.nodes.map((n) =>
         n.id === id
@@ -86,12 +101,12 @@ export function createExplorationActions(context: ActionContext): Actions {
               ...n,
               status: "error",
               runMessage: undefined,
-              lastRunMeta: { engine: "fallback", model, error: reason },
+              lastRunMeta: { engine: "fallback", model, error: friendly.message },
             }
           : n,
       ),
     }));
-    notify(reason + (gen?.directions?.length ? "，已保留上次结果" : "，未生成新稿"));
+    notify(friendly.message);
   };
 
   return {
@@ -347,7 +362,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         if (image.actualModel) model = image.actualModel;
         if (signal.aborted) return;
         if (!image.data)
-          return finishRetry(`重试失败（${image.error || "未返回图像"}），已保留原图`);
+          return finishRetry(
+            formatGenerationFailure(image.error || "未返回图像", {
+              isCloud: Boolean(aiConfig.enabled),
+              preservedPrevious: true,
+            }).message,
+          );
         if (gen.directions?.some((d) => d.artwork.image === image.data))
           return finishRetry("模型返回了重复图片，已保留原方向");
         replacement = image.data;
@@ -462,6 +482,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (gen.disabled) return notify("请先启用该探索节点");
       if (gen.status === "running") return;
       if (gen.branchBase) return refreshBranch(gen, automatic);
+      if (!automatic) trackEvent("generate_start", { meta: { mode: gen.mode ?? "auto" } });
       if (gen.sourceRef?.kind === "generate")
         return failRun(gen.id, "原始版本不可用，请从具体方向重新创建分支");
       if (automatic && gen.directions?.some((d) => d.artwork.isAiGeneratedImage)) return;
@@ -695,6 +716,11 @@ export function createExplorationActions(context: ActionContext): Actions {
         ),
       }));
 
+      if (!automatic) {
+        trackEvent("generate_success", {
+          meta: { mode: resolvedMode, count: newDirs.length, cloud: Boolean(aiDirs || usedImageGen) },
+        });
+      }
       if (!isVisual && inputs.semanticPalette?.notice && !imageErrors.length) {
         notify(inputs.semanticPalette.notice);
       } else if (!automatic || imageErrors.length) {
@@ -723,6 +749,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (!spec.fallbackArtwork && !spec.sourceImage) {
         return notify("请先连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点");
       }
+      trackEvent("mix_start", { meta: { cloud: Boolean(base.enabled) } });
 
       const signal = begin(nodeId);
       const photos = [
@@ -757,6 +784,7 @@ export function createExplorationActions(context: ActionContext): Actions {
             ),
           }));
         }
+        trackEvent("mix_complete", { meta: { cloud: false } });
         return notify("已在本机更新维度混搭预览；开启云端生图模型可生成像素级 AI 融合新图");
       }
 
@@ -851,6 +879,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       };
 
       jobs.delete(nodeId);
+      trackEvent("mix_complete", { meta: { cloud: true } });
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>

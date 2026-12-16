@@ -1,5 +1,6 @@
 import { shareRecord, sharedExample, shareRecipe, type ShareRecipe } from "./shareContract.ts";
 import { getAccessToken } from "./auth.ts";
+import { trackEvent } from "./telemetry.ts";
 
 async function request(path: string, body?: unknown, signal?: AbortSignal) {
   const token = await getAccessToken();
@@ -17,8 +18,11 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
   return json;
 }
 export const listShares = async () => shareRecord.array().parse(await request(""));
-export const publishShare = async (recipe: ShareRecipe) =>
-  shareRecord.parse(await request("", shareRecipe.parse(recipe)));
+export const publishShare = async (recipe: ShareRecipe) => {
+  const created = shareRecord.parse(await request("", shareRecipe.parse(recipe)));
+  trackEvent("share_create");
+  return created;
+};
 export const revokeShare = (id: string) => request("/" + id + "/revoke", {});
 export async function loadShare(id: string, signal: AbortSignal) {
   if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("分享链接格式无效");

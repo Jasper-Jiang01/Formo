@@ -92,7 +92,8 @@ test("Authing OIDC auth gracefully reports unconfigured env and builds PKCE URL"
   assert.equal(isAuthConfigured(), false);
   const res = await startOidcLogin("wechat");
   assert.ok(res.error);
-  assert.match(res.error, /Authing/);
+  assert.match(res.error, /暂未开通在线登录/);
+  assert.doesNotMatch(res.error, /Authing|OIDC|VITE_/i);
 
   const url = new URL(
     buildOidcAuthorizeUrl({

@@ -8,6 +8,7 @@ import {
 import { hasSmallPosterDetails } from "@core/posterSvg.ts";
 import { checkExportLockedFacts } from "@core/briefFacts.ts";
 import { buildRecipeFile, downloadRecipeJson } from "@core/recipe.ts";
+import { trackEvent } from "@core/telemetry.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { chooseNode, collectUpstreamNodes } from "./graphHelpers.ts";
 
@@ -62,6 +63,7 @@ export function createExportActions(context: ActionContext): Actions {
         "-",
       );
       try {
+        trackEvent("export_click", { meta: { format } });
         if (format === "copy") {
           await copyArtworkSvg(artwork);
           notify("已复制 SVG，目标工具的文字支持可能不同");

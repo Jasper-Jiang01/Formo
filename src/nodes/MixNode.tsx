@@ -165,7 +165,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   ? "AI 视觉融合（重绘）"
                   : node.artwork.mode === "visual" || node.artwork.nativeSize
                     ? "待 AI 视觉融合"
-                    : "确定性排版预览"}
+                    : "本机排版预览"}
               </span>
               {node.stale && (
                 <span className="absolute top-2 right-2 rounded-md bg-amber-500/85 px-1.5 py-0.5 text-[10px] font-medium text-black">
@@ -219,8 +219,27 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
             )}
 
             {node.status === "error" && node.lastRunMeta?.error && (
-              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] leading-4 text-red-300">
-                {node.lastRunMeta.error}
+              <div
+                role="alert"
+                className="nodrag nopan rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-4 text-ink"
+              >
+                <p>{node.lastRunMeta.error}</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runMix(node.id)}
+                    className="rounded-md bg-accent-bright px-2 py-0.5 text-[10.5px] font-medium text-[#111110] transition hover:opacity-90"
+                  >
+                    重试
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateNode(node.id, { status: "ready", lastRunMeta: undefined })}
+                    className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[10.5px] text-ink-2 transition hover:text-ink"
+                  >
+                    保留本机预览
+                  </button>
+                </div>
               </div>
             )}
 

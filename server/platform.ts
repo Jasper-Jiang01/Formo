@@ -33,6 +33,7 @@ import { Budget, Rejected, type Reservation } from "./budget.ts";
 import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./auth.ts";
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
 import { createLangfuseTracer, type LangfuseTracer } from "./observability.ts";
+import { isProductEventName, MetricsStore } from "./metrics.ts";
 import { serializeRequest } from "./requestBody.ts";
 import { runDesignHarness, type DesignHarnessInput } from "./harness/designAgent.ts";
 import {
@@ -178,6 +179,8 @@ export function createPlatform(
   let shares: ShareRepository | undefined = options.shareStore
     ? new ShareRepository(options.shareStore)
     : undefined;
+  let metrics: MetricsStore | undefined;
+  const getMetrics = () => (metrics ??= new MetricsStore(options.file ?? storagePath(env.ALTERA_USAGE_DB)));
   return async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/json");
@@ -199,6 +202,43 @@ export function createPlatform(
           (!req.headers.origin || !req.headers["content-type"]?.startsWith("application/json")))
       )
         throw new Rejected(403, "请从画布发起请求");
+      if (post && url === "/events") {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > 8 * 1024) throw new Rejected(413, "埋点请求体过大");
+          chunks.push(buf);
+        }
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        } catch {
+          throw new Rejected(400, "埋点请求格式无效");
+        }
+        if (!isProductEventName(parsed.event)) {
+          throw new Rejected(400, "未知埋点事件");
+        }
+        const sessionId =
+          typeof parsed.sessionId === "string" && parsed.sessionId.trim()
+            ? parsed.sessionId.trim()
+            : "anon";
+        const reason = typeof parsed.reason === "string" ? parsed.reason : undefined;
+        const meta =
+          parsed.meta && typeof parsed.meta === "object" && !Array.isArray(parsed.meta)
+            ? (parsed.meta as Record<string, unknown>)
+            : undefined;
+        getMetrics().record({ sessionId, event: parsed.event, reason, meta });
+        return send(202, { ok: true });
+      }
+      if (!post && url === "/metrics/daily") {
+        const queryStr = req.url?.split("?")[1] ?? "";
+        const params = new URLSearchParams(queryStr);
+        const daysParam = Number(params.get("days") || "7");
+        const days = Number.isFinite(daysParam) ? daysParam : 7;
+        return send(200, getMetrics().dailySummary(days));
+      }
       const sharing = url === "/shares" || url.startsWith("/shares/");
       if (!plans.size && !sharing) {
         const usage = { limit: 0, available: 0, held: 0, resetsAt: "", recent: [] };
@@ -213,7 +253,7 @@ export function createPlatform(
       let authenticated = false;
       if (bearer) {
         if (!oidcVerifier) {
-          throw new Rejected(503, "服务端尚未配置 OIDC 验签参数 (AUTHING_ISSUER)");
+          throw new Rejected(503, "登录验证服务暂未开放，你可以直接在本机免费体验");
         }
         try {
           const verified = await oidcVerifier.verifyBearer(bearer);

@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  getAuthConfig,
   handleOidcCallback,
   hasOidcCallbackParams,
   isAuthConfigured,
@@ -36,15 +35,10 @@ function BrandEmblem() {
 
 export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
   const configured = isAuthConfigured();
-  const config = getAuthConfig();
   const [busyChannel, setBusyChannel] = useState<OidcLoginChannel | "callback" | null>(
     hasOidcCallbackParams() ? "callback" : null,
   );
   const [error, setError] = useState<string | null>(null);
-
-  const callbackUrl =
-    config?.redirectUri ||
-    (typeof window !== "undefined" ? `${window.location.origin}/` : "http://127.0.0.1:5179/");
 
   useEffect(() => {
     if (!hasOidcCallbackParams()) return;
@@ -120,14 +114,9 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
 
         {!configured && (
           <div className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-amber-300">
-            <div className="font-medium text-amber-200">Authing OIDC 环境变量待配置</div>
+            <div className="font-medium text-amber-200">在线账号服务暂未开放</div>
             <p className="mt-1 text-amber-300/85">
-              请在根目录 <code className="rounded bg-black/30 px-1 py-0.5">.env.local</code> 中填入{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">VITE_AUTHING_ISSUER</code> 与{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">VITE_AUTHING_CLIENT_ID</code>，
-              并在 Authing 控制台「登录回调 URL」添加{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">{callbackUrl}</code>，重启{" "}
-              <code className="rounded bg-black/30 px-1 py-0.5">npm run dev</code> 即可启用。
+              你无需登录即可直接返回工作台，免费使用本机混搭、局部精修与基础导出功能。
             </p>
           </div>
         )}

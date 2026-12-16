@@ -4,6 +4,7 @@ import type { CanvasNode, CrossMixSlot } from "@core/types.ts";
 import { collectUpstreamNodes, editPosition, freeSlot } from "./graphHelpers.ts";
 import { captureDirection, planArtworkMix, sourceLabel as versionLabel } from "@core/directions.ts";
 import { recordVersion } from "@core/versions.ts";
+import { trackEvent } from "@core/telemetry.ts";
 
 type Actions = Pick<CanvasState,
   | "inlineEditDirectionTitle"
@@ -174,6 +175,8 @@ export function createDirectionActions(context: ActionContext): Actions {
         selectedIds: [newId],
         crossMix: {},
       });
+      trackEvent("mix_start", { meta: { cloud: false, crossBranch: true } });
+      trackEvent("mix_complete", { meta: { cloud: false, crossBranch: true } });
       notify(`已生成组合稿（${reason}）`);
     },
     adoptToEdit: (genNodeId, overrideIdx) => {

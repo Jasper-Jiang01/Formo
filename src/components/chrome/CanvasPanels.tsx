@@ -259,7 +259,7 @@ export function MixPanel() {
         <div className="flex items-center gap-1.5">
           <b className="text-sm">混搭预览</b>
           <span className="rounded-md border border-jade/30 bg-jade/10 px-1.5 py-0.5 text-[10px] font-medium text-jade">
-            确定性换色
+            快速换色
           </span>
         </div>
         <button className="rounded-lg p-1 text-ink-2 hover:bg-fill-hover" onClick={clear}>
@@ -276,7 +276,7 @@ export function MixPanel() {
       </div>
       {(layout?.artwork.isAiGeneratedImage || layout?.artwork.nativeSize) && (
         <p className="mt-3 rounded-lg border border-line bg-surface-2/80 p-2 leading-relaxed text-ink-2">
-          整张位图不支持确定性独立换色。如需融合位图画面与配色，请使用画布中的「混搭」节点执行 AI 视觉融合，或改选可编辑版式。
+          整张位图不支持直接快速换色。如需融合位图画面与配色，请使用画布中的「混搭」节点执行视觉融合，或改选可编辑版式。
         </p>
       )}
       {valid && (

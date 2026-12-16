@@ -727,6 +727,7 @@ export const useCanvasStore = create<CanvasState>()(
             imageEdit: null,
             pendingEdit: null,
             crossMix: {},
+            drawerOpen: false,
           });
           try {
             const [saved, sharedAssets] = await Promise.all([

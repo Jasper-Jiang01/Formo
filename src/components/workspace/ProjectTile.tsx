@@ -6,6 +6,7 @@ import { NODE_ICON_SRC } from "@/components/chrome/NodePreviewCard.tsx";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { loadWorkspaceFromIndexedDb } from "@core/persistence.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
+import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
 function formatRelativeTime(ts: number): string {
@@ -38,12 +39,21 @@ const TEMPLATE_COVER: Partial<Record<ProjectMeta["template"], { src: string; cls
   },
 };
 
+const projectPreviewCache = new Map<string, string>();
+
 function ProjectCover({ project }: { project: ProjectMeta }) {
   const tile = useRef<HTMLDivElement>(null);
-  const [preview, setPreview] = useState<string>();
+  const cacheKey = `${project.id}:${project.updatedAt}`;
+  const [preview, setPreview] = useState<string | undefined>(() =>
+    projectPreviewCache.get(cacheKey),
+  );
   useEffect(() => {
+    const cached = projectPreviewCache.get(cacheKey);
+    if (cached) {
+      setPreview(cached);
+      return;
+    }
     let cancelled = false;
-    setPreview(undefined);
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting) return;
       observer.disconnect();
@@ -54,16 +64,16 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
         const art = result?.artwork ?? result?.directions?.[result.keepIdx ?? 0]?.artwork;
         if (art) {
           const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
+          projectPreviewCache.set(cacheKey, src);
           setPreview(src);
         }
       }).catch(() => {
         // A missing preview must not prevent opening or recovering the project.
-        if (!cancelled) setPreview(undefined);
       });
     }, { rootMargin: "160px" });
     if (tile.current) observer.observe(tile.current);
     return () => { cancelled = true; observer.disconnect(); };
-  }, [project.id]);
+  }, [cacheKey, project.id]);
   const templateCover = TEMPLATE_COVER[project.template];
   return (
     <div
@@ -89,8 +99,8 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
         </div>
       ) : templateCover ? (
         <>
-          <img
-            alt=""
+          <SmoothImage
+            alt={project.name}
             src={templateCover.src}
             className={`${templateCover.cls} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
           />

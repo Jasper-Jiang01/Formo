@@ -191,10 +191,30 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       quickExtendTitle="采用方向进入局部编辑"
     >
       {node.status === "error" && (
-        <div role="alert" className="nodrag nopan m-3 rounded-xl border border-amber-500/30 p-3 text-xs text-ink">
-          <p>{node.lastRunMeta?.error || "本次探索未完成"}{hasDirections && " · 已保留上次结果"}</p>
-          <button type="button" onClick={() => void runExplore(node.id)}
-            className="mt-2 text-accent-bright underline">重试探索</button>
+        <div role="alert" className="nodrag nopan m-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-ink">
+          <p className="leading-relaxed">
+            {node.lastRunMeta?.error || "生成没成功，未扣积分。可以重试，或先体验本机混搭。"}
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void runExplore(node.id)}
+              className="rounded-lg bg-accent-bright px-2.5 py-1 text-[11px] font-medium text-[#111110] transition hover:opacity-90"
+            >
+              重试
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const st = useCanvasStore.getState();
+                st.setService("local", st.quality);
+                void st.runExplore(node.id);
+              }}
+              className="rounded-lg border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] text-ink-2 transition hover:text-ink"
+            >
+              先体验本机混搭
+            </button>
+          </div>
         </div>
       )}
       {node.branchBase && (

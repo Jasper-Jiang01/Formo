@@ -15,6 +15,7 @@ import {
   type ProjectTemplate,
 } from "@core/projects.ts";
 import { buildWorkspaceFromShare } from "@core/forkTrajectory.ts";
+import { buildIsolatedDemoFocusState } from "@core/focusMode.ts";
 import { loadShare } from "@core/shareApi.ts";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
@@ -41,6 +42,9 @@ const AuthPage = lazy(() =>
 const WorkspaceHome = lazy(() =>
   import("@/components/workspace/WorkspaceHome.tsx").then((m) => ({ default: m.WorkspaceHome })),
 );
+const FocusWorkspace = lazy(() =>
+  import("@/components/workspace/FocusWorkspace.tsx").then((m) => ({ default: m.FocusWorkspace })),
+);
 import { useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
 
 const PrecisionEditor = lazy(() =>
@@ -58,15 +62,19 @@ const ModelSettingsDialog = lazy(() =>
 function WorkspaceShell({
   projectId,
   projectFallbackName,
+  focusNodeId,
   user,
   onBackToWorkspace,
+  onOpenFocusMode,
   onOpenAuth,
   onSignOut,
 }: {
   projectId: string;
   projectFallbackName?: string;
+  focusNodeId?: number | null;
   user: AuthUser | null;
   onBackToWorkspace: () => void;
+  onOpenFocusMode: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
 }) {
@@ -156,6 +164,14 @@ function WorkspaceShell({
     }, 110);
     return () => window.clearTimeout(timer);
   }, [hasResult, hydrated, projectId, storeProjectId, fittedProject, runSafeFit]);
+
+  useEffect(() => {
+    if (!hydrated || storeProjectId !== projectId || !focusNodeId) return;
+    const st = useCanvasStore.getState();
+    if (st.nodes.some((n) => n.id === focusNodeId)) {
+      st.selectNode(focusNodeId);
+    }
+  }, [hydrated, storeProjectId, projectId, focusNodeId]);
 
   useEffect(() => watchPageLifecycle(workspaceSave), []);
 
@@ -273,6 +289,32 @@ function WorkspaceShell({
             onOpenAuth={onOpenAuth}
             onSignOut={onSignOut}
           />
+          {/* 1.7 Mobile narrow-screen canvas strategy (< 768px) */}
+          <div className="fixed inset-x-3 top-[64px] z-40 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-[#1b1a17]/95 px-3 py-2 text-[11.5px] text-ink shadow-xl backdrop-blur-md md:hidden">
+            <span className="text-ink-2">手机窄屏建议用聚焦模式混搭，复杂节点编辑推荐电脑端</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenFocusMode}
+                className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground"
+              >
+                聚焦模式
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const st = useCanvasStore.getState();
+                  const target =
+                    st.nodes.slice().reverse().find((n) => n.artwork || n.directions?.length);
+                  if (target) void st.exportNodeImage(target.id, "png");
+                  else st.showToast("当前画布还没有可导出的稿件");
+                }}
+                className="rounded-lg border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] text-ink"
+              >
+                导出当前稿
+              </button>
+            </div>
+          </div>
           <LeftRail />
           <CanvasViewport />
           <BottomDock onFit={handleFit} />
@@ -344,6 +386,7 @@ function WorkspaceShell({
 
 type AppRoute =
   | { view: "workspace" }
+  | { view: "focus"; demo?: boolean }
   | { view: "auth" }
   | { view: "canvas"; projectId: string }
   | { view: "fork"; shareId: string };
@@ -352,6 +395,8 @@ function parseHashRoute(): AppRoute {
   if (typeof window === "undefined") return { view: "workspace" };
   const hash = window.location.hash.replace(/^#/, "");
   if (hash === "/login" || hash === "/auth") return { view: "auth" };
+  if (hash === "/focus") return { view: "focus" };
+  if (hash === "/demo") return { view: "focus", demo: true };
   const forkMatch = hash.match(/^\/fork\/([a-f0-9]{32})/i);
   if (forkMatch?.[1]) return { view: "fork", shareId: forkMatch[1] };
   const match = hash.match(/^\/project\/([^/?#]+)/);
@@ -364,11 +409,15 @@ function writeHashRoute(route: AppRoute) {
   const target =
     route.view === "auth"
       ? "#/login"
-      : route.view === "canvas"
-        ? `#/project/${encodeURIComponent(route.projectId)}`
-        : route.view === "fork"
-          ? `#/fork/${route.shareId}`
-          : "#/";
+      : route.view === "focus"
+        ? route.demo
+          ? "#/demo"
+          : "#/focus"
+        : route.view === "canvas"
+          ? `#/project/${encodeURIComponent(route.projectId)}`
+          : route.view === "fork"
+            ? `#/fork/${route.shareId}`
+            : "#/";
   if (window.location.hash !== target) {
     window.location.hash = target;
   }
@@ -379,6 +428,8 @@ export function App() {
   const [projects, setProjects] = useState<ProjectMeta[]>(() => listProjects());
   const [user, setUser] = useState<AuthUser | null>(null);
   const [forkError, setForkError] = useState("");
+  const [focusDemoPreset, setFocusDemoPreset] = useState<HeroRemixPreset | undefined>(undefined);
+  const [pendingFocusNodeId, setPendingFocusNodeId] = useState<number | null>(null);
 
   useEffect(() => {
     if (route.view !== "fork") return;
@@ -444,7 +495,16 @@ export function App() {
 
   const handleOpenProject = useCallback(
     (projectId: string) => {
+      setPendingFocusNodeId(null);
       navigate({ view: "canvas", projectId });
+    },
+    [navigate],
+  );
+
+  const handleOpenFocusMode = useCallback(
+    (demoPreset?: HeroRemixPreset) => {
+      setFocusDemoPreset(demoPreset);
+      navigate({ view: "focus", demo: Boolean(demoPreset) });
     },
     [navigate],
   );
@@ -512,12 +572,35 @@ export function App() {
                     onContinueLocal={() => navigate({ view: "workspace" })}
                   />
                 </Suspense>
+              ) : route.view === "focus" ? (
+                <Suspense fallback={<AlteraLogoLoader title="聚焦混搭模式" subtitle="正在准备 3 步快速混搭…" />}>
+                  <FocusWorkspace
+                    user={user}
+                    demoSession={
+                      route.demo ? buildIsolatedDemoFocusState(focusDemoPreset) : undefined
+                    }
+                    onBack={() => navigate({ view: "workspace" })}
+                    onOpenAuth={() => navigate({ view: "auth" })}
+                    onOpenInCanvas={async ({ name, nodes, edges, focusNodeId, accent }) => {
+                      const { meta, projects: next } = await createProjectFromGraph(
+                        name,
+                        nodes,
+                        edges,
+                        accent,
+                      );
+                      setProjects(next);
+                      setPendingFocusNodeId(focusNodeId);
+                      navigate({ view: "canvas", projectId: meta.id });
+                    }}
+                  />
+                </Suspense>
               ) : route.view === "workspace" ? (
                 <Suspense fallback={<AlteraLogoLoader title="设计工作台" subtitle="正在准备项目列表…" />}>
                   <WorkspaceHome
                     projects={projects}
                     user={user}
                     onOpenProject={handleOpenProject}
+                    onOpenFocusMode={handleOpenFocusMode}
                     onCreateProject={handleCreateProject}
                     onRenameProject={handleRenameProject}
                     onDuplicateProject={handleDuplicateProject}
@@ -531,8 +614,10 @@ export function App() {
                   <WorkspaceShell
                     projectId={route.projectId}
                     projectFallbackName={activeMeta?.name}
+                    focusNodeId={pendingFocusNodeId}
                     user={user}
                     onBackToWorkspace={handleBackToWorkspace}
+                    onOpenFocusMode={() => handleOpenFocusMode()}
                     onOpenAuth={() => navigate({ view: "auth" })}
                     onSignOut={() => void handleSignOut()}
                   />

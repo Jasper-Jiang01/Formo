@@ -223,11 +223,11 @@ async function fetchDiscovery(issuer: string): Promise<OidcDiscovery> {
   const url = `${cleanIssuer}/.well-known/openid-configuration`;
   const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
   if (!res.ok) {
-    throw new Error(`无法获取 OIDC 发现文档 (${res.status})，请检查 VITE_AUTHING_ISSUER`);
+    throw new Error("登录服务暂时不可用，请稍后重试");
   }
   const doc = (await res.json()) as OidcDiscovery;
   if (!doc.authorization_endpoint || !doc.token_endpoint) {
-    throw new Error("OIDC 发现文档缺少 authorization_endpoint 或 token_endpoint");
+    throw new Error("登录服务配置暂未就绪，请稍后重试");
   }
   cachedDiscovery = { issuer: cleanIssuer, doc };
   return doc;
@@ -264,8 +264,7 @@ export async function startOidcLogin(
   const config = getAuthConfig();
   if (!config) {
     return {
-      error:
-        "尚未配置 Authing，请在根目录 .env.local 填入 VITE_AUTHING_ISSUER 和 VITE_AUTHING_CLIENT_ID 并重启开发服务",
+      error: "当前版本暂未开通在线登录，你可以直接在本机免费体验混搭与导出",
     };
   }
   try {
@@ -381,7 +380,7 @@ export async function handleOidcCallback(): Promise<{
       if (!state || state !== tx.state) {
         cleanCallbackQueryFromUrl();
         writeTransaction(null);
-        return { handled: true, error: "登录状态校验失败 (state mismatch)，请重试" };
+        return { handled: true, error: "登录状态校验超时，请重新点击登录" };
       }
 
       const body = new URLSearchParams({
