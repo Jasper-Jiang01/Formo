@@ -13,15 +13,15 @@ type Wire = { from: number; to: number };
 export const inputs: Record<Kind, Kind[]> = {
   asset: [],
   brief: [],
-  palette: ["asset"],
+  palette: ["asset", "edit"],
   layout: ["asset"],
-  style: ["asset", "brief"],
-  generate: ["asset", "brief", "palette", "layout", "style", "generate"],
+  style: ["asset", "brief", "edit"],
+  generate: ["asset", "brief", "palette", "layout", "style", "edit"],
   edit: ["asset", "generate"],
   export: ["generate", "edit"],
 };
 export function inputLimit(from: Kind, to: Kind) {
-  if (from === "asset" && to === "style") return 4;
+  if ((from === "asset" || from === "edit") && to === "style") return 4;
   if (from === "asset" && to === "generate") return Infinity;
   return 1;
 }
@@ -34,11 +34,18 @@ export function connection(nodes: NodeRef[], edges: Wire[], from: number, to: nu
   const seen = new Set([to]);
   for (const id of seen) for (const edge of edges) if (edge.from === id) seen.add(edge.to);
   if (seen.has(from)) return { error: "无法接回上游" };
+  const isMedia = (kind: Kind) => kind === "asset" || kind === "edit";
   const incoming = edges.filter(
     (e) =>
       e.to === to &&
       nodes.some(
-        (n) => n.id === e.from && (n.kind === a.kind || b.kind === "edit" || b.kind === "export"),
+        (n) =>
+          n.id === e.from &&
+          (n.kind === a.kind ||
+            b.kind === "edit" ||
+            b.kind === "export" ||
+            (b.kind === "palette" && isMedia(a.kind) && isMedia(n.kind)) ||
+            (b.kind === "style" && isMedia(a.kind) && isMedia(n.kind))),
       ),
   );
   const limit = inputLimit(a.kind, b.kind);

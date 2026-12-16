@@ -92,18 +92,25 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
 
+      const startedAt = Date.now();
       const requestBody = serializeRequest(endpointPath, body, headers);
+      const upstreamTimeoutMs = endpointPath.startsWith("/images/") ? 175000 : 85000;
       const upstream = await fetch(targetUrl, {
         method: "POST",
         redirect: "error",
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(endpointPath.startsWith("/images/") ? 180000 : 90000),
+          AbortSignal.timeout(upstreamTimeoutMs),
         ]),
         headers,
         body: requestBody,
       });
       const text = await upstream.text();
+      if (!upstream.ok) {
+        console.warn(
+          `[ai-proxy] ${upstream.status} ${url.hostname}${endpointPath} (${Date.now() - startedAt}ms)`,
+        );
+      }
       res.statusCode = upstream.status;
       res.setHeader(
         "Content-Type",
@@ -111,11 +118,13 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
       );
       res.end(text);
     } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.warn(`[ai-proxy] failed: ${detail}`);
       res.statusCode = 502;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(
         JSON.stringify({
-          error: `无法连接模型服务: ${err instanceof Error ? err.message : String(err)}`,
+          error: `无法连接模型服务: ${detail}`,
         }),
       );
     }

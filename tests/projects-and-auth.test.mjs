@@ -207,4 +207,70 @@ test("platform API enforces Bearer JWT when ALTERA_AUTH_REQUIRED=1 and recognize
     JSON.stringify({}),
   );
   assert.equal(unauthPost.statusCode, 401);
+
+  // Authenticated edit task with JPEG primary image passes validation (no "请提交有效主图" 400)
+  const cap = capRes.json;
+  const editOffer = cap.catalog?.balanced?.edit;
+  assert.ok(editOffer?.version);
+  const jpegPrimary = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+  const mockEditHandler = createPlatform(
+    {
+      ALTERA_PLATFORM_ENABLED: "1",
+      OPENROUTER_API_KEY: "sk-test-placeholder",
+      ALTERA_AUTH_REQUIRED: "1",
+    },
+    {
+      file: ":memory:",
+      oidcVerifier: verifier,
+      transport: async () =>
+        new Response(JSON.stringify({ data: [{ b64_json: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    },
+  );
+  const editRes = await new Promise((resolve) => {
+    const req = Readable.from([
+      Buffer.from(
+        JSON.stringify({
+          requestId: "11111111-1111-4111-8111-111111111111",
+          task: "edit",
+          quality: "balanced",
+          version: editOffer.version,
+          body: {
+            image: jpegPrimary,
+            prompts: ["把主体人物换成3D角色风格"],
+          },
+        }),
+      ),
+    ]);
+    req.method = "POST";
+    req.url = "/explorations";
+    req.headers = {
+      host: "127.0.0.1:5179",
+      origin: "http://127.0.0.1:5179",
+      "content-type": "application/json",
+      authorization: `Bearer ${validJwt}`,
+    };
+    let statusCode = 200;
+    let raw = "";
+    const res = {
+      destroyed: false,
+      setHeader() {},
+      once() {},
+      set statusCode(c) {
+        statusCode = c;
+      },
+      get statusCode() {
+        return statusCode;
+      },
+      end(chunk) {
+        if (chunk) raw += String(chunk);
+        resolve({ statusCode, json: raw ? JSON.parse(raw) : null });
+      },
+    };
+    void mockEditHandler(req, res);
+  });
+  assert.equal(editRes.statusCode, 200);
+  assert.equal(editRes.json.items.length, 1);
 });

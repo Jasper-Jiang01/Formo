@@ -17,10 +17,10 @@ import {
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 
 export const ASSET_ROLE_OPTIONS = [
-  { value: "只作参考", label: "整图参考", tip: "只传递已选特征，原图不入稿" },
-  { value: "作为主图", label: "作为主图", tip: "原图作为画面主体进入探索" },
+  { value: "只作参考", label: "参考风格", tip: "只借用配色、构图、质感等风格，不把原图主体画进成稿" },
+  { value: "作为主图", label: "作为主图", tip: "以这张图为主体/底图，在其基础上改风格或重绘" },
   { value: "Logo", label: "Logo", tip: "保持图形比例与品牌原色" },
-  { value: "已有原稿", label: "已有原稿", tip: "在独立副本试色或精修" },
+  { value: "已有原稿", label: "已有原稿", tip: "在独立副本试色或精修（等同主图）" },
 ] as const;
 
 export function AssetRoleMenu({
@@ -43,10 +43,14 @@ export function AssetRoleMenu({
         <button
           type="button"
           onClick={(e) => e.stopPropagation()}
-          className="nodrag nopan inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          className={`nodrag nopan inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] font-medium transition ${
+            roleOption.value === "作为主图" || roleOption.value === "已有原稿"
+              ? "border border-amber-400/40 bg-amber-500/15 text-amber-200 hover:border-amber-300/65"
+              : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+          }`}
         >
           <span>{roleOption.label}</span>
-          <ChevronDown className="h-3 w-3 text-muted" />
+          <ChevronDown className="h-3 w-3 opacity-75" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

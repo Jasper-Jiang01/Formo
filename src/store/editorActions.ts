@@ -17,7 +17,7 @@ type Actions = Pick<CanvasState,
 
 export function createEditorActions(context: ActionContext): Actions {
   const {
-    get, set, pushHistory, notify, cancel,
+    get, set, pushHistory, notify, cancel, scheduleDownstreamExplore,
   } = context;
   return {
     openImageEdit: (sourceId, instruction = "", directionId, scope) => {
@@ -158,6 +158,7 @@ export function createEditorActions(context: ActionContext): Actions {
         ),
         selectedIds: [id],
       });
+      scheduleDownstreamExplore([id]);
     },
   };
 }

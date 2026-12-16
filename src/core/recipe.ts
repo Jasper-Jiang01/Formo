@@ -80,9 +80,12 @@ function checkGraph(
       target = ids.get(to);
     if (!source || !target) return false;
     if (!inputs[target.kind].includes(source.kind)) {
-      if (!origins || target.kind !== "palette" || origins.has(to) ||
-          (source.kind !== "generate" && source.kind !== "palette")) return false;
-      origins.set(to, { nodeId: from, kind: source.kind });
+      const legacyGenBranch = workspace && source.kind === "generate" && target.kind === "generate";
+      if (!legacyGenBranch) {
+        if (!origins || target.kind !== "palette" || origins.has(to) ||
+            (source.kind !== "generate" && source.kind !== "palette")) return false;
+        origins.set(to, { nodeId: from, kind: source.kind });
+      }
     }
     const children = outgoing.get(from) ?? new Set<number>();
     if (children.has(to)) return false;

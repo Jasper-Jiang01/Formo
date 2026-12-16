@@ -43,3 +43,28 @@ test("style accepts up to four inputs and export has one active source", () => {
   const old = { from: 3, to: 5 };
   assert.deepEqual(connection(graph, [...e, old], 2, 5).replace, old);
 });
+test("edit node can connect to downstream generate, palette and style, while generate-to-generate is rejected", () => {
+  const chain = [
+    { id: 1, kind: "asset" as const },
+    { id: 2, kind: "generate" as const },
+    { id: 3, kind: "edit" as const },
+    { id: 4, kind: "asset" as const },
+    { id: 5, kind: "generate" as const },
+    { id: 6, kind: "palette" as const },
+    { id: 7, kind: "style" as const },
+  ];
+  const wires = [
+    { from: 1, to: 2 },
+    { from: 2, to: 3 },
+    { from: 4, to: 5 },
+  ];
+  // edit + new reference asset can coexist on a new generate node
+  assert.deepEqual(connection(chain, wires, 3, 5), { replace: undefined });
+  // edit can also feed palette and style
+  assert.deepEqual(connection(chain, wires, 3, 6), { replace: undefined });
+  assert.deepEqual(connection(chain, wires, 3, 7), { replace: undefined });
+  // palette replaces existing asset source when edit is connected
+  assert.deepEqual(connection(chain, [...wires, { from: 4, to: 6 }], 3, 6).replace, { from: 4, to: 6 });
+  // direct generate -> generate is rejected
+  assert.ok(connection(chain, wires, 2, 5).error);
+});

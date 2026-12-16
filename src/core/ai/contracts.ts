@@ -56,13 +56,13 @@ export const styleDnaResult = z.object({
 });
 
 const common = {
-  concept: z.string().trim().min(1).max(64),
-  rationale: z.string().trim().min(1).max(256),
+  concept: z.string().trim().min(1).max(240),
+  rationale: z.string().trim().min(1).max(512),
 };
 const poster = z.object({
   ...common, layout,
   title: z.string().max(512), sub: z.string().max(1024),
-  badge: z.string().max(256), cta: z.string().max(256), idea: z.string().max(128),
+  badge: z.string().max(256), cta: z.string().max(256), idea: z.string().max(256),
 });
 const visual = z.object({
   ...common,

@@ -88,9 +88,20 @@ export function referenceHint(item: Partial<ImageInput>, enabled: boolean) {
 // A standalone reference's explicit choices override an older copy inside a moodboard.
 export function referencePlan(upstream: CanvasNode[]) {
   const style = upstream.find((n) => n.kind === "style");
-  const candidates: ImageInput[] = upstream.flatMap((n) =>
-    n.kind === "asset" && n.image ? [{ ...n, image: n.image }] : [],
-  );
+  const candidates: ImageInput[] = upstream.flatMap((n) => {
+    if (n.kind === "asset" && n.image) return [{ ...n, image: n.image }];
+    if (n.kind === "edit" && (n.artwork?.image || n.image)) {
+      return [
+        {
+          ...n,
+          image: (n.artwork?.image || n.image)!,
+          role: "作为主图",
+          dimensions: [],
+        },
+      ];
+    }
+    return [];
+  });
   if (style) candidates.push(...boardItems(style));
   // Ensure that an active image-editing source cannot be hidden by a duplicate reference.
   const main =
@@ -133,7 +144,7 @@ export interface GeneRecipeSlot {
   label: string;
   sourceName: string;
   sourceNodeId?: number;
-  sourceKind: "asset" | "palette" | "style";
+  sourceKind: "asset" | "palette" | "style" | "edit";
   conflictCount: number;
   colors?: string[];
 }
@@ -153,12 +164,13 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
   const assets = upstream.filter(
     (n) => n.kind === "asset" && Boolean(n.image) && n.role !== "Logo",
   );
+  const editNode = upstream.find((n) => n.kind === "edit" && Boolean(n.artwork?.image || n.image));
   const styleNode = upstream.find((n) => n.kind === "style" && n.images?.length);
 
   // Build unified candidate list preserving node attribution
   type Candidate = {
     nodeId: number;
-    kind: "asset" | "style";
+    kind: "asset" | "style" | "edit";
     name: string;
     role?: string;
     dimensions: BorrowDimension[];
@@ -172,6 +184,18 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
     dimensions: n.dimensions ?? defaultDimensions,
     colors: n.analyzedColors,
   }));
+  if (editNode) {
+    const editName = editNode.editLink?.label
+      ? `编辑 · ${editNode.editLink.label}`
+      : `编辑 #${editNode.id}`;
+    candidates.push({
+      nodeId: editNode.id,
+      kind: "edit",
+      name: editName,
+      role: "作为主图",
+      dimensions: [],
+    });
+  }
   if (styleNode) {
     const items = boardItems(styleNode);
     const seenImgs = new Set(assets.map((a) => a.image));

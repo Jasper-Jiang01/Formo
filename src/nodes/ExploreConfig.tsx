@@ -55,8 +55,10 @@ export default function ExploreConfig({ node, onClose, onRun }: {
 }) {
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
+  const updateNode = useCanvasStore((s) => s.updateNode);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
+  const showToast = useCanvasStore((s) => s.showToast);
   const [avoidDraft, setAvoidDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -267,9 +269,38 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             const visibleUpstream = upstream.filter(
               (u) => !(u.kind === "asset" && u.groupId && upstreamIds.has(u.groupId) && !directSet.has(u.id)),
             );
+            const hasEditPrimary = upstream.some(
+              (n) => n.kind === "edit" && Boolean(n.artwork?.image || n.image),
+            );
+            const toggleAssetPrimaryRole = (target: CanvasNode) => {
+              const isPrimaryNow = target.role === "作为主图" || target.role === "已有原稿";
+              if (isPrimaryNow) {
+                updateNode(target.id, { role: "只作参考" }, `已将「${target.name || "图片"}」切为参考风格`);
+                return;
+              }
+              if (hasEditPrimary) {
+                showToast("当前已连接编辑节点作为主图；如需改用此图为主图，请先移除编辑节点连线");
+                return;
+              }
+              // Mutually exclusive switch among connected assets so users never hit multi-primary conflict
+              for (const other of upstream) {
+                if (
+                  other.id !== target.id &&
+                  other.kind === "asset" &&
+                  (other.role === "作为主图" || other.role === "已有原稿")
+                ) {
+                  updateNode(other.id, { role: "只作参考" });
+                }
+              }
+              updateNode(target.id, { role: "作为主图" }, `已将「${target.name || "图片"}」设为唯一主图`);
+            };
             return visibleUpstream.map((u) => {
               const Icon = upstreamIcon(u.kind);
               const isDirect = directSet.has(u.id);
+              const isEditPrimary = u.kind === "edit" && Boolean(u.artwork?.image || u.image);
+              const isAssetPrimary =
+                u.kind === "asset" && (u.role === "作为主图" || u.role === "已有原稿");
+              const isAssetRef = u.kind === "asset" && !isAssetPrimary && u.role !== "Logo";
               const memberCount =
                 u.kind === "style"
                   ? upstream.filter((n) => n.kind === "asset" && n.groupId === u.id).length || u.images?.length || 0
@@ -279,20 +310,51 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   ? u.title || "需求"
                   : u.kind === "style"
                     ? `${u.name || "情绪板"} · ${memberCount} 张参考`
-                    : u.name || u.kind;
+                    : u.kind === "edit"
+                      ? u.editLink?.label
+                        ? `编辑 · ${u.editLink.label}`
+                        : `编辑 #${u.id}`
+                      : u.name || u.kind;
               return (
                 <span
                   key={u.id}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11.5px] ${
-                    u.kind === "style"
-                      ? "border-[#29525a] bg-[#112024] text-[#31d1e9]"
-                      : "border-line bg-well text-ink-2"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11.5px] ${
+                    isEditPrimary || isAssetPrimary
+                      ? "border-amber-400/45 bg-amber-500/12 text-amber-100"
+                      : u.kind === "style"
+                        ? "border-[#29525a] bg-[#112024] text-[#31d1e9]"
+                        : "border-line bg-well text-ink-2"
                   }`}
                 >
-                  <Icon
-                    className={`h-3 w-3 ${u.kind === "style" ? "text-[#31d1e9]" : "text-muted"}`}
-                  />
-                  <span className="max-w-[160px] truncate">{chipLabel}</span>
+                  {isEditPrimary ? (
+                    <span className="rounded bg-amber-400/20 px-1 py-0.5 text-[10px] font-semibold text-amber-200">
+                      主图
+                    </span>
+                  ) : u.kind === "asset" && u.role !== "Logo" ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleAssetPrimaryRole(u)}
+                      title={
+                        isAssetPrimary
+                          ? "当前为主图（AI 在此图上修改）；点击切为「参考」"
+                          : "当前为风格参考（只学风格不入主体）；点击设为「主图」"
+                      }
+                      className={`cursor-pointer rounded px-1 py-0.5 text-[10px] font-semibold transition ${
+                        isAssetPrimary
+                          ? "bg-amber-400/25 text-amber-200 hover:bg-amber-400/35"
+                          : isAssetRef
+                            ? "bg-surface-2 text-ink-2 hover:bg-fill-hover hover:text-ink"
+                            : "bg-surface-2 text-muted"
+                      }`}
+                    >
+                      {isAssetPrimary ? "主图" : "参考"}
+                    </button>
+                  ) : (
+                    <Icon
+                      className={`h-3 w-3 ${u.kind === "style" ? "text-[#31d1e9]" : "text-muted"}`}
+                    />
+                  )}
+                  <span className="max-w-[150px] truncate">{chipLabel}</span>
                   {isDirect && (
                     <button
                       type="button"

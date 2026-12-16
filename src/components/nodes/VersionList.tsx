@@ -2,9 +2,14 @@ import type { CanvasNode } from "@core/types.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-export function QualityNote({ report }: { report?: QualityReport }) {
+const CRITICAL_WARNING_RE = /短边小于|接近纯色|直接复制了情绪板/;
+
+export function QualityNote({ report, detailed = false }: { report?: QualityReport; detailed?: boolean }) {
   if (!report) return null;
-  const warnings = report.warnings;
+  const warnings = detailed
+    ? report.warnings
+    : report.warnings.filter((w) => CRITICAL_WARNING_RE.test(w));
+  if (!detailed && warnings.length === 0) return null;
   return (
     <div
       className={
@@ -13,7 +18,7 @@ export function QualityNote({ report }: { report?: QualityReport }) {
       role="status"
     >
       {warnings.length ? warnings.join(" · ") : "未检测到新增文字"}
-      {report.subjectChange != null && report.backgroundChange != null && (
+      {detailed && report.subjectChange != null && report.backgroundChange != null && (
         <div className="text-muted">
           估算变化 · 主体 {report.subjectChange}% · 背景 {report.backgroundChange}%
         </div>

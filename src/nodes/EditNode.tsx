@@ -12,6 +12,7 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 export const EditNode = memo(function EditNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const openEditor = useCanvasStore((s) => s.openEditor);
+  const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
   const selectedLayer = useCanvasStore((s) => s.selectedLayer);
   const selectLayerTarget = useCanvasStore((s) => s.selectLayerTarget);
@@ -86,7 +87,8 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       subtitle={subtitle}
       toolbarActions={toolbarActions}
       footer={footer}
-      hideQuickExtend
+      onQuickExtend={() => addNodeConnected(node.id, "generate", node.x + node.width + 72, node.y)}
+      quickExtendTitle="基于此稿继续探索"
     >
       {options?.length ? (
         <div

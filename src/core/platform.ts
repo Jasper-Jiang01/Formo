@@ -252,3 +252,31 @@ export async function dispatchPlatformAgentPlan(
     if (typeof window !== "undefined") window.dispatchEvent(new Event("altera-usage"));
   }
 }
+
+export interface SemanticIntentResult {
+  mode?: "visual" | "poster";
+  scope?: "subject" | "background" | "both";
+  model?: string;
+  fallback?: boolean;
+}
+
+export async function classifyIntentWithPlatform(
+  text: string,
+  hasImage: boolean,
+  signal?: AbortSignal,
+): Promise<SemanticIntentResult> {
+  const timeout = AbortSignal.timeout(8000);
+  try {
+    const res = await fetch("/api/v1/intent", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify({ text, hasImage }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (!res.ok) return { fallback: true };
+    return (await res.json()) as SemanticIntentResult;
+  } catch {
+    return { fallback: true };
+  }
+}

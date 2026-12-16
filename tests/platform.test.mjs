@@ -672,3 +672,185 @@ test("单 OPENROUTER_API_KEY 自动路由三档生图模型（Gemini / FLUX / GP
   const content = reqBody.messages[0].content;
   assert.equal(content.filter((c) => c.type === "image_url").length, 2);
 });
+
+test("服务端 validatedContent 自动兼容超长字段、null 缺省、中文版式别名、多余方向与脏 JSON", async (t) => {
+  const quirkyContent = `<think>先想一下</think>
+好的，以下是为你生成的 3 套方案：
+[
+  {
+    "concept": "${"超长概念描述".repeat(50)}",
+    "rationale": "突出树景氛围",
+    "layout": "大图沉浸",
+    "title": "森境漫游",
+    "sub": null,
+    "badge": null
+  },
+  {
+    "concept": "左右分栏",
+    "rationale": "信息清晰",
+    "layout": "SPLIT",
+    "title": "分栏海报",
+    "cta": null,
+    "idea": "树影",
+  },
+  {
+    "concept": "多出来的一版",
+    "rationale": "会被截断保留前 2 个",
+    "layout": "grid",
+    "title": "第三版"
+  }
+]`;
+  const f = await fixture(t, both, () =>
+    Response.json({
+      choices: [{ message: { content: quirkyContent } }],
+    }),
+  );
+  const res = await f.post(f.job("plan", body, "balanced"));
+  assert.equal(res.status, 200);
+  const parsed = JSON.parse(res.data.items[0].choices[0].message.content);
+  assert.equal(parsed.directions.length, 2);
+  assert.equal(parsed.directions[0].layout, "hero");
+  assert.equal(parsed.directions[0].concept.length, 240);
+  assert.equal(parsed.directions[0].sub, "");
+  assert.equal(parsed.directions[0].cta, "");
+  assert.equal(parsed.directions[1].layout, "split");
+});
+
+test("POST /api/v1/intent 语义路由零扣点返回 visual/poster 与 scope，上游异常时平滑回退", async (t) => {
+  const { isAmbiguousIntent } = await import("../src/core/imageTask.ts");
+  assert.equal(isAmbiguousIntent("让她看起来不那么孤单，有点春天的氛围"), true);
+  assert.equal(isAmbiguousIntent("在画面中增加一棵树"), false);
+  assert.equal(isAmbiguousIntent("做一张音乐节海报"), false);
+
+  let failUpstream = false;
+  const f = await fixture(t, both, () => {
+    if (failUpstream) return new Response("error", { status: 500 });
+    return Response.json({
+      choices: [{ message: { content: '{"mode":"visual","scope":"background"}' } }],
+    });
+  });
+  const before = (await f.get()).available;
+  const res = await f.send(
+    "/intent",
+    { text: "让她看起来不那么孤单，有点春天的氛围", hasImage: true },
+    f.cookie,
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.data.mode, "visual");
+  assert.equal(res.data.scope, "background");
+  assert.equal((await f.get()).available, before);
+
+  failUpstream = true;
+  const fallbackRes = await f.send(
+    "/intent",
+    { text: "整体更有质感一点", hasImage: true },
+    f.cookie,
+  );
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(fallbackRes.data.fallback, true);
+});
+
+test("主模型 404/限额暂停/401/503 自动切换备用模型，全部失败时返回清晰诊断且不泄露原始上游信息", async (t) => {
+  // 1) 404 模型下线自动切备用成功
+  const f404 = await fixture(t, both, (i) =>
+    i === 1
+      ? new Response(
+          JSON.stringify({
+            error: { code: "InvalidEndpointOrModel.NotFound", message: "secret-internal-404" },
+          }),
+          { status: 404 },
+        )
+      : ok(),
+  );
+  const r404 = await f404.post(f404.job());
+  assert.equal(r404.status, 200);
+  assert.equal(r404.data.backup, true);
+  assert.equal(f404.calls.length, 2);
+
+  // 2) 无备用模型时返回清晰中文诊断，且绝不泄露上游原始文本
+  const singleEnv = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    ARK_API_KEY: "ark-test-only",
+  };
+  const fQuota = await fixture(t, singleEnv, () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "SetLimitExceeded", message: "secret-internal-quota-detail" },
+      }),
+      { status: 429 },
+    ),
+  );
+  const rQuota = await fQuota.post(fQuota.job());
+  assert.equal(rQuota.status, 502);
+  assert.match(rQuota.data.error, /额度已用完|限额保护/);
+  assert.doesNotMatch(rQuota.data.error, /secret-internal-quota-detail/);
+
+  const fNotFound = await fixture(t, singleEnv, () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "InvalidEndpointOrModel.NotFound", message: "secret-internal-notfound" },
+      }),
+      { status: 404 },
+    ),
+  );
+  const rNotFound = await fNotFound.post(fNotFound.job());
+  assert.equal(rNotFound.status, 502);
+  assert.match(rNotFound.data.error, /未开通或版本已下线/);
+  assert.match(rNotFound.data.error, /npm run doctor/);
+  assert.doesNotMatch(rNotFound.data.error, /secret-internal-notfound/);
+
+  const fAuth = await fixture(t, singleEnv, () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "AuthenticationError", message: "secret-internal-auth" },
+      }),
+      { status: 401 },
+    ),
+  );
+  const rAuth = await fAuth.post(fAuth.job());
+  assert.equal(rAuth.status, 502);
+  assert.match(rAuth.data.error, /密钥无效或无权访问/);
+  assert.doesNotMatch(rAuth.data.error, /secret-internal-auth/);
+});
+
+test("统一 AI 网关模式（New API / LiteLLM）优先路由虚拟模型别名，支持双保险直连备用与意图保序", async (t) => {
+  const { preferCandidateForIntent, normalizeGatewayUrl } = await import("../server/catalog.ts");
+  assert.equal(normalizeGatewayUrl("http://127.0.0.1:3000/v1/"), "http://127.0.0.1:3000/v1");
+  assert.equal(normalizeGatewayUrl("http://user:pass@127.0.0.1:3000/v1"), undefined);
+  assert.equal(normalizeGatewayUrl("ftp://127.0.0.1:3000/v1"), undefined);
+
+  const gwEnv = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    ALTERA_GATEWAY_URL: "http://127.0.0.1:3000/v1/",
+    ALTERA_GATEWAY_KEY: "sk-gateway-secret",
+    ALTERA_GATEWAY_NAME: "New API 网关",
+    ALTERA_GATEWAY_EDIT_HIGH: "-",
+    ARK_API_KEY: "ark-backup-secret",
+  };
+  const { catalog, plans } = buildCatalog(gwEnv);
+  assert.equal(catalog.balanced.plan.provider, "New API 网关");
+  assert.equal(catalog.balanced.plan.model, "altera-plan-balanced");
+  assert.match(catalog.balanced.plan.backup, /^火山方舟 \//);
+  assert.equal(catalog.balanced.edit.provider, "New API 网关");
+  assert.equal(catalog.balanced.edit.model, "altera-edit-balanced");
+  assert.equal(catalog.high.edit.provider, "火山方舟");
+
+  // 意图路由不得绕过统一网关
+  const editPlan = plans.get(catalog.balanced.edit.version);
+  const routed = preferCandidateForIntent(editPlan, "balanced", "page_style");
+  assert.equal(routed.primary.provider, "New API 网关");
+  assert.equal(routed.backup.provider, "火山方舟");
+
+  // 实际请求走网关，网关 503 时自动切换直连备用
+  const f = await fixture(t, gwEnv, (i) =>
+    i === 1 ? new Response("gateway restarting", { status: 503 }) : ok(),
+  );
+  const res = await f.post(f.job("plan", body, "balanced"));
+  assert.equal(res.status, 200);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[0].url, "http://127.0.0.1:3000/v1/chat/completions");
+  assert.equal(f.calls[0].headers.Authorization, "Bearer sk-gateway-secret");
+  assert.equal(JSON.parse(f.calls[0].body).model, "altera-plan-balanced");
+  assert.equal(f.calls[1].url, "https://ark.cn-beijing.volces.com/api/v3/chat/completions");
+  assert.equal(res.data.backup, true);
+});

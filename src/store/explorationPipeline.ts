@@ -313,7 +313,7 @@ export function collectExploreInputs(
   const isVisual = resolvedMode === "visual";
   const { main, scope, instruction: visualText, requiresSource } = visualPlan(gen, brief, upstream);
   const instruction = visualText && withExplorationSettings(visualText, gen);
-  const img = isVisual ? main?.image : sourceImage(upstream);
+  const img = isVisual ? (main?.image ?? main?.artwork?.image) : sourceImage(upstream);
   if (isVisual && requiresSource && !img) {
     return {
       ok: false,

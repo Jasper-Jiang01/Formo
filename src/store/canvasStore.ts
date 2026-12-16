@@ -365,7 +365,7 @@ export const useCanvasStore = create<CanvasState>()(
                   : n,
               ),
             });
-            if (target.kind !== "edit") scheduleDownstreamExplore([id]);
+            scheduleDownstreamExplore([id]);
           }
           if (toastMsg) notify(toastMsg);
         },
@@ -432,7 +432,7 @@ export const useCanvasStore = create<CanvasState>()(
           }
           if (nodes.some((n) => n.id === fromId && n.kind === "generate") &&
               nodes.some((n) => n.id === toId && n.kind === "generate")) {
-            notify("请在具体方向上点「继续探索」，以固定来源版本");
+            notify("探索节点包含多个方向，请先连接到编辑节点选定方向，再从编辑节点继续探索");
             return false;
           }
           const check = connection(nodes, edges, fromId, toId);

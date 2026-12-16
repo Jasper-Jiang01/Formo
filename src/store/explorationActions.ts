@@ -13,7 +13,14 @@ import { collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
 import { CONCEPT_INFO, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan } from "@core/references.ts";
 import { planLayouts } from "@core/directions.ts";
-import { visualPlan, visualRequest, treatments, imageInstruction } from "@core/imageTask.ts";
+import {
+  isAmbiguousIntent,
+  visualPlan,
+  visualRequest,
+  treatments,
+  imageInstruction,
+} from "@core/imageTask.ts";
+import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
@@ -443,8 +450,36 @@ export function createExplorationActions(context: ActionContext): Actions {
         notify(reason);
       };
 
-      // Stage 1: Collect upstream inputs & resolve mode/intent/plan
-      const collected = collectExploreInputs(nodes, edges, gen, fileReads);
+      // Stage 1: L1 + L2 Hybrid Intent Resolution & Upstream Input Collection
+      let effectiveGen = gen;
+      if (base.enabled && base.platform?.agentPlan && !gen.imageTask) {
+        const preUpstream = collectUpstreamNodes(nodes, edges, gen.id);
+        const preBrief = explorationBrief(preUpstream.find((n) => n.kind === "brief"));
+        const rawIntentText = [preBrief?.title, preBrief?.text, gen.note].filter(Boolean).join(" ").trim();
+        const hasLockedPosterFacts = Boolean(
+          preBrief?.lockedFacts && Object.values(preBrief.lockedFacts).some((v) => v?.trim()),
+        );
+        if (rawIntentText && !hasLockedPosterFacts && isAmbiguousIntent(rawIntentText)) {
+          const hasUpstreamImage = preUpstream.some(
+            (n) => !n.disabled && ((n.kind === "asset" && n.image) || (n.kind === "style" && n.images?.length)),
+          );
+          const l2 = await classifyIntentWithPlatform(rawIntentText, hasUpstreamImage, signal);
+          if (signal.aborted) return;
+          if (!l2.fallback && l2.mode) {
+            effectiveGen = {
+              ...gen,
+              mode: l2.mode,
+              ...(l2.mode === "visual" &&
+              l2.scope &&
+              l2.scope !== "both" &&
+              (!gen.visualTarget || gen.visualTarget === "auto")
+                ? { visualTarget: l2.scope }
+                : {}),
+            };
+          }
+        }
+      }
+      const collected = collectExploreInputs(nodes, edges, effectiveGen, fileReads);
       if (!collected.ok) return rejectInput(collected.error);
       const inputs = collected.data;
       const { isVisual, img, instruction, count, resolvedMode, brief } = inputs;

@@ -518,3 +518,26 @@ test("Style DNA extraction, pixel delta check, and intent-aware edit routing wor
   assert.equal(pageRoute.primary.provider, "火山方舟");
   assert.equal(iconRoute.primary.provider, "硅基流动");
 });
+
+test("complete user intent taxonomy classifies add/remove/replace/retouch/camera/style/generate/poster accurately", async () => {
+  const { classifyUserIntent, needsVisual } = await import("../src/core/imageTask.ts");
+  const cases: Array<[string, string, string]> = [
+    ["我想要在我的画面中增加一棵树", "edit", "visual_edit_add"],
+    ["给人物手里拿一把伞，旁边加上小猫", "edit", "visual_edit_add"],
+    ["把背景里的路人去掉", "edit", "visual_edit_remove"],
+    ["把背景换成夜晚星空", "edit", "visual_edit_replace"],
+    ["给画面打一点逆光柔光，整体更通透", "edit", "visual_edit_retouch"],
+    ["镜头拉远变成全身构图", "edit", "visual_edit_camera"],
+    ["转成吉卜力水彩风格", "style", "style_transfer"],
+    ["画一只赛博朋克机械猫头像", "style", "style_transfer"],
+    ["生成一张极简玻璃质感 App 图标", "visual", "visual_generate"],
+    ["在海报上增加活动标题和报名按钮", "poster", "poster"],
+    ["做一张不要任何文字的海报主视觉", "visual", "visual_generate"],
+  ];
+  for (const [text, expectedTask, expectedCategory] of cases) {
+    const res = classifyUserIntent(text);
+    assert.equal(res.task, expectedTask, `task mismatch for: ${text}`);
+    assert.equal(res.category, expectedCategory, `category mismatch for: ${text}`);
+    assert.equal(needsVisual(text), expectedTask !== "poster", `needsVisual mismatch for: ${text}`);
+  }
+});

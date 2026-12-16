@@ -23,7 +23,7 @@ export function collectUpstreamNodes(
     for (const { from: id } of incoming.get(cur) ?? []) {
       if (visited.has(id)) continue;
       const src = byId.get(id);
-      if (!src || src.disabled || (cur !== targetId && src.kind !== "asset")) continue;
+      if (!src || src.disabled || (cur !== targetId && src.kind !== "asset" && src.kind !== "edit")) continue;
       visited.add(id);
       result.push(src);
       if (src.kind === "style") {
@@ -57,9 +57,13 @@ export function createInputSelector(targetId: number) {
 export function inputConflict(upstream: CanvasNode[]) {
   if (upstream.some((n) => n.kind === "generate"))
     return "旧探索连线没有指定版本，请断开连线并从具体方向创建分支";
-  const targets = upstream.filter((n) => n.kind === "asset" && n.image &&
-    (n.role === "已有原稿" || n.role === "作为主图"));
-  if (targets.length > 1) return "有多个主图或原稿，请仅保留一张作为主图，其他改为只作参考";
+  const targets = upstream.filter(
+    (n) =>
+      (n.kind === "asset" && n.image && (n.role === "已有原稿" || n.role === "作为主图")) ||
+      (n.kind === "edit" && Boolean(n.artwork?.image || n.image)),
+  );
+  if (targets.length > 1)
+    return "有多个主图或原稿，请仅保留一张作为主图（编辑节点默认作为主图，其他参考图可改为只作参考）";
   return undefined;
 }
 
@@ -90,9 +94,12 @@ export function inferExploreMode(brief?: CanvasNode, gen?: CanvasNode): ExploreM
 
 export function sourceImage(upstream: CanvasNode[]) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image);
+  const edit = upstream.find((n) => n.kind === "edit" && (n.artwork?.image || n.image));
   return (
     assets.find((n) => n.role === "已有原稿")?.image ??
-    assets.find((n) => n.role === "作为主图")?.image
+    assets.find((n) => n.role === "作为主图")?.image ??
+    edit?.artwork?.image ??
+    edit?.image
   );
 }
 

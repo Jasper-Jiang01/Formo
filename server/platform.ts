@@ -26,6 +26,11 @@ import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./aut
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
 import { serializeRequest } from "./requestBody.ts";
 import { runDesignHarness, type DesignHarnessInput } from "./harness/designAgent.ts";
+import {
+  classifyUpstreamError,
+  readUpstreamErrorBody,
+  type ClassifiedUpstreamError,
+} from "./upstreamErrors.ts";
 import type { StreamFn } from "@mariozechner/pi-agent-core";
 type Dict = Record<string, unknown>;
 function valid(condition: unknown, message = "请求参数无效"): asserts condition {
@@ -44,7 +49,10 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
   }
   const multipart = task === "mask" || task === "extend";
   const { image, mask, image_size: size, styleImages, intent } = input;
-  valid(task === "generate" ? !image : png(image), "请提交有效主图");
+  valid(
+    task === "generate" ? !image : multipart ? png(image) : dataImg(image),
+    "请提交有效主图",
+  );
   valid(multipart ? png(mask) : !mask, "遮罩与任务不符");
   valid(
     !intent ||
@@ -229,6 +237,105 @@ export function createPlatform(
         throw new Rejected(401, "请先登录后使用云端 AI 服务");
       }
       if (!authenticated && cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
+      if (url === "/intent") {
+        let intentSize = 0;
+        const intentChunks: Buffer[] = [];
+        for await (const b of req) {
+          intentSize += b.length;
+          if (intentSize > 16 * 1024) throw new Rejected(413, "请求体过大");
+          intentChunks.push(b);
+        }
+        let body: { text?: unknown; hasImage?: unknown };
+        try {
+          body = JSON.parse(Buffer.concat(intentChunks).toString("utf8"));
+        } catch {
+          throw new Rejected(400, "请求格式无效");
+        }
+        valid(isText(body?.text, 1000), "缺少需求文本");
+        const planOffer = catalog.fast.plan ?? catalog.balanced.plan ?? catalog.high.plan;
+        const planRoute = planOffer ? plans.get(planOffer.version) : undefined;
+        if (!planRoute) throw new Rejected(503, "暂无可用分类模型");
+        const sys = [
+          "你是设计意图路由器。只返回严格 JSON：{\"mode\":\"visual\"|\"poster\",\"scope\":\"subject\"|\"background\"|\"both\"}。",
+          "规则：用户想修改画面、增删物体、换背景/场景/氛围/画风、生成纯图像/插画/图标 → mode=\"visual\"；",
+          "只有当用户明确要做带标题/文案/活动信息的排版海报或宣传卡 → mode=\"poster\"。",
+          "scope：只改主体/人物/图标用 \"subject\"，只改背景/环境用 \"background\"，其余用 \"both\"。",
+        ].join("\n");
+        const userMsg = `是否已有图片：${body.hasImage ? "是" : "否"}\n用户需求：${body.text.trim()}`;
+        const tryIntentCandidate = async (cand: Candidate) => {
+          const rawPayload = adaptChatPayload(cand.url, {
+            model: cand.model,
+            temperature: 0,
+            max_tokens: 80,
+            messages: [
+              { role: "system", content: sys },
+              { role: "user", content: userMsg },
+            ],
+          }).body;
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + cand.key,
+            ...(cand.url.startsWith("https://openrouter.ai/")
+              ? { "X-Title": "Altera Studio" }
+              : {}),
+          };
+          const upstream = await transport(cand.url + "/chat/completions", {
+            method: "POST",
+            headers,
+            body: JSON.stringify(rawPayload),
+            redirect: "error",
+            signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(8000)]),
+          });
+          if (!upstream.ok) {
+            const errBody = await readUpstreamErrorBody(upstream);
+            const classified = classifyUpstreamError(upstream.status, errBody, {
+              provider: cand.provider,
+              model: cand.model,
+            });
+            console.warn(
+              `[platform/intent] upstream failed: provider=${cand.provider} model=${cand.model} status=${upstream.status} kind=${classified.kind}${classified.code ? ` code=${classified.code}` : ""}`,
+            );
+            return null;
+          }
+          const json = (await upstream.json()) as {
+            choices?: { message?: { content?: string } }[];
+          };
+          const rawText = (json.choices?.[0]?.message?.content ?? "")
+            .replace(/<think>[\s\S]*?<\/think>/gi, "")
+            .trim();
+          const start = rawText.indexOf("{");
+          const end = rawText.lastIndexOf("}");
+          if (start >= 0 && end > start) {
+            const parsed = JSON.parse(rawText.slice(start, end + 1)) as {
+              mode?: string;
+              scope?: string;
+            };
+            const mode =
+              parsed.mode === "visual" || parsed.mode === "poster" ? parsed.mode : undefined;
+            const scope =
+              parsed.scope === "subject" ||
+              parsed.scope === "background" ||
+              parsed.scope === "both"
+                ? parsed.scope
+                : "both";
+            if (mode) return { mode, scope, model: cand.model };
+          }
+          return null;
+        };
+        const ctrl = new AbortController();
+        res.once("close", () => ctrl.abort());
+        try {
+          const primaryRes = await tryIntentCandidate(planRoute.primary);
+          if (primaryRes) return send(200, primaryRes);
+          if (!ctrl.signal.aborted && planRoute.backup) {
+            const backupRes = await tryIntentCandidate(planRoute.backup);
+            if (backupRes) return send(200, backupRes);
+          }
+          return send(200, { fallback: true });
+        } catch {
+          return send(200, { fallback: true });
+        }
+      }
       if (url === "/agent/plan") {
         let agentSize = 0;
         const agentChunks: Buffer[] = [];
@@ -302,22 +409,48 @@ export function createPlatform(
         res.once("close", () => ctrl.abort());
         let finished = false;
         let spend = 0;
+        let activeCandidate = plan.primary;
+        let usedAgentBackup = false;
         try {
-          const result = await runDesignHarness({
-            candidate: plan.primary,
-            input: { ...input, maxSteps },
-            signal: ctrl.signal,
-            streamFn: options.agentStreamFn,
-          });
-          spend = Math.min(maxUnits, Math.max(1, result.turns) * plan.primary.units);
+          let result;
+          try {
+            result = await runDesignHarness({
+              candidate: plan.primary,
+              input: { ...input, maxSteps },
+              signal: ctrl.signal,
+              streamFn: options.agentStreamFn,
+            });
+          } catch (primaryErr) {
+            const msg = primaryErr instanceof Error ? primaryErr.message : "";
+            const isDefinitiveFail =
+              /\b(401|402|404|429|503)\b|SetLimitExceeded|InvalidEndpointOrModel|ModelNotOpen|AuthenticationError/i.test(
+                msg,
+              );
+            if (!ctrl.signal.aborted && isDefinitiveFail && plan.backup) {
+              console.warn(
+                `[platform/agent] primary failed (${plan.primary.provider}/${plan.primary.model}), falling back to ${plan.backup.provider}/${plan.backup.model}`,
+              );
+              activeCandidate = plan.backup;
+              usedAgentBackup = true;
+              result = await runDesignHarness({
+                candidate: plan.backup,
+                input: { ...input, maxSteps },
+                signal: ctrl.signal,
+                streamFn: options.agentStreamFn,
+              });
+            } else {
+              throw primaryErr;
+            }
+          }
+          spend = Math.min(maxUnits, Math.max(1, result.turns) * activeCandidate.units);
           const charge = ctrl.signal.aborted ? 0 : spend;
           await budget.finish(
             record,
             ctrl.signal.aborted ? "cancelled" : "ready",
             charge,
             spend,
-            plan.primary.model,
-            false,
+            activeCandidate.model,
+            usedAgentBackup,
           );
           finished = true;
           return send(200, {
@@ -326,7 +459,7 @@ export function createPlatform(
             usage: await budget.usage(user),
           });
         } catch (err) {
-          await budget.finish(record, "failed", 0, spend, plan.primary.model, false);
+          await budget.finish(record, "failed", 0, spend, activeCandidate.model, usedAgentBackup);
           finished = true;
           return send(502, {
             error: err instanceof Error ? err.message : "设计规划 Agent 执行失败",
@@ -455,6 +588,7 @@ export function createPlatform(
         const data = serializeRequest(requestPath, { ...adapted, ...format, model: candidate.model }, headers);
         let status = 0,
           raw: Dict = {};
+        let classified: ClassifiedUpstreamError | undefined;
         spend += candidate.units;
         try {
           const response = await transport(candidate.url + requestPath, {
@@ -468,10 +602,20 @@ export function createPlatform(
             ]),
           });
           status = response.status;
-          if (response.ok) raw = (await response.json()) || {};
-          else await response.body?.cancel();
+          if (response.ok) {
+            raw = (await response.json()) || {};
+          } else {
+            const errBody = await readUpstreamErrorBody(response);
+            classified = classifyUpstreamError(status, errBody, {
+              provider: candidate.provider,
+              model: candidate.model,
+            });
+            console.warn(
+              `[platform] upstream failed: provider=${candidate.provider} model=${candidate.model} status=${status} kind=${classified.kind}${classified.code ? ` code=${classified.code}` : ""}`,
+            );
+          }
           const result = output(raw, work.chat);
-          return { result, status, model: candidate.model, units: candidate.units };
+          return { result, status, classified, model: candidate.model, units: candidate.units };
         } finally {
           await budget.attempt(
             record,
@@ -493,8 +637,9 @@ export function createPlatform(
           work.bodies.map(async (payload) => {
             try {
               let answer = await call(routed.primary, payload);
-              // A rate rejection is definitive. Never re-submit timeouts or ambiguous failures.
-              if (!ctrl.signal.aborted && answer.status === 429 && routed.backup) {
+              // Only fall back on definitive pre-execution rejections (zero billing: 429/404/401/402/503).
+              // Never re-submit 500s, timeouts, or ambiguous failures.
+              if (!ctrl.signal.aborted && answer.classified?.safeToFallback && routed.backup) {
                 usedBackup = true;
                 answer = await call(routed.backup, payload);
               }
@@ -502,11 +647,12 @@ export function createPlatform(
                 return { value: answer.result, model: answer.model, units: answer.units };
               return {
                 error:
-                  answer.status === 429
+                  answer.classified?.userMessage ??
+                  (answer.status === 429
                     ? "服务繁忙，请稍后再试"
                     : answer.status >= 400
                       ? "模型请求未完成（" + answer.status + "）"
-                      : "模型返回内容无效",
+                      : "模型返回内容无效"),
               };
             } catch {
               return { error: "模型连接中断，未自动重发" };

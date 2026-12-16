@@ -17,6 +17,7 @@ export interface Candidate {
   provider: string;
   units: number;
   jsonSchema: boolean;
+  gateway?: boolean;
 }
 export type Plan = { offer: Offer; primary: Candidate; backup?: Candidate };
 const providers = {
@@ -27,7 +28,23 @@ const providers = {
   sf: { url: "https://api.siliconflow.cn/v1", name: "硅基流动" },
   dash: { url: "https://dashscope.aliyuncs.com/compatible-mode/v1", name: "阿里云百炼" },
 };
-type Provider = keyof typeof providers;
+type Provider = keyof typeof providers | "gateway";
+
+export function normalizeGatewayUrl(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !URL.canParse(trimmed)) return undefined;
+  const parsed = new URL(trimmed);
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    return undefined;
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
 export function limit(raw: string | undefined, defaultValue: number) {
   if (raw == null || raw === "") return defaultValue;
   const n = Number(raw);
@@ -35,6 +52,12 @@ export function limit(raw: string | undefined, defaultValue: number) {
 }
 function defaultModel(id: Provider, quality: Quality, task: CloudTask): string | undefined {
   switch (id) {
+    case "gateway":
+      if (task === "plan") return `altera-plan-${quality}`;
+      if (task === "vision") return `altera-vision-${quality}`;
+      if (task === "generate") return `altera-image-${quality}`;
+      if (task === "edit") return `altera-edit-${quality}`;
+      return undefined;
     case "or":
       if (task === "plan" || task === "vision") {
         return quality === "high" ? "openai/gpt-6.3-astra" : "google/gemini-2.5-flash";
@@ -69,7 +92,7 @@ function defaultModel(id: Provider, quality: Quality, task: CloudTask): string |
       if (task === "generate" || task === "edit") {
         return quality === "high"
           ? "doubao-seedream-5-0-pro-260628"
-          : "doubao-seedream-4-0-250828";
+          : "doubao-seedream-4-0-20260415";
       }
       return undefined;
     case "dash":
@@ -88,6 +111,11 @@ function defaultModel(id: Provider, quality: Quality, task: CloudTask): string |
   }
 }
 function defaultUnits(id: Provider, quality: Quality, task: CloudTask): number {
+  if (id === "gateway") {
+    if (task === "plan") return quality === "high" ? 3 : 1;
+    if (task === "vision") return quality === "high" ? 4 : 2;
+    return quality === "fast" ? 4 : quality === "balanced" ? 6 : 10;
+  }
   const isProOverseas = quality === "high" && (id === "or" || id === "openai" || id === "gemini");
   if (task === "plan") return isProOverseas ? 3 : 1;
   if (task === "vision") return isProOverseas ? 4 : 2;
@@ -98,26 +126,26 @@ function defaultUnits(id: Provider, quality: Quality, task: CloudTask): number {
 function providerOrder(quality: Quality, task: CloudTask): Provider[] {
   const isText = task === "plan" || task === "vision";
   if (quality === "fast") {
-    // 免费/快速档：优先国内直连，低成本极速，海外兜底
-    return ["dash", "ark", "sf", "gemini", "or", "openai"];
+    // 统一网关优先；未配置网关时优先国内直连，低成本极速，海外兜底
+    return ["gateway", "dash", "ark", "sf", "gemini", "or", "openai"];
   }
   if (quality === "balanced") {
-    // 均衡档：规划看图优先 OpenRouter/Gemini，国内直连兜底；生图优先国内直连（即梦/硅基）
+    // 统一网关优先；均衡档规划看图优先 OpenRouter/Gemini，国内直连兜底；生图优先国内直连（即梦/硅基）
     return isText
-      ? ["or", "gemini", "ark", "sf", "dash", "openai"]
-      : ["ark", "sf", "openai", "dash", "or", "gemini"];
+      ? ["gateway", "or", "gemini", "ark", "sf", "dash", "openai"]
+      : ["gateway", "ark", "sf", "openai", "dash", "or", "gemini"];
   }
-  // 高质量档（Pro/高积分）：优先海外顶级模型，国内强模兜底
+  // 统一网关优先；高质量档（Pro/高积分）：优先海外顶级模型，国内强模兜底
   return isText
-    ? ["or", "openai", "gemini", "ark", "dash", "sf"]
-    : ["openai", "ark", "sf", "dash", "or", "gemini"];
+    ? ["gateway", "or", "openai", "gemini", "ark", "dash", "sf"]
+    : ["gateway", "openai", "ark", "sf", "dash", "or", "gemini"];
 }
 export function preferCandidateForIntent(
   plan: Plan,
   quality: Quality,
   intent?: EditIntent,
 ): { primary: Candidate; backup?: Candidate } {
-  if (!intent || intent === "photo_edit" || !plan.backup) {
+  if (!intent || intent === "photo_edit" || !plan.backup || plan.primary.gateway) {
     return { primary: plan.primary, backup: plan.backup };
   }
   const order: string[] =
@@ -136,20 +164,60 @@ export function preferCandidateForIntent(
   return { primary: plan.primary, backup: plan.backup };
 }
 
+export const DEPRECATED_MODELS: Record<string, { reason: string; replacement?: string }> = {
+  "doubao-seedream-4-0-250828": {
+    reason: "火山方舟旧版 Seedream 4.0 已下线（404）",
+    replacement: "doubao-seedream-4-0-20260415",
+  },
+  "doubao-seedream-4-5-251128": {
+    reason: "火山方舟 Seedream 4.5 已停止新购（retiring）",
+    replacement: "doubao-seedream-4-0-20260415",
+  },
+  "doubao-seedream-5-0-260128": {
+    reason: "火山方舟 Seedream 5.0-lite 已停止新购（retiring）",
+    replacement: "doubao-seedream-4-0-20260415",
+  },
+};
+
+const warnedDeprecated = new Set<string>();
+
 function candidate(
   env: Env,
   id: Provider,
   quality: Quality,
   task: CloudTask,
 ): Candidate | undefined {
-  const service = providers[id],
+  let serviceUrl: string;
+  let serviceName: string;
+  let key: string;
+  if (id === "gateway") {
+    const gatewayUrl = normalizeGatewayUrl(env.ALTERA_GATEWAY_URL);
+    const gatewayKey = env.ALTERA_GATEWAY_KEY?.trim() ?? "";
+    if (!gatewayUrl || !gatewayKey) return;
+    serviceUrl = gatewayUrl;
+    serviceName = env.ALTERA_GATEWAY_NAME?.trim() || "AI 网关";
+    key = gatewayKey;
+  } else {
+    const service = providers[id];
+    serviceUrl = service.url;
+    serviceName = service.name;
     key = resolveEnvApiKey(service.url, env).trim();
-  if (!key) return;
+    if (!key) return;
+  }
   const prefix = "ALTERA_" + id.toUpperCase() + "_" + task.toUpperCase();
   const slot = prefix + "_" + quality.toUpperCase();
   // An operator can opt a model in per capability, or disable it with "-".
   const model = (env[slot] ?? env[prefix] ?? defaultModel(id, quality, task))?.trim();
   if (!model || model === "-" || model.length > 140 || !/^[\w./:@-]+$/.test(model)) return;
+  const deprecated = DEPRECATED_MODELS[model];
+  if (deprecated && !warnedDeprecated.has(model)) {
+    warnedDeprecated.add(model);
+    console.warn(
+      `[catalog] 检测到已下线/停售模型 ${model}（${deprecated.reason}）${
+        deprecated.replacement ? `，建议改为 ${deprecated.replacement}` : ""
+      }`,
+    );
+  }
   const units = limit(
     env[slot + "_UNITS"] ?? env[prefix + "_UNITS"],
     defaultUnits(id, quality, task),
@@ -157,7 +225,15 @@ function candidate(
   if (!units) return;
   const jsonSchema = (task === "plan" || task === "vision") &&
     (env[slot + "_JSON_SCHEMA"] ?? env[prefix + "_JSON_SCHEMA"]) === "1";
-  return { url: service.url, key, model, provider: service.name, units, jsonSchema };
+  return {
+    url: serviceUrl,
+    key,
+    model,
+    provider: serviceName,
+    units,
+    jsonSchema,
+    ...(id === "gateway" ? { gateway: true } : {}),
+  };
 }
 export function buildCatalog(env: Env) {
   const catalog = defaultCatalog();

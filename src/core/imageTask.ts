@@ -14,12 +14,59 @@ export interface EditSession {
 
 export const noText =
   /(?:别|没有|无需|不(?:要|需要|用|许|准|允许)?)(?:再|额外)?(?:加上?|添加|增加|出现|生成|有|带|叠加|显示|放|写)?(?:任何|新的?|多余的?)?(?:文案|文字|字|标题|字幕|水印)|禁止(?:新增|加|添加)?(?:文字|字)|(?:别|不要|无需|不需要)(?:做|生成|添加|加)?(?:海报|排版|字样|字|水印)|只要(?:图|画面)|无字|无文字|纯图|纯视觉|去(?:掉|除)?(?:图上)?(?:文字|字)|no\s+(?:new\s+)?text|without\s+text/i;
+
+// 1. 版式 / 营销海报意图（含明确文字/排版物料词）
 const poster =
-  /海报|排版|画布底色|邀请函|宣传单|报名卡|活动卡|宣传页|标题|副标题|文案|按钮|角标|传单|易拉宝|poster|typography/i;
-const modify =
-  /修图|改图|修复|修改|调整|调亮|提亮|亮一点|暗一点|调暗|变亮|变暗|增亮|亮度|明暗|饱和|对比度|锐化|磨皮|降噪|去[掉除字]|抹掉|移除|消除|擦掉|去背|抠图|换[背景色]|换成|改成|改为|变成|变为|改[色下]|调色|改动|重绘|只改|仅改|替换|保留原图|不变|不动|加亮|edit\b|brighten|recolor|replace|remove\b/i;
+  /海报|排版|画布底色|邀请函|宣传单|报名卡|活动卡|宣传页|封面排版|标题|副标题|文案|按钮|角标|传单|易拉宝|横幅文案|slogan|poster|typography|flyer/i;
+
+// 2. 风格探索 / 风格迁移意图
+const styleTransfer =
+  /风格探索|风格迁移|换个风格|换风格|多种风格|不同风格|风格化|转成.{0,6}风|变成.{0,6}风|改成.{0,6}风|(?:赛博朋克|水彩|油画|像素风|国风|水墨|日漫|二次元|黏土|毛毡|盲盒|皮克斯|吉卜力|蒸汽波|胶片感|浮雕风|拟物风|低多边形|线稿风|cyberpunk|watercolor|pixel\s*art|clay\s*style|ghibli)/i;
+
+// 3. 画面编辑六大动作族（增 / 删 / 换 / 调 / 镜头构图 / 主体保护）
+const editAdd =
+  /(?:画面|图中?|背景|前景|人物|角色|场景|旁边|背后|身后|周围|角落|天空|地面|手里|头上|身上)(?:里|中|上)?[^，,。；;\n]{0,8}(?:增加|添加|加上|加入|画上|补上|放[上一]|多[一几]|出现|点缀|种[上一]|配[上一])|(?:增加|添加|加上|画上|补上|放[上一]|戴上|穿上|手里拿)(?:一|几|两|些|个|棵|只|朵|片|把|座|条|张|束|顶|件|副|双)|\b(?:add|insert|place|put)\s+(?:a|an|some|the)\b/i;
+
+const editRemove =
+  /去[掉除字背]|删[掉除]|抹掉|移除|消除|擦掉|清空|抠图|抠出|透明背景|背景.{0,3}透明|不要背景|去除背景|去路人|去杂物|\b(?:remove|erase|delete|cutout)\b/i;
+
+const editReplace =
+  /换[背景色掉个]|换成|改成|改为|变成|变为|改[色下]|替换|换衣服|换穿搭|换发型|换表情|换姿势|换材质|换环境|换场景|换季节|换天气|(?:改成|换成|变成)(?:白天|夜晚|黄昏|夜景|雨天|雪天|晴天|春天|秋天|冬天)|\b(?:replace|swap|recolor)\b/i;
+
+const editRetouch =
+  /修图|改图|修复|修改|美化|精修|调整|调亮|提亮|亮一点|暗一点|调暗|变亮|变暗|增亮|加亮|亮度|明暗|饱和|对比度|色温|暖一点|冷一点|通透|锐化|磨皮|降噪|调色|改动|重绘|光影|打光|逆光|柔光|景深|虚化|高清|扩图|补全|\b(?:edit|brighten|darken|retouch|enhance|upscale|outpaint)\b/i;
+
+const editCameraOrPose =
+  /(?:镜头|视角|构图)?(?:拉远|拉近|特写|半身|全身|俯拍|仰拍|侧脸|正脸|转身|微笑|眨眼|举手|奔跑|坐着|站着|移到左边|移到右边|居[中左右])|\b(?:close-?up|wide\s+shot|zoom\s+(?:in|out))\b/i;
+
+const editPreserve =
+  /只改|仅改|仅主体|仅背景|只动|保留原图|保留主体|保留人物|保留背景|锁定背景|不变|不动|\bkeep\b.{0,16}\b(?:unchanged|same|background|subject)\b/i;
+
+const modify = new RegExp(
+  [editRemove.source, editReplace.source, editRetouch.source, editPreserve.source].join("|"),
+  "i",
+);
+
+// 4. 从零纯视觉生图意图
 const imageCreation =
-  /生成(?:一|.*(?:图片|图像|插画|照片|图标|壁纸))|出一张图|文生图|画一|图标|icon|logo|插画|照片|摄影|壁纸|主视觉|illustration|photograph/i;
+  /生成(?:一|.*(?:图片|图像|插画|照片|图标|壁纸|头像|角色|立绘|场景|贴纸|表情包|商品图|产品图))|出一张图|文生图|画一|绘制一|图标|icon|logo|插画|照片|摄影|壁纸|主视觉|头像|立绘|贴纸|表情包|静物|商品图|产品图|徽章|\b(?:illustration|photograph|avatar|wallpaper|character|sticker)\b/i;
+
+export type IntentCategory =
+  | "poster"
+  | "style_transfer"
+  | "visual_edit_add"
+  | "visual_edit_remove"
+  | "visual_edit_replace"
+  | "visual_edit_retouch"
+  | "visual_edit_camera"
+  | "visual_edit_preserve"
+  | "visual_generate";
+
+export interface ClassifiedIntent {
+  task: Exclude<TaskChoice, "auto">;
+  category: IntentCategory;
+}
+
 // Quoted copy and protected layers describe content to preserve, never a target color/layer.
 function withoutQuotes(text: string) {
   return text.replace(/[「“"【][^」”"】]*[」”"】]/g, "");
@@ -35,6 +82,89 @@ function withoutProtectedLayers(text: string) {
       "",
     );
 }
+
+export function classifyUserIntent(text: string, singleImage = false): ClassifiedIntent {
+  const phrase = text.trim();
+  const unquoted = withoutQuotes(phrase);
+  const action = withoutProtectedLayers(unquoted);
+
+  if (/(?:仅|只)(?:改|动|调整|修改)(?:图片|主图|主体|背景|产品)/.test(action)) {
+    return { task: "edit", category: "visual_edit_preserve" };
+  }
+  if (action !== unquoted && !explicitLayer(action)) {
+    return { task: "edit", category: "visual_edit_preserve" };
+  }
+  if (
+    /(?:海报|原图|图片)(?:里|中|上)的?/.test(action) &&
+    modify.test(action) &&
+    !explicitLayer(action)
+  ) {
+    return { task: "edit", category: "visual_edit_retouch" };
+  }
+  if (
+    !noText.test(phrase) &&
+    poster.test(action) &&
+    !/(?:不要|不做|无需|别做)(?:生成)?海报/.test(phrase)
+  ) {
+    return { task: "poster", category: "poster" };
+  }
+  if (styleTransfer.test(phrase)) {
+    return { task: "style", category: "style_transfer" };
+  }
+  if (editRemove.test(phrase)) {
+    return { task: "edit", category: "visual_edit_remove" };
+  }
+  if (
+    /(?:生成|画|绘制|创建|新建)(?:一|几|两|[0-9])/.test(phrase) &&
+    imageCreation.test(phrase) &&
+    !/原图|保留|不变|只改/.test(phrase)
+  ) {
+    return { task: "visual", category: "visual_generate" };
+  }
+  if (editAdd.test(action) && !poster.test(action)) {
+    return { task: "edit", category: "visual_edit_add" };
+  }
+  if (editCameraOrPose.test(action) && !poster.test(action)) {
+    return { task: "edit", category: "visual_edit_camera" };
+  }
+  if (editReplace.test(phrase)) {
+    return { task: "edit", category: "visual_edit_replace" };
+  }
+  if (editRetouch.test(phrase)) {
+    return { task: "edit", category: "visual_edit_retouch" };
+  }
+  if (editPreserve.test(phrase)) {
+    return { task: "edit", category: "visual_edit_preserve" };
+  }
+  if (singleImage && !/从零|重新生成|文生图/.test(phrase)) {
+    return { task: "edit", category: "visual_edit_retouch" };
+  }
+  if (noText.test(phrase) || imageCreation.test(phrase)) {
+    return { task: "visual", category: "visual_generate" };
+  }
+  return { task: "poster", category: "poster" };
+}
+
+export function isAmbiguousIntent(text: string): boolean {
+  const phrase = text.trim();
+  if (!phrase) return false;
+  const unquoted = withoutQuotes(phrase);
+  const action = withoutProtectedLayers(unquoted);
+  if (action !== unquoted) return false;
+  return !(
+    noText.test(phrase) ||
+    poster.test(action) ||
+    styleTransfer.test(phrase) ||
+    editAdd.test(action) ||
+    editRemove.test(phrase) ||
+    editReplace.test(phrase) ||
+    editRetouch.test(phrase) ||
+    editCameraOrPose.test(action) ||
+    editPreserve.test(phrase) ||
+    imageCreation.test(phrase)
+  );
+}
+
 export function resolveTask(
   text: string,
   choice: TaskChoice = "auto",
@@ -42,34 +172,7 @@ export function resolveTask(
 ): Exclude<TaskChoice, "auto"> {
   const phrase = text.trim();
   if (choice !== "auto") return choice === "poster" && noText.test(phrase) ? "visual" : choice;
-  const unquoted = withoutQuotes(phrase);
-  const action = withoutProtectedLayers(unquoted);
-  if (/(?:仅|只)(?:改|动|调整|修改)(?:图片|主图|主体|背景|产品)/.test(action)) return "edit";
-  if (action !== unquoted && !explicitLayer(action)) return "edit";
-  if (
-    /(?:海报|原图|图片)(?:里|中|上)的?/.test(action) &&
-    modify.test(action) &&
-    !explicitLayer(action)
-  )
-    return "edit";
-  if (
-    !noText.test(phrase) &&
-    poster.test(action) &&
-    !/(?:不要|不做|无需|别做)(?:生成)?海报/.test(phrase)
-  )
-    return "poster";
-  if (/风格探索|风格迁移|换个风格|多种风格|不同风格/.test(phrase)) return "style";
-  if (/抠出|透明背景|背景.{0,3}透明|换掉背景|换个背景|改背景|去除背景/.test(phrase)) return "edit";
-  if (
-    /(?:生成|画|绘制|创建|新建)(?:一|几|两|[0-9])/.test(phrase) &&
-    imageCreation.test(phrase) &&
-    !/原图|保留|不变|只改/.test(phrase)
-  )
-    return "visual";
-  if (modify.test(phrase) || /仅主体|仅背景|只动|保留背景|锁定背景/.test(phrase)) return "edit";
-  if (singleImage && !/从零|重新生成|文生图/.test(phrase)) return "edit";
-  if (noText.test(phrase) || imageCreation.test(phrase)) return "visual";
-  return "poster";
+  return classifyUserIntent(phrase, singleImage).task;
 }
 export const splitActions = (text: string) =>
   text
@@ -203,9 +306,12 @@ export function editSource(node: CanvasNode, directionId?: string) {
       : undefined;
 }
 export function mainAsset(upstream: CanvasNode[]) {
-  const possible = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
-  const drafts = possible.filter((n) => n.role === "已有原稿");
-  const mains = drafts.length ? drafts : possible.filter((n) => n.role === "作为主图");
+  const assets = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
+  const edits = upstream.filter((n) => n.kind === "edit" && (n.artwork?.image || n.image) && !n.disabled);
+  const drafts = assets.filter((n) => n.role === "已有原稿");
+  const mains = drafts.length
+    ? [...drafts, ...edits]
+    : [...assets.filter((n) => n.role === "作为主图"), ...edits];
   return mains.length === 1 ? mains[0] : undefined;
 }
 export function editScope(text: string, target?: VisualTarget): EditScope {
@@ -247,7 +353,10 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
     editText || targeted ? editScope(editText || note, gen.visualTarget) : "both";
   const hasSources = upstream.some(
     (n) =>
-      !n.disabled && ((n.kind === "asset" && n.image) || (n.kind === "style" && n.images?.length)),
+      !n.disabled &&
+      ((n.kind === "asset" && n.image) ||
+        (n.kind === "style" && n.images?.length) ||
+        (n.kind === "edit" && Boolean(n.artwork?.image || n.image))),
   );
   const asksForImage = explicit || input.some((t) => t && imageCreation.test(t));
   const requiresSource = Boolean(
@@ -256,7 +365,9 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
       gen.imageTask === "style" ||
       upstream.some(
         (n) =>
-          !n.disabled && n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图"),
+          !n.disabled &&
+          ((n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图")) ||
+            (n.kind === "edit" && Boolean(n.artwork?.image || n.image))),
       ) ||
       (hasSources && !asksForImage),
   );

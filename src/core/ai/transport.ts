@@ -36,13 +36,19 @@ export async function postProxy(
         ? adaptImagePayload(cleanBase, model, body, rejected)
         : { body, injectedKeys: [] as string[] };
 
+  const hostHint = (() => {
+    try {
+      return new URL(cleanBase).hostname;
+    } catch {
+      return cleanBase;
+    }
+  })();
+  const timeoutLabel = `模型响应超时（>${Math.round(timeoutMs / 1000)}秒 · ${hostHint}${model ? ` / ${model}` : ""}），请检查网络/代理或切换模型后重试`;
+
   const sendOnce = async (payloadBody: Record<string, unknown>) => {
     const controller = new AbortController();
     const timer = setTimeout(
-      () =>
-        controller.abort(
-          new Error(`模型响应超时（>${Math.round(timeoutMs / 1000)}秒），请稍后重试`),
-        ),
+      () => controller.abort(new Error(timeoutLabel)),
       timeoutMs,
     );
     try {
@@ -67,7 +73,7 @@ export async function postProxy(
       return { res, json };
     } catch (err) {
       if (controller.signal.aborted && !signal?.aborted) {
-        throw new Error(`模型响应超时（>${Math.round(timeoutMs / 1000)}秒），请稍后重试`);
+        throw new Error(timeoutLabel);
       }
       throw err;
     } finally {

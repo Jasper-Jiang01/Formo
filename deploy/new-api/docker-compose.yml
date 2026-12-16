@@ -1,0 +1,29 @@
+# Altera Studio — New API 统一模型网关（单容器部署）
+# 启动命令：docker compose -f deploy/new-api/docker-compose.yml up -d
+# 管理后台：http://127.0.0.1:3000 （首次打开按引导设置管理员账号密码）
+#
+# 安全说明：默认仅监听 127.0.0.1:3000，避免后台直接暴露到公网；
+# 上线到云服务器时请通过内网或 Nginx/Caddy 反向代理访问。
+
+services:
+  new-api:
+    image: calciumion/new-api:latest
+    container_name: altera-new-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      # 生产环境建议替换为 32 位随机字符串（openssl rand -hex 16）
+      - SESSION_SECRET=${NEW_API_SESSION_SECRET:-altera-change-me-in-production}
+      # 自动重试失败渠道（404 / 429 / 503 自动切换同模型名下的备用渠道）
+      - RETRY_TIMES=2
+      # 启用自动禁用连续失败渠道，避免死渠道拖慢用户响应
+      - AUTOMATIC_DISABLE_CHANNEL_ENABLED=true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/status || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -667,7 +667,7 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
               </fieldset>
               {result && report && (
                 <div>
-                  <QualityNote report={report} />
+                  <QualityNote report={report} detailed />
                   {report.warnings.length > 0 && (
                     <label className="mt-2 flex items-center gap-2">
                       <input
