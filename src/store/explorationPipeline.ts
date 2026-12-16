@@ -181,7 +181,12 @@ export function canvasRequest(
     return { cfg: { ...base, enabled: false }, photos: [], label: "", directImage: false };
   const planTask =
     p.routes.vision && (refs.length || !p.routes.plan) ? ("vision" as const) : ("plan" as const);
-  const { offer, label, cost } = quote(p, planTask);
+  const usesAgentHarness =
+    Boolean(p.agentPlan) &&
+    p.quality !== "fast" &&
+    (!refs.length || (refs.length <= 3 && Boolean(p.routes.vision)));
+  const planMultiplier = usesAgentHarness ? 3 : 1;
+  const { offer, label, cost } = quote(p, planTask, planMultiplier);
   return {
     cost,
     cfg: { ...base, model: offer.model, platform: { ...p, planTask } },

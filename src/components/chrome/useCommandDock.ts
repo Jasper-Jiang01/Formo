@@ -586,6 +586,75 @@ export function useCommandDock() {
       }
     }
 
+    // Intercept local poster-layer edit commands on mix/edit/generate nodes (0 credits)
+    // so "把按钮改成蓝色" / "把标题改成XXX" never accidentally triggers a paid new exploration.
+    const localLayerMatch = clean.match(/按钮|主按钮|CTA|主标题|副标题|时间地点|标题|角标|标签|底色|背景/i);
+    const localEditVerb = /改成|改为|换成|换为|调成|设为|改大|改小|变亮|变暗|加深|变浅|只改|仅改/.test(clean);
+    if (localLayerMatch && localEditVerb) {
+      const candidateNode =
+        (selectedNode &&
+          (selectedNode.kind === "mix" ||
+            selectedNode.kind === "edit" ||
+            selectedNode.kind === "generate")
+          ? selectedNode
+          : nodes
+              .slice()
+              .reverse()
+              .find((n) => (n.kind === "mix" || n.kind === "edit") && n.artwork?.mode !== "visual")) ??
+        undefined;
+      const targetArt =
+        candidateNode?.kind === "generate"
+          ? candidateNode.directions?.[candidateNode.keepIdx ?? 0]?.artwork
+          : candidateNode?.artwork;
+      const targetDirId =
+        candidateNode?.kind === "generate"
+          ? candidateNode.directions?.[candidateNode.keepIdx ?? 0]?.id
+          : undefined;
+      if (candidateNode && targetArt && targetArt.mode !== "visual") {
+        const token = localLayerMatch[0];
+        const layerKey = /按钮|CTA/i.test(token)
+          ? ("cta" as const)
+          : /副标题|时间地点/.test(token)
+            ? ("sub" as const)
+            : /标题/.test(token)
+              ? ("title" as const)
+              : /角标|标签/.test(token)
+                ? ("badge" as const)
+                : ("bg" as const);
+        // Support both quoted text and unquoted "把标题改成夏日特惠"
+        const normalizedClean =
+          !extractFirstQuotedText(clean) && !requestedColor(clean)
+            ? (() => {
+                const m = clean.match(/(?:改成|改为|换成|换为|设为)\s*([^\s，。！？,!.]{1,40})/);
+                return m?.[1] ? `${clean}「${m[1]}」` : clean;
+              })()
+            : clean;
+        selectLayerTarget(candidateNode.id, targetDirId, layerKey);
+        const currentLayer = useCanvasStore.getState().selectedLayer;
+        if (currentLayer) {
+          const res = applyLayerCommand(
+            currentLayer.nodeId,
+            currentLayer.directionId,
+            currentLayer.layer,
+            currentLayer.fingerprint,
+            normalizedClean,
+          );
+          if (res.ok) {
+            appendChatTurn(
+              clean,
+              `已仅修改「${token}」，其余图层已锁定（本机修改 · 0 积分）。`,
+              {
+                targetNodeId: candidateNode.id,
+                targetLabel: "定位到该稿件",
+              },
+            );
+            clearSubmitted();
+            return;
+          }
+        }
+      }
+    }
+
     if (routingRef.current) return;
 
     // Cloud runs show the actual route, photos and cost in the store approval.

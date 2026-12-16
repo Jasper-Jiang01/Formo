@@ -141,6 +141,14 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
 
           {snapshot.recipe ? (
             <>
+              <div className="mb-3 flex items-start gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-5 text-sky-200">
+                <Badge variant="default" className="mt-0.5 shrink-0 bg-sky-500/20 text-sky-200">
+                  脱敏预览
+                </Badge>
+                <span>
+                  为保护隐私，下方预览中的文案与原图已自动替换为<b>通用示例占位</b>（你的真实文案与图片未被公开，也未丢失）。访客打开链接后看到的就是这份脱敏骨架，并可替换成自己的文案试跑。
+                </span>
+              </div>
               <TrajectoryReplay recipe={snapshot.recipe} />
               {snapshot.artworks ? (
                 <Comparison recipe={snapshot.recipe} artworks={snapshot.artworks} />

@@ -122,6 +122,10 @@ export function ImageApproval() {
                 <span className="text-ink-2">使用自定义接口，费用以服务商账单为准</span>
               </div>
             )}
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-ink-2">
+              <span className="shrink-0 text-muted">保障说明</span>
+              <span className="text-right">失败自动退回积分 · 草稿仅存本机浏览器</span>
+            </div>
           </div>
 
           {over && (

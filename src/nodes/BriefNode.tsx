@@ -32,6 +32,11 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const unlockBriefSnippet = useCanvasStore((s) => s.unlockBriefSnippet);
   const polishBrief = useCanvasStore((s) => s.polishBrief);
   const startExploreFromBrief = useCanvasStore((s) => s.startExploreFromBrief);
+  const selectNode = useCanvasStore((s) => s.selectNode);
+  const connectedGenId = useCanvasStore((s) => {
+    const outIds = new Set(s.edges.filter((e) => e.from === node.id).map((e) => e.to));
+    return s.nodes.find((n) => outIds.has(n.id) && n.kind === "generate")?.id;
+  });
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const showToast = useCanvasStore((s) => s.showToast);
@@ -547,19 +552,30 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 ) : null}
               </div>
 
-              <button
-                type="button"
-                disabled={!hasContent || isBusy}
-                onClick={() => startExploreFromBrief(node.id)}
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[12.5px] font-medium transition ${
-                  hasContent && !isBusy
-                    ? "bg-primary text-primary-foreground hover:opacity-90"
-                    : "cursor-not-allowed bg-surface-2 text-muted/70"
-                }`}
-              >
-                <span>开始探索</span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-              </button>
+              {connectedGenId !== undefined ? (
+                <button
+                  type="button"
+                  onClick={() => selectNode(connectedGenId)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-well px-2.5 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                >
+                  <span>已连入探索</span>
+                  <ArrowRight className="h-3 w-3 shrink-0" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!hasContent || isBusy}
+                  onClick={() => startExploreFromBrief(node.id)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[12.5px] font-medium transition ${
+                    hasContent && !isBusy
+                      ? "bg-primary text-primary-foreground hover:opacity-90"
+                      : "cursor-not-allowed bg-surface-2 text-muted/70"
+                  }`}
+                >
+                  <span>开始探索</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              )}
             </div>
           </>
         )}

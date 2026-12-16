@@ -15,7 +15,45 @@ test("1.1 buildIsolatedDemoFocusState returns an isolated 3-direction demo copy"
     assert.ok(dir.genes.paletteName.length > 0);
     assert.ok(dir.genes.layoutName.length > 0);
     assert.ok(dir.genes.typographyMood.length > 0);
+    assert.notEqual(
+      dir.genes.paletteName,
+      dir.genes.layoutName,
+      "Palette gene name must never duplicate layout gene name",
+    );
   }
+});
+
+test("P0 billing quote matches server maxSteps=3 when agentPlan is enabled on balanced/high", async () => {
+  const { canvasRequest } = await import("../src/store/explorationPipeline.ts");
+  const baseCfg = {
+    enabled: true,
+    provider: "custom" as const,
+    apiKey: "",
+    rememberKey: false,
+    baseUrl: "Formo 平台",
+    model: "test-plan",
+    imageModel: "",
+    platform: {
+      quality: "balanced" as const,
+      agentPlan: true,
+      maxTask: 120,
+      routes: {
+        plan: { model: "test-plan", provider: "测试", units: 2, version: "v1" },
+      },
+    },
+  };
+  const balancedReq = canvasRequest(baseCfg, [], false);
+  assert.equal(balancedReq.cost, 6, "agentPlan on balanced must quote 2 * 3 = 6 units");
+
+  const fastReq = canvasRequest(
+    {
+      ...baseCfg,
+      platform: { ...baseCfg.platform, quality: "fast" as const },
+    },
+    [],
+    false,
+  );
+  assert.equal(fastReq.cost, 2, "fast quality without agentPlan quotes single step = 2 units");
 });
 
 test("1.2-1.3 generateFocusDirections preserves exact user copy and generates 3 distinct directions", async () => {

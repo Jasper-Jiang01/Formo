@@ -536,7 +536,19 @@ export function App() {
   }, []);
 
   const handleBackToWorkspace = useCallback(() => {
-    void workspaceSave.flush().catch(() => undefined);
+    const st = useCanvasStore.getState();
+    if (st.hydrated && st.projectId) {
+      updateProjectMeta(st.projectId, {
+        nodeCount: st.nodes.length,
+        updatedAt: Date.now(),
+      });
+    }
+    void workspaceSave
+      .flush()
+      .catch(() => undefined)
+      .finally(() => {
+        setProjects(listProjects());
+      });
     navigate({ view: "workspace" });
   }, [navigate]);
 
@@ -575,6 +587,7 @@ export function App() {
               ) : route.view === "focus" ? (
                 <Suspense fallback={<AlteraLogoLoader title="聚焦混搭模式" subtitle="正在准备 3 步快速混搭…" />}>
                   <FocusWorkspace
+                    key={route.demo ? "demo" : "focus"}
                     user={user}
                     demoSession={
                       route.demo ? buildIsolatedDemoFocusState(focusDemoPreset) : undefined

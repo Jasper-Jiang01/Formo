@@ -755,15 +755,73 @@ export function WorkspaceHome({
                 </button>
               </div>
               {!visible.length && (
-                <div className="rounded-xl border border-dashed border-line py-16 text-center text-sm text-ink-2">
-                  {keyword ? "没有找到匹配的项目" : "还没有收藏的项目"}
-                  <button
-                    type="button"
-                    className="mx-auto mt-4 block text-ink"
-                    onClick={() => (keyword ? setQuery("") : navigate("我的项目"))}
-                  >
-                    {keyword ? "清空搜索" : "去我的项目"}
-                  </button>
+                <div className="space-y-6">
+                  <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-10 text-center">
+                    <div className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-xl border border-line bg-well text-muted">
+                      <Star className="h-4 w-4" />
+                    </div>
+                    <p className="text-sm font-medium text-ink">
+                      {keyword ? "没有找到匹配的项目" : "还没有收藏的项目"}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-2">
+                      {keyword
+                        ? "试试换个关键词，或清空搜索查看全部项目。"
+                        : "在项目卡片右上角点亮星标即可收藏常复用项目，也可以先从下面挑一个模板开始。"}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+                        onClick={() => (keyword ? setQuery("") : onOpenFocusMode())}
+                      >
+                        {keyword ? "清空搜索" : "90 秒新建混搭"}
+                      </button>
+                      {!keyword && (
+                        <button
+                          type="button"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-4 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                          onClick={() => navigate("我的项目")}
+                        >
+                          浏览我的项目
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {!keyword && (
+                    <div>
+                      <h3 className="mb-3 text-xs font-medium text-muted">推荐先试这几个场景</h3>
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                        {showcaseTemplates.map((tpl) => (
+                          <button
+                            key={`fav-empty-${tpl.id}`}
+                            type="button"
+                            disabled={creating}
+                            onClick={() => void create(tpl.id, tpl.name)}
+                            className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition hover:border-line-strong hover:bg-surface-2"
+                          >
+                            <div className={`relative h-28 w-full overflow-hidden ${tpl.frameClass}`}>
+                              {tpl.cover ? (
+                                <SmoothImage
+                                  src={tpl.cover}
+                                  alt={tpl.title}
+                                  loading="eager"
+                                  className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center px-3 pt-3">
+                                  <MoonPosters />
+                                </div>
+                              )}
+                            </div>
+                            <div className="px-3.5 py-2.5">
+                              <div className="truncate text-[13px] font-medium text-ink">{tpl.title}</div>
+                              <p className="mt-0.5 line-clamp-1 text-[11px] text-ink-2">{tpl.desc}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               <div

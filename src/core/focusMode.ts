@@ -444,16 +444,21 @@ export function buildIsolatedDemoFocusState(preset?: HeroRemixPreset): FocusDemo
   const rawDirs = gen?.directions ?? [];
 
   const slots: FocusSlotId[] = ["A", "B", "C"];
+  const demoPaletteNames: Record<FocusSlotId, string> = {
+    A: effectivePreset.colorId === "paper" ? "森林剪纸" : "落日橘海",
+    B: effectivePreset.colorId === "paper" ? "落日橘海" : "森林剪纸",
+    C: "深灰编辑",
+  };
   const directions: FocusDirectionCard[] = rawDirs.slice(0, 3).map((d, idx) => {
     const id = slots[idx] ?? "A";
     const layoutName = LAYOUT_HUMAN_NAME[d.artwork.layout] ?? "编辑网格";
     const typographyMood = TYPOGRAPHY_MOOD_BY_LAYOUT[d.artwork.layout] ?? "现代无衬线";
-    const paletteName = d.artwork.idea || d.concept.split("·")[0]?.trim() || `方案 ${id}`;
+    const paletteName = demoPaletteNames[id];
     return {
       id,
       label: id,
-      concept: d.concept,
-      rationale: d.rationale,
+      concept: `${paletteName} · ${layoutName}`,
+      rationale: `采用「${paletteName}」色系与「${layoutName}」骨架，呈现${typographyMood}气质`,
       genes: {
         paletteName,
         layoutName,

@@ -252,8 +252,10 @@ export function FocusWorkspace({
             ))}
           </div>
 
-          <div className="hidden text-xs text-muted sm:block">
-            {isDemo ? "演示副本" : "聚焦模式"}
+          <div className="flex items-center gap-2 text-xs">
+            <span className="rounded-full border border-jade/35 bg-jade/12 px-2.5 py-0.5 text-[11px] font-medium text-jade">
+              本机免费 · 0 积分
+            </span>
           </div>
         </div>
       </header>
@@ -468,15 +470,18 @@ export function FocusWorkspace({
               )}
 
               {/* Single Primary CTA */}
-              <div className="pt-1">
+              <div className="space-y-1.5 pt-1">
                 <button
                   type="button"
                   onClick={handleGenerateDirections}
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-medium text-primary-foreground transition hover:opacity-90"
                 >
                   <Sparkles className="h-4 w-4" />
-                  生成 3 个方向
+                  生成 3 个方向（免费 · 0 积分）
                 </button>
+                <p className="text-center text-[11px] text-muted">
+                  全程在本机即时生成，不消耗任何云端积分，草稿仅存本机浏览器
+                </p>
               </div>
             </div>
           </section>
@@ -623,16 +628,17 @@ export function FocusWorkspace({
 
             {/* Single Primary Action Bar (sticky on mobile 390px) */}
             <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas/95 p-3 backdrop-blur-md sm:static sm:border-0 sm:bg-transparent sm:p-0 sm:pt-2">
-              <div className="mx-auto flex max-w-md justify-center">
+              <div className="mx-auto flex max-w-md flex-col items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleComposeD}
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground shadow-lg transition hover:opacity-90"
                 >
                   <GitMerge className="h-4 w-4" />
-                  生成组合稿（{colorId} 配色 + {layoutId} 版式）
+                  生成组合稿（{colorId} 配色 + {layoutId} 版式 · 0 积分）
                   <ArrowRight className="h-4 w-4" />
                 </button>
+                <span className="text-[11px] text-muted">本机实时合成，不扣积分</span>
               </div>
             </div>
           </section>
