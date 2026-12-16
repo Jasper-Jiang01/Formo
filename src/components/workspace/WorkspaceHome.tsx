@@ -26,47 +26,19 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
-import { renderArtworkSvg, type ArtworkSpec } from "@core/posterSvg.ts";
-import type { HeroRemixPreset, ProjectMeta, ProjectTemplate } from "@core/projects.ts";
+import { renderArtworkSvg } from "@core/posterSvg.ts";
+import { buildHeroRemixGraph, type HeroRemixPreset, type ProjectMeta, type ProjectTemplate } from "@core/projects.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
 const HERO_COLOR_PRESETS = [
-  {
-    id: "sunset",
-    label: "A1 · 落日橘海",
-    bg: "#10243B",
-    text: "#FFF3E4",
-    accent: "#F25C3B",
-    sub: "#FFB169",
-    colors: ["#10243B", "#1E4B70", "#F25C3B", "#FFB169", "#FFF3E4"],
-    motif: "sunset" as const,
-    texture: "dots" as const,
-    title: "海风来信",
-    subtitle: "8.16 · 青岛金沙滩",
-    badge: "LIVE",
-    cta: "立即购票",
-  },
-  {
-    id: "paper",
-    label: "A2 · 森林剪纸",
-    bg: "#143125",
-    text: "#F4F1E8",
-    accent: "#E09F3E",
-    sub: "#84C7A5",
-    colors: ["#143125", "#2D6A4F", "#E09F3E", "#84C7A5", "#F4F1E8"],
-    motif: "papercut" as const,
-    texture: "linen" as const,
-    title: "纸上春天",
-    subtitle: "4.18 · 良渚艺术中心",
-    badge: "FAIR",
-    cta: "免费预约",
-  },
+  { id: "sunset", label: "A1 · 落日橘海" },
+  { id: "paper", label: "A2 · 森林剪纸" },
 ] as const;
 
 const HERO_LAYOUT_PRESETS = [
-  { id: "editorial", label: "B1 · 居中展演", layout: "hero" as const, align: "center" as const },
-  { id: "ticket", label: "B2 · 票面分栏", layout: "ticket" as const, align: "split" as const },
+  { id: "editorial", label: "B1 · 居中展演" },
+  { id: "ticket", label: "B2 · 票面分栏" },
 ] as const;
 
 interface WorkspaceHomeProps {
@@ -164,6 +136,17 @@ function BrandEmblem() {
     </svg>
   );
 }
+const warmedCovers = new Set<string>();
+function preloadTemplateCovers() {
+  if (typeof window === "undefined") return;
+  for (const tpl of showcaseTemplates) {
+    if (!tpl.cover || warmedCovers.has(tpl.cover)) continue;
+    warmedCovers.add(tpl.cover);
+    const img = new Image();
+    img.src = tpl.cover;
+  }
+}
+
 export function WorkspaceHome({
   projects,
   user,
@@ -194,6 +177,7 @@ export function WorkspaceHome({
   const visible = recent ? filtered.slice(0, 4) : filtered;
 
   useEffect(() => {
+    preloadTemplateCovers();
     function keydown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -257,43 +241,11 @@ export function WorkspaceHome({
   const heroColor = HERO_COLOR_PRESETS[heroColorIdx]!;
   const heroLayout = HERO_LAYOUT_PRESETS[heroLayoutIdx]!;
   const heroPreviewSvgs = useMemo(() => {
-    const colorSpec: ArtworkSpec = {
-      mode: "poster",
-      layout: heroLayout.layout === "ticket" ? "hero" : "split",
-      ratio: "3:4",
-      bg: heroColor.bg,
-      fg: heroColor.text,
-      accent: heroColor.accent,
-      colors: [...heroColor.colors],
-      visualMotif: heroColor.motif,
-      texture: heroColor.texture,
-      title: heroColor.title,
-      sub: heroColor.subtitle,
-      badge: heroColor.badge,
-      cta: heroColor.cta,
-    };
-    const layoutSpec: ArtworkSpec = {
-      mode: "poster",
-      layout: heroLayout.layout,
-      ratio: "3:4",
-      bg: "#1D1E22",
-      fg: "#F3F2EE",
-      accent: "#6B7280",
-      colors: ["#1D1E22", "#2D2F36", "#6B7280", "#A1A1AA", "#F3F2EE"],
-      visualMotif: "gallery",
-      title: heroColor.title,
-      sub: heroColor.subtitle,
-      badge: heroColor.badge,
-      cta: heroColor.cta,
-    };
-    const combinedSpec: ArtworkSpec = {
-      ...colorSpec,
-      layout: heroLayout.layout,
-    };
+    const { preview } = buildHeroRemixGraph({ colorId: heroColor.id, layoutId: heroLayout.id });
     return {
-      color: renderArtworkSvg(colorSpec, null, `home-a-${heroColor.id}-${heroLayout.id}`),
-      layout: renderArtworkSvg(layoutSpec, null, `home-b-${heroColor.id}-${heroLayout.id}`),
-      combined: renderArtworkSvg(combinedSpec, null, `home-d-${heroColor.id}-${heroLayout.id}`),
+      color: renderArtworkSvg(preview.color, null, `home-a-${heroColor.id}-${heroLayout.id}`),
+      layout: renderArtworkSvg(preview.layout, null, `home-b-${heroColor.id}-${heroLayout.id}`),
+      combined: renderArtworkSvg(preview.combined, null, `home-d-${heroColor.id}-${heroLayout.id}`),
     };
   }, [heroColor, heroLayout]);
   const startRemixDemo = () => {
@@ -696,11 +648,11 @@ export function WorkspaceHome({
                           className="h-full w-full"
                           dangerouslySetInnerHTML={{ __html: heroPreviewSvgs.combined }}
                         />
-                        <span className="absolute top-1 right-1 rounded bg-accent/90 px-1.5 py-0.5 text-[8.5px] font-semibold text-white">
+                        <span className="absolute top-1 right-1 whitespace-nowrap rounded bg-accent/90 px-1.5 py-0.5 text-[8.5px] font-semibold text-white">
                           D 组合
                         </span>
                       </div>
-                      <span className="truncate text-[10px] font-semibold text-accent-bright">
+                      <span className="truncate whitespace-nowrap text-[10px] font-semibold text-accent-bright">
                         SVG 可编辑
                       </span>
                     </div>
@@ -733,6 +685,8 @@ export function WorkspaceHome({
                         <img
                           src={tpl.cover}
                           alt={tpl.title}
+                          loading="eager"
+                          decoding="sync"
                           className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
                         />
                       ) : (

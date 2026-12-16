@@ -185,6 +185,7 @@ export interface CanvasState {
   toggleGene: (id: number) => void;
   selectIdea: (id: number, idea: string) => void;
   updateBriefText: (id: number, text: string) => void;
+  lockBriefFacts: (id: number) => void;
   setBriefFact: (id: number, key: keyof NonNullable<CanvasNode["lockedFacts"]>, value?: string) => void;
   attachBriefDocument: (id: number, file: File) => Promise<void>;
   removeBriefDocument: (id: number) => void;
@@ -239,6 +240,7 @@ export interface CanvasState {
     nodeId: number,
     format: "png" | "svg" | "copy",
     index?: number,
+    draft?: CanvasNode,
   ) => Promise<void>;
   exportReviewBoard: (genNodeId?: number) => Promise<void>;
   exportPalette: (nodeId?: number) => void;

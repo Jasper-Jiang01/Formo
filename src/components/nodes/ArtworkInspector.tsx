@@ -165,6 +165,7 @@ export function ArtworkInspector({ draft, setDraft, sourceChanged, selectedLayer
                   {LAYER_LABELS[selectedLayer]}文案
                 </label>
                 <input
+                  aria-label={LAYER_LABELS[selectedLayer] + "文案"}
                   value={draft.artwork[selectedLayer] || ""}
                   onChange={(e) =>
                     updateArtwork({

@@ -1,5 +1,6 @@
 import type { AiConfig } from "./aiConfig.ts";
 import type { SubscriptionTierId } from "./subscriptions.ts";
+import { safeRandomUUID } from "./uuid.ts";
 
 export const qualityNames = { fast: "快速", balanced: "均衡", high: "高质量" } as const;
 export const taskNames = {
@@ -166,7 +167,7 @@ export async function dispatchPlatform(
   task: CloudTask,
   body: Record<string, unknown>,
   signal?: AbortSignal,
-  requestId = crypto.randomUUID(),
+  requestId = safeRandomUUID(),
 ): Promise<PlatformResult> {
   const batchCount = Array.isArray(body.prompts) ? body.prompts.length : 1;
   const { offer } = quote(p, task, batchCount);
@@ -240,7 +241,7 @@ export async function dispatchPlatformAgentPlan(
     maxSteps?: number;
   },
   signal?: AbortSignal,
-  requestId = crypto.randomUUID(),
+  requestId = safeRandomUUID(),
 ): Promise<PlatformAgentPlanResult> {
   const task = input.references?.length && p.routes.vision ? "vision" : "plan";
   const { offer } = quote(p, task, 1);

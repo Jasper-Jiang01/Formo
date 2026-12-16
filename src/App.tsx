@@ -25,6 +25,7 @@ import { AlteraLogoLoader } from "@/components/ui/AlteraLogoLoader.tsx";
 import { ConfirmDialogHost } from "@/components/ui/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
+import { computeSafeFitViewport } from "@/store/graphHelpers.ts";
 
 const PROJECT_LAUNCH_MIN_MS = 680;
 
@@ -69,7 +70,7 @@ function WorkspaceShell({
   onOpenAuth: () => void;
   onSignOut: () => void;
 }) {
-  const { fitView } = useReactFlow();
+  const { fitView, getNodes, setViewport } = useReactFlow();
   const imageEdit = useCanvasStore((s) => s.imageEdit);
   const editing = useCanvasStore((s) => s.editingNodeId !== null);
   const settingsOpen = useCanvasStore((s) => s.settingsOpen);
@@ -101,13 +102,60 @@ function WorkspaceShell({
     return () => window.clearTimeout(timer);
   }, [projectId]);
 
+  const runSafeFit = useCallback(
+    (duration: number) => {
+      const stateNodes = useCanvasStore.getState().nodes;
+      if (typeof window === "undefined" || !stateNodes.length) {
+        void fitView({ padding: 0.24, maxZoom: 0.95, duration });
+        return;
+      }
+      const measured = new Map<number, { width: number; height: number }>();
+      for (const rfNode of getNodes()) {
+        const numId = Number(rfNode.id);
+        if (!Number.isFinite(numId)) continue;
+        const w = rfNode.measured?.width ?? 0;
+        const h = rfNode.measured?.height ?? 0;
+        if (w > 0 && h > 0) measured.set(numId, { width: w, height: h });
+      }
+      const vp = computeSafeFitViewport(
+        stateNodes,
+        window.innerWidth,
+        window.innerHeight,
+        measured,
+      );
+      if (vp) {
+        void setViewport(vp, { duration });
+        useCanvasStore.getState().setViewportState([vp.x, vp.y], vp.zoom);
+      } else {
+        void fitView({ padding: 0.24, maxZoom: 0.95, duration });
+      }
+    },
+    [fitView, getNodes, setViewport],
+  );
+
   useEffect(() => {
     if (!hydrated) return;
-    const frame = requestAnimationFrame(() => {
-      void fitView({ padding: 0.22, maxZoom: 1, duration: 200 });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [hydrated, projectId, fitView]);
+    const frame = requestAnimationFrame(() => runSafeFit(180));
+    // Re-fit once after React Flow measures full card heights (e.g. 3-col generate + mix card)
+    const settleTimer = window.setTimeout(() => runSafeFit(200), 180);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settleTimer);
+    };
+  }, [hydrated, projectId, runSafeFit]);
+
+  // Results replace the short input card after initial layout. Fit once, then preserve user pan/zoom.
+  const hasResult = useCanvasStore((s) =>
+    s.nodes.some((n) => n.kind === "generate" && Boolean(n.directions?.length)));
+  const [fittedProject, setFittedProject] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hydrated || storeProjectId !== projectId || !hasResult || fittedProject === projectId) return;
+    const timer = window.setTimeout(() => {
+      runSafeFit(180);
+      setFittedProject(projectId);
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [hasResult, hydrated, projectId, storeProjectId, fittedProject, runSafeFit]);
 
   useEffect(() => watchPageLifecycle(workspaceSave), []);
 
@@ -124,8 +172,8 @@ function WorkspaceShell({
   }, [refreshPlatform]);
 
   const handleFit = useCallback(() => {
-    void fitView({ padding: 0.22, maxZoom: 1, duration: 240 });
-  }, [fitView]);
+    runSafeFit(240);
+  }, [runSafeFit]);
 
   useEffect(() => {
     let prevModeBeforeSpace: "select" | "pan" | null = null;

@@ -492,7 +492,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
           : dimension === "texture" ? "使用本机纹理叠层，保留原稿轮廓和构图。"
           : dimension === "concept" && (!aiConfig.enabled || node.branchBase)
             ? "本机以色调和版式近似表现概念，保留原图。" : "保留必留信息，调整未锁定部分。"}
-        {!aiConfig.enabled && !node.branchBase && " 本机无法解析自由文本避用要求。"}
+        {!aiConfig.enabled && !node.branchBase && " 本机海报支持常见避用色，其他避用要求请核对预览。"}
       </p>
       {/* 3-Step Divergence Slider with smooth animated progress track */}
       <div className="nodrag nopan mt-4">

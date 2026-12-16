@@ -2,7 +2,7 @@ import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { quote } from "@core/platform.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import type { CanvasNode } from "@core/types.ts";
-import { briefFields } from "@core/briefFacts.ts";
+import { briefFields, briefContent, editableFacts, extractBriefFacts } from "@core/briefFacts.ts";
 import {
   formatBriefSourceLabel,
   organizeBriefLocally,
@@ -14,6 +14,7 @@ type Actions = Pick<CanvasState,
   | "applyBriefCommand"
   | "selectIdea"
   | "updateBriefText"
+  | "lockBriefFacts"
   | "setBriefFact"
   | "attachBriefDocument"
   | "removeBriefDocument"
@@ -110,6 +111,13 @@ export function createBriefActions(context: ActionContext): Actions {
     },
 
     updateBriefText: (id, text) => commitBrief(id, { text }, true),
+
+    lockBriefFacts: (id) => {
+      const node = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!node) return;
+      const suggestions = node.lockedFacts?.sub ? extractBriefFacts : editableFacts;
+      commitBrief(id, { lockedFacts: { ...suggestions(briefContent(node)), ...node.lockedFacts } });
+    },
 
     setBriefFact: (id, key, value) => {
       const target = get().nodes.find((n) => n.id === id && n.kind === "brief");

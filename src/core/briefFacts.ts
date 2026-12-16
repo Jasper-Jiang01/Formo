@@ -4,7 +4,7 @@ import type { ArtworkSpec, CanvasNode, LockedFacts } from "./types.ts";
 const stop = "[^，,。；;！!？?\\n「」“”\"【】]";
 const field = (labels: string) =>
   new RegExp(
-    `(?:${labels})\\s*(?:为|是|叫|写|写成|写上|用|改为|[：:])\\s*(?:[「“"【](.+?)[」”"】]|(${stop}{1,24}))`,
+    `(?:${labels})\\s*(?:为|是|叫|写|写成|写上|用|改为|[：:])\\s*(?:[「“"【](.+?)[」”"】]|(${stop}+))`,
   );
 
 const clip = (value?: string) => value?.trim().replace(/^[「“"【]|[」”"】]$/g, "").trim() || undefined;
@@ -23,7 +23,8 @@ function cleanPlaceCandidate(raw?: string): string | undefined {
     ?.replace(/^(?:在|于|位于|为|到|去)\s*/, "")
     .replace(/(?:举办|举行|集合|开展|开演|开幕|举行活动|开展活动)$/, "")
     .trim();
-  if (!cleaned || cleaned.length < 2 || cleaned.length > 16) return undefined;
+  if (!cleaned || cleaned.length < 2) return undefined;
+  if (/^(?:时间|日期|每日|每天|开场|场次|副标题|晚\d)/.test(cleaned)) return undefined;
   if (NON_PLACE_PREFIX.test(cleaned)) return undefined;
   if (NON_PLACE_CONTENT.test(cleaned)) return undefined;
   if (NATURAL_CTA.test(cleaned)) return undefined;
@@ -35,57 +36,56 @@ const WEEKDAY_PART =
   "(?:\\s*[（(]?(?:周[一二三四五六日天]|星期[一二三四五六日天])[）)]?)?";
 const TIME_CLOCK_PART =
   "(?:上午|下午|晚上|晚|早|早上|傍晚|中午|凌晨)?\\s*(?:\\d{1,2}\\s*[:：]\\s*\\d{2}(?:\\s*[-~～至到]\\s*(?:上午|下午|晚上|晚)?\\s*\\d{1,2}\\s*[:：]\\s*\\d{2})?|\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?(?:\\s*[-~～至到]\\s*(?:上午|下午|晚上|晚)?\\s*\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?)?)";
-const DATE_RANGE_END_PART =
-  "(?:\\s*(?:至|到|[-~～])\\s*(?:\\d{4}\\s*[年./-]\\s*)?(?:\\d{1,2}\\s*[月./-]\\s*)?\\d{1,2}\\s*[日号]?)?";
-
-// Order matters: match full 4-digit year dates (YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD, YYYY年M月D日)
-// BEFORE short M/D or M-D patterns so `2027-03-06` is never truncated to `27-03`.
-const FULL_DATE_PATTERN = new RegExp(
-  `(?:\\d{4}\\s*年\\s*\\d{1,2}\\s*月\\s*\\d{1,2}\\s*[日号]?|\\d{4}\\s*[-/.]\\s*\\d{1,2}\\s*[-/.]\\s*\\d{1,2}|(?<!\\d)\\d{1,2}\\s*月\\s*\\d{1,2}\\s*[日号]?|(?<!\\d)\\d{1,2}\\s*[./-]\\s*\\d{1,2}(?!\\s*[./-]\\s*\\d))${DATE_RANGE_END_PART}${WEEKDAY_PART}(?:\\s*${TIME_CLOCK_PART})?`,
+const DAY = "(?:0?[1-9]|[12]\\d|3[01])";
+const MONTH = "(?:0?[1-9]|1[0-2])";
+const DATE_PART = "(?<!\\d)(?:\\d{4}\\s*[年./-]\\s*)?" + MONTH + "\\s*[月./-]\\s*" + DAY + "(?!\\d)(?:\\s*[日号])?";
+const CLOCK = WEEKDAY_PART + "(?:\\s*" + TIME_CLOCK_PART + ")?";
+const DATE_PATTERN = new RegExp(
+  DATE_PART + CLOCK + "(?:\\s*(?:至|到|[-~～—–])\\s*(?:" +
+    DATE_PART + "|" + DAY + "\\s*[日号])" + CLOCK + ")?",
 );
+const PLACE_FIELD = /(?:地点|地址|场馆|场地|位置)(?:\s*(?:为|是|在|[：:])\s*|\s+)([^，,。；;|\n]+)/;
+const PRICE = /(?:票价|票款|早鸟票|门票|费用|报名费)\s*[：:]?\s*(?:[￥¥]?\s*\d+(?:\.\d+)?\s*(?:元|块)?|免费)/;
+const QUOTA = /(?:限额|名额|限量|限招|限售)\s*[：:]?\s*\d+\s*(?:人|位|名|张|份)?/;
 
-export interface ExtractedBriefParts {
-  title?: string;
-  date?: string;
-  time?: string;
+export interface ExtractedBriefParts extends LockedFacts {
   dateTime?: string;
-  place?: string;
-  sub?: string;
-  badge?: string;
-  cta?: string;
 }
 
 export function extractBriefParts(text: string): ExtractedBriefParts {
   const parts: ExtractedBriefParts = {};
   const sub = text.match(field("副标题"));
-  const title = text.replace(/副标题/g, "").match(field("主标题|标题|活动名称?|名称|主题"));
+  const title = text.match(field("主标题|(?<!副)标题|活动名称?|名称|主题"));
   const cta = text.match(field("行动按钮|按钮(?:文案)?|CTA"));
   const badge = text.match(field("角标|标签|期号"));
   parts.title = clip(title?.[1] ?? title?.[2]);
   parts.cta = clip(cta?.[1] ?? cta?.[2]);
   parts.badge = clip(badge?.[1] ?? badge?.[2]);
 
-  const dateMatch = text.match(FULL_DATE_PATTERN);
-  const labeledTime = text.match(/(?:时间|日期)\s*(?:为|是|[：:])\s*([^，,。；;\n]{2,28})/)?.[1];
-  const rawDateTime = (dateMatch?.[0] || labeledTime)?.replace(/\s+/g, " ").trim();
-  if (rawDateTime) {
-    parts.dateTime = rawDateTime;
-    const timeTail = rawDateTime.match(new RegExp(`(${TIME_CLOCK_PART})$`))?.[1]?.trim();
-    if (timeTail && rawDateTime.length > timeTail.length) {
-      parts.time = timeTail;
-      parts.date = rawDateTime.slice(0, rawDateTime.length - timeTail.length).trim();
-    } else {
-      parts.date = rawDateTime;
-    }
+  parts.price = text.match(PRICE)?.[0].trim();
+  parts.quota = text.match(QUOTA)?.[0].trim();
+  // Mask prices without changing the offsets used to find an unlabeled venue.
+  const dateSource = text.replace(new RegExp(PRICE.source, "g"), (v) => " ".repeat(v.length))
+    .replace(/\d+\.\d+\s*元/g, (v) => " ".repeat(v.length));
+  const dateMatch = dateSource.match(DATE_PATTERN);
+  const labeledTime = text.match(/(?:时间|日期)\s*(?:为|是|[：:])\s*([^，,。；;\n]+)/)?.[1];
+  const raw = dateMatch?.[0].trim() || labeledTime?.trim();
+  if (raw) {
+    const tail = raw.match(new RegExp("(?:" + TIME_CLOCK_PART + ")$"))?.[0].trim();
+    // A range with clocks at both ends must stay intact.
+    if (tail && !new RegExp(TIME_CLOCK_PART).test(raw.slice(0, -tail.length))) {
+      parts.date = raw.slice(0, -tail.length).trim() || undefined;
+      parts.time = tail;
+    } else parts.date = raw;
+    const extra = text.match(new RegExp(
+      "(?:时间\\s*[：:]?\\s*|每日\\s*|每天\\s*)(?:" + TIME_CLOCK_PART + ")(?!\\d)",
+    ))?.[0].replace(/^时间\s*[：:]?\s*/, "").trim();
+    if (extra && !raw.includes(extra)) parts.time = [parts.time, extra].filter(Boolean).join(" · ");
+    parts.dateTime = extra && !raw.includes(extra) ? raw + " " + extra : raw;
   }
 
-  let place =
-    cleanPlaceCandidate(
-      text.match(/(?:地点|地址|场馆|场地|位置)\s*(?:为|是|在|[：:])\s*([^，,。；;/|\n]{2,16})/)?.[1],
-    ) ??
-    cleanPlaceCandidate(
-      text.match(/(?:地点|地址|场馆|场地|位置)\s+([^，,。；;/|\n]{2,16})/)?.[1],
-    ) ??
+  const explicitPlace = text.match(PLACE_FIELD)?.[1]?.split(/\s*\/\s*(?=立即|免费|按钮|时间|日期|CTA)/)[0];
+  let place = clip(explicitPlace) ??
     cleanPlaceCandidate(
       text.match(/(?:^|[\s，,。·•/])在\s*([^，,。；;！!？?/|\n在]{2,14}?)(?:集合|举行|举办|开展|开演|开幕|[，,。；;/|\n]|$)/)?.[1],
     ) ??
@@ -97,7 +97,7 @@ export function extractBriefParts(text: string): ExtractedBriefParts {
   // e.g. "8月16日 19:30，青岛金沙滩" or "8月16日 19:30 / 青岛金沙滩 / 立即购票"
   if (!place && dateMatch && dateMatch.index !== undefined) {
     const afterDate = text.slice(dateMatch.index + dateMatch[0].length);
-    const naturalFollow = afterDate.match(/^\s*[，,、·•/|\n\s]\s*([^，,。；;！!？?/|\n]{2,16})/)?.[1];
+    const naturalFollow = afterDate.match(/^\s*[，,、·•/|\n\s]\s*([^，,。；;！!？?/|\n]{2,})/)?.[1];
     place = cleanPlaceCandidate(naturalFollow);
   }
 
@@ -110,13 +110,8 @@ export function extractBriefParts(text: string): ExtractedBriefParts {
   }
   parts.place = place;
 
-  const explicitSub = clip(sub?.[1] ?? sub?.[2]);
-  if (explicitSub) {
-    parts.sub = explicitSub;
-  } else {
-    const subParts = [parts.dateTime, parts.place].filter(Boolean);
-    if (subParts.length) parts.sub = subParts.join(" · ");
-  }
+  parts.subtitle = clip(sub?.[1] ?? sub?.[2]);
+  parts.sub = [parts.subtitle, parts.dateTime, parts.place].filter(Boolean).join(" · ") || undefined;
 
   if (!parts.cta) {
     const naturalCta = text.match(NATURAL_CTA)?.[1];
@@ -149,12 +144,56 @@ export interface MissingLockedFact {
   actual: string;
 }
 
-const FACT_LABELS: Record<keyof LockedFacts, string> = {
+export const FACT_LABELS = {
+  subtitle: "副标题",
+  date: "日期",
+  time: "时间",
+  place: "地点",
+  price: "票价",
+  quota: "名额",
   title: "主标题",
-  sub: "时间地点",
+  sub: "说明 / 时间地点",
   badge: "角标",
   cta: "行动按钮",
 };
+
+export const detailKeys = ["subtitle", "date", "time", "place", "price", "quota"] as const;
+
+// Keep the four-layer SVG/AI interface stable. The editor stores each fact independently.
+export function editableFacts(text: string): LockedFacts {
+  const { dateTime: _dateTime, sub: _sub, ...parts } = extractBriefParts(text);
+  return Object.fromEntries(Object.entries(parts).filter(([, value]) => value));
+}
+
+export function posterFacts(fields: LockedFacts): LockedFacts {
+  const dateTime = [fields.date, fields.time].filter(Boolean).join(" ");
+  const sub = [fields.sub, fields.subtitle, dateTime, fields.place, fields.price, fields.quota]
+    .filter(Boolean).join(" · ");
+  return Object.fromEntries(Object.entries({
+    title: fields.title, sub, badge: fields.badge, cta: fields.cta,
+  }).filter(([, value]) => value));
+}
+
+export function reviewFacts(brief?: CanvasNode): LockedFacts {
+  if (!brief) return {};
+  const raw = editableFacts(briefContent(brief));
+  // Older projects have one combined, manually confirmed line.
+  if (brief.lockedFacts?.sub) {
+    for (const key of detailKeys) {
+      if (raw[key] && brief.lockedFacts.sub.includes(raw[key]!)) delete raw[key];
+    }
+  }
+  return { ...raw, ...brief.lockedFacts };
+}
+
+export function resolvedBriefLocks(brief?: CanvasNode) {
+  const locks = brief?.lockedFacts;
+  if (!brief || !locks) return;
+  if (!detailKeys.some((key) => locks[key])) return locks;
+  const suggested = editableFacts(briefContent(brief));
+  const details = Object.fromEntries(detailKeys.map((key) => [key, suggested[key]]));
+  return posterFacts({ ...details, ...locks });
+}
 
 const normFact = (s?: string) => (s || "").replace(/\s+/g, "").trim();
 
@@ -166,10 +205,10 @@ export function findMissingLockedFacts(
   if (artwork.mode === "visual") return [];
   const missing: MissingLockedFact[] = [];
   if (locked) {
-    for (const key of ["title", "sub", "badge", "cta"] as const) {
+    for (const key of ["title", "sub", "badge", "cta", ...detailKeys] as const) {
       const expected = locked[key]?.trim();
       if (!expected) continue;
-      const actual = (artwork[key] || "").trim();
+      const actual = (key === "title" || key === "badge" || key === "cta" ? artwork[key] : artwork.sub)?.trim() || "";
       if (!normFact(actual).includes(normFact(expected))) {
         missing.push({
           key,
@@ -214,7 +253,10 @@ export function checkExportLockedFacts(
   const artwork = node.artwork || dir?.artwork;
   if (!artwork || artwork.mode === "visual") return { draftLabel: "", missing: [] };
 
-  const brief = upstream.find((n) => n.kind === "brief");
+  const briefs = upstream.filter((n) => n.kind === "brief");
+  // Never validate against an unrelated input when combining multiple branches.
+  const brief = briefs.length === 1 ? briefs[0] : undefined;
+  let copyEdit: CanvasNode | undefined;
   let sourceDir = dir;
   if (!sourceDir && node.kind === "mix") {
     const copyKey = node.mixPicks?.copy;
@@ -228,7 +270,10 @@ export function checkExportLockedFacts(
         copyNode?.directions?.[copyNode.keepIdx ?? 0] ??
         copyNode?.directions?.[0];
     }
-    if (!sourceDir) {
+    if (copyKey?.startsWith("edit:")) {
+      copyEdit = upstream.find((n) => n.kind === "edit" && n.id === Number(copyKey.slice(5)));
+    }
+    if (!sourceDir && !copyEdit) {
       const genUp = upstream.find((n) => n.kind === "generate" && n.directions?.length);
       sourceDir = genUp?.directions?.[genUp.keepIdx ?? 0] ?? genUp?.directions?.[0];
     }
@@ -237,11 +282,16 @@ export function checkExportLockedFacts(
     sourceDir = genUp?.directions?.[genUp.keepIdx ?? 0] ?? genUp?.directions?.[0];
   }
   const lockedFacts = {
-    ...(brief?.lockedFacts ?? {}),
-    ...(sourceDir?.locks?.lockedFacts ?? {}),
+    ...sourceDir?.locks?.reviewFacts,
+    ...sourceDir?.locks?.lockedFacts,
+    ...reviewFacts(brief),
+    ...copyEdit?.lockedFacts,
+    ...node.lockedFacts,
   };
   const lockedSnippets = [
     ...new Set([
+      ...(node.lockedSnippets ?? []),
+      ...(copyEdit?.lockedSnippets ?? []),
       ...(brief?.lockedSnippets ?? []),
       ...(sourceDir?.locks?.lockedSnippets ?? []),
     ]),

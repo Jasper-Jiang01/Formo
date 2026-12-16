@@ -1,5 +1,6 @@
 import {
   assignLayoutVariants,
+  applyPosterThemes,
   constrainDirection,
   directionLocks,
   withExplorationSettings,
@@ -41,7 +42,7 @@ import {
   requestedColor,
 } from "../core/imageTask.ts";
 import { hexToHsv } from "../core/paletteTools.ts";
-import { explorationBrief, briefSummary, extractBriefFacts } from "../core/briefFacts.ts";
+import { explorationBrief, briefSummary, editableFacts, posterFacts, resolvedBriefLocks } from "../core/briefFacts.ts";
 import { hasUpstreamContent } from "../core/nodeRegistry.ts";
 import { compileDesignIR } from "../core/designIr.ts";
 import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
@@ -318,11 +319,12 @@ export function collectExploreInputs(
     brief?.title,
     brief?.text,
     gen.note,
+    gen.avoid && "避免：" + gen.avoid,
     ...(style?.tags || []),
     ...moods,
   ]
     .filter(Boolean)
-    .join(" ");
+    .join("\n");
   const inferredSemantic = inferSemanticPalette(semanticQuery);
   const hasLockedPalette = Boolean(pal?.colors?.length);
   const hasRefColor = Boolean(colorAsset?.analyzedColors?.length);
@@ -375,16 +377,16 @@ export function collectExploreInputs(
   }
   const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
 
-  const locked = isVisual ? undefined : brief?.lockedFacts;
+  const locked = isVisual ? undefined : resolvedBriefLocks(brief);
   const fallbackNameFromUpstream = gen.note?.slice(0, 12);
   const briefContent = brief?.text?.trim() || "";
-  const suggested = isVisual ? {} : extractBriefFacts(briefContent);
+  const suggested = isVisual ? {} : posterFacts(editableFacts(briefContent));
   const title = isVisual
     ? ""
     : locked?.title || brief?.title || (briefContent ? briefSummary(briefContent) : "");
   const sub = isVisual
     ? ""
-    : locked?.sub || suggested.sub || (briefContent ? briefContent.slice(0, 28) : "");
+    : locked?.sub || suggested.sub || "";
   const badgeDefault = locked?.badge || suggested.badge || "";
   const ctaDefault = locked?.cta || suggested.cta || "";
   const uniqueMoodTags = [...new Set([...(style?.tags || []), ...moods])].slice(0, 6);
@@ -917,7 +919,10 @@ export function buildExploreDirections(params: {
     const checkedArtwork = isVisual ? rawArtwork : checkArtworkText(rawArtwork, () => false).artwork;
     return {
       error: imageErrors[i],
-      locks: directionLocks(brief, pal),
+      locks: {
+        ...directionLocks(brief, pal),
+        posterThemes: !isVisual && semanticPalette?.priority === "explicit" ? themeSets : undefined,
+      },
       id: `exp-${nodeId}-${i}-${Date.now()}`,
       label: "ABCD"[i] || "A",
       version: (previous?.version ?? (previous ? 1 : 0)) + 1,
@@ -934,7 +939,8 @@ export function buildExploreDirections(params: {
 
   const newDirs = assignLayoutVariants(
     gen,
-    candidates.map((dir, i) => constrainDirection(gen, dir, candidates[0]!, i, !aiDirs)),
+    candidates.map((dir, i) =>
+      applyPosterThemes(gen, constrainDirection(gen, dir, candidates[0]!, i, !aiDirs), i)),
   );
 
   const sourceLabel =

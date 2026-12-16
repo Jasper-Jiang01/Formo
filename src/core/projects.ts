@@ -78,7 +78,7 @@ function writeProjects(list: ProjectMeta[]): ProjectMeta[] {
   return sorted;
 }
 
-function buildHeroRemixGraph(preset: HeroRemixPreset): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
+export function buildHeroRemixGraph(preset: HeroRemixPreset) {
   const isPaper = preset.colorId === "paper";
   const isTicket = preset.layoutId === "ticket";
 
@@ -153,7 +153,8 @@ function buildHeroRemixGraph(preset: HeroRemixPreset): { nodes: CanvasNode[]; ed
     fg: altTheme.fg,
     accent: altTheme.accent,
     colors: altTheme.colors,
-    visualMotif: isPaper ? "editorial" : "vinyl",
+    visualMotif: isPaper ? "botanical" : "vinyl",
+    layoutVariant: isTicket ? "classic" : "center",
     texture: colorTheme.texture,
     title: colorTheme.title,
     sub: colorTheme.sub,
@@ -200,7 +201,7 @@ function buildHeroRemixGraph(preset: HeroRemixPreset): { nodes: CanvasNode[]; ed
     id: 2,
     kind: "palette",
     x: 40,
-    y: 380,
+    y: 520,
     width: 360,
     name: colorTheme.paletteName,
     colors: colorTheme.colors,
@@ -276,11 +277,13 @@ function buildHeroRemixGraph(preset: HeroRemixPreset): { nodes: CanvasNode[]; ed
       fg: dirA.fg,
       accent: dirA.accent,
       colors: dirA.colors,
-      visualMotif: dirA.visualMotif,
     },
   };
 
-  return { nodes: [briefNode, paletteNode, genNode, mixNode], edges };
+  return {
+    nodes: [briefNode, paletteNode, genNode, mixNode], edges,
+    preview: { color: dirA, layout: dirB, combined: mixNode.artwork! },
+  };
 }
 
 export function buildTemplateWorkspace(

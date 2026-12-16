@@ -121,7 +121,7 @@ export function estimatedHeight(
   if (n.kind === "generate") return 580;
   if (n.kind === "mix") return 480;
   if (n.kind === "style" && n.height) return n.height;
-  if (n.kind === "brief") return 340;
+  if (n.kind === "brief") return 440;
   if (n.kind === "palette") return 300;
   const w = n.width || 320;
   let media = 0;
@@ -279,4 +279,46 @@ export function isNodeOutsideViewport(
     top < marginTop ||
     bottom > viewportH - marginBottom
   );
+}
+
+/**
+ * Computes a React Flow viewport `{ x, y, zoom }` that frames all visible nodes
+ * strictly inside the safe area (clearing Topbar, LeftRail, right edge, and BottomDock).
+ */
+export function computeSafeFitViewport(
+  nodes: Pick<CanvasNode, "id" | "kind" | "x" | "y" | "width" | "directions" | "groupId">[],
+  viewportW: number,
+  viewportH: number,
+  measuredSizes?: Map<number, { width: number; height: number }>,
+): { x: number; y: number; zoom: number } | null {
+  const visible = nodes.filter((n) => n.groupId == null);
+  if (!visible.length || viewportW <= 0 || viewportH <= 0) return null;
+
+  const insetLeft = 88;
+  const insetRight = 40;
+  const insetTop = 112;
+  const insetBottom = 156;
+  const availW = Math.max(240, viewportW - insetLeft - insetRight);
+  const availH = Math.max(200, viewportH - insetTop - insetBottom);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of visible) {
+    const m = measuredSizes?.get(n.id);
+    const w = Math.max(n.width, m?.width ?? 0);
+    const h = Math.max(estimatedHeight(n), m?.height ?? 0);
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + w);
+    maxY = Math.max(maxY, n.y + h);
+  }
+
+  const contentW = Math.max(1, maxX - minX);
+  const contentH = Math.max(1, maxY - minY);
+  const zoom = Math.min(0.95, Math.max(0.25, Math.min(availW / contentW, availH / contentH)));
+  const x = Math.round(insetLeft + (availW - contentW * zoom) / 2 - minX * zoom);
+  const y = Math.round(insetTop + (availH - contentH * zoom) / 2 - minY * zoom);
+  return { x, y, zoom };
 }

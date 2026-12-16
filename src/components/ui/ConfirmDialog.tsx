@@ -88,7 +88,7 @@ export function ConfirmDialogHost() {
               <div className="min-w-0 flex-1">
                 <DialogTitle className="text-sm">{pending.title}</DialogTitle>
                 {pending.description && (
-                  <DialogDescription className="mt-1.5 text-ink-2">
+                  <DialogDescription className="mt-1.5 max-h-[50vh] overflow-y-auto whitespace-pre-line break-words text-ink-2">
                     {pending.description}
                   </DialogDescription>
                 )}

@@ -1,3 +1,4 @@
+import { reviewFacts } from "./briefFacts.ts";
 import { variants, type LayoutVariant } from "../features/exploration/posterLayouts.ts";
 import type { ArtworkSpec } from "./posterSvg.ts";
 import type { CanvasNode, DirectionItem } from "./types.ts";
@@ -30,6 +31,7 @@ export function withExplorationSettings(text: string, gen: CanvasNode) {
 export function directionLocks(brief?: CanvasNode, palette?: CanvasNode) {
   return {
     lockedFacts: brief?.lockedFacts,
+    reviewFacts: reviewFacts(brief),
     lockedSnippets: brief?.lockedSnippets,
     lockColor: palette?.lockColor,
     lockedColors: palette?.lockedColors,
@@ -62,6 +64,20 @@ const textures = ["dots", "linen", "lines", "mesh"] as const;
 const types = ["display", "compact", "balanced"] as const;
 const metaphors = ["轨道", "潮汐", "棱镜", "年轮"];
 const layouts: ArtworkSpec["layout"][] = ["hero", "ticket", "split", "grid"];
+
+// Keep manual palette locks and explicit color instructions intact after variation and retry.
+export function applyPosterThemes(gen: CanvasNode, dir: DirectionItem, index: number): DirectionItem {
+  const themes = dir.locks?.posterThemes;
+  if (!themes?.length || dir.error || dir.artwork.mode === "visual") return dir;
+  const preserve = gen.exploreDimension === "composition" || gen.exploreDimension === "texture";
+  if (preserve && gen.branchBase) return dir;
+  const theme = themes[preserve ? 0 : (index + (dir.version ?? 1) - 1) % themes.length]!;
+  return {
+    ...dir,
+    concept: gen.exploreDimension === "palette" ? "配色变体 · " + theme.bg : dir.concept,
+    artwork: { ...dir.artwork, ...theme },
+  };
+}
 
 // Constrain the rendered artwork, including model proposals, at the last step.
 // For a fresh run the first proposal supplies the shared composition and text.
@@ -151,10 +167,11 @@ export function branchVariants(gen: CanvasNode, retry?: number): DirectionItem[]
     const prev = gen.directions?.[index];
     if (retry !== undefined && retry !== index && prev) return prev;
     const version = prev ? (prev.version ?? 1) + 1 : 1;
-    return constrainDirection(gen, {
+    const dir = constrainDirection(gen, {
       ...base, error: undefined, id: ["branch", gen.id, index, version, Date.now()].join("-"),
       label: "ABCD"[index]!, version,
     }, base, index, true);
+    return applyPosterThemes(gen, dir, index);
   });
   return assignLayoutVariants(gen, items, retry);
 }

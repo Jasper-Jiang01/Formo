@@ -52,3 +52,33 @@ export function titleLines(text: string, width: number, preferred: number, heigh
     }
   return { lines, size: best, step: lines.length === 2 ? Math.ceil(best * 1.14) : 0 };
 }
+
+// Prefer breaks between fields. Keep the full copy even if a narrow layout needs smaller text.
+export function detailLines(text: string, width: number, preferred: number, height: number) {
+  const value = (text || "").trim();
+  let lines = [value];
+  let size = fitLine(value, width, preferred, 500);
+  const maxLines = Math.max(2, Math.min(5, Math.floor((height - 48) / 20) + 1));
+  if (size < preferred * 0.76) {
+    for (let target = preferred; target >= 12; target -= 2) {
+      const rows: string[] = [];
+      let row = "";
+      for (const part of value.split(" · ")) {
+        const joined = row ? row + " · " + part : part;
+        if (row && measuredWidth(joined, target, 500) > width) {
+          rows.push(row);
+          row = " · " + part;
+        } else row = joined;
+      }
+      rows.push(row);
+      if (rows.length > maxLines) continue;
+      const candidate = Math.min(...rows.map((r) => fitLine(r, width, target, 500)),
+        Math.floor((height - 48) / Math.max(1, rows.length - 1) / 1.25));
+      if (candidate > size) {
+        size = candidate;
+        lines = rows;
+      }
+    }
+  }
+  return { lines, size, step: Math.round(size * 1.25) };
+}

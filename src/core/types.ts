@@ -59,6 +59,13 @@ export interface BriefAiSuggestion {
 }
 
 export interface LockedFacts {
+  subtitle?: string;
+  date?: string;
+  time?: string;
+  place?: string;
+  price?: string;
+  quota?: string;
+  // sub is the combined copy for legacy workspaces and the poster renderer.
   title?: string;
   sub?: string;
   badge?: string;
@@ -96,7 +103,10 @@ export interface CrossMixState {
 
 export interface DirectionItem {
   // Capture constraints at generation time, even if the live inputs change later.
-  locks?: Pick<CanvasNode, "lockedFacts" | "lockedSnippets" | "lockedColors" | "lockColor">;
+  locks?: Pick<CanvasNode, "lockedFacts" | "lockedSnippets" | "lockedColors" | "lockColor"> & {
+    reviewFacts?: LockedFacts;
+    posterThemes?: import("./localSemantics.ts").ThemeSet[];
+  };
   version?: number;
   error?: string;
   id: string;

@@ -2,6 +2,7 @@ import type { AssetSourceType, Collection } from "./assetStorage.ts";
 import type { CanvasNode } from "./types.ts";
 import { boardItems, type ImageInput } from "./references.ts";
 import { getGroupMembers } from "./moodboard.ts";
+import { safeRandomUUID } from "./uuid.ts";
 
 export type AssetMeta = Pick<Collection, "name" | "tags" | "borrowNote">;
 type Filter = { keyword?: string; tag?: string; sourceType?: AssetSourceType };
@@ -96,7 +97,7 @@ export function createLocalAssetRepository(
       if (!input.items.length) throw new Error("请先添加图片");
       const entry: Collection = {
         ...structuredClone(input),
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         sourceType: input.sourceType ?? (input.board ? "moodboard" : "upload"),
         createdAt: input.createdAt ?? Date.now(),
       };

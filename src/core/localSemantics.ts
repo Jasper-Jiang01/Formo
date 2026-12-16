@@ -1,3 +1,6 @@
+import { ensureContrast } from "../features/exploration/colorUtils.ts";
+import { hexToHsv, isLightHex } from "./paletteTools.ts";
+import { extractBriefParts } from "./briefFacts.ts";
 import type { ArtworkSpec, VisualMotif } from "./posterSvg.ts";
 
 export interface ThemeSet {
@@ -9,6 +12,7 @@ export interface ThemeSet {
 
 export interface SemanticPaletteResult {
   matched: boolean;
+  notice?: string;
   priority: "explicit" | "genre" | "fallback";
   name: string;
   colors: string[];
@@ -280,75 +284,87 @@ const DEFAULT_FALLBACK: SemanticPaletteResult = {
   ],
 };
 
-function orderThemesByPolarity(themes: ThemeSet[], source: string): ThemeSet[] {
-  const wantsDark = /黑底白字|黑底|暗底|深底|暗黑/.test(source);
-  const wantsLight = /白底黑字|白底|浅底|亮底|纸白/.test(source);
-  if (!wantsDark && !wantsLight) return themes;
-  const isLightHex = (hex: string) => {
-    const clean = hex.replace("#", "");
-    if (clean.length !== 6) return false;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55;
-  };
-  const preferred = themes.filter((t) => (wantsDark ? !isLightHex(t.bg) : isLightHex(t.bg)));
-  const rest = themes.filter((t) => (wantsDark ? isLightHex(t.bg) : !isLightHex(t.bg)));
-  return [...preferred, ...rest];
+// Keep venues, button labels and negative clauses out of affirmative matching.
+function designClauses(text: string) {
+  const { place } = extractBriefParts(text);
+  const body = (place ? text.replace(place, "") : text)
+    .replace(/(?:地点|地址|场馆|场地|按钮|CTA|角标)\s*[：:]\s*[^，,。；;\n]*/gi, " ");
+  const negative: string[] = [];
+  const positive = body.replace(
+    /(?:不想要|不要|不用|禁止|避免|避用|拒绝|排除|不使用|去掉|不能用|不要用|勿用|无(?=彩色))(?:出现|使用)?[：:\s]*([^，,。；;\n]+?)(?=改用|换成|只用|但用|[，,。；;\n]|$)/g,
+    (_match, clause: string) => {
+      negative.push(clause);
+      return " ";
+    },
+  );
+  return { positive: positive.trim(), negative: negative.join(" ") };
+}
+
+function excludedColor(hex: string, avoid: string) {
+  if (!avoid) return false;
+  if (avoid.toLowerCase().includes(hex.toLowerCase())) return true;
+  const { h, s, v } = hexToHsv(hex);
+  if (s < 6 || v < 7) {
+    return (/黑白|灰度/.test(avoid) || (/黑色|黑底/.test(avoid) && v < 20) ||
+      (/白色|白底/.test(avoid) && v > 90));
+  }
+  return (/粉|玫红/.test(avoid) && (h >= 315 || (h < 14 && v > 80 && s < 55))) ||
+    (/红色|大红/.test(avoid) && (h < 18 || h > 343)) ||
+    (/橙|橘/.test(avoid) && h >= 12 && h < 45) ||
+    (/黄|金色/.test(avoid) && h >= 40 && h < 73) ||
+    (/绿/.test(avoid) && h >= 73 && h < 172) ||
+    (/蓝/.test(avoid) && h >= 172 && h < 255) ||
+    (/紫/.test(avoid) && h >= 255 && h < 315);
 }
 
 export function inferSemanticPalette(text: string): SemanticPaletteResult {
-  const source = text.trim();
-  if (source) {
-    // 1. Explicit color / monochrome constraints always beat genre defaults
-    for (const rule of EXPLICIT_COLOR_RULES) {
-      if (rule.pattern.test(source)) {
-        const baseThemes =
-          rule.monochrome && /白底黑字|白底|浅底/.test(source)
-            ? MONOCHROME_LIGHT_THEMES
-            : rule.themes;
-        const themes = orderThemesByPolarity(baseThemes, source);
-        return {
-          matched: true,
-          priority: "explicit",
-          name: rule.name,
-          colors: themes[0]?.colors ?? rule.colors,
-          accent: themes[0]?.accent ?? rule.accent,
-          themes,
-          monochrome: rule.monochrome,
-        };
-      }
-    }
-    // 2. Explicit style constraints (e.g. "极简春节海报") beat noisy genre palettes
-    for (const rule of EXPLICIT_STYLE_RULES) {
-      if (rule.pattern.test(source)) {
-        const themes = orderThemesByPolarity(rule.themes, source);
-        return {
-          matched: true,
-          priority: "explicit",
-          name: rule.name,
-          colors: themes[0]?.colors ?? rule.colors,
-          accent: themes[0]?.accent ?? rule.accent,
-          themes,
-        };
-      }
-    }
-    // 3. Genre / subject defaults
-    for (const rule of GENRE_PALETTE_RULES) {
-      if (rule.pattern.test(source)) {
-        const themes = orderThemesByPolarity(rule.themes, source);
-        return {
-          matched: true,
-          priority: "genre",
-          name: rule.name,
-          colors: themes[0]?.colors ?? rule.colors,
-          accent: themes[0]?.accent ?? rule.accent,
-          themes,
-        };
-      }
-    }
-  }
-  return DEFAULT_FALLBACK;
+  const { positive, negative } = designClauses(text);
+  const mono = /彩色|色彩/.test(negative) || /去色|灰度/.test(positive);
+  const source = mono ? "黑白 " + positive : positive;
+  const explicit = EXPLICIT_COLOR_RULES.find((r) => r.pattern.test(source))
+    ?? EXPLICIT_STYLE_RULES.find((r) => r.pattern.test(source));
+  const genre = GENRE_PALETTE_RULES.find((r) => r.pattern.test(source));
+  const rule = explicit ?? genre ?? DEFAULT_FALLBACK;
+  const dark = /黑色?底|黑色?背景|暗底|深底|暗黑|深色背景/.test(source) || /白底/.test(negative);
+  const light = /白色?底|白色?背景|浅底|亮底|纸白|浅色背景/.test(source) || /黑底/.test(negative);
+  const role = (name: string) =>
+    source.match(new RegExp("(?:" + name + ")\\s*(?:请用|使用|采用|为|是|用|[：:=])?\\s*(#[a-f0-9]{6})(?![a-f0-9])", "i"))?.[1]?.toUpperCase();
+  const bg = role("背景色?|底色|画布");
+  const fg = role("文字色?|字体色?|标题色?|字色|前景色?");
+  const accent = role("强调色?|点缀色?|按钮色?|主色");
+  const hasRoles = !!(bg || fg || accent);
+  const avoidColor = /色|粉|蓝|红|绿|紫|黄|橙|灰度|黑白|#[a-f0-9]{6}/i.test(negative);
+  const strict = !!(explicit || dark || light || hasRoles || avoidColor);
+  if (!strict && !genre) return DEFAULT_FALLBACK;
+  const themes = rule.monochrome && light ? MONOCHROME_LIGHT_THEMES : rule.themes;
+  const preferred = themes.filter((t) => (!dark || !isLightHex(t.bg)) && (!light || isLightHex(t.bg)));
+  const pool = preferred.length ? preferred : themes;
+  let notice: string | undefined = dark && light
+    ? "同时指定了深色和浅色背景，请核对色板"
+    : undefined;
+  const mapped = pool.map((t): ThemeSet => {
+    const usable = (hex: string, fallback: string) => {
+      if (!excludedColor(hex, negative)) return hex;
+      return [fallback, "#20324B", "#F4F1E8", "#20604A", "#C87D26", "#333333"]
+        .find((c) => !excludedColor(c, negative)) ?? fallback;
+    };
+    const opposite = (dark && isLightHex(t.bg)) || (light && !isLightHex(t.bg));
+    const paper = usable(bg ?? (opposite ? (dark ? "#101010" : "#FAFAFA") : t.bg),
+      isLightHex(t.bg) ? "#F7F7F7" : "#121212");
+    const ink = usable(fg ?? t.fg, isLightHex(paper) ? "#161616" : "#FAFAFA");
+    const readable = ensureContrast(ink, paper, 4.5).hex;
+    const mark = usable(accent ?? t.accent, readable);
+    if ((fg && readable.toUpperCase() !== fg) || (bg && paper !== bg) || (accent && mark !== accent))
+      notice = "指定色值与避用色或文字对比度冲突，已调整，请核对色板";
+    const colors = hasRoles ? [paper, paper, mark, readable, readable] :
+      t.colors.map((color) => usable(color, isLightHex(color) ? "#E5E5E5" : "#333333"));
+    return { bg: paper, fg: readable, accent: mark, colors };
+  });
+  return {
+    matched: true, priority: strict ? "explicit" : "genre", notice,
+    name: hasRoles ? "指定色值" : rule.name, monochrome: rule.monochrome,
+    colors: mapped[0]!.colors, accent: mapped[0]!.accent, themes: mapped,
+  };
 }
 
 export function inferSemanticMotif(text: string): VisualMotif {
@@ -360,8 +376,17 @@ export function inferSemanticMotif(text: string): VisualMotif {
  * differ in visual metaphor and geometry even when viewed in grayscale.
  */
 export function inferSemanticMotifSequence(text: string): [VisualMotif, VisualMotif, VisualMotif, VisualMotif] {
-  const source = text.trim();
+  const { positive: source } = designClauses(text);
   if (!source) return ["abstract", "editorial", "collage", "gallery"];
+  if (/剪纸|纸艺/.test(source)) {
+    return /杂志|拼贴/.test(source)
+      ? ["papercut", "collage", "botanical", "editorial"]
+      : ["papercut", "botanical", "editorial", "collage"];
+  }
+  if (/咖啡|烘焙|手冲/.test(source)) return ["coffee", "botanical", "vinyl", "collage"];
+  if (/建筑|摄影展/.test(source)) return ["gallery", "facade", "abstract", "collage"];
+  if (/潮汐|海洋|海浪|水波/.test(source)) return ["tide", "waveform", "sunset", "abstract"];
+  if (/艺术展|画展/.test(source)) return ["gallery", "abstract", "collage", "editorial"];
   if (/黑白|极简|画廊|艺术展|建筑|摄影展|美术馆|当代|室内/.test(source)) {
     const second: VisualMotif = /音乐|交响|演出|演唱会|声音/.test(source) ? "waveform" : "editorial";
     return ["gallery", second, "abstract", "collage"];
@@ -388,14 +413,14 @@ export function inferSemanticMotifSequence(text: string): [VisualMotif, VisualMo
 }
 
 export function inferSemanticTexture(motif: VisualMotif): ArtworkSpec["texture"] {
-  if (motif === "papercut" || motif === "editorial" || motif === "botanical") return "linen";
+  if (motif === "coffee" || motif === "papercut" || motif === "editorial" || motif === "botanical") return "linen";
   if (motif === "sunset" || motif === "vinyl" || motif === "collage") return "dots";
   if (motif === "neon" || motif === "kinetic" || motif === "waveform") return "lines";
   return undefined;
 }
 
 export function inferSemanticLayoutOrder(text: string): ArtworkSpec["layout"][] {
-  const source = text.trim();
+  const { positive: source } = designClauses(text);
   if (/杂志|拼贴|出版|书展|画册|期刊|特辑|编辑/.test(source)) {
     return ["split", "grid", "ticket", "hero"];
   }
@@ -415,6 +440,18 @@ const MOTIF_CONCEPT_MAP: Record<
   VisualMotif,
   { concept: string; idea: string; visualLanguage: string }
 > = {
+  coffee: {
+    concept: "咖啡时刻 · 俯视杯碟", idea: "杯碟与豆粒",
+    visualLanguage: "俯视杯碟与散落的豆粒，突出手作咖啡的温度",
+  },
+  facade: {
+    concept: "城市切片 · 建筑透视", idea: "建筑立面",
+    visualLanguage: "明暗立面与密集窗格交替，强调城市空间的秩序",
+  },
+  tide: {
+    concept: "潮汐曲线 · 海面回响", idea: "层叠潮线",
+    visualLanguage: "叠加弧线形成起伏的海浪与远近层次",
+  },
   sunset: {
     concept: "海岸日落 · 氛围沉浸",
     idea: "海岸日落",

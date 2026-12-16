@@ -1,6 +1,6 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { branchVariants, directionLocks } from "@core/explorationSettings.ts";
-import type { CanvasNode } from "@core/types.ts";
+import type { CanvasNode, CrossMixSlot } from "@core/types.ts";
 import { collectUpstreamNodes, editPosition, freeSlot } from "./graphHelpers.ts";
 import { captureDirection, planArtworkMix, sourceLabel as versionLabel } from "@core/directions.ts";
 import { recordVersion } from "@core/versions.ts";
@@ -15,6 +15,16 @@ type Actions = Pick<CanvasState,
   | "adoptToEdit"
   | "branchDirection"
 >;
+
+// Keep the copy check on the independent draft, never in the reusable source descriptor.
+function copyChecks(node: CanvasNode, slot: CrossMixSlot) {
+  const source = node.directions?.find((d) => d.id === slot.directionId && (d.version ?? 1) === slot.version);
+  const { title, sub, badge, cta } = slot.artwork;
+  return {
+    lockedFacts: { ...(source?.locks?.reviewFacts ?? source?.locks?.lockedFacts ?? { title, sub, badge, cta }) },
+    lockedSnippets: [...(source?.locks?.lockedSnippets ?? [])],
+  };
+}
 
 export function createDirectionActions(context: ActionContext): Actions {
   const {
@@ -154,6 +164,7 @@ export function createDirectionActions(context: ActionContext): Actions {
         ...editPosition(nodes, anchor, composed),
         status: "ready",
         reason,
+        ...copyChecks(layoutNode, layout),
         origins: { color, layout },
         artwork: composed,
       };
@@ -200,6 +211,7 @@ export function createDirectionActions(context: ActionContext): Actions {
       // Negative ID is private to the dialog. Allocate the real node only on save.
       const pendingEdit = {
         parentId: gen.id,
+        ...copyChecks(gen, layout),
         origins: { color, layout },
         id: -1,
         kind: "edit" as const,

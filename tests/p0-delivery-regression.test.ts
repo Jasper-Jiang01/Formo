@@ -17,7 +17,10 @@ const { buildExploreDirections, collectExploreInputs } = await import(
   "../src/store/explorationPipeline.ts"
 );
 const { buildTemplateWorkspace } = await import("../src/core/projects.ts");
-const { isNodeOutsideViewport } = await import("../src/store/graphHelpers.ts");
+const { computeSafeFitViewport, isNodeOutsideViewport } = await import(
+  "../src/store/graphHelpers.ts"
+);
+const { safeRandomUUID } = await import("../src/core/uuid.ts");
 
 const LOCAL_AI: AiConfig = {
   enabled: false,
@@ -399,4 +402,117 @@ test("P1-6: same-brief directions use distinct visual motifs and SVG geometry", 
   assert.ok(svgs[0]!.includes('data-motif="sunset"'));
   assert.ok(svgs[1]!.includes('data-motif="waveform"'));
   assert.ok(svgs[2]!.includes('data-motif="collage"'));
+});
+
+test("P0-HTTP: safeRandomUUID works even when crypto.randomUUID is undefined (non-HTTPS IP)", () => {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  assert.match(safeRandomUUID(), uuidRe);
+
+  const origCrypto = globalThis.crypto;
+  try {
+    Object.defineProperty(globalThis, "crypto", {
+      value: { getRandomValues: origCrypto.getRandomValues.bind(origCrypto) },
+      configurable: true,
+    });
+    const fallbackId = safeRandomUUID();
+    assert.match(fallbackId, uuidRe, "fallback UUID must remain valid RFC 4122 v4");
+  } finally {
+    Object.defineProperty(globalThis, "crypto", { value: origCrypto, configurable: true });
+  }
+});
+
+test("P1-fitView: computeSafeFitViewport clears Topbar, LeftRail, right edge, and BottomDock", () => {
+  const ws = buildTemplateWorkspace("森林剪纸 × 票面分栏", "poster-demo", {
+    colorId: "paper",
+    layoutId: "ticket",
+  });
+  const vw = 1280;
+  const vh = 720;
+  const vp = computeSafeFitViewport(ws.nodes, vw, vh);
+  assert.ok(vp, "should compute safe viewport");
+  for (const n of ws.nodes) {
+    const left = n.x * vp.zoom + vp.x;
+    const right = (n.x + n.width) * vp.zoom + vp.x;
+    const top = n.y * vp.zoom + vp.y;
+    assert.ok(left >= 87, `node ${n.id} clipped on left: ${left}`);
+    assert.ok(right <= vw - 39, `node ${n.id} clipped on right: ${right}`);
+    assert.ok(top >= 75, `node ${n.id} clipped under topbar: ${top}`);
+  }
+});
+
+test("内测 · 分项锁定副标题、日期、场次、场馆、票价及名额，保留旧稿说明", async () => {
+  const { editableFacts, resolvedBriefLocks, reviewFacts } = await import("../src/core/briefFacts.ts");
+  const text = "标题：玻璃海。副标题：听见潮汐。票价 39.90 元。日期：2027年6月12日，时间：19:30，地点：厦门音乐厅。限额30人。按钮：立即购票。";
+  const fields = editableFacts(text);
+  assert.deepEqual(fields, {
+    title: "玻璃海", subtitle: "听见潮汐", price: "票价 39.90 元", date: "2027年6月12日",
+    time: "19:30", place: "厦门音乐厅", quota: "限额30人", cta: "立即购票",
+  });
+  const brief: CanvasNode = { id: 1, kind: "brief", x: 0, y: 0, width: 380, text,
+    lockedFacts: { ...fields, place: "新音乐厅" } };
+  const locked = resolvedBriefLocks(brief)!;
+  assert.equal(locked.sub, "听见潮汐 · 2027年6月12日 19:30 · 新音乐厅 · 票价 39.90 元 · 限额30人");
+  assert.equal(reviewFacts(brief).place, "新音乐厅");
+  assert.equal(resolvedBriefLocks({ ...brief, lockedFacts: { sub: "旧版说明" } })?.sub, "旧版说明");
+  const draft = runLocalExplore(text).result.newDirs[0]!.artwork;
+  const edited: CanvasNode = { ...brief, kind: "edit", artwork: { ...draft, ...locked, sub: locked.sub!.replace("新音乐厅", "") } };
+  assert.deepEqual(checkExportLockedFacts(edited, []).missing.map((f) => f.key), ["place"]);
+  const svg = await editableSvg({ ...draft, ...locked, layout: "split" });
+  const rendered = svg.match(/<text id="altera-sub"[^>]*>(.*?)<\/text>/s)?.[1]?.replace(/<[^>]*>/g, "");
+  assert.equal(rendered, locked.sub);
+});
+
+test("内测 · 跨日、每日时段、价格干扰、门牌与楼层均不截断", () => {
+  const examples = [
+    ["时间：2027年6月12日—6月14日，每日 10:00-18:00，地点：青岛市美术馆。", "2027年6月12日—6月14日 每日 10:00-18:00 · 青岛市美术馆"],
+    ["时间：2027-09-01 10:00 至 2027-09-02 16:00，地点：上海展览中心", "2027-09-01 10:00 至 2027-09-02 16:00 · 上海展览中心"],
+    ["地址：上海市徐汇区龙腾大道2600号西岸艺术中心B馆。时间：9月5日 18:00。", "9月5日 18:00 · 上海市徐汇区龙腾大道2600号西岸艺术中心B馆"],
+    ["时间：2027年5月12日 10:30，地点：书店一层 / 中庭。", "2027年5月12日 10:30 · 书店一层 / 中庭"],
+    ["票价 12.10 元，时间：9月5日 14:00，地点：南京美术馆。", "9月5日 14:00 · 南京美术馆"],
+  ] as const;
+  for (const [input, expected] of examples) assert.equal(extractBriefFacts(input).sub, expected);
+});
+
+test("内测 · 否定词不参与配色匹配，底色和指定 HEX 在三稿中一致生效", async () => {
+  const ice = inferSemanticPalette("咖啡馆开业，深蓝和冰蓝色，不要粉色。");
+  assert.equal(ice.name, "冷调静谧");
+  assert.equal(inferSemanticPalette("禁止黑白，用粉红色和白色").name, "柔粉花序");
+  for (const dir of runLocalExplore("室内音乐节，黑底白字。").result.newDirs) {
+    assert.ok(parseInt(dir.artwork.bg.slice(1, 3), 16) < 40);
+    assert.ok(dir.artwork.colors.every(isAchromaticHex));
+  }
+  for (const dir of runLocalExplore("夜跑活动海报，黑色底，荧光黄作为强调色。").result.newDirs) {
+    assert.ok(parseInt(dir.artwork.bg.slice(1, 3), 16) < 40);
+  }
+  for (const dir of runLocalExplore("标题：无界。背景色 #132B46，文字 #FAF3E2，强调色 #EF5350。").result.newDirs) {
+    const svg = await editableSvg(dir.artwork);
+    for (const hex of ["#132B46", "#FAF3E2", "#EF5350"]) assert.ok(svg.includes(hex));
+  }
+  assert.ok(inferSemanticPalette("背景色 #FFFFFF，文字 #FFFFFF").notice);
+});
+
+test("内测 · 场地不干扰剪纸，咖啡、建筑和海浪各有独立的主图", () => {
+  for (const place of ["上海西岸美术馆", "上海西岸展厅"]) {
+    const sample = runLocalExplore("标题：纸上春天。地点：" + place + "。绿色剪纸和杂志拼贴风格。");
+    assert.equal(sample.result.newDirs[0]!.artwork.visualMotif, "papercut");
+  }
+  for (const [brief, motif] of [["咖啡馆", "coffee"], ["建筑摄影展", "facade"], ["潮汐", "tide"]] as const) {
+    const drawings = runLocalExplore(brief + "主题海报，标题：相约").result.newDirs.map((d) => renderArtworkSvg(d.artwork));
+    assert.ok(drawings.some((svg) => svg.includes('data-motif="' + motif + '"')));
+  }
+});
+
+test("内测 · 四种首页 A、B、D 预览与新建画布的实际绘图参数逐一相同", async () => {
+  const { buildHeroRemixGraph } = await import("../src/core/projects.ts");
+  for (const colorId of ["sunset", "paper"] as const) {
+    for (const layoutId of ["editorial", "ticket"] as const) {
+      const { preview } = buildHeroRemixGraph({ colorId, layoutId });
+      const ws = buildTemplateWorkspace("测试", "poster-demo", { colorId, layoutId });
+      const directions = ws.nodes.find((n) => n.kind === "generate")!.directions!;
+      const mix = ws.nodes.find((n) => n.kind === "mix")!;
+      assert.deepEqual(preview.color, directions[0]!.artwork);
+      assert.deepEqual(preview.layout, directions[1]!.artwork);
+      assert.equal(await editableSvg(preview.combined), await editableSvg(mix.artwork!));
+    }
+  }
 });

@@ -1,3 +1,4 @@
+import { FACT_LABELS } from "@core/briefFacts.ts";
 import { Lock, Plus } from "lucide-react";
 import { useState } from "react";
 import type { DraftProps } from "./draftProps.ts";
@@ -52,7 +53,7 @@ export function BriefFields({ draft, setDraft }: DraftProps) {
               onClick={() =>
                 setDraft({
                   ...draft,
-                  lockedFacts: { title: "", sub: "", badge: "", cta: "" },
+                  lockedFacts: undefined,
                   lockedCount: 0,
                 })
               }
@@ -63,54 +64,27 @@ export function BriefFields({ draft, setDraft }: DraftProps) {
           )}
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <input
-            value={draft.lockedFacts?.title || ""}
-            onChange={(e) => {
-              const lockedFacts = { ...(draft.lockedFacts || {}), title: e.target.value };
-              const lockedCount = Object.values(lockedFacts).filter((v) =>
-                v?.trim(),
-              ).length;
-              setDraft({ ...draft, lockedFacts, lockedCount });
-            }}
-            placeholder="锁定活动标题（如：月球漫游）"
-            className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
-          />
-          <input
-            value={draft.lockedFacts?.sub || ""}
-            onChange={(e) => {
-              const lockedFacts = { ...(draft.lockedFacts || {}), sub: e.target.value };
-              const lockedCount = Object.values(lockedFacts).filter((v) =>
-                v?.trim(),
-              ).length;
-              setDraft({ ...draft, lockedFacts, lockedCount });
-            }}
-            placeholder="锁定时间地点"
-            className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
-          />
-          <input
-            value={draft.lockedFacts?.badge || ""}
-            onChange={(e) => {
-              const lockedFacts = { ...(draft.lockedFacts || {}), badge: e.target.value };
-              const lockedCount = Object.values(lockedFacts).filter((v) =>
-                v?.trim(),
-              ).length;
-              setDraft({ ...draft, lockedFacts, lockedCount });
-            }}
-            placeholder="锁定期号 / 角标（如：NO. 07）"
-            className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
-          />
-          <input
-            value={draft.lockedFacts?.cta || ""}
-            onChange={(e) => {
-              const lockedFacts = { ...(draft.lockedFacts || {}), cta: e.target.value };
-              const lockedCount = Object.values(lockedFacts).filter((v) =>
-                v?.trim(),
-              ).length;
-              setDraft({ ...draft, lockedFacts, lockedCount });
-            }}
-            placeholder="锁定按钮文案（如：立即报名）"
-            className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
-          />
+          {(Object.keys(FACT_LABELS) as (keyof typeof FACT_LABELS)[])
+            .filter((key) => draft.lockedFacts?.sub
+              ? ["title", "sub", "badge", "cta"].includes(key)
+              : key !== "sub")
+            .map((key) => (
+              <label key={key} className="grid gap-1 text-xs text-ink-2">
+                {FACT_LABELS[key]}
+                <input
+                  value={draft.lockedFacts?.[key] || ""}
+                  onChange={(e) => {
+                    const lockedFacts = { ...draft.lockedFacts };
+                    if (e.target.value) lockedFacts[key] = e.target.value;
+                    else delete lockedFacts[key];
+                    const lockedCount = Object.values(lockedFacts).filter((v) => v?.trim()).length;
+                    setDraft({ ...draft, lockedFacts, lockedCount });
+                  }}
+                  placeholder={"锁定" + FACT_LABELS[key]}
+                  className="rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs text-white focus:border-accent-bright focus:outline-none"
+                />
+              </label>
+            ))}
         </div>
       </div>
       <div>

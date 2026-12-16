@@ -1,10 +1,11 @@
 import {
   ArrowLeft,
+  Cloud,
   Loader2,
-  MessageCircle,
   QrCode,
+  Share2,
   ShieldCheck,
-  Smartphone,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -97,9 +98,25 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           </div>
           <h1 className="text-[19px] font-semibold tracking-tight text-ink">登录 Formo</h1>
           <p className="mt-1 text-[12.5px] text-muted">
-            支持微信扫码、手机号与 QQ 登录（Authing 统一认证），未登录也可本机离线使用
+            解锁云端生图额度、跨设备保存与团队分享；不登录也可本机离线体验
           </p>
         </div>
+
+        {/* Clear value proposition for signing in */}
+        <ul className="mb-5 space-y-2 rounded-xl border border-line bg-well/70 px-3.5 py-3 text-[12px] text-ink-2">
+          <li className="flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-bright" />
+            <span>领取免费云端生图额度，解锁 AI 视觉融合与高清出图</span>
+          </li>
+          <li className="flex items-center gap-2">
+            <Cloud className="h-3.5 w-3.5 shrink-0 text-jade" />
+            <span>同步个人项目、色板与资产库，换设备继续编辑不丢稿</span>
+          </li>
+          <li className="flex items-center gap-2">
+            <Share2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>生成在线分享链接，支持团队或客户一键 Fork 复用思路</span>
+          </li>
+        </ul>
 
         {!configured && (
           <div className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-amber-300">
@@ -122,7 +139,7 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           </div>
         ) : (
           <>
-            {/* Primary unified OIDC button */}
+            {/* Single unified login CTA (no duplicate channel row) */}
             <button
               type="button"
               disabled={busy || !configured}
@@ -134,57 +151,11 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
               ) : (
                 <QrCode className="h-4 w-4" />
               )}
-              微信扫码 / 手机号 / QQ 登录
+              登录 / 注册（微信扫码 · 手机号 · QQ）
             </button>
-
-            <div className="my-5 flex items-center gap-3 text-[11px] text-muted">
-              <span className="h-px flex-1 bg-line" />
-              <span>或直接选择登录方式</span>
-              <span className="h-px flex-1 bg-line" />
-            </div>
-
-            {/* Channel quick buttons */}
-            <div className="grid grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                disabled={busy || !configured}
-                onClick={() => void handleLogin("wechat")}
-                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {busyChannel === "wechat" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <QrCode className="h-3.5 w-3.5 text-jade" />
-                )}
-                <span>微信扫码</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy || !configured}
-                onClick={() => void handleLogin("phone")}
-                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {busyChannel === "phone" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Smartphone className="h-3.5 w-3.5 text-accent-bright" />
-                )}
-                <span>手机号</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy || !configured}
-                onClick={() => void handleLogin("qq")}
-                className="inline-flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2 text-[11.5px] font-medium text-ink hover:border-line-strong hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {busyChannel === "qq" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <MessageCircle className="h-3.5 w-3.5 text-sky-400" />
-                )}
-                <span>QQ 登录</span>
-              </button>
-            </div>
+            <p className="mt-2.5 text-center text-[11px] text-muted">
+              跳转安全登录页后可任选微信扫码、手机验证码或 QQ 完成验证
+            </p>
           </>
         )}
 

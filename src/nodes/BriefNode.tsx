@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { memo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { briefContent, extractBriefFacts } from "@core/briefFacts.ts";
+import { briefContent, editableFacts, extractBriefFacts, FACT_LABELS } from "@core/briefFacts.ts";
 import type { BriefPolishStyle } from "@core/briefDocument.ts";
 import { BriefDocumentCard, BriefSuggestionView, BriefToolbar } from "@/nodes/BriefSubcomponents.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
@@ -56,9 +56,13 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const showSuggestionPreview = Boolean(node.aiSuggestion && !viewingOriginal);
   const lockedSnippets = node.lockedSnippets || [];
   const setBriefFact = useCanvasStore((s) => s.setBriefFact);
-  const suggestions = extractBriefFacts(briefContent(node));
-  const labels = { title: "标题", sub: "时间地点", badge: "角标", cta: "按钮" } as const;
-  const allFactKeys = Object.keys(labels) as (keyof typeof labels)[];
+  const lockBriefFacts = useCanvasStore((s) => s.lockBriefFacts);
+  const legacy = Boolean(node.lockedFacts?.sub);
+  const suggestions = (legacy ? extractBriefFacts : editableFacts)(briefContent(node));
+  const labels = FACT_LABELS;
+  const allFactKeys: (keyof typeof labels)[] = legacy
+    ? ["title", "sub", "badge", "cta"]
+    : ["title", "subtitle", "date", "time", "place", "price", "quota", "badge", "cta"];
   const fields = allFactKeys.filter(
     (key) => node.lockedFacts?.[key] || suggestions[key],
   );
@@ -79,12 +83,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
     setEditingFact(null);
     setFactDraft("");
   };
-  const lockAllSuggestions = () => {
-    for (const key of unlockedSuggestions) {
-      const val = suggestions[key];
-      if (val) setBriefFact(node.id, key, val);
-    }
-  };
+  const lockAllSuggestions = () => lockBriefFacts(node.id);
 
   const triggerFilePicker = () => {
     fileInputRef.current?.click();
@@ -364,6 +363,8 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                       {fields.map((key) => {
                         const locked = node.lockedFacts?.[key];
                         const value = locked || suggestions[key];
+                        const original = suggestions[key];
+                        const changed = locked && original && locked.replace(/\s/g, "") !== original.replace(/\s/g, "");
                         const action = locked ? "解锁" : "锁定";
                         return (
                           <div
@@ -381,6 +382,11 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                             >
                               {locked && <Lock className="h-3 w-3 shrink-0" />}
                               <span className="truncate">{labels[key]} · {value}</span>
+                              {changed && (
+                                <span className="shrink-0 text-ink" title={"需求原文为「" + original + "」，将优先使用已锁定值"}>
+                                  与原文不同
+                                </span>
+                              )}
                               <span className="shrink-0 opacity-80">{action}</span>
                             </button>
                             <button

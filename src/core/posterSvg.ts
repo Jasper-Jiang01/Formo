@@ -1,5 +1,5 @@
 import { posterGeometry, type LayoutVariant, type PosterLayout } from "../features/exploration/posterLayouts.ts";
-import { fitLine, titleLines, fontFamily } from "./typography.ts";
+import { fitLine, titleLines, fontFamily, detailLines } from "./typography.ts";
 import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
 import { inferSemanticMotif } from "./localSemantics.ts";
 
@@ -7,6 +7,9 @@ export type LayerKey = "bg" | "title" | "sub" | "badge" | "cta";
 export type ExploreMode = "visual" | "poster";
 export type VisualTreatment = "clean" | "glass" | "matte" | "duotone";
 export type VisualMotif =
+  | "coffee"
+  | "facade"
+  | "tide"
   | "sunset"
   | "papercut"
   | "editorial"
@@ -96,6 +99,15 @@ export function dimensionsForRatio(ratio: string): [number, number] {
   return [720, 960]; // default 3:4
 }
 
+export function hasSmallPosterDetails(spec: ArtworkSpec) {
+  if (spec.mode === "visual" || !spec.sub) return false;
+  const [width, height] = dimensionsForRatio(spec.ratio);
+  const box = posterGeometry(width, height, spec.layout, spec.layoutVariant, spec.typography);
+  const lines = detailLines(spec.sub, box.textWidth, spec.typography === "compact" ? 22 : 26,
+    box.ctaY - box.titleY);
+  return lines.size < 12;
+}
+
 export interface RenderSvgOptions {
   /** Include internal direction note (`spec.idea`) inside the poster SVG; false by default for clean delivery files. */
   includeDesignNote?: boolean;
@@ -139,7 +151,30 @@ function renderProceduralVisual(
   const rMain = Math.round(Math.min(w, h) * 0.28);
 
   let shapes = "";
-  if (motif === "sunset") {
+  if (motif === "coffee") {
+    const beans = [[-115, -80, -32], [104, 88, 54], [72, 114, 12], [-81, 106, -45]];
+    shapes = `<g transform="translate(${cx} ${cy}) scale(${rMain / 100})">
+      <circle r="103" fill="${c1}"/><circle r="94" stroke="${fg}" fill="none" opacity=".38"/>
+      <rect x="53" y="-13" width="40" height="26" rx="13" fill="${fg}"/>
+      <circle r="72" fill="${fg}"/><circle r="63" fill="${accent}"/>
+      <circle r="56" fill="${bg}"/>
+      <path d="M-40 -16Q-12 -53 25 -34 M-40 -8Q-6 -45 37 -18" stroke="${accent}" stroke-width="4" fill="none" stroke-linecap="round"/>
+      ${beans.map(([a,b,rotate]) => `<g transform="translate(${a} ${b}) rotate(${rotate})"><ellipse rx="11" ry="17" fill="${accent}"/><path d="M0 -16 C-9 0 9 0 0 16" fill="none" stroke="${bg}" stroke-width="2"/></g>`).join("")}
+    </g>`;
+  } else if (motif === "facade") {
+    shapes = `<g transform="translate(${x} ${y}) scale(${w / 300} ${h / 300})">
+      <circle cx="210" cy="92" r="63" fill="${accent}" opacity=".74"/>
+      <path d="M0 108L128 32V300H0Z" fill="${fg}"/>
+      <path d="M128 32L245 137V300H128Z" fill="${c1}"/>
+      ${Array.from({length: 12}, (_, i) => `<path d="M0 ${122+i*19}l128 -76 117 105" fill="none" stroke="${bg}" stroke-width="6"/>`).join("")}
+      <path d="M169 300V231L300 167V300Z" fill="${accent}"/>
+    </g>`;
+  } else if (motif === "tide") {
+    shapes = `<g transform="translate(${x} ${y}) scale(${w / 400} ${h / 300})">
+      <circle cx="278" cy="96" r="57" fill="${accent}" opacity=".85"/>
+      ${Array.from({length: 18}, (_, i) => `<path d="M-12 ${92+i*10} C100 ${14+i*16} 246 ${264+i*3} 415 ${84+i*12}" stroke="${i%3 ? fg : accent}" stroke-width="${1+i/9}" fill="none" opacity="${0.28+i/28}"/>`).join("")}
+    </g>`;
+  } else if (motif === "sunset") {
     const horizonY = Math.round(y + h * 0.62);
     shapes = `
       <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c1}" fill-opacity="0.28"/>
@@ -433,7 +468,7 @@ function renderSvg(
     : renderProceduralVisual(
         spec,
         spec.layout === "hero"
-          ? { x: 0, y: 0, w: W, h: H, rx: 28 }
+          ? { x: 0, y: 0, w: W, h: Math.max(120, titleY - 84), rx: 28 }
           : spec.layout === "split"
             ? { x: splitX, y: 44, w: splitW, h: H - 170, rx: 26 }
             : spec.layout === "ticket"
@@ -448,7 +483,9 @@ function renderSvg(
   const isSplit = spec.layout === "split";
   const isGrid = spec.layout === "grid";
 
-  const subY = titleY + 52;
+  const detail = detailLines(spec.sub, textWidth, compact ? 22 : 26, ctaY - titleY);
+  const subY = titleY + (detail.lines.length > 1 ? 36 : 52);
+  const lastSubY = subY + (detail.lines.length - 1) * detail.step;
   const fit = fitLine;
   const heading = titleLines(
     spec.title || "",
@@ -457,7 +494,10 @@ function renderSvg(
     titleY - top,
   );
   const titleSize = heading.size;
-  const subSize = fit(spec.sub, textWidth, compact ? 22 : 26, 500);
+  const subSize = detail.size;
+  const subMarkup = detail.lines.length <= 1 ? safeSub : detail.lines.map((line, i) =>
+    `<tspan x="${titleX}" y="${subY + i * detail.step}">${escXml(line)}</tspan>`,
+  ).join("");
   const textMarkup =
     heading.lines.length === 1
       ? safeTitle
@@ -483,8 +523,8 @@ function renderSvg(
   <rect width="${W}" height="${H}" rx="28" opacity="0.14" fill="url(#texture)" pointer-events="none"/>` : ""}
   ${compact && !isSplit && ctaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${ctaY + 34}" y2="${ctaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
-    spec.image && spec.layout === "hero" && (safeTitle || safeSub)
-      ? `<rect x="36" y="${backingTop}" width="${W - 72}" height="${(safeSub ? subY + 14 : titleY + 20) - backingTop}" rx="16" fill="${bg}"/>`
+    spec.layout === "hero" && (safeTitle || safeSub)
+      ? `<rect x="36" y="${backingTop}" width="${W - 72}" height="${(safeSub ? lastSubY + 14 : titleY + 20) - backingTop}" rx="16" fill="${bg}"/>`
       : ""
   }
   ${
@@ -519,7 +559,7 @@ function renderSvg(
   }
   ${
     safeSub
-      ? `<text data-layer="sub" text-anchor="${anchor}" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${safeSub}</text>`
+      ? `<text data-layer="sub" xml:space="preserve" aria-label="${safeSub}" text-anchor="${anchor}" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${subMarkup}</text>`
       : ""
   }
   ${

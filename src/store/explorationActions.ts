@@ -2,6 +2,7 @@ import type { ActionContext, CanvasState } from "./canvasState.ts";
 import {
   branchVariants,
   assignLayoutVariants,
+  applyPosterThemes,
   constrainDirection,
   directionLocks,
   withExplorationSettings,
@@ -22,8 +23,9 @@ import {
 } from "@core/imageTask.ts";
 import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
-import { explorationBrief } from "@core/briefFacts.ts";
+import { explorationBrief, resolvedBriefLocks } from "@core/briefFacts.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
+import { inferSemanticPalette } from "@core/localSemantics.ts";
 import { compileDesignIR } from "@core/designIr.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import {
@@ -154,7 +156,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       const pal = upstream.find((n) => n.kind === "palette");
       const style = upstream.find((n) => n.kind === "style");
       const isVisual = curDir.artwork.mode === "visual" || gen.mode === "visual";
-      const locked = isVisual ? undefined : brief?.lockedFacts;
+      const locked = isVisual ? undefined : resolvedBriefLocks(brief);
 
       const { main, scope, instruction: visualText, requiresSource } = visualPlan(
         gen,
@@ -408,7 +410,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         },
       };
 
-      const nextDir = constrainDirection(gen, proposed, curDir, dirIdx, !aiPick);
+      if (!isVisual && !pal?.colors?.length) {
+        const scheme = inferSemanticPalette([brief?.title, brief?.text, gen.note, gen.avoid && "避免：" + gen.avoid]
+          .filter(Boolean).join("\n"));
+        if (scheme.priority === "explicit") proposed.locks = { ...proposed.locks, posterThemes: scheme.themes };
+      }
+      const nextDir = applyPosterThemes(gen, constrainDirection(gen, proposed, curDir, dirIdx, !aiPick), dirIdx);
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>
@@ -688,7 +695,9 @@ export function createExplorationActions(context: ActionContext): Actions {
         ),
       }));
 
-      if (!automatic || imageErrors.length) {
+      if (!isVisual && inputs.semanticPalette?.notice && !imageErrors.length) {
+        notify(inputs.semanticPalette.notice);
+      } else if (!automatic || imageErrors.length) {
         notify(
           imageErrors.length
             ? `部分方向未完成，未生成的方向保留可用旧稿（${aiError}）`

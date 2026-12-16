@@ -5,6 +5,7 @@ import {
   exportPaletteJson,
   copyArtworkSvg,
 } from "@core/exportImage.ts";
+import { hasSmallPosterDetails } from "@core/posterSvg.ts";
 import { checkExportLockedFacts } from "@core/briefFacts.ts";
 import { buildRecipeFile, downloadRecipeJson } from "@core/recipe.ts";
 import type { CanvasNode } from "@core/types.ts";
@@ -23,26 +24,32 @@ export function createExportActions(context: ActionContext): Actions {
     get, set, notify,
   } = context;
   return {
-    exportNodeImage: async (nodeId, format, index) => {
+    exportNodeImage: async (nodeId, format, index, draft) => {
       const state = get();
-      const node = state.nodes.find((n) => n.id === nodeId);
+      const node = draft ?? state.nodes.find((n) => n.id === nodeId);
       const artwork = node?.artwork || node?.directions?.[index ?? node.keepIdx ?? 0]?.artwork;
       if (!artwork) return notify("当前节点暂无可导出的画面");
 
       const upstream = node ? collectUpstreamNodes(state.nodes, state.edges, node.id) : [];
       const check = checkExportLockedFacts(node, upstream, index);
-      if (check.missing.length > 0 && typeof window !== "undefined") {
+      const tiny = hasSmallPosterDetails(artwork);
+      if ((check.missing.length > 0 || tiny) && typeof window !== "undefined") {
         const detail = check.missing
           .map((m) => `· ${m.label}：应保留「${m.expected}」${m.actual ? `（当前为「${m.actual}」）` : "（当前缺失）"}`)
           .join("\n");
         const { confirmAction } = await import("@/components/ui/ConfirmDialog.tsx");
         const proceed = await confirmAction({
-          title: `导出前核对：${check.draftLabel} 遗漏必留信息`,
-          description: `${detail}\n\n建议先补齐后再导出，避免交付漏字。`,
+          title: "导出前核对 · " + check.draftLabel,
+          description: [
+            detail,
+            tiny && "说明文字因空间不足已缩小至 12 px 以下。建议精简文案或更换版式。",
+            check.missing.length > 0 && "请确认是否保留这些改动。",
+          ].filter(Boolean).join("\n\n"),
           confirmLabel: "仍要导出",
           cancelLabel: "去修改",
         });
         if (!proceed) {
+          if (draft) return;
           state.selectNode(nodeId);
           if (node?.artwork) state.openEditor(nodeId);
           else notify(`已定位到 ${check.draftLabel}，请补齐遗漏的必留信息`);

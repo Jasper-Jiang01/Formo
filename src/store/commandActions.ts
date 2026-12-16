@@ -375,7 +375,7 @@ export function createCommandActions(context: ActionContext): Actions {
         kind: "brief",
         x: maxRight + 80,
         y: 60,
-        width: 260,
+        width: 380,
         title: facts.title || briefSummary(clean),
         text: clean,
         lockedCount: 0,
@@ -388,7 +388,7 @@ export function createCommandActions(context: ActionContext): Actions {
       const genNode: CanvasNode = {
         id: genId,
         kind: "generate",
-        x: maxRight + 400,
+        x: briefNode.x + briefNode.width + 80,
         y: 60,
         width: 668,
         mode: detectedMode,

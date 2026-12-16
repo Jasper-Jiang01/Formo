@@ -4,6 +4,7 @@ import {
   pruneGroupsForNodes,
 } from "@core/canvasGroups.ts";
 import type { CanvasEdge, CanvasGroup, CanvasNode } from "@core/types.ts";
+import { safeRandomUUID } from "@core/uuid.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 
 type Actions = Pick<
@@ -47,7 +48,7 @@ export function createGroupActions(context: ActionContext): Actions {
         nodes,
       );
 
-      const id = `grp-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `grp-${safeRandomUUID().slice(0, 8)}`;
       const name = defaultName?.trim().slice(0, 48) || `分组 ${cleanedGroups.length + 1}`;
       const nextGroup: CanvasGroup = {
         id,
@@ -189,7 +190,7 @@ export function createGroupActions(context: ActionContext): Actions {
         .filter((e) => idMap.has(e.from) && idMap.has(e.to))
         .map((e) => ({ from: idMap.get(e.from)!, to: idMap.get(e.to)! }));
 
-      const newGroupId = `grp-${crypto.randomUUID().slice(0, 8)}`;
+      const newGroupId = `grp-${safeRandomUUID().slice(0, 8)}`;
       const clonedGroup: CanvasGroup = {
         id: newGroupId,
         name: `${target.name} 副本`.slice(0, 48),

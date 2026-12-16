@@ -1,9 +1,11 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Copy, Ellipsis, Pencil, Star, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { ProjectMeta } from "@core/projects.ts";
 import { NODE_ICON_SRC } from "@/components/chrome/NodePreviewCard.tsx";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
+import { loadWorkspaceFromIndexedDb } from "@core/persistence.ts";
+import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
 function formatRelativeTime(ts: number): string {
@@ -37,10 +39,35 @@ const TEMPLATE_COVER: Partial<Record<ProjectMeta["template"], { src: string; cls
 };
 
 function ProjectCover({ project }: { project: ProjectMeta }) {
-  const icon = project.template === "icon-color" ? "palette" : project.nodeCount > 1 ? "generate" : "brief";
+  const tile = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(undefined);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      void loadWorkspaceFromIndexedDb(project.id).then((saved) => {
+        if (!saved || cancelled) return;
+        // Prefer the last edited/mixed result, then the retained direction. Never put raw images in the project index.
+        const result = saved.nodes.slice().reverse().find((n) => n.artwork || n.directions?.length);
+        const art = result?.artwork ?? result?.directions?.[result.keepIdx ?? 0]?.artwork;
+        if (art) {
+          const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
+          setPreview(src);
+        }
+      }).catch(() => {
+        // A missing preview must not prevent opening or recovering the project.
+        if (!cancelled) setPreview(undefined);
+      });
+    }, { rootMargin: "160px" });
+    if (tile.current) observer.observe(tile.current);
+    return () => { cancelled = true; observer.disconnect(); };
+  }, [project.id]);
   const templateCover = TEMPLATE_COVER[project.template];
   return (
     <div
+      ref={tile}
       className={`relative grid h-36 w-full shrink-0 place-items-center overflow-hidden ${
         templateCover ? templateCover.bg : "bg-well"
       }`}
@@ -53,7 +80,10 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
             }
       }
     >
-      {project.template === "poster-demo" ? (
+      {preview ? (
+        <img src={preview} alt={project.name + " 作品预览"}
+          className="h-32 w-[90%] object-contain transition-transform motion-safe:group-hover:scale-105" />
+      ) : project.template === "poster-demo" && project.id === "default" ? (
         <div className="w-[74%] @container">
           <MoonPosters />
         </div>
@@ -67,21 +97,56 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/60 to-transparent" />
         </>
       ) : (
-        <div className="relative grid w-full place-items-center">
-          {project.nodeCount > 1 && (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 320 100"
-              className="absolute top-1/2 w-full -translate-y-1/2 fill-none stroke-ink-2/35"
+        <div className="relative flex h-full w-full items-center justify-center px-5">
+          {/* Subtle node-flow connector behind artboards */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 320 100"
+            className="pointer-events-none absolute top-1/2 w-full -translate-y-1/2 fill-none stroke-ink-2/22"
+          >
+            <path d="M-2 24 C78 24 72 50 132 50 H188 C248 50 242 24 322 24" />
+            <path d="M-2 76 C78 76 72 50 132 50 M188 50 C248 50 242 76 322 76" />
+          </svg>
+          {/* Miniature A / B / D artboard trio reflecting this project */}
+          <div className="relative flex items-end gap-2 transition-transform duration-300 ease-out motion-safe:group-hover:scale-[1.04]">
+            <div className="flex h-[74px] w-[54px] -rotate-3 flex-col justify-between rounded-md border border-white/12 bg-[#16171d] p-1.5 shadow-md">
+              <div className="flex gap-1">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: project.accent }} />
+                <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
+              </div>
+              <div className="space-y-1">
+                <div className="h-1.5 w-7 rounded-xs bg-white/45" />
+                <div className="h-1 w-5 rounded-xs bg-white/20" />
+              </div>
+            </div>
+            <div
+              className="z-10 flex h-[86px] w-[64px] flex-col justify-between rounded-lg border p-2 shadow-xl"
+              style={{
+                borderColor: `color-mix(in srgb, ${project.accent} 55%, rgba(255,255,255,0.16))`,
+                background: `linear-gradient(155deg, color-mix(in srgb, ${project.accent} 28%, #15161b) 0%, #121318 100%)`,
+              }}
             >
-              <path d="M-2 8 C82 8 63 50 135 50 H185 C250 50 230 12 322 12 M-2 92 C82 92 63 50 135 50 M185 50 C250 50 230 88 322 88" />
-            </svg>
-          )}
-          <img
-            alt=""
-            src={NODE_ICON_SRC[icon]}
-            className="relative w-[19%] rounded-[24%] shadow-lg transition-transform motion-safe:group-hover:scale-105"
-          />
+              <span
+                className="inline-block w-fit rounded px-1 py-0.5 text-[7.5px] font-semibold tracking-wider text-white/95"
+                style={{ backgroundColor: project.accent }}
+              >
+                {project.nodeCount > 2 ? "D 稿" : "画布"}
+              </span>
+              <div className="space-y-1">
+                <p className="line-clamp-2 text-[9px] font-semibold leading-tight text-white/92">
+                  {project.name}
+                </p>
+                <div className="h-1 w-8 rounded-full bg-white/25" />
+              </div>
+            </div>
+            <div className="flex h-[74px] w-[54px] rotate-3 flex-col justify-between rounded-md border border-white/12 bg-[#1a1b20] p-1.5 shadow-md">
+              <div className="h-6 w-full rounded-xs bg-white/10" />
+              <div className="space-y-1">
+                <div className="h-1.5 w-8 rounded-xs bg-white/35" />
+                <div className="h-2.5 w-full rounded-xs border border-dashed border-white/20" />
+              </div>
+            </div>
+          </div>
         </div>
       )}
       <span className="absolute bottom-2.5 left-2.5 rounded-md border border-white/10 bg-black/55 px-2 py-0.5 text-[10.5px] text-white/85 backdrop-blur-md">
@@ -277,7 +342,7 @@ export function ProjectTile({
         !editing ? "cursor-pointer" : ""
       }`}
     >
-      <ProjectCover project={project} />
+      <ProjectCover key={project.updatedAt} project={project} />
       <div className="flex items-center justify-between gap-2 px-3.5 py-3">
         {metaBlock}
         {actions}

@@ -7,7 +7,6 @@ import { readImages, appendToBoard, asReference } from "@core/references.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, X } from "lucide-react";
 import { useEffect, useState, type ChangeEvent } from "react";
-import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
 import { NODE_META } from "@core/graph.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
 import { LAYER_LABELS, type LayerKey } from "@core/posterSvg.ts";
@@ -20,6 +19,7 @@ export function NodeEditDialog() {
   const node = useCanvasStore(
     (s) => s.pendingEdit || s.nodes.find((n) => n.id === s.editingNodeId),
   );
+  const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
   const closeEditor = useCanvasStore((s) => s.closeEditor);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const showToast = useCanvasStore((s) => s.showToast);
@@ -135,15 +135,7 @@ export function NodeEditDialog() {
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      void exportArtworkAsPng(
-                        draft.artwork!,
-                        draft.artwork!.title || "formo-design",
-                        2,
-                      )
-                        .then(() => showToast("已导出 2× 高清 PNG 图片"))
-                        .catch((err) => showToast(err.message || "导出失败"))
-                    }
+                    onClick={() => void exportNodeImage(draft.id, "png", undefined, draft)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -151,14 +143,7 @@ export function NodeEditDialog() {
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void exportArtworkAsSvg(
-                        draft.artwork!,
-                        draft.artwork!.title || "formo-design",
-                      )
-                        .then(() => showToast("已导出矢量 SVG 文件"))
-                        .catch((err) => showToast(err.message || "导出失败"))
-                    }
+                    onClick={() => void exportNodeImage(draft.id, "svg", undefined, draft)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-xs font-medium text-ink-2 transition hover:text-white"
                   >
                     导出 SVG
