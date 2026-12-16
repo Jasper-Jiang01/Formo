@@ -169,9 +169,9 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
   if (kind === "mix") {
     return (
       <div className="w-[228px] rounded-xl border border-line-strong bg-surface p-2.5 shadow-xl">
-        <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-pink-300">
+        <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-ink">
           <span>借 A 配色 · 留 B 版式</span>
-          <span className="rounded bg-pink-500/15 px-1.5 py-0.5 text-[9px]">混搭</span>
+          <span className="rounded bg-white/12 px-1.5 py-0.5 text-[9px] text-white">混搭</span>
         </div>
         <div className="grid grid-cols-2 gap-1.5 text-[9.5px] text-ink-2">
           <div className="rounded-md border border-line bg-surface-2 px-2 py-1">版式 · B 票面秩序</div>

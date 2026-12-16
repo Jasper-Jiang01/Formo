@@ -1,4 +1,5 @@
 import { useState, type DragEvent } from "react";
+import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import {
   ExternalLink,
   Globe,
@@ -376,9 +377,14 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
                         title="从资产库移除"
                         aria-label="移除"
                         onClick={() => {
-                          if (window.confirm("从资产库移除？画布上的副本仍保留。")) {
-                            repository.deleteAsset(item.id);
-                          }
+                          void confirmAction({
+                            title: "从资产库移除此项？",
+                            description: "画布上已使用的副本仍会保留。",
+                            confirmLabel: "移除",
+                            destructive: true,
+                          }).then((ok) => {
+                            if (ok) repository.deleteAsset(item.id);
+                          });
                         }}
                         className="grid h-5 w-5 place-items-center rounded-md text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
                       >

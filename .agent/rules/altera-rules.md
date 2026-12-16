@@ -32,6 +32,7 @@ npm run build       # vite build 生产构建必须成功
 ### 3.1 所连即所得（Strict WYSIWYG Data Flow）
 - **严禁跨链偷取数据**：`探索 (generate)` 节点在运行或单版重试时，**只能**通过 `collectUpstreamNodes()` 读取真正沿入边连接且未暂停的上游节点；**严禁**使用 `nodes.find((n) => n.kind === "brief" | "asset")` 从画布其他无关区域兜底偷取节点。
 - **透明展示输入源**：`探索` 节点必须始终在界面上清晰列出当前连入的上游输入源。
+- **混搭最新连入优先（Last-Connected Wins）**：`混搭 (mix)` 节点的维度绑定必须统一经由 `src/core/mixEngine.ts` 的 `mixPicksForNewSource()` / `resolveMixPicks()` 仲裁——连入新来源或编辑已连入色板时立即接管其对应维度（连入探索/编辑不覆盖已连入的 `palette` / `style`），断开时自动回退至最近连入的剩余来源；「换一组」严禁把显式连入的 `palette` / `style` 节点切回上游探索方向。
 
 ### 3.2 节点单一职责（Single Responsibility per Node）
 - 画布采用 **4 核心 + 2 辅助** 精简体系：
@@ -54,6 +55,8 @@ npm run build       # vite build 生产构建必须成功
 - **读图前必须压缩**：发送给 VLM 的图片必须先压缩至 `<= 768px` JPEG，防止大体积 PNG 触发超时或 400 错误。
 - **不信任模型随意输出的 Hex**：色板与强调色必须锚定在 OKLab 取色或色板资产块上，防止国产模型输出脏灰或低对比度色值。
 - **云端防误烧**：纯本地模式下上游变化可自动防抖刷新下游；**开启真实云端模型时，上游连线/勾选变化只标 `待更新 (stale)`，由用户确认后再手动触发生成**，避免频繁误消耗 API。
+- **显式换色禁止附带冲突全彩图**：当显式 `palette` 节点驱动生图或混搭换色且已有主画面时，必须从 `styleImages` 中剔除会强化原图色调的冗余全彩构图参考图，仅传递主画面与目标色卡；单图模型严禁在 Prompt 中残留悬空的 `Image 2` 引用。
+- **旧图状态必须诚实标识**：凡是 `stale: true` 的 AI 生成节点，必须在预览角标与主按钮上明确标注「旧融合图 / 按新配置重新融合」，严禁让旧结果伪装成已应用最新上游改动的新图。
 
 ### 3.5 Local-First 持久化与隐私脱敏
 - 画布状态与技法卡默认持久化至浏览器 **IndexedDB**（`src/core/persistence.ts`，自动降级 localStorage），确保刷新不丢稿。

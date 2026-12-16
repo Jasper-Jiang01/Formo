@@ -462,7 +462,7 @@ test("客户端与独立服务联调，读图和带图规划共用真实任务�
   const { analyzeImageWithVlm, generateDirectionsWithAi } = await import("../src/core/aiClient.ts");
   const image = "data:image/jpeg;base64,/9j/AA==";
   const analysis = { paletteName: "薄雾", layouts: ["大图沉浸"], moodTags: ["柔光"] };
-  const f = await fixture(t, both, (i) => i === 1
+  const f = await fixture(t, { ...both, ALTERA_AGENT_HARNESS: "0" }, (i) => i === 1
     ? Response.json({ choices: [{ message: { content: JSON.stringify(analysis) } }] })
     : ok());
   const client = effectiveConfig("smart", "balanced", {}, f.cap);

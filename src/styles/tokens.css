@@ -29,7 +29,7 @@
   color-scheme: dark;
   /* FLORA Warm Sand Dark Scale */
   --al-canvas: #090908;
-  --al-dot: rgba(253, 248, 236, 0.11);
+  --al-dot: rgba(253, 248, 236, 0.22);
   --al-surface: #191918;
   --al-surface-2: #222221;
   --al-glass: rgba(25, 25, 24, 0.9);

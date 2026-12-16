@@ -21,6 +21,8 @@ import {
   buildMixGenerationSpec,
   collectMixCandidates,
   composeMixedArtwork,
+  mixPicksForNewSource,
+  resolveMixPicks,
   syncMixNodes,
 } from "../src/core/mixEngine.ts";
 import { compileDesignIR } from "../src/core/designIr.ts";
@@ -32,6 +34,7 @@ import type { CanvasEdge, CanvasNode } from "../src/core/types.ts";
 import type { AiConfig } from "../src/core/aiConfig.ts";
 import { MemoryShareStore } from "../server/storage.ts";
 import { createLangfuseTracer, sanitizeForTrace } from "../server/observability.ts";
+import { paletteAdherenceScore } from "../src/core/imageQuality.ts";
 
 test("mediaAssets dehydrates large images to deduplicated media: pointers and rehydrates losslessly", () => {
   clearMediaAssets();
@@ -459,4 +462,246 @@ test("Langfuse tracer stays disabled without keys and sends sanitized ingestion 
   assert.ok(!serialized.includes("XXXXXX"), "raw base64 images must be redacted");
   assert.match(serialized, /\[image:\d+b\]/);
   assert.equal((sanitizeForTrace({ token: "abc" }) as Record<string, unknown>).token, "[redacted]");
+});
+
+test("mix palette transfer isolates layout reference colors, respects multiImageSupported, and marks stale on palette edits", () => {
+  const gen: CanvasNode = {
+    id: 1,
+    kind: "generate",
+    x: 0,
+    y: 0,
+    width: 480,
+    directions: [
+      {
+        id: "A",
+        label: "A",
+        concept: "忠实精炼",
+        rationale: "原构图",
+        artwork: {
+          mode: "visual",
+          layout: "hero",
+          ratio: "1:1",
+          bg: "#211B19",
+          fg: "#F5F7FF",
+          accent: "#D97706",
+          colors: ["#211B19", "#8B4513", "#D97706"],
+          image: "data:image/png;base64,AMBER_A",
+          title: "",
+          sub: "",
+          badge: "",
+          cta: "",
+        },
+      },
+      {
+        id: "B",
+        label: "B",
+        concept: "光影跃迁",
+        rationale: "暖光",
+        artwork: {
+          mode: "visual",
+          layout: "hero",
+          ratio: "1:1",
+          bg: "#2B1B12",
+          fg: "#F5F7FF",
+          accent: "#B45309",
+          colors: ["#2B1B12", "#92400E", "#B45309"],
+          image: "data:image/png;base64,AMBER_B",
+          title: "",
+          sub: "",
+          badge: "",
+          cta: "",
+        },
+      },
+    ],
+  };
+  const pal: CanvasNode = {
+    id: 2,
+    kind: "palette",
+    x: 0,
+    y: 360,
+    width: 300,
+    name: "松林绿",
+    colors: ["#0E231E", "#194C42", "#14B89A", "#7CEAD5", "#E4FCF7"],
+    lockColor: "#14B89A",
+  };
+  const mix: CanvasNode = {
+    id: 3,
+    kind: "mix",
+    x: 560,
+    y: 40,
+    width: 360,
+    mixPicks: {
+      layout: "gen:1:A",
+      palette: "pal:2",
+      image: "gen:1:B",
+    },
+  };
+  const edges: CanvasEdge[] = [
+    { from: 1, to: 3 },
+    { from: 2, to: 3 },
+  ];
+
+  const candidates = collectMixCandidates([gen, pal, mix], edges, 3);
+  const spec = buildMixGenerationSpec(candidates, mix.mixPicks, undefined, {
+    multiImageSupported: true,
+  });
+  assert.equal(spec.sourceImage, "data:image/png;base64,AMBER_B");
+  // When an explicit palette node drives recolor on sourceImage, do NOT send a second conflicting full-color layout photo
+  assert.equal(
+    spec.styleImages.some((s) => s.image === "data:image/png;base64,AMBER_A"),
+    false,
+    "conflicting amber layout photo must not be sent alongside explicit palette recolor",
+  );
+  assert.match(spec.prompt, /HARD COLOR-GRADING OVERRIDE/);
+  assert.ok(
+    !spec.prompt.includes("Transfer the color harmony, lighting"),
+    "layout reference must never be prompted as a color harmony reference when a palette is connected",
+  );
+  assert.match(spec.prompt, /#14B89A/);
+
+  const singleImgSpec = buildMixGenerationSpec(candidates, mix.mixPicks, undefined, {
+    multiImageSupported: false,
+  });
+  assert.equal(singleImgSpec.styleImages.length, 0);
+  assert.ok(
+    !singleImgSpec.prompt.includes("Image 2"),
+    "single-image models must not receive dangling Image 2 references",
+  );
+
+  // Editing colors inside the connected palette (without changing its name/reason) must mark an AI-fused mix stale
+  const aiFusedMix: CanvasNode = {
+    ...mix,
+    status: "ready",
+    stale: false,
+    reason: spec.reason,
+    artwork: {
+      ...spec.fallbackArtwork!,
+      image: "data:image/png;base64,FUSED_GREEN",
+      isAiGeneratedImage: true,
+    },
+  };
+  const editedPal: CanvasNode = {
+    ...pal,
+    colors: ["#101828", "#1D4ED8", "#3B82F6", "#93C5FD", "#EFF6FF"],
+    lockColor: "#3B82F6",
+  };
+  const synced = syncMixNodes([gen, editedPal, aiFusedMix], edges);
+  const updatedMix = synced.find((n) => n.id === 3)!;
+  assert.equal(updatedMix.stale, true);
+  assert.equal(updatedMix.artwork?.image, "data:image/png;base64,FUSED_GREEN");
+});
+
+test("mix follows last-connected-wins for new sources and falls back to newest remaining source", () => {
+  const palOld: CanvasNode = {
+    id: 10,
+    kind: "palette",
+    x: 0,
+    y: 0,
+    width: 260,
+    name: "旧色板",
+    colors: ["#111111", "#222222", "#FF0000"],
+    lockColor: "#FF0000",
+  };
+  const palNew: CanvasNode = {
+    id: 11,
+    kind: "palette",
+    x: 0,
+    y: 200,
+    width: 260,
+    name: "松林绿",
+    colors: ["#0E231E", "#194C42", "#14B89A"],
+    lockColor: "#14B89A",
+  };
+  const editNode: CanvasNode = {
+    id: 12,
+    kind: "edit",
+    x: 0,
+    y: 400,
+    width: 300,
+    artwork: {
+      mode: "visual",
+      layout: "hero",
+      ratio: "1:1",
+      bg: "#211B19",
+      fg: "#FFFFFF",
+      accent: "#D97706",
+      colors: ["#211B19", "#D97706"],
+      image: "data:image/png;base64,EDIT_IMG",
+      title: "",
+      sub: "",
+      badge: "",
+      cta: "",
+    },
+  };
+  const mix: CanvasNode = { id: 20, kind: "mix", x: 400, y: 100, width: 360 };
+  const edges: CanvasEdge[] = [
+    { from: 10, to: 20 },
+    { from: 11, to: 20 },
+    { from: 12, to: 20 },
+  ];
+
+  // Connecting palNew overrides palOld; connecting editNode updates layout+image while preserving palNew
+  const picksAfterPal = mixPicksForNewSource(palNew, { palette: "pal:10" });
+  assert.equal(picksAfterPal?.palette, "pal:11");
+  const picksAfterEdit = mixPicksForNewSource(editNode, picksAfterPal ?? undefined);
+  assert.equal(picksAfterEdit?.palette, "pal:11");
+  assert.equal(picksAfterEdit?.layout, "edit:12");
+  assert.equal(picksAfterEdit?.image, "edit:12");
+
+  // Without explicit picks, resolveMixPicks picks the most recently connected palette (palNew)
+  const candidates = collectMixCandidates([palOld, palNew, editNode, mix], edges, 20);
+  const resolved = resolveMixPicks(candidates);
+  assert.equal(resolved.palette, "pal:11");
+  assert.equal(resolved.layout, "edit:12");
+
+  // Unified inputSignature detects note & image changes and auto-clears stale when reverted
+  const spec = buildMixGenerationSpec(candidates, { palette: "pal:11", layout: "edit:12", image: "edit:12" }, "冷绿质感");
+  const fusedMix: CanvasNode = {
+    ...mix,
+    mixPicks: { palette: "pal:11", layout: "edit:12", image: "edit:12" },
+    note: "冷绿质感",
+    status: "ready",
+    stale: false,
+    reason: spec.reason,
+    lastRunInputSignature: spec.inputSignature,
+    artwork: {
+      ...spec.fallbackArtwork!,
+      image: "data:image/png;base64,FUSED_RESULT",
+      isAiGeneratedImage: true,
+    },
+  };
+  const editedNoteMix: CanvasNode = { ...fusedMix, note: "改为极简白底" };
+  const afterNoteChange = syncMixNodes([palOld, palNew, editNode, editedNoteMix], edges).find((n) => n.id === 20)!;
+  assert.equal(afterNoteChange.stale, true, "changing mix note must mark AI-fused mix stale via inputSignature");
+
+  const revertedNoteMix: CanvasNode = { ...afterNoteChange, note: "冷绿质感" };
+  const afterRevert = syncMixNodes([palOld, palNew, editNode, revertedNoteMix], edges).find((n) => n.id === 20)!;
+  assert.equal(afterRevert.stale, false, "reverting to exact lastRunInputSignature must clear stale");
+});
+
+test("paletteAdherenceScore accurately scores matching vs mismatched target palettes in OKLab", () => {
+  const pinePalette = ["#0E231E", "#194C42", "#14B89A", "#7CEAD5", "#E4FCF7"];
+  // 16x16 image filled with emerald teal (#14B89A -> RGB 20, 184, 154)
+  const matching = new Uint8ClampedArray(16 * 16 * 4);
+  for (let i = 0; i < matching.length; i += 4) {
+    matching[i] = 20;
+    matching[i + 1] = 184;
+    matching[i + 2] = 154;
+    matching[i + 3] = 255;
+  }
+  const good = paletteAdherenceScore(matching, pinePalette);
+  assert.equal(good.score, 100);
+  assert.ok(good.meanDistance < 0.05);
+
+  // 16x16 image filled with warm amber brown (#C2590A -> RGB 194, 89, 10)
+  const mismatched = new Uint8ClampedArray(16 * 16 * 4);
+  for (let i = 0; i < mismatched.length; i += 4) {
+    mismatched[i] = 194;
+    mismatched[i + 1] = 89;
+    mismatched[i + 2] = 10;
+    mismatched[i + 3] = 255;
+  }
+  const bad = paletteAdherenceScore(mismatched, pinePalette);
+  assert.equal(bad.score, 0);
+  assert.ok(bad.meanDistance > 0.25);
 });

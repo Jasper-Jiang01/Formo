@@ -58,6 +58,10 @@ export type DirectionInput = Omit<
 > & {
   mode?: DirectionTask["mode"];
   references?: DirectionTask["references"];
+  paletteColors?: string[];
+  lockedColorIndices?: number[];
+  paletteOverride?: boolean;
+  designIrSummary?: string;
 };
 
 function developerDirectionPayload(input: DirectionTask, model: string) {
@@ -174,15 +178,19 @@ export async function generateDirectionsWithAi(
         })),
       ),
     };
-    // 均衡/高质量档位（服务端宣告支持 agentPlan 且未锁定 vision 读图任务）静默启用 Pi Agent Harness，
-    // 用户无感；若未提交最终方案（如触达 maxSteps），自动回退单次规划接口。
+    // 均衡/高质量档位（服务端宣告支持 agentPlan）静默启用 Pi Agent Harness；
+    // 无参考图走 plan 候选，1-3 张参考图（含色卡/情绪板）走 vision 多模态候选；
+    // 若未提交最终方案（如触达 maxSteps），自动回退单次规划接口。
+    const hasAgentRefs = request.references.length > 0;
+    const canUseAgentRefs =
+      !hasAgentRefs ||
+      (request.references.length <= 3 && Boolean(cfg.platform?.routes.vision));
     if (
       cfg.platform &&
       cfg.platform.agentPlan &&
       cfg.platform.quality !== "fast" &&
-      cfg.platform.planTask !== "vision" &&
-      refs.length === 0 &&
-      cfg.platform.routes.plan
+      canUseAgentRefs &&
+      (hasAgentRefs ? cfg.platform.routes.vision : cfg.platform.routes.plan)
     ) {
       const lockedList =
         request.mode === "poster" && request.lockedFacts
@@ -198,9 +206,15 @@ export async function generateDirectionsWithAi(
             .filter(Boolean)
             .join(" · "),
           directionCount: count,
+          paletteColors: input.paletteColors,
+          lockedColorIndices: input.lockedColorIndices,
+          paletteOverride: input.paletteOverride,
+          designIrSummary: input.designIrSummary,
+          allowedLayouts: request.allowedLayouts,
           lockedFacts: lockedList,
           moodTags: request.moodTags,
-          hasReferenceImage: false,
+          hasReferenceImage: hasAgentRefs,
+          references: hasAgentRefs ? request.references : undefined,
           maxSteps: 3,
         },
         signal,

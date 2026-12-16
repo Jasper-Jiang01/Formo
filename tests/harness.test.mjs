@@ -448,3 +448,148 @@ test("Pi Harness: 支持多模态参考图输入、Ark 关闭思考链与末轮�
     ),
   );
 });
+
+test("Pi Harness: 支持单版换版 (directionCount=1)、Design IR 显式色板锁定与 allowedLayouts 强约束", async () => {
+  const result = await runDesignHarness({
+    candidate: mockCandidate,
+    input: {
+      mode: "poster",
+      briefText: "单独换一版，保持模块网格与品牌薄荷色板",
+      directionCount: 1,
+      allowedLayouts: ["grid"],
+      paletteColors: ["#0F172A", "#10B981", "#ECFDF5"],
+      paletteOverride: true,
+      designIrSummary: "配色 · 薄荷品牌 覆盖 参考 · 主图（独立配色节点优先于参考图自动取色）",
+      lockedFacts: ["春季新品发布"],
+    },
+    streamFn: scriptedStream([
+      makeAssistantMessage([
+        {
+          type: "toolCall",
+          id: "c_single_1",
+          name: "commit_design_plan",
+          arguments: {
+            summary: "单版换版",
+            directions: [
+              {
+                concept: "越界试探",
+                rationale: "尝试漂移到未允许的 hero 版式与红色色板",
+                layout: "hero",
+                editTarget: "full",
+                palette: ["#FF0000", "#000000"],
+                prompt: "red hero poster",
+                title: "春季新品发布",
+              },
+            ],
+          },
+        },
+      ]),
+    ]),
+  });
+
+  assert.equal(result.plan?.directions.length, 1);
+  // allowedLayouts 强约束：hero 被强制收敛为 grid
+  assert.equal(result.plan?.directions[0].layout, "grid");
+  // Design IR 显式色板覆盖：漂移色板被锚定回锁定色板
+  assert.deepEqual(result.plan?.directions[0].palette, ["#0F172A", "#10B981", "#ECFDF5"]);
+});
+
+test("客户端 generateDirectionsWithAi 带参考图时走 /api/v1/agent/plan (vision) 并向 Langfuse 上报 trace", async (t) => {
+  const { generateDirectionsWithAi } = await import("../src/core/aiClient.ts");
+  const { effectiveConfig } = await import("../src/core/platform.ts");
+  const langfusePayloads = [];
+  const env = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    OPENROUTER_API_KEY: "or-test-only",
+    LANGFUSE_PUBLIC_KEY: "pk-test",
+    LANGFUSE_SECRET_KEY: "sk-test",
+    LANGFUSE_BASE_URL: "https://langfuse.example.test",
+  };
+  const transport = async (url, init) => {
+    if (String(url).includes("langfuse.example.test")) {
+      langfusePayloads.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response("{}", { status: 200 });
+    }
+    throw new Error("unexpected upstream transport call: " + url);
+  };
+  const agentStreamFn = scriptedStream([
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "c_mm_1",
+        name: "commit_design_plan",
+        arguments: {
+          summary: "多模态参考图规划 2 个方向",
+          directions: [
+            {
+              concept: "色卡换色",
+              rationale: "遵循色卡参考图重绘氛围",
+              layout: "grid",
+              editTarget: "full",
+              palette: ["#111827", "#10B981"],
+              prompt: "apply mint palette from swatch card",
+            },
+            {
+              concept: "极简留白",
+              rationale: "增强主视觉呼吸感",
+              layout: "grid",
+              editTarget: "full",
+              palette: ["#111827", "#10B981"],
+              prompt: "minimalist composition with mint accent",
+            },
+          ],
+        },
+      },
+    ]),
+  ]);
+
+  const server = createAiServer(env, { file: ":memory:", agentStreamFn, transport });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const capRes = await fetch(origin + "/api/v1/capabilities", { headers: { origin } });
+  const cookie = capRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const cap = await capRes.json();
+  const cfg = effectiveConfig("smart", "balanced", {}, cap);
+
+  const direct = globalThis.fetch;
+  const calledPaths = [];
+  t.mock.method(globalThis, "fetch", (path, init) => {
+    calledPaths.push(String(path));
+    return direct(origin + String(path), {
+      ...init,
+      headers: { ...init?.headers, origin, cookie },
+    });
+  });
+
+  const outcome = await generateDirectionsWithAi(
+    {
+      mode: "visual",
+      briefTitle: "无字视觉探索",
+      briefText: "按色卡调整画面氛围",
+      paletteName: "薄荷品牌",
+      paletteColors: ["#111827", "#10B981"],
+      paletteOverride: true,
+      allowedLayouts: ["grid"],
+      moodTags: ["清新"],
+      references: [{ image: "data:image/jpeg;base64,/9j/AA==", scope: "调色板色卡" }],
+    },
+    2,
+    cfg,
+  );
+  assert.deepEqual(calledPaths, ["/api/v1/agent/plan"]);
+  assert.equal(outcome.error, undefined);
+  assert.equal(outcome.data?.length, 2);
+  // 等待异步 Langfuse 上报完成
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(langfusePayloads.length, 1);
+  const traceEvent = langfusePayloads[0].batch[0].body;
+  assert.ok(traceEvent.tags.includes("multimodal"));
+  assert.ok(traceEvent.tags.includes("palette_override"));
+  assert.equal(traceEvent.output.toolCalls, 1);
+  assert.ok(Array.isArray(traceEvent.output.trace) && traceEvent.output.trace.length >= 2);
+});

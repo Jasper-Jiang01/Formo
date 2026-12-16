@@ -17,12 +17,13 @@ import {
   adaptImagePayload,
   buildOpenRouterImagePayload,
 } from "../src/core/ai/providerAdapters.ts";
+import { createDesignTools } from "../server/harness/tools.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const suitePath = path.resolve(__dirname, "../evals/golden-cases.json");
 const suite = JSON.parse(readFileSync(suitePath, "utf8"));
 
-function runCase(c) {
+async function runCase(c) {
   const { category, input, expect } = c;
   const failures = [];
   const check = (cond, msg) => {
@@ -111,12 +112,40 @@ function runCase(c) {
       const parts = res.messages?.[0]?.content;
       check(Array.isArray(parts) && parts.length === expect.contentParts, `contentParts=${parts?.length}`);
     }
+  } else if (category === "harness") {
+    let committed;
+    const tools = createDesignTools({
+      mode: input.mode,
+      lockedFacts: input.lockedFacts ?? [],
+      allowedLayouts: input.allowedLayouts,
+      paletteColors: input.paletteColors,
+      paletteOverride: input.paletteOverride,
+      onCommit: (plan) => {
+        committed = plan;
+      },
+    });
+    const commitTool = tools.find((t) => t.name === "commit_design_plan");
+    await commitTool.execute("golden_eval", {
+      summary: "golden",
+      directions: input.directions,
+    });
+    const first = committed?.directions?.[0];
+    if (expect.count !== undefined)
+      check(committed?.directions?.length === expect.count, `count=${committed?.directions?.length}`);
+    if (expect.forbidTitle) check(first?.title === undefined, `title leaked: ${first?.title}`);
+    if (expect.forbidCta) check(first?.cta === undefined, `cta leaked: ${first?.cta}`);
+    if (expect.layout !== undefined)
+      check(first?.layout === expect.layout, `layout=${first?.layout}, expected ${expect.layout}`);
+    if (expect.firstColor !== undefined)
+      check(first?.palette?.[0] === expect.firstColor, `firstColor=${first?.palette?.[0]}`);
+    if (expect.secondColor !== undefined)
+      check(first?.palette?.[1] === expect.secondColor, `secondColor=${first?.palette?.[1]}`);
   }
 
   return { id: c.id, category, name: c.name, ok: failures.length === 0, failures };
 }
 
-const results = suite.cases.map(runCase);
+const results = await Promise.all(suite.cases.map(runCase));
 const byCat = new Map();
 for (const r of results) {
   const stat = byCat.get(r.category) ?? { pass: 0, total: 0 };

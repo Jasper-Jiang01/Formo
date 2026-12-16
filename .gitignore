@@ -26,6 +26,8 @@ docs/03-*.md
 node_modules/
 coverage/
 dist/
+playwright-report/
+test-results/
 *.tsbuildinfo
 .vscode/
 .idea/

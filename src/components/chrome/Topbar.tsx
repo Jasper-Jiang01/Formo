@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { qualityNames, modeNames } from "@core/platform.ts";
+import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowLeft,
@@ -65,8 +66,14 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
   const resetExample = useCanvasStore((s) => s.resetExample);
 
   const confirmReset = () => {
-    if (window.confirm("将当前画布替换为示例？未导出的内容仅能在本次会话中撤销恢复。"))
-      resetExample();
+    void confirmAction({
+      title: "替换为示例画布？",
+      description: "未导出的内容仅能在本次会话中通过撤销恢复。",
+      confirmLabel: "替换画布",
+      destructive: true,
+    }).then((ok) => {
+      if (ok) resetExample();
+    });
   };
 
   const handleExportFormat = (format: "png" | "svg" | "copy") => {

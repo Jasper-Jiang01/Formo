@@ -21,6 +21,7 @@ import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { AlteraLogoLoader } from "@/components/ui/AlteraLogoLoader.tsx";
+import { ConfirmDialogHost } from "@/components/ui/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
 
@@ -439,57 +440,60 @@ export function App() {
     route.view === "canvas" ? projects.find((p) => p.id === route.projectId) : undefined;
 
   return (
-    <ErrorBoundary>
-      <MotionConfig reducedMotion="user">
-        <LazyMotion features={domAnimation}>
-          <RadixTooltip.Provider>
-            {route.view === "fork" ? (
-              <AlteraLogoLoader
-                title="正在 Fork 灵感思考轨迹"
-                subtitle="自动脱敏原图与私密文案，正在构建可复用节点骨架…"
-                error={forkError || null}
-                onRetry={() => navigate({ view: "workspace" })}
-                retryLabel="返回工作台"
-              />
-            ) : route.view === "auth" ? (
-              <Suspense fallback={<AlteraLogoLoader title="账号登录" subtitle="正在加载登录页…" />}>
-                <AuthPage
-                  onSuccess={(signedInUser) => {
-                    setUser(signedInUser);
-                    navigate({ view: "workspace" });
-                  }}
-                  onContinueLocal={() => navigate({ view: "workspace" })}
+    <>
+      <ErrorBoundary>
+        <MotionConfig reducedMotion="user">
+          <LazyMotion features={domAnimation}>
+            <RadixTooltip.Provider>
+              {route.view === "fork" ? (
+                <AlteraLogoLoader
+                  title="正在 Fork 灵感思考轨迹"
+                  subtitle="自动脱敏原图与私密文案，正在构建可复用节点骨架…"
+                  error={forkError || null}
+                  onRetry={() => navigate({ view: "workspace" })}
+                  retryLabel="返回工作台"
                 />
-              </Suspense>
-            ) : route.view === "workspace" ? (
-              <Suspense fallback={<AlteraLogoLoader title="设计工作台" subtitle="正在准备项目列表…" />}>
-                <WorkspaceHome
-                  projects={projects}
-                  user={user}
-                  onOpenProject={handleOpenProject}
-                  onCreateProject={handleCreateProject}
-                  onRenameProject={handleRenameProject}
-                  onDuplicateProject={handleDuplicateProject}
-                  onDeleteProject={handleDeleteProject}
-                  onOpenAuth={() => navigate({ view: "auth" })}
-                  onSignOut={handleSignOut}
-                />
-              </Suspense>
-            ) : (
-              <ReactFlowProvider>
-                <WorkspaceShell
-                  projectId={route.projectId}
-                  projectFallbackName={activeMeta?.name}
-                  user={user}
-                  onBackToWorkspace={handleBackToWorkspace}
-                  onOpenAuth={() => navigate({ view: "auth" })}
-                  onSignOut={() => void handleSignOut()}
-                />
-              </ReactFlowProvider>
-            )}
-          </RadixTooltip.Provider>
-        </LazyMotion>
-      </MotionConfig>
-    </ErrorBoundary>
+              ) : route.view === "auth" ? (
+                <Suspense fallback={<AlteraLogoLoader title="账号登录" subtitle="正在加载登录页…" />}>
+                  <AuthPage
+                    onSuccess={(signedInUser) => {
+                      setUser(signedInUser);
+                      navigate({ view: "workspace" });
+                    }}
+                    onContinueLocal={() => navigate({ view: "workspace" })}
+                  />
+                </Suspense>
+              ) : route.view === "workspace" ? (
+                <Suspense fallback={<AlteraLogoLoader title="设计工作台" subtitle="正在准备项目列表…" />}>
+                  <WorkspaceHome
+                    projects={projects}
+                    user={user}
+                    onOpenProject={handleOpenProject}
+                    onCreateProject={handleCreateProject}
+                    onRenameProject={handleRenameProject}
+                    onDuplicateProject={handleDuplicateProject}
+                    onDeleteProject={handleDeleteProject}
+                    onOpenAuth={() => navigate({ view: "auth" })}
+                    onSignOut={handleSignOut}
+                  />
+                </Suspense>
+              ) : (
+                <ReactFlowProvider>
+                  <WorkspaceShell
+                    projectId={route.projectId}
+                    projectFallbackName={activeMeta?.name}
+                    user={user}
+                    onBackToWorkspace={handleBackToWorkspace}
+                    onOpenAuth={() => navigate({ view: "auth" })}
+                    onSignOut={() => void handleSignOut()}
+                  />
+                </ReactFlowProvider>
+              )}
+            </RadixTooltip.Provider>
+          </LazyMotion>
+        </MotionConfig>
+      </ErrorBoundary>
+      <ConfirmDialogHost />
+    </>
   );
 }

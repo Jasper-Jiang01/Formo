@@ -33,6 +33,10 @@ export interface CommittedDesignPlan {
 export interface DesignToolRuntime {
   mode: HarnessMode;
   lockedFacts: string[];
+  allowedLayouts?: LayoutKind[];
+  paletteColors?: string[];
+  paletteOverride?: boolean;
+  directionCount?: number;
   onCommit: (plan: CommittedDesignPlan) => void;
 }
 
@@ -85,7 +89,7 @@ const DirectionItemSchema = Type.Object({
 
 const CommitPlanParams = Type.Object({
   summary: Type.String({ description: "一句话总结本次发散策略" }),
-  directions: Type.Array(DirectionItemSchema, { minItems: 2, maxItems: 4 }),
+  directions: Type.Array(DirectionItemSchema, { minItems: 1, maxItems: 12 }),
 });
 
 function detectEditTarget(text: string): EditTarget {
@@ -111,6 +115,12 @@ export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] 
         editTarget,
         forbidTextOverlay: runtime.mode === "visual",
         lockedFacts: runtime.mode === "poster" ? runtime.lockedFacts : [],
+        allowedLayouts: runtime.allowedLayouts?.length ? runtime.allowedLayouts : undefined,
+        paletteOverride: Boolean(runtime.paletteOverride),
+        lockedPalette:
+          runtime.paletteOverride && runtime.paletteColors?.length
+            ? runtime.paletteColors
+            : undefined,
         hasReferenceImage: params.hasReferenceImage,
         guidance:
           runtime.mode === "visual"
@@ -194,19 +204,36 @@ export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] 
     name: "commit_design_plan",
     label: "提交探索方案",
     description:
-      "提交最终的 2-4 个差异化设计探索方向并结束本轮规划。调用后将立即结束 Agent 循环。",
+      "提交最终的 1-12 个差异化设计探索方向并结束本轮规划。调用后将立即结束 Agent 循环。",
     parameters: CommitPlanParams,
     async execute(_toolCallId, params: Static<typeof CommitPlanParams>) {
-      const sanitized: CommittedDirection[] = params.directions.map((d) => {
+      const allowedLayouts = runtime.allowedLayouts?.length ? runtime.allowedLayouts : undefined;
+      const overridePalette =
+        runtime.paletteOverride && runtime.paletteColors?.length
+          ? runtime.paletteColors
+              .map((c) => normalizeHex(c))
+              .filter((c): c is string => Boolean(c))
+          : [];
+      const sanitized: CommittedDirection[] = params.directions.map((d, idx) => {
         const cleanPalette = d.palette
           .map((c) => normalizeHex(c))
           .filter((c): c is string => Boolean(c));
+        const layout =
+          allowedLayouts && !allowedLayouts.includes(d.layout)
+            ? allowedLayouts[idx % allowedLayouts.length]!
+            : d.layout;
+        const palette =
+          overridePalette.length >= 2
+            ? overridePalette
+            : cleanPalette.length >= 2
+              ? cleanPalette
+              : ["#161615", "#7658F4"];
         const base: CommittedDirection = {
           concept: d.concept.trim(),
           rationale: d.rationale.trim(),
-          layout: d.layout,
+          layout,
           editTarget: d.editTarget,
-          palette: cleanPalette.length >= 2 ? cleanPalette : ["#161615", "#7658F4"],
+          palette,
           prompt: d.prompt.trim(),
         };
         // 模式隔离硬约束：visual 模式严禁附带任何海报文字字段

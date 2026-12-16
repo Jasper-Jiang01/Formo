@@ -24,6 +24,7 @@ import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
+import { compileDesignIR } from "@core/designIr.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import {
   allowedLayouts,
@@ -237,6 +238,16 @@ export function createExplorationActions(context: ActionContext): Actions {
       );
       if (aiConfig.enabled && !skipRetryPlanner) {
         notify(`正在为方向 ${curDir.label} 单独换一版…`);
+        const retryIr = compileDesignIR(upstream, { isVisual, brief });
+        const retryLockedColorIndices =
+          retryIr.palette?.accent && retryIr.palette.colors.length
+            ? [retryIr.palette.colors.indexOf(retryIr.palette.accent)].filter((idx) => idx >= 0)
+            : undefined;
+        const retryDesignIrSummary = retryIr.overrides.length
+          ? retryIr.overrides
+              .map((o) => `${o.winner} 覆盖 ${o.overridden.join("、")}（${o.reason}）`)
+              .join("；")
+          : undefined;
         const outcome = await client!.generateDirectionsWithAi(
           {
             mode: isVisual ? "visual" : "poster",
@@ -260,7 +271,11 @@ export function createExplorationActions(context: ActionContext): Actions {
                   gen,
                 ),
             moodTags: [...(style?.tags || []), ...retryPlan.moods],
-            paletteName: pal?.name || "定制色系",
+            paletteName: retryIr.palette?.name || pal?.name || "定制色系",
+            paletteColors: retryIr.palette?.colors,
+            lockedColorIndices: retryLockedColorIndices?.length ? retryLockedColorIndices : undefined,
+            paletteOverride: retryIr.palette?.explicitOverride,
+            designIrSummary: retryDesignIrSummary,
             lockedFacts: locked,
           },
           1,
@@ -777,9 +792,17 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
       if (signal.aborted) return;
 
-      const styleRefs = approvedPhotos.filter((p) => p.image !== spec.sourceImage);
+      const multiImageSupported = client.supportsMultiImageInput(aiConfig);
+      const finalSpec = multiImageSupported
+        ? spec
+        : buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
+            multiImageSupported: false,
+          });
+      const styleRefs = multiImageSupported
+        ? approvedPhotos.filter((p) => p.image !== spec.sourceImage)
+        : [];
       const imageRes = await client.generateImageWithAi(
-        spec.prompt,
+        finalSpec.prompt,
         aiConfig,
         spec.sourceImage,
         signal,
@@ -827,6 +850,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                 ...n,
                 artwork: fusedArtwork,
                 reason: spec.reason,
+                lastRunInputSignature: spec.inputSignature,
                 status: "ready",
                 stale: false,
                 runMessage: undefined,

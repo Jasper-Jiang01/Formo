@@ -512,13 +512,34 @@ export function createPlatform(
               )),
           "参考图格式无效或数量超限",
         );
+        valid(
+          !agentReq.input.allowedLayouts ||
+            (Array.isArray(agentReq.input.allowedLayouts) &&
+              agentReq.input.allowedLayouts.length >= 1 &&
+              agentReq.input.allowedLayouts.length <= 4 &&
+              agentReq.input.allowedLayouts.every((l) =>
+                ["hero", "ticket", "split", "grid"].includes(l),
+              )),
+          "版式约束参数无效",
+        );
+        valid(
+          !agentReq.input.paletteColors ||
+            (Array.isArray(agentReq.input.paletteColors) &&
+              agentReq.input.paletteColors.length <= 8 &&
+              agentReq.input.paletteColors.every((c) => typeof c === "string" && c.length <= 32)),
+          "色板参数无效",
+        );
+        valid(
+          !agentReq.input.designIrSummary || isText(agentReq.input.designIrSummary, 600),
+          "设计仲裁摘要过长",
+        );
         const { requestId: id, version, quality, input } = agentReq;
         const plan = plans.get(version);
-        if (
-          !plan ||
-          !Object.hasOwn(catalog, quality) ||
-          catalog[quality].plan?.version !== version
-        )
+        const hasRefs = Boolean(input.references?.length);
+        const expectedVersion = hasRefs
+          ? catalog[quality]?.vision?.version ?? catalog[quality]?.plan?.version
+          : catalog[quality]?.plan?.version;
+        if (!plan || !Object.hasOwn(catalog, quality) || expectedVersion !== version)
           throw new Rejected(409, "平台能力已变化，请刷新后重试");
         if (!tierAllowsQuality(tierId, quality)) {
           throw new Rejected(
@@ -539,7 +560,7 @@ export function createPlatform(
         const record: Reservation = {
           id,
           user,
-          task: "plan",
+          task: hasRefs ? "vision" : "plan",
           hash: createHash("sha256").update(agentBytes).digest("hex"),
           units: maxUnits,
           upper: maxUnits,
@@ -607,8 +628,32 @@ export function createPlatform(
             status: agentStatus,
             latencyMs: Date.now() - agentStart,
             units: charge,
-            input: { mode: input.mode, briefText: input.briefText, directionCount: input.directionCount },
-            output: { turns: result.turns, directions: result.plan?.directions?.length ?? 0 },
+            tags: [
+              ...(result.stoppedByLimit ? ["stopped_by_limit"] : []),
+              ...(hasRefs ? ["multimodal"] : []),
+              ...(input.paletteOverride ? ["palette_override"] : []),
+            ],
+            input: {
+              mode: input.mode,
+              briefText: input.briefText,
+              directionCount: input.directionCount,
+              allowedLayouts: input.allowedLayouts,
+              paletteOverride: Boolean(input.paletteOverride),
+              referenceCount: input.references?.length ?? 0,
+            },
+            output: {
+              turns: result.turns,
+              toolCalls: result.toolCalls,
+              stoppedByLimit: result.stoppedByLimit,
+              directions: result.plan?.directions?.length ?? 0,
+              trace: result.trace.map((t) => ({
+                step: t.step,
+                type: t.type,
+                tool: t.tool,
+                timeMs: t.timeMs,
+                ...(t.detail ? { detail: t.detail } : {}),
+              })),
+            },
           });
           return send(200, {
             requestId: id,

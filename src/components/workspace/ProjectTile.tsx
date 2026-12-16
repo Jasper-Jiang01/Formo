@@ -3,6 +3,7 @@ import { Copy, Ellipsis, Pencil, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { ProjectMeta } from "@core/projects.ts";
 import { NODE_ICON_SRC } from "@/components/chrome/NodePreviewCard.tsx";
+import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
 function formatRelativeTime(ts: number): string {
@@ -180,7 +181,14 @@ export function ProjectTile({
               className={action}
               onClick={() => {
                 setMenu(false);
-                if (window.confirm(`确定删除项目「${project.name}」吗？此操作不可撤销。`)) onDelete();
+                void confirmAction({
+                  title: `删除项目「${project.name}」？`,
+                  description: "此操作不可撤销。",
+                  confirmLabel: "删除项目",
+                  destructive: true,
+                }).then((ok) => {
+                  if (ok) onDelete();
+                });
               }}
             >
               <Trash2 size={14} />

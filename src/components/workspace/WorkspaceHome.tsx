@@ -1,5 +1,6 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as Popover from "@radix-ui/react-popover";
+import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -343,9 +344,14 @@ export function WorkspaceHome({
                       <ContextMenu.Separator className="my-1 h-px bg-line" />
                       <ContextMenu.Item
                         onSelect={() => {
-                          if (window.confirm(`确认删除「${p.name}」吗？此操作无法撤销。`)) {
-                            void onDeleteProject(p.id);
-                          }
+                          void confirmAction({
+                            title: `删除项目「${p.name}」？`,
+                            description: "此操作无法撤销。",
+                            confirmLabel: "删除项目",
+                            destructive: true,
+                          }).then((ok) => {
+                            if (ok) void onDeleteProject(p.id);
+                          });
                         }}
                         className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-rose-400 outline-none transition hover:bg-rose-500/15 data-[highlighted]:bg-rose-500/15"
                       >
@@ -391,7 +397,13 @@ export function WorkspaceHome({
           onClick={
             user
               ? () => {
-                  if (window.confirm("确定退出当前账号吗？")) void onSignOut();
+                  void confirmAction({
+                    title: "退出当前账号？",
+                    description: "本地已保存的画布数据不会丢失。",
+                    confirmLabel: "退出登录",
+                  }).then((ok) => {
+                    if (ok) void onSignOut();
+                  });
                 }
               : onOpenAuth
           }

@@ -539,10 +539,23 @@ export function createReferenceActions(context: ActionContext): Actions {
     updatePaletteColors: (id, patch, toastMsg) => {
       const target = get().nodes.find((n) => n.id === id && n.kind === "palette");
       if (!target) return;
-      set((s) => ({
-        ...pushHistory(),
-        nodes: s.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
-      }));
+      set((s) => {
+        const mixIds = new Set(
+          s.edges
+            .filter((e) => e.from === id && s.nodes.some((n) => n.id === e.to && n.kind === "mix"))
+            .map((e) => e.to),
+        );
+        return {
+          ...pushHistory(),
+          nodes: s.nodes.map((n) =>
+            n.id === id
+              ? { ...n, ...patch }
+              : mixIds.has(n.id)
+                ? { ...n, mixPicks: { ...n.mixPicks, palette: `pal:${id}` } }
+                : n,
+          ),
+        };
+      });
       if (toastMsg) notify(toastMsg);
       scheduleDownstreamExplore([id]);
     },
@@ -558,12 +571,23 @@ export function createReferenceActions(context: ActionContext): Actions {
         target.lockColor && nextColors.includes(target.lockColor.toUpperCase())
           ? target.lockColor.toUpperCase()
           : nextColors[Math.min(2, nextColors.length - 1)] || nextColors[0] || "";
-      set((s) => ({
-        ...pushHistory(),
-        nodes: s.nodes.map((n) =>
-          n.id === id ? { ...n, colors: nextColors, lockColor: nextPrimary } : n,
-        ),
-      }));
+      set((s) => {
+        const mixIds = new Set(
+          s.edges
+            .filter((e) => e.from === id && s.nodes.some((n) => n.id === e.to && n.kind === "mix"))
+            .map((e) => e.to),
+        );
+        return {
+          ...pushHistory(),
+          nodes: s.nodes.map((n) =>
+            n.id === id
+              ? { ...n, colors: nextColors, lockColor: nextPrimary }
+              : mixIds.has(n.id)
+                ? { ...n, mixPicks: { ...n.mixPicks, palette: `pal:${id}` } }
+                : n,
+          ),
+        };
+      });
       notify(locked.length ? `已换一组配色（已保留 ${locked.length} 个锁定色）` : "已换一组配色");
       scheduleDownstreamExplore([id]);
     },
@@ -614,7 +638,7 @@ export function createReferenceActions(context: ActionContext): Actions {
     },
 
     applyPaletteToExplore: (id) => {
-      const { nodes } = get();
+      const { nodes, edges } = get();
       const target = nodes.find((n) => n.id === id && n.kind === "palette");
       if (!target?.colors?.length) {
         notify("请先添加至少一个颜色");
@@ -625,6 +649,21 @@ export function createReferenceActions(context: ActionContext): Actions {
       if (existingEdge) {
         set({ selectedIds: [existingEdge.to] });
         afterQuickConnect(existingEdge.to);
+        return;
+      }
+      const connectedMixIds = edges
+        .filter((e) => e.from === id && nodes.some((n) => n.id === e.to && n.kind === "mix"))
+        .map((e) => e.to);
+      if (connectedMixIds.length > 0) {
+        const mixSet = new Set(connectedMixIds);
+        set((s) => ({
+          ...pushHistory(),
+          nodes: s.nodes.map((n) =>
+            mixSet.has(n.id) ? { ...n, mixPicks: { ...n.mixPicks, palette: `pal:${id}` } } : n,
+          ),
+          selectedIds: [connectedMixIds[0]!],
+        }));
+        notify("已将此色板设为混搭节点的配色来源，请点击「重新融合生成新图」");
         return;
       }
       const genId = Math.max(0, ...nodes.map((n) => n.id)) + 1;

@@ -209,6 +209,8 @@ export interface CanvasNode {
     image?: string;
     copy?: string;
   };
+  /** Fingerprint of the exact upstream inputs used to produce the last AI result. */
+  lastRunInputSignature?: string;
   // Edit
   editLink?: { sourceId?: number; label?: string; version?: number; directionId?: string };
   origins?: Required<CrossMixState>;

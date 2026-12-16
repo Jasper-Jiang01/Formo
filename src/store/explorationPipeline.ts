@@ -28,7 +28,6 @@ import { planLayouts } from "../core/directions.ts";
 import {
   visualPlan,
   visualRequest,
-  treatments,
   imageInstruction,
   isPageRedesignRequest,
   requestedColor,
@@ -119,6 +118,7 @@ export function styleTransferJob(input: {
     qualityOptions: {
       skipOcr: isPageRedesignRequest(instruction),
       styleImages: baseStyleRefs.filter((r) => r.scope !== SWATCH_SCOPE).map((r) => r.image),
+      targetPalette: ir.palette?.explicitOverride ? ir.palette.colors : undefined,
     },
   };
 }
@@ -415,6 +415,19 @@ export async function planDirectionsStage(params: {
     }, 4200),
   ];
   try {
+    const ir = compileDesignIR(inputs.upstream, {
+      isVisual: inputs.isVisual,
+      brief: inputs.brief,
+    });
+    const lockedColorIndices =
+      ir.palette?.accent && ir.palette.colors.length
+        ? [ir.palette.colors.indexOf(ir.palette.accent)].filter((idx) => idx >= 0)
+        : undefined;
+    const designIrSummary = ir.overrides.length
+      ? ir.overrides
+          .map((o) => `${o.winner} 覆盖 ${o.overridden.join("、")}（${o.reason}）`)
+          .join("；")
+      : undefined;
     const aiOutcome = await client.generateDirectionsWithAi(
       {
         mode: inputs.resolvedMode,
@@ -435,7 +448,11 @@ export async function planDirectionsStage(params: {
         moodTags: inputs.style?.strength
           ? [inputs.style.strength, ...inputs.uniqueMoodTags]
           : inputs.uniqueMoodTags,
-        paletteName: inputs.pal?.name || inputs.colorAsset?.analyzedPaletteName || "定制色系",
+        paletteName: ir.palette?.name || inputs.pal?.name || inputs.colorAsset?.analyzedPaletteName || "定制色系",
+        paletteColors: ir.palette?.colors,
+        lockedColorIndices: lockedColorIndices?.length ? lockedColorIndices : undefined,
+        paletteOverride: ir.palette?.explicitOverride,
+        designIrSummary,
         lockedFacts: inputs.locked,
       },
       inputs.count,

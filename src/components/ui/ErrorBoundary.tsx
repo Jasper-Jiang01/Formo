@@ -1,6 +1,7 @@
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { clearWorkspaceInIndexedDb } from "@core/persistence.ts";
+import { confirmAction } from "./ConfirmDialog.tsx";
 
 interface Props {
   children: ReactNode;
@@ -30,7 +31,13 @@ export class ErrorBoundary extends Component<Props, State> {
   };
 
   handleResetAll = async () => {
-    if (!window.confirm("将永久删除当前浏览器中的画布和收藏，确定继续？")) return;
+    const ok = await confirmAction({
+      title: "重置所有本地数据？",
+      description: "将永久删除当前浏览器中的画布和收藏，确定继续？",
+      confirmLabel: "确认清除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await clearWorkspaceInIndexedDb();
     } catch {

@@ -1,5 +1,8 @@
 import { ssim } from "ssim.js";
+import { converter, parse } from "culori";
 import { raster, loadBitmap } from "./pixelEdit.ts";
+
+const toOklab = converter("oklab");
 
 export type QualityReport = {
   ocr: "checked" | "unavailable";
@@ -8,6 +11,7 @@ export type QualityReport = {
   subjectChange?: number;
   backgroundChange?: number;
   structureSimilarity?: number;
+  paletteMatch?: number;
 };
 function thumbnail(image: HTMLImageElement, edge: number) {
   const factor = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
@@ -211,11 +215,54 @@ export function computeStructureSimilarity(
   return Number.isFinite(mssim) ? Math.max(0, Math.min(1, mssim)) : 1;
 }
 
+export function paletteAdherenceScore(
+  sample: Uint8ClampedArray,
+  targetColors: string[],
+): { score: number; meanDistance: number } {
+  const targets = targetColors
+    .map((hex) => {
+      const parsed = parse(hex);
+      return parsed ? toOklab(parsed) : undefined;
+    })
+    .filter((c): c is { mode: "oklab"; l: number; a: number; b: number } =>
+      Boolean(c && Number.isFinite(c.l) && Number.isFinite(c.a) && Number.isFinite(c.b)),
+    );
+  if (!targets.length || sample.length < 4) return { score: 100, meanDistance: 0 };
+
+  let total = 0;
+  let matched = 0;
+  let distSum = 0;
+  // Step by 4 pixels (16 bytes) for <3ms evaluation on 128x128 thumbnails.
+  for (let i = 0; i < sample.length; i += 16) {
+    if (sample[i + 3]! < 128) continue;
+    const lab = toOklab({
+      mode: "rgb",
+      r: sample[i]! / 255,
+      g: sample[i + 1]! / 255,
+      b: sample[i + 2]! / 255,
+    });
+    if (!lab) continue;
+    let best = Infinity;
+    for (const t of targets) {
+      const d = Math.hypot(lab.l - t.l, lab.a - t.a, lab.b - t.b);
+      if (d < best) best = d;
+    }
+    total += 1;
+    distSum += best;
+    if (best <= 0.19) matched += 1;
+  }
+  if (!total) return { score: 100, meanDistance: 0 };
+  return {
+    score: Math.round((matched / total) * 100),
+    meanDistance: Number((distSum / total).toFixed(3)),
+  };
+}
+
 export async function checkQuality(
   output: string,
   source: string | undefined,
   signal: AbortSignal,
-  options?: { skipOcr?: boolean; styleImages?: string[] },
+  options?: { skipOcr?: boolean; styleImages?: string[]; targetPalette?: string[] },
 ): Promise<QualityReport> {
   const report: QualityReport = { ocr: "unavailable", added: 0, warnings: [] };
   const [image, original] = await Promise.all([
@@ -230,6 +277,13 @@ export async function checkQuality(
   const density = flatness(after);
   if (density === "empty") throw new Error("图片完全透明，未生成可用画面");
   if (density === "flat") report.warnings.push("画面接近纯色，请检查主体");
+  if (options?.targetPalette?.length) {
+    const { score } = paletteAdherenceScore(after, options.targetPalette);
+    report.paletteMatch = score;
+    if (score < 35) {
+      report.warnings.push(`成图色系与目标色板偏差较大（匹配度 ${score}%），建议点击重试`);
+    }
+  }
   if (original) {
     const before = sample(original);
     const origDelta = meanPixelDelta(before, after);

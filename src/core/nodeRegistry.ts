@@ -94,7 +94,7 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   mix: {
     kind: "mix",
     label: "混搭",
-    color: "#ec4899",
+    color: "#eeeeec",
     tip: "从多个探索方向按维度（配色 / 版式 / 画面 / 文案）显式合成新稿",
     group: "aux",
     inputs: inputs.mix,

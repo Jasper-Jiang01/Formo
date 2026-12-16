@@ -229,15 +229,21 @@ export async function dispatchPlatformAgentPlan(
     briefText: string;
     directionCount?: number;
     paletteColors?: string[];
+    lockedColorIndices?: number[];
+    paletteOverride?: boolean;
+    designIrSummary?: string;
+    allowedLayouts?: ("hero" | "ticket" | "split" | "grid")[];
     lockedFacts?: string[];
     moodTags?: string[];
     hasReferenceImage?: boolean;
+    references?: { image: string; scope: string }[];
     maxSteps?: number;
   },
   signal?: AbortSignal,
   requestId = crypto.randomUUID(),
 ): Promise<PlatformAgentPlanResult> {
-  const { offer } = quote(p, "plan", 1);
+  const task = input.references?.length && p.routes.vision ? "vision" : "plan";
+  const { offer } = quote(p, task, 1);
   const timeout = AbortSignal.timeout(90000);
   try {
     const res = await fetch("/api/v1/agent/plan", {

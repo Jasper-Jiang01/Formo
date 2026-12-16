@@ -220,11 +220,9 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   }
   const remaining = useCanvasStore((s) => s.service?.usage.available);
   let quoteError = "";
-  let label = model + " · " + cfg.baseUrl;
   if (cfg.platform) {
     try {
       const q = quote(cfg.platform, nativeMask ? "mask" : "edit");
-      label = q.label + " · 余 " + (remaining ?? 0) + " 点";
       if (remaining !== undefined && q.cost > remaining)
         quoteError = "剩余 " + remaining + " 点，本次最多需要 " + q.cost + " 点。";
     } catch (e) {

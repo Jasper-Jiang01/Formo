@@ -1,4 +1,5 @@
 import type { ArtworkSpec, CanvasEdge, CanvasNode } from "./types.ts";
+import { fingerprintParts, imageFingerprint } from "./inputSignature.ts";
 import {
   buildSwatchReference,
   describeHexColor,
@@ -43,6 +44,7 @@ export interface MixGenerationSpec {
   prompt: string;
   reason: string;
   resolved: ResolvedMixPicks;
+  inputSignature: string;
   fallbackArtwork?: ArtworkSpec;
 }
 
@@ -139,18 +141,49 @@ export function collectMixCandidates(
         colors: src.analyzedColors,
         moodTags: src.analyzedMoodTags,
       });
-    } else if (src.kind === "style" && (src.images?.length || src.tags?.length)) {
-      const firstImg = src.images?.[0];
-      result.push({
-        key: `style:${src.id}`,
-        nodeId: src.id,
-        kind: "style",
-        label: `情绪板 · ${src.name || "风格组"}`,
-        shortLabel: src.name || "情绪板",
-        image: firstImg,
-        extraImages: src.images?.slice(0, 3),
-        moodTags: src.tags,
-      });
+    } else if (src.kind === "style") {
+      const memberNodes = nodes.filter(
+        (m) => !m.disabled && m.kind === "asset" && m.groupId === src.id,
+      );
+      const wiredNodes = edges
+        .filter((e) => e.to === src.id)
+        .map((e) => byId.get(e.from))
+        .filter(
+          (m): m is CanvasNode =>
+            Boolean(m && !m.disabled && (m.kind === "asset" || m.kind === "edit")),
+        );
+      const seenImages = new Set<string>();
+      const collectedImages: string[] = [];
+      const addImage = (img?: string) => {
+        if (!img || seenImages.has(img)) return;
+        seenImages.add(img);
+        collectedImages.push(img);
+      };
+      for (const img of src.images ?? []) addImage(img);
+      for (const m of [...memberNodes, ...wiredNodes]) {
+        addImage(m.kind === "edit" ? m.artwork?.image || m.image : m.image);
+      }
+      const moodTags = [
+        ...new Set(
+          [
+            ...(src.tags ?? []),
+            ...memberNodes.flatMap((m) => m.analyzedMoodTags ?? []),
+            ...wiredNodes.flatMap((m) => m.analyzedMoodTags ?? []),
+          ].filter((t) => t.trim()),
+        ),
+      ].slice(0, 6);
+      if (collectedImages.length || moodTags.length) {
+        result.push({
+          key: `style:${src.id}`,
+          nodeId: src.id,
+          kind: "style",
+          label: `情绪板 · ${src.name || "风格组"}`,
+          shortLabel: src.name || "情绪板",
+          image: collectedImages[0],
+          extraImages: collectedImages.slice(0, 3),
+          moodTags,
+        });
+      }
     } else if (src.kind === "edit" && src.artwork) {
       result.push({
         key: `edit:${src.id}`,
@@ -175,6 +208,53 @@ export function collectMixCandidates(
   return result;
 }
 
+function findLast<T>(items: T[], pred: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (pred(items[i]!)) return items[i];
+  }
+  return undefined;
+}
+
+/**
+ * Last-connected-wins dimension binding: when a user connects (or edits) an upstream
+ * source into a Mix node, that source immediately takes over its primary dimension(s)
+ * without clobbering unrelated explicit dimensions (e.g. connecting a generate node
+ * keeps an already-connected palette).
+ */
+export function mixPicksForNewSource(
+  fromNode: CanvasNode,
+  currentPicks?: CanvasNode["mixPicks"],
+): CanvasNode["mixPicks"] | null {
+  if (fromNode.kind === "palette") {
+    return { ...currentPicks, palette: `pal:${fromNode.id}` };
+  }
+  if (fromNode.kind === "style") {
+    return { ...currentPicks, palette: `style:${fromNode.id}` };
+  }
+  if (fromNode.kind === "asset") {
+    const key = `asset:${fromNode.id}`;
+    const hasStructuredLayout =
+      currentPicks?.layout?.startsWith("gen:") || currentPicks?.layout?.startsWith("edit:");
+    return {
+      ...currentPicks,
+      image: key,
+      ...(hasStructuredLayout ? {} : { layout: key }),
+    };
+  }
+  if (fromNode.kind === "edit") {
+    const key = `edit:${fromNode.id}`;
+    return { ...currentPicks, layout: key, image: key };
+  }
+  if (fromNode.kind === "generate" && fromNode.directions?.length) {
+    const withArt = fromNode.directions.filter((d) => Boolean(d.artwork));
+    const preferred = withArt.length >= 2 ? withArt[1] : withArt[0];
+    if (!preferred) return null;
+    const key = `gen:${fromNode.id}:${preferred.id}`;
+    return { ...currentPicks, layout: key, image: key };
+  }
+  return null;
+}
+
 export function resolveMixPicks(
   candidates: MixCandidate[],
   picks?: CanvasNode["mixPicks"],
@@ -189,30 +269,37 @@ export function resolveMixPicks(
   const valid = (pool: MixCandidate[], key?: string) =>
     key && pool.some((c) => c.key === key) ? key : undefined;
 
-  // Prefer generate/edit artwork for layout if available; otherwise use asset visual base.
+  // Prefer the most recently connected generate/edit artwork for layout; otherwise newest asset.
   const structuredLayouts = layoutPool.filter((c) => c.kind === "generate" || c.kind === "edit");
+  const latestStructuredNodeId = structuredLayouts[structuredLayouts.length - 1]?.nodeId;
+  const latestGroup = structuredLayouts.filter((c) => c.nodeId === latestStructuredNodeId);
   const defaultLayout = (
-    structuredLayouts.length >= 2
-      ? structuredLayouts[1]
-      : structuredLayouts[0] ?? layoutPool[0]
+    latestGroup.length >= 2
+      ? latestGroup[1]
+      : latestGroup[0] ?? layoutPool[layoutPool.length - 1]
   )?.key;
   const layout = valid(layoutPool, picks?.layout) ?? defaultLayout;
 
+  // Prefer the most recently connected explicit palette, then style moodboard, then distinct direction.
   const explicitPalette =
-    palettePool.find((c) => c.kind === "palette") ??
-    palettePool.find((c) => c.kind === "style");
+    findLast(palettePool, (c) => c.kind === "palette") ??
+    findLast(palettePool, (c) => c.kind === "style");
   const distinctColor =
-    palettePool.find((c) => c.key !== layout) ?? palettePool[0];
+    findLast(palettePool, (c) => c.key !== layout) ?? palettePool[palettePool.length - 1];
   const palette =
     valid(palettePool, picks?.palette) ?? explicitPalette?.key ?? distinctColor?.key;
 
   const layoutHasImage = imagePool.find((c) => c.key === layout);
-  const explicitAsset = imagePool.find((c) => c.kind === "asset" && c.key !== layout);
+  const explicitAsset = findLast(imagePool, (c) => c.kind === "asset" && c.key !== layout);
   const image =
-    valid(imagePool, picks?.image) ?? layoutHasImage?.key ?? explicitAsset?.key ?? imagePool[0]?.key;
+    valid(imagePool, picks?.image) ??
+    layoutHasImage?.key ??
+    explicitAsset?.key ??
+    imagePool[imagePool.length - 1]?.key;
 
   const layoutHasCopy = copyPool.find((c) => c.key === layout);
-  const copy = valid(copyPool, picks?.copy) ?? layoutHasCopy?.key ?? copyPool[0]?.key;
+  const copy =
+    valid(copyPool, picks?.copy) ?? layoutHasCopy?.key ?? copyPool[copyPool.length - 1]?.key;
 
   return { layout, palette, image, copy };
 }
@@ -273,15 +360,22 @@ export function composeMixedArtwork(
   };
 
   const parts: string[] = [];
-  if (paletteSrc && paletteSrc.key !== layoutSrc.key) {
-    parts.push(`借「${paletteSrc.shortLabel}」配色/风格`);
-  }
-  parts.push(`留「${layoutSrc.shortLabel}」构图`);
-  if (imageSrc && imageSrc.key !== layoutSrc.key) {
-    parts.push(`用「${imageSrc.shortLabel}」画面`);
-  }
-  if (!isVisual && copySrc && copySrc.key !== layoutSrc.key) {
-    parts.push(`取「${copySrc.shortLabel}」文案`);
+  if (isVisual) {
+    parts.push(`保留「${layoutSrc.shortLabel}」画面`);
+    if (paletteSrc && paletteSrc.key !== layoutSrc.key) {
+      parts.push(`换成「${paletteSrc.shortLabel}」配色`);
+    }
+  } else {
+    if (paletteSrc && paletteSrc.key !== layoutSrc.key) {
+      parts.push(`用「${paletteSrc.shortLabel}」配色`);
+    }
+    parts.push(`用「${layoutSrc.shortLabel}」排版`);
+    if (imageSrc && imageSrc.key !== layoutSrc.key) {
+      parts.push(`用「${imageSrc.shortLabel}」配图`);
+    }
+    if (copySrc && copySrc.key !== layoutSrc.key) {
+      parts.push(`用「${copySrc.shortLabel}」文案`);
+    }
   }
 
   return {
@@ -291,10 +385,15 @@ export function composeMixedArtwork(
   };
 }
 
+export interface BuildMixSpecOptions {
+  multiImageSupported?: boolean;
+}
+
 export function buildMixGenerationSpec(
   candidates: MixCandidate[],
   picks?: CanvasNode["mixPicks"],
   note?: string,
+  options?: BuildMixSpecOptions,
 ): MixGenerationSpec {
   const { artwork, reason, resolved } = composeMixedArtwork(candidates, picks);
   const byKey = new Map(candidates.map((c) => [c.key, c]));
@@ -302,23 +401,40 @@ export function buildMixGenerationSpec(
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
   const imageSrc = resolved.image ? byKey.get(resolved.image) : undefined;
 
+  const colors = paletteSrc?.colors?.length ? paletteSrc.colors : artwork?.colors ?? [];
+  const accent = paletteSrc?.accent || artwork?.accent;
+  const colorDescriptions = describePalette(colors);
+  const accentDesc = accent ? describeHexColor(accent) : undefined;
+  const hasExplicitPaletteTransfer = Boolean(
+    paletteSrc && (paletteSrc.kind === "palette" || paletteSrc.key !== layoutSrc?.key) && colors.length > 0,
+  );
+  const multiImageSupported = options?.multiImageSupported !== false;
+  const swatch =
+    hasExplicitPaletteTransfer && multiImageSupported
+      ? buildSwatchReference(colors, accent)
+      : undefined;
+  const maxNonSwatchRefs = swatch ? 2 : 3;
+
   const sourceImage = imageSrc?.image || layoutSrc?.image;
   const styleImages: { image: string; scope: string; required: boolean }[] = [];
   const seen = new Set<string>(sourceImage ? [sourceImage] : []);
 
   const pushStyleImg = (img: string | undefined, scope: string) => {
-    if (!img || seen.has(img) || styleImages.length >= 3) return;
+    if (!img || seen.has(img) || styleImages.length >= maxNonSwatchRefs) return;
     seen.add(img);
     styleImages.push({ image: img, scope, required: false });
   };
 
+  const explicitPaletteNode = paletteSrc?.kind === "palette";
   if (paletteSrc && paletteSrc.key !== imageSrc?.key) {
     pushStyleImg(paletteSrc.image, "配色与风格参考");
     for (const extra of paletteSrc.extraImages ?? []) {
       pushStyleImg(extra, "情绪板风格参考");
     }
   }
-  if (layoutSrc && layoutSrc.key !== imageSrc?.key) {
+  // When an explicit palette node is driving a recolor on an existing sourceImage,
+  // avoid sending a second full-color layout photo (which reinforces the old color cast).
+  if (layoutSrc && layoutSrc.key !== imageSrc?.key && !(explicitPaletteNode && sourceImage)) {
     pushStyleImg(layoutSrc.image, "构图结构参考");
   }
   for (const c of candidates) {
@@ -329,21 +445,11 @@ export function buildMixGenerationSpec(
     }
   }
 
-  const colors = paletteSrc?.colors?.length ? paletteSrc.colors : artwork?.colors ?? [];
-  const accent = paletteSrc?.accent || artwork?.accent;
-  const colorDescriptions = describePalette(colors);
-  const accentDesc = accent ? describeHexColor(accent) : undefined;
-  const hasExplicitPaletteTransfer = Boolean(
-    paletteSrc && (paletteSrc.kind === "palette" || paletteSrc.key !== layoutSrc?.key) && colors.length > 0,
-  );
   // Inject a rendered 256x256 color-swatch reference image so multi-image models visually see exact hues.
   let swatchImageIndex: number | undefined;
-  if (hasExplicitPaletteTransfer && styleImages.length < 3) {
-    const swatch = buildSwatchReference(colors, accent);
-    if (swatch) {
-      swatchImageIndex = styleImages.length + 2;
-      styleImages.push(swatch);
-    }
+  if (swatch) {
+    swatchImageIndex = styleImages.length + 2;
+    styleImages.push(swatch);
   }
   const moodTags = [
     ...(paletteSrc?.moodTags ?? []),
@@ -353,8 +459,10 @@ export function buildMixGenerationSpec(
 
   const segments: string[] = [];
   if (sourceImage && hasExplicitPaletteTransfer) {
+    const paletteTitle = paletteSrc?.shortLabel || "custom palette";
+    const leadTone = accentDesc || colorDescriptions[0] || accent || colors[0];
     segments.push(
-      `Recolor and re-light the scene from Image 1 into a completely new ${accentDesc || colorDescriptions[0]} color scheme (${paletteSrc?.shortLabel || "custom palette"}). Keep ONLY the physical subject shape, placement, and composition from Image 1, while dramatically transforming the entire color grading, ambient lighting, backdrop, surfaces, shadows, and reflections to match the target palette.`,
+      `HARD COLOR-GRADING OVERRIDE: Completely recolor and re-light the entire scene from Image 1 into the "${paletteTitle}" palette (${leadTone}). Keep ONLY the physical subject silhouette, product geometry, and camera composition from Image 1. You MUST repaint the background wall, backdrop, studio lighting, tabletop/pedestal surfaces, water/reflections, and ambient shadows into ${colorDescriptions.join(", ")} — completely eliminating all original conflicting warm/orange/amber/brown color casts from Image 1.`,
     );
   } else if (sourceImage) {
     segments.push(
@@ -363,18 +471,35 @@ export function buildMixGenerationSpec(
   } else {
     segments.push("Create one cohesive, high-craft visual design combining the specified design genes.");
   }
-  const nonSwatchStyles = styleImages
-    .map((ref, idx) => ({ ref, num: idx + 2 }))
-    .filter(({ ref }) => ref.scope !== SWATCH_SCOPE);
-  if (nonSwatchStyles.length > 0) {
-    segments.push(
-      `Transfer the color harmony, lighting, material texture, and visual atmosphere from the additional reference image(s) (${nonSwatchStyles.map((s) => `Image ${s.num}`).join(", ")}) seamlessly onto the primary subject/scene.`,
+
+  if (multiImageSupported) {
+    const indexedStyles = styleImages.map((ref, idx) => ({ ref, num: idx + 2 }));
+    const layoutRefs = indexedStyles.filter(({ ref }) => ref.scope === "构图结构参考");
+    const nonLayoutStyleRefs = indexedStyles.filter(
+      ({ ref }) => ref.scope !== SWATCH_SCOPE && ref.scope !== "构图结构参考",
     );
-  }
-  if (swatchImageIndex !== undefined) {
-    segments.push(
-      `Image ${swatchImageIndex} is a pure color-swatch card (NOT a layout) showing the exact target hues — strictly match Image ${swatchImageIndex}'s exact colors across lighting, backdrop, surfaces, and reflections without copying its rectangular bars.`,
-    );
+
+    if (layoutRefs.length > 0) {
+      const nums = layoutRefs.map((s) => `Image ${s.num}`).join(", ");
+      segments.push(
+        hasExplicitPaletteTransfer
+          ? `Use ${nums} ONLY for composition, framing, and spatial layout structure — DO NOT copy its original colors, warm/cool cast, or lighting.`
+          : `Follow the composition, framing, and spatial layout structure from ${nums}.`,
+      );
+    }
+    if (nonLayoutStyleRefs.length > 0) {
+      const nums = nonLayoutStyleRefs.map((s) => `Image ${s.num}`).join(", ");
+      segments.push(
+        paletteSrc?.kind === "palette"
+          ? `Adopt only the material texture, surface finish, and visual atmosphere from ${nums}, while strictly overriding all hues and lighting with the target palette below.`
+          : `Transfer the color harmony, lighting, material texture, and visual atmosphere from the additional reference image(s) (${nums}) seamlessly onto the primary subject/scene.`,
+      );
+    }
+    if (swatchImageIndex !== undefined) {
+      segments.push(
+        `Image ${swatchImageIndex} is a pure color-swatch card (NOT a layout) showing the exact target hues — strictly match Image ${swatchImageIndex}'s exact colors across lighting, backdrop, surfaces, and reflections without copying its rectangular bars.`,
+      );
+    }
   }
   if (colors.length > 0) {
     segments.push(
@@ -393,14 +518,56 @@ export function buildMixGenerationSpec(
 
   return {
     sourceImage,
-    styleImages,
+    styleImages: multiImageSupported ? styleImages : [],
     ratio: artwork?.ratio || "1:1",
     isVisual,
     prompt: segments.join(" "),
     reason,
     resolved,
+    inputSignature: computeMixInputSignature(candidates, resolved, note),
     fallbackArtwork: artwork,
   };
+}
+
+export function computeMixInputSignature(
+  candidates: MixCandidate[],
+  resolved: ResolvedMixPicks,
+  note?: string,
+): string {
+  const byKey = new Map(candidates.map((c) => [c.key, c]));
+  const layoutSrc = resolved.layout ? byKey.get(resolved.layout) : undefined;
+  const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
+  const imageSrc = resolved.image ? byKey.get(resolved.image) : undefined;
+  const copySrc = resolved.copy ? byKey.get(resolved.copy) : undefined;
+  const styleExtras = candidates
+    .filter((c) => c.kind === "style")
+    .flatMap((c) => [
+      ...(c.moodTags ?? []),
+      ...(c.extraImages ?? []).map((img) => imageFingerprint(img)),
+    ]);
+
+  return fingerprintParts([
+    "mix:v1",
+    resolved.layout,
+    layoutSrc?.artwork?.layout,
+    layoutSrc?.artwork?.ratio,
+    imageFingerprint(layoutSrc?.image),
+    resolved.palette,
+    paletteSrc?.bg,
+    paletteSrc?.accent,
+    paletteSrc?.colors?.join(","),
+    paletteSrc?.moodTags?.join(","),
+    imageFingerprint(paletteSrc?.image),
+    resolved.image,
+    imageFingerprint(imageSrc?.image),
+    resolved.copy,
+    copySrc?.title,
+    copySrc?.sub,
+    copySrc?.badge,
+    copySrc?.cta,
+    styleExtras.join("|"),
+    note?.trim() ?? "",
+  ]);
 }
 
 function sameArtwork(a?: ArtworkSpec, b?: ArtworkSpec): boolean {
@@ -426,6 +593,15 @@ function sameArtwork(a?: ArtworkSpec, b?: ArtworkSpec): boolean {
   );
 }
 
+function samePalette(a: ArtworkSpec, b: ArtworkSpec): boolean {
+  return (
+    a.bg === b.bg &&
+    a.accent === b.accent &&
+    a.colors.length === b.colors.length &&
+    a.colors.every((c, i) => c === b.colors[i])
+  );
+}
+
 export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNode[] {
   if (!nodes.some((n) => n.kind === "mix")) return nodes;
   let changed = false;
@@ -439,10 +615,19 @@ export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       return { ...n, reason };
     }
     const candidates = collectMixCandidates(nodes, edges, n.id);
-    const { artwork, reason } = composeMixedArtwork(candidates, n.mixPicks);
+    const { artwork, reason, resolved } = composeMixedArtwork(candidates, n.mixPicks);
     // Preserve an AI-generated fused result unless all upstream sources were removed.
     if (n.artwork?.isAiGeneratedImage && artwork) {
-      if (n.reason === reason) return n;
+      const currentSig = computeMixInputSignature(candidates, resolved, n.note);
+      const inputsChanged = n.lastRunInputSignature
+        ? n.lastRunInputSignature !== currentSig
+        : n.reason !== reason || !samePalette(n.artwork, artwork);
+      if (!inputsChanged) {
+        if (n.reason === reason && !n.stale) return n;
+        changed = true;
+        return { ...n, reason, stale: false };
+      }
+      if (n.reason === reason && n.stale) return n;
       changed = true;
       return { ...n, reason, stale: true };
     }

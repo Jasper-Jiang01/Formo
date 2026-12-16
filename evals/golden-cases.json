@@ -144,7 +144,7 @@
         "note": "保留瓶身造型，整体换冷绿氛围"
       },
       "expect": {
-        "promptIncludes": ["emerald teal green", "#14B89A", "Recolor and re-light", "Do not add any text", "保留瓶身造型"]
+        "promptIncludes": ["emerald teal green", "#14B89A", "recolor and re-light", "Do not add any text", "保留瓶身造型"]
       }
     },
     {
@@ -243,6 +243,69 @@
         "imageSize": "768x1024"
       },
       "expect": { "aspectRatio": "3:4", "contentParts": 3 }
+    },
+    {
+      "id": "harness-01",
+      "category": "harness",
+      "name": "Pi Harness 纯视觉模式彻底剥离海报标题与按钮文字",
+      "input": {
+        "mode": "visual",
+        "directions": [
+          {
+            "concept": "玻璃图标",
+            "rationale": "纯视觉玻璃质感",
+            "layout": "hero",
+            "editTarget": "icon",
+            "palette": ["#161615", "#7658F4"],
+            "prompt": "glass icon",
+            "title": "泄露标题",
+            "cta": "立即报名"
+          }
+        ]
+      },
+      "expect": { "count": 1, "forbidTitle": true, "forbidCta": true }
+    },
+    {
+      "id": "harness-02",
+      "category": "harness",
+      "name": "Pi Harness 严格执行 allowedLayouts 版式锁定",
+      "input": {
+        "mode": "poster",
+        "allowedLayouts": ["grid"],
+        "directions": [
+          {
+            "concept": "漂移版式",
+            "rationale": "模型误输出 hero",
+            "layout": "hero",
+            "editTarget": "full",
+            "palette": ["#111827", "#6366F1"],
+            "prompt": "poster",
+            "title": "活动海报"
+          }
+        ]
+      },
+      "expect": { "count": 1, "layout": "grid" }
+    },
+    {
+      "id": "harness-03",
+      "category": "harness",
+      "name": "Pi Harness 遵循 Design IR 显式色板覆盖不被模型漂移",
+      "input": {
+        "mode": "visual",
+        "paletteColors": ["#0F172A", "#10B981", "#ECFDF5"],
+        "paletteOverride": true,
+        "directions": [
+          {
+            "concept": "单版重试",
+            "rationale": "测试单方向提交与色板锁定",
+            "layout": "hero",
+            "editTarget": "full",
+            "palette": ["#EF4444", "#000000"],
+            "prompt": "red drift"
+          }
+        ]
+      },
+      "expect": { "count": 1, "firstColor": "#0F172A", "secondColor": "#10B981" }
     }
   ]
 }
