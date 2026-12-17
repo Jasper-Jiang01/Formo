@@ -600,26 +600,116 @@ export function updateProjectMeta(
   return writeProjects(next);
 }
 
-export async function duplicateProject(id: string): Promise<{ meta: ProjectMeta; projects: ProjectMeta[] } | null> {
+export async function renameProject(id: string, name: string): Promise<ProjectMeta[]> {
+  const clean = name.trim();
+  if (!clean) return listProjects();
+  const now = Date.now();
+  const projects = updateProjectMeta(id, { name: clean, updatedAt: now });
+  try {
+    const loaded = await loadWorkspaceFromIndexedDb(id);
+    if (loaded && loaded.projectName !== clean) {
+      await saveWorkspaceToIndexedDb(
+        {
+          ...loaded,
+          projectName: clean,
+          savedAt: now,
+        },
+        id,
+      );
+    }
+  } catch {
+    // ProjectMeta is already updated and authoritative on next open.
+  }
+  return projects;
+}
+
+export interface DuplicateProjectResult {
+  meta: ProjectMeta;
+  projects: ProjectMeta[];
+  nodeCount: number;
+  edgeCount: number;
+}
+
+export async function duplicateProject(
+  id: string,
+  liveWorkspace?: PersistedWorkspace,
+): Promise<DuplicateProjectResult | null> {
   const list = listProjects();
   const src = list.find((p) => p.id === id);
   if (!src) return null;
-  const loaded =
-    (await loadWorkspaceFromIndexedDb(id)) || buildTemplateWorkspace(src.name, src.template);
+
+  let loaded: PersistedWorkspace | null = liveWorkspace ?? null;
+  if (!loaded) {
+    try {
+      loaded = await loadWorkspaceFromIndexedDb(id);
+    } catch {
+      loaded = null;
+    }
+  }
+  if (!loaded) {
+    const appearsEdited = src.updatedAt > src.createdAt;
+    if (appearsEdited || (src.template === "blank" && src.nodeCount > 2)) {
+      throw new Error("原项目画布尚未完成本机同步，请先打开原项目确认后再复制");
+    }
+    loaded = buildTemplateWorkspace(src.name, src.template);
+  }
+
   const newId = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const newName = `${src.name} 副本`;
-  await saveWorkspaceToIndexedDb({ ...loaded, projectName: newName, savedAt: Date.now() }, newId);
   const now = Date.now();
+  const cloned: PersistedWorkspace = {
+    ...structuredClone(loaded),
+    schema: "altera.workspace.v1",
+    graphVersion: 2,
+    projectName: newName,
+    savedAt: now,
+  };
+
+  await saveWorkspaceToIndexedDb(cloned, newId);
+
+  const verified = await loadWorkspaceFromIndexedDb(newId);
+  if (
+    !verified ||
+    verified.nodes.length !== cloned.nodes.length ||
+    verified.edges.length !== cloned.edges.length
+  ) {
+    await clearWorkspaceInIndexedDb(newId).catch(() => undefined);
+    throw new Error("副本写入校验失败，节点数与原稿不一致，已取消本次复制");
+  }
+
   const meta: ProjectMeta = {
     ...src,
     id: newId,
     name: newName,
     createdAt: now,
     updatedAt: now,
-    nodeCount: loaded.nodes.length,
+    nodeCount: verified.nodes.length,
   };
   const projects = writeProjects([meta, ...list]);
-  return { meta, projects };
+  return {
+    meta,
+    projects,
+    nodeCount: verified.nodes.length,
+    edgeCount: verified.edges.length,
+  };
+}
+
+export function resolveProjectName(
+  projectId: string,
+  savedName?: string,
+  fallbackName?: string,
+): string {
+  const fb = fallbackName?.trim();
+  if (fb) return fb;
+  try {
+    const metaName = listProjects().find((p) => p.id === projectId)?.name?.trim();
+    if (metaName) return metaName;
+  } catch {
+    // ignore in headless test environments
+  }
+  const trimmed = savedName?.trim();
+  if (trimmed) return trimmed;
+  return projectId === "default" ? "月球漫游" : "未命名探索";
 }
 
 export async function deleteProject(id: string): Promise<ProjectMeta[]> {

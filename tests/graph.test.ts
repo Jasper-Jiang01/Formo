@@ -43,7 +43,7 @@ test("style accepts up to four inputs and export has one active source", () => {
   const old = { from: 3, to: 5 };
   assert.deepEqual(connection(graph, [...e, old], 2, 5).replace, old);
 });
-test("edit node can connect to downstream generate, palette and style, while generate-to-generate is rejected", () => {
+test("edit node and generate node can connect to downstream generate, palette and style without loops", () => {
   const chain = [
     { id: 1, kind: "asset" as const },
     { id: 2, kind: "generate" as const },
@@ -65,6 +65,7 @@ test("edit node can connect to downstream generate, palette and style, while gen
   assert.deepEqual(connection(chain, wires, 3, 7), { replace: undefined });
   // palette replaces existing asset source when edit is connected
   assert.deepEqual(connection(chain, [...wires, { from: 4, to: 6 }], 3, 6).replace, { from: 4, to: 6 });
-  // direct generate -> generate is rejected
-  assert.ok(connection(chain, wires, 2, 5).error);
+  // direct generate -> generate is allowed (picks upstream A/B/C direction), while reverse loop is rejected
+  assert.deepEqual(connection(chain, wires, 2, 5), { replace: undefined });
+  assert.ok(connection(chain, [...wires, { from: 2, to: 5 }], 5, 2).error);
 });

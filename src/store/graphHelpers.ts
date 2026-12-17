@@ -1,6 +1,7 @@
 import { contentNodes } from "./positions.ts";
 import { indexNodes, indexEdges, selectNodes, selectEdges } from "./graphIndex.ts";
-import { needsVisual, noText } from "@core/imageTask.ts";
+import { resolvePacketMode } from "@core/briefPacket.ts";
+import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { computeCollisionFreePositions } from "../features/exploration/placement.ts";
 import type { ArtworkSpec, ExploreMode } from "@core/posterSvg.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
@@ -54,16 +55,17 @@ export function createInputSelector(targetId: number) {
   };
 }
 
-export function inputConflict(upstream: CanvasNode[]) {
-  if (upstream.some((n) => n.kind === "generate"))
-    return "旧探索连线没有指定版本，请断开连线并从具体方向创建分支";
+export function inputConflict(upstream: CanvasNode[], preferredDirectionLabel?: string) {
+  const emptyGen = upstream.find((n) => n.kind === "generate" && !n.directions?.length);
+  if (emptyGen) return "上游探索节点还没有生成结果，请先运行上游探索";
   const targets = upstream.filter(
     (n) =>
       (n.kind === "asset" && n.image && (n.role === "已有原稿" || n.role === "作为主图")) ||
-      (n.kind === "edit" && Boolean(n.artwork?.image || n.image)),
+      (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+      (n.kind === "generate" && Boolean(pickUpstreamDirection(n, preferredDirectionLabel)?.artwork?.image)),
   );
   if (targets.length > 1)
-    return "有多个主图或原稿，请仅保留一张作为主图（编辑节点默认作为主图，其他参考图可改为只作参考）";
+    return "有多个主图或原稿，请仅保留一张作为主图（编辑/上游探索节点默认作为主图，其他参考图可改为只作参考）";
   return undefined;
 }
 
@@ -75,31 +77,22 @@ export function isIconColorRepairIntent(brief?: CanvasNode, gen?: CanvasNode): b
 }
 
 export function inferExploreMode(brief?: CanvasNode, gen?: CanvasNode): ExploreMode {
-  const note = gen?.note ?? "";
-  const content = [brief?.title, brief?.text].join(" ");
-  if (gen?.imageTask === "visual" || gen?.imageTask === "style") return "visual";
-  if (noText.test(note) || noText.test(content)) return "visual";
-  if (gen?.imageTask === "poster" && gen.mode === "poster") return "poster";
-  if (needsVisual(note) || needsVisual(content)) return "visual";
-  const hasBriefContent = Boolean(
-    brief &&
-      (brief.title?.trim() ||
-        brief.text?.trim() ||
-        Object.values(brief.lockedFacts || {}).some((v) => v?.trim())),
-  );
-  if (!hasBriefContent) return gen?.mode ?? "visual";
-  if (gen?.mode) return gen.mode;
-  return "poster";
+  return resolvePacketMode(brief, gen);
 }
 
-export function sourceImage(upstream: CanvasNode[]) {
+export function sourceImage(upstream: CanvasNode[], preferredDirectionLabel?: string) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image);
   const edit = upstream.find((n) => n.kind === "edit" && (n.artwork?.image || n.image));
+  const upstreamGen = upstream.find((n) => n.kind === "generate" && n.directions?.length);
+  const genImg = upstreamGen
+    ? pickUpstreamDirection(upstreamGen, preferredDirectionLabel)?.artwork?.image
+    : undefined;
   return (
     assets.find((n) => n.role === "已有原稿")?.image ??
     assets.find((n) => n.role === "作为主图")?.image ??
     edit?.artwork?.image ??
-    edit?.image
+    edit?.image ??
+    genImg
   );
 }
 
@@ -321,4 +314,14 @@ export function computeSafeFitViewport(
   const x = Math.round(insetLeft + (availW - contentW * zoom) / 2 - minX * zoom);
   const y = Math.round(insetTop + (availH - contentH * zoom) / 2 - minY * zoom);
   return { x, y, zoom };
+}
+
+export function focusNodePatch(
+  prev: { id: number; seq: number } | null | undefined,
+  id: number,
+) {
+  return {
+    selectedIds: [id],
+    lastAddedNode: { id, seq: (prev?.seq ?? 0) + 1 },
+  };
 }

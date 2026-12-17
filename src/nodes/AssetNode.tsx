@@ -19,6 +19,7 @@ import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
+import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const AssetAdjustPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetAdjustPanel })));
@@ -320,7 +321,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   eyedropperActive ? "nodrag nopan cursor-crosshair" : ""
                 }`}
               >
-                <img
+                <SmoothImage
                   src={node.image}
                   alt={node.name || "参考图"}
                   draggable={false}
@@ -338,7 +339,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     }
                   }}
                   style={{ filter: imageFilter, transform: imageTransform }}
-                  className="block h-auto w-full transition-[filter,transform] duration-150"
+                  className="block min-h-[140px] h-auto w-full transition-[filter,transform] duration-150"
                 />
 
                 {/* 04.03.05 Isolated single-image edit indicator when inside a Moodboard */}

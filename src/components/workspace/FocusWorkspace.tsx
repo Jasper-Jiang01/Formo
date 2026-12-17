@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -76,13 +76,39 @@ export function FocusWorkspace({
   onOpenInCanvas,
 }: FocusWorkspaceProps) {
   const isDemo = Boolean(demoSession?.isDemo);
-  const [step, setStep] = useState<FocusStep>(demoSession ? "pick" : "input");
+  const storageKey = isDemo ? "formo_focus_demo_decision_v1" : "formo_focus_decision_v1";
+  const restored = useMemo(() => {
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(storageKey);
+      if (!raw) return null;
+      return JSON.parse(raw) as {
+        step?: FocusStep;
+        title?: string;
+        sub?: string;
+        aux?: string;
+        stylePresetId?: string;
+        colorId?: FocusSlotId;
+        layoutId?: FocusSlotId;
+        directions?: FocusDirectionCard[];
+        mixResult?: FocusMixResult | null;
+      };
+    } catch {
+      return null;
+    }
+  }, [storageKey]);
+
+  const [step, setStep] = useState<FocusStep>(
+    restored?.step ?? (demoSession ? "pick" : "input"),
+  );
 
   // Step 1: Structured brief input
-  const [title, setTitle] = useState(demoSession?.input.title ?? "");
-  const [sub, setSub] = useState(demoSession?.input.sub ?? "");
-  const [aux, setAux] = useState(demoSession?.input.aux ?? "");
-  const [stylePresetId, setStylePresetId] = useState(demoSession?.input.stylePresetId ?? "auto");
+  const [title, setTitle] = useState(restored?.title ?? demoSession?.input.title ?? "");
+  const [sub, setSub] = useState(restored?.sub ?? demoSession?.input.sub ?? "");
+  const [aux, setAux] = useState(restored?.aux ?? demoSession?.input.aux ?? "");
+  const [stylePresetId, setStylePresetId] = useState(
+    restored?.stylePresetId ?? demoSession?.input.stylePresetId ?? "auto",
+  );
   const [extraNote, setExtraNote] = useState("");
   const [showExtraNote, setShowExtraNote] = useState(false);
   const [referenceImage, setReferenceImage] = useState<string | undefined>();
@@ -92,18 +118,47 @@ export function FocusWorkspace({
 
   // Step 2: 3 Directions + Gene Picks
   const [directions, setDirections] = useState<FocusDirectionCard[]>(
-    () => demoSession?.directions ?? [],
+    () => (restored?.directions?.length ? restored.directions : demoSession?.directions) ?? [],
   );
-  const [colorId, setColorId] = useState<FocusSlotId>(demoSession?.defaultColorId ?? "A");
-  const [layoutId, setLayoutId] = useState<FocusSlotId>(demoSession?.defaultLayoutId ?? "B");
+  const [colorId, setColorId] = useState<FocusSlotId>(
+    restored?.colorId ?? demoSession?.defaultColorId ?? "A",
+  );
+  const [layoutId, setLayoutId] = useState<FocusSlotId>(
+    restored?.layoutId ?? demoSession?.defaultLayoutId ?? "B",
+  );
 
   // Step 3: D Deliverable + Compare Slider + Series Extension
-  const [mixResult, setMixResult] = useState<FocusMixResult | null>(null);
+  const [mixResult, setMixResult] = useState<FocusMixResult | null>(
+    () => restored?.mixResult ?? null,
+  );
   const [seriesItems, setSeriesItems] = useState<SeriesItem[] | null>(null);
   const [compareTarget, setCompareTarget] = useState<"color" | "layout">("layout");
   const [sliderPct, setSliderPct] = useState(50);
   const [exportNotice, setExportNotice] = useState("");
+  const [sentToDesigner, setSentToDesigner] = useState(false);
   const [busyCanvas, setBusyCanvas] = useState(false);
+
+  useEffect(() => {
+    if (typeof sessionStorage === "undefined") return;
+    try {
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          step,
+          title,
+          sub,
+          aux,
+          stylePresetId,
+          colorId,
+          layoutId,
+          directions,
+          mixResult,
+        }),
+      );
+    } catch {
+      // ignore storage quota
+    }
+  }, [storageKey, step, title, sub, aux, stylePresetId, colorId, layoutId, directions, mixResult]);
 
   const currentInput: FocusBriefInput = useMemo(
     () => ({
@@ -184,18 +239,48 @@ export function FocusWorkspace({
   const handleExport = async (format: "png" | "svg") => {
     if (!mixResult) return;
     trackEvent("export_click", { meta: { format, mode: "focus" } });
-    const baseName = (mixResult.artwork.title || "formo-d").replace(/[^\w\u4e00-\u9fa5-]+/g, "-");
+    const baseName =
+      (mixResult.artwork.title || "formo-d")
+        .replace(/[^\w\u4e00-\u9fa5-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "formo-d";
     try {
       if (format === "png") {
-        await exportArtworkAsPng(mixResult.artwork, baseName, 2);
-        setExportNotice("已导出高清 PNG（2x）。");
+        const receipt = await exportArtworkAsPng(mixResult.artwork, baseName, 2);
+        const kb = Math.max(1, Math.round(receipt.bytes / 1024));
+        setExportNotice(`已导出 ${receipt.filename}（${receipt.width}×${receipt.height} px · ${kb} KB）。`);
       } else {
-        exportArtworkAsSvg(mixResult.artwork, baseName);
-        setExportNotice("已导出可编辑 SVG，拖进 Figma 即可直接改字改色。");
+        const receipt = await exportArtworkAsSvg(mixResult.artwork, baseName);
+        const kb = Math.max(1, Math.round(receipt.bytes / 1024));
+        setExportNotice(`已导出 ${receipt.filename}（${kb} KB），拖进 Figma 即可直接改字改色。`);
+      }
+    } catch (err) {
+      setExportNotice(err instanceof Error ? err.message : "导出没有成功，请重试或换一种格式。");
+    }
+  };
+
+  const handleConfirmForDesigner = async () => {
+    if (!mixResult) return;
+    const summary = [
+      `【Formo 选稿决策确认】`,
+      `项目：${currentInput.title}`,
+      `颜色方案：使用 ${colorId} 的颜色（主色 ${mixResult.artwork.accent}）`,
+      `排版骨架：使用 ${layoutId} 的排版（${mixResult.layoutSource.concept}）`,
+      currentInput.sub ? `时间/地点：${currentInput.sub}` : "",
+      `确认时间：${new Date().toLocaleString("zh-CN")}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summary);
+        setExportNotice("已确认选稿并复制「给设计师的决策说明」，刷新页面也会保留当前选择。");
+      } else {
+        setExportNotice("已确认并保存当前选稿决策（刷新不丢失），可直接截图或进入画布继续深化。");
       }
     } catch {
-      setExportNotice("导出没有成功，请重试或换一种格式。");
+      setExportNotice("已确认并保存当前选稿决策（刷新不丢失），可直接发给设计师或进入画布深化。");
     }
+    setSentToDesigner(true);
   };
 
   const handleContinueInCanvas = async () => {
@@ -276,7 +361,7 @@ export function FocusWorkspace({
             <span className="flex items-center gap-2">
               <Info className="h-3.5 w-3.5 shrink-0 text-accent-bright" />
               <span>
-                <b>演示项目副本</b>：你可以在这里放心点选混搭，修改不会保存到原示例项目「月球漫游」。
+                <b>演示项目副本</b>：你可以在这里放心点选混搭，修改不会保存到原示例项目「{title.trim() || "示例项目"}」。
               </span>
             </span>
             <button
@@ -812,6 +897,19 @@ export function FocusWorkspace({
                       换个组合
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmForDesigner()}
+                    className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border text-xs font-medium transition ${
+                      sentToDesigner
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-jade/40 bg-jade/12 text-jade hover:bg-jade/20"
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {sentToDesigner ? "已确认并生成给设计师的决策单（点击再次复制）" : "确认选稿并发送给设计师"}
+                  </button>
 
                   {exportNotice && (
                     <div className="rounded-xl border border-jade/30 bg-jade/10 px-3 py-2 text-xs text-jade">

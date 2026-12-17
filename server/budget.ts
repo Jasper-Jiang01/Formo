@@ -152,7 +152,7 @@ export class Budget implements BudgetRepository {
       if (!unlimited && Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
       if (!unlimited && this.usage(r.user, now).available < r.units)
-        throw new Rejected(429, "今日可用额度不足，仍可使用本机编辑");
+        throw new Rejected(429, "今日可用积分不足，仍可使用本机编辑");
       db.prepare(
         "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model) VALUES (?,?,?,?,?,?,?,?,'running',?)",
       ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model);

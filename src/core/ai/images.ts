@@ -12,6 +12,11 @@ import { dispatchPlatform, type EditIntent } from "../platform.ts";
 import { cropImage, prepareFrame, type FrameMode } from "../imageFrame.ts";
 import { loadBitmap, raster } from "../pixelEdit.ts";
 import { imageRoute, type AiConfig } from "../aiConfig.ts";
+import {
+  detectVisualDomain,
+  isUiDeviceMockupRequest,
+  resolveNegativePromptForDomain,
+} from "../visualSpec.ts";
 
 /**
  * 真实图像生成 / 原图级图像编辑（支持硅基流动 Qwen/Qwen-Image-Edit-2509 图生图编辑与标准 /images/generations）
@@ -80,6 +85,7 @@ export type ImageOptions = {
   styleImages?: { image: string; scope: string }[];
   intent?: EditIntent;
   onProgress?: (completed: number, total: number) => void;
+  onImageReady?: (index: number, result: ImageResult) => void;
 };
 
 export type ImageResult = AiCallOutcome<string> & { size?: [number, number] };
@@ -123,6 +129,9 @@ export async function generateImages(
         onProgress: options.onProgress
           ? (doneInBatch) => options.onProgress?.(offset + doneInBatch, prompts.length)
           : undefined,
+        onImageReady: options.onImageReady
+          ? (idxInBatch, res) => options.onImageReady?.(offset + idxInBatch, res)
+          : undefined,
       });
       allResults.push(...batchResults);
       options.onProgress?.(Math.min(offset + slice.length, prompts.length), prompts.length);
@@ -131,10 +140,12 @@ export async function generateImages(
   }
   if (!cfg.platform && prompts.length > 1) {
     let completed = 0;
+    const innerOptions: ImageOptions = { ...options, onProgress: undefined, onImageReady: undefined };
     return Promise.all(
-      prompts.map((prompt) =>
-        generateImageWithAi(prompt, cfg, sourceImage, signal, options).then((res) => {
+      prompts.map((prompt, idx) =>
+        generateImageWithAi(prompt, cfg, sourceImage, signal, innerOptions).then((res) => {
           completed += 1;
+          options.onImageReady?.(idx, res);
           options.onProgress?.(completed, prompts.length);
           return res;
         }),
@@ -155,13 +166,24 @@ export async function generateImages(
           prompt
         : prompt,
     );
-    const forbidText = /Do not add any text/.test(requests[0] ?? "");
+    const firstPrompt = requests[0] ?? "";
+    const forbidText = /Do not add any text/.test(firstPrompt);
+    const cleanedForDomain = firstPrompt.replace(
+      /Do not add any text, letters, numbers, captions, typography, signs or UI\.[^\n]*/gi,
+      "",
+    );
+    const promptDomain = /\[UI VIEW LOCK\]|UI elements crisp/.test(firstPrompt)
+      ? "ui_page"
+      : /\[3D CAMERA LOCK\]|\[3D MATERIAL\]/.test(firstPrompt)
+        ? "visual_3d"
+        : detectVisualDomain(cleanedForDomain);
     const payload: Record<string, unknown> = {
       model,
-      prompt: requests[0],
-      negative_prompt: forbidText
-        ? "text, words, letters, watermark, signature, blurry, distorted, low quality"
-        : "watermark, signature, blurry, distorted, low quality",
+      prompt: firstPrompt,
+      negative_prompt: resolveNegativePromptForDomain(promptDomain, {
+        forbidText,
+        allowDeviceMockup: isUiDeviceMockupRequest(cleanedForDomain),
+      }),
     };
     if (sourceImage) {
       if (multipart) {
@@ -316,14 +338,18 @@ export async function generateImages(
       if (!dataUrl.startsWith("data:image/png;")) throw new Error("无法保存模型图片");
       return { data: dataUrl, size: [canvas.width, canvas.height] };
     };
-    const results: ImageResult[] = [];
-    for (let i = 0; i < prompts.length; i++) {
-      try {
-        results.push({ ...(await decode(items[i] ?? {})), actualModel, backup });
-      } catch (e) {
-        results.push({ data: null, error: e instanceof Error ? e.message : "图片解码失败" });
-      }
-    }
+    const results = await Promise.all(
+      prompts.map(async (_, i): Promise<ImageResult> => {
+        let res: ImageResult;
+        try {
+          res = { ...(await decode(items[i] ?? {})), actualModel, backup };
+        } catch (e) {
+          res = { data: null, error: e instanceof Error ? e.message : "图片解码失败" };
+        }
+        options.onImageReady?.(i, res);
+        return res;
+      }),
+    );
     return results;
   } catch (err) {
     return failure(err instanceof Error ? err.message : "图像编辑/生图模型调用失败");

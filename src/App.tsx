@@ -9,11 +9,14 @@ import {
   deleteProject,
   duplicateProject,
   listProjects,
+  renameProject,
   updateProjectMeta,
+  type DuplicateProjectResult,
   type HeroRemixPreset,
   type ProjectMeta,
   type ProjectTemplate,
 } from "@core/projects.ts";
+import { settledNodes, type PersistedWorkspace } from "@core/persistence.ts";
 import { buildWorkspaceFromShare } from "@core/forkTrajectory.ts";
 import { buildIsolatedDemoFocusState } from "@core/focusMode.ts";
 import { loadShare } from "@core/shareApi.ts";
@@ -278,6 +281,13 @@ function WorkspaceShell({
   const showLaunchLoader = !isReady || launchHolding;
   const loaderTitle = projectFallbackName || (isReady ? projectName : undefined) || "正在打开项目";
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (isReady && projectName) {
+      document.title = `${projectName} · Formo`;
+    }
+  }, [isReady, projectName]);
+
   return (
     <div className="h-screen w-screen overflow-hidden bg-canvas text-ink">
       {isReady && (
@@ -325,7 +335,7 @@ function WorkspaceShell({
           </Suspense>
 
           <MixPanel />
-          <ImageApproval />
+          <ImageApproval onOpenAuth={onOpenAuth} />
           <ReviewDialog />
           {saveError && (
             <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">
@@ -519,16 +529,40 @@ export function App() {
   );
 
   const handleRenameProject = useCallback((id: string, name: string) => {
-    setProjects(updateProjectMeta(id, { name, updatedAt: Date.now() }));
+    const clean = name.trim();
+    if (!clean) return;
+    setProjects(updateProjectMeta(id, { name: clean, updatedAt: Date.now() }));
     if (useCanvasStore.getState().projectId === id) {
-      useCanvasStore.getState().setProjectName(name);
+      useCanvasStore.getState().setProjectName(clean);
     }
+    void renameProject(id, clean).then(setProjects).catch(() => undefined);
   }, []);
 
-  const handleDuplicateProject = useCallback(async (id: string) => {
-    const res = await duplicateProject(id);
-    if (res) setProjects(res.projects);
-  }, []);
+  const handleDuplicateProject = useCallback(
+    async (id: string): Promise<DuplicateProjectResult | null> => {
+      const st = useCanvasStore.getState();
+      let liveWorkspace: PersistedWorkspace | undefined;
+      if (st.hydrated && st.projectId === id) {
+        liveWorkspace = {
+          schema: "altera.workspace.v1",
+          graphVersion: 2,
+          projectName: st.projectName,
+          nodes: settledNodes(st.nodes),
+          edges: st.edges,
+          groups: st.groups,
+          collections: st.collections,
+          techniques: st.techniques,
+          savedAt: Date.now(),
+        };
+        workspaceSave.changed(true);
+        await workspaceSave.flush().catch(() => undefined);
+      }
+      const res = await duplicateProject(id, liveWorkspace);
+      if (res) setProjects(res.projects);
+      return res;
+    },
+    [],
+  );
 
   const handleDeleteProject = useCallback(async (id: string) => {
     const next = await deleteProject(id);
@@ -539,9 +573,11 @@ export function App() {
     const st = useCanvasStore.getState();
     if (st.hydrated && st.projectId) {
       updateProjectMeta(st.projectId, {
+        name: st.projectName,
         nodeCount: st.nodes.length,
         updatedAt: Date.now(),
       });
+      workspaceSave.changed(true);
     }
     void workspaceSave
       .flush()

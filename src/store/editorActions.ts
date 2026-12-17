@@ -4,6 +4,7 @@ import { type ArtworkSpec } from "@core/posterSvg.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { editScope, editSource } from "@core/imageTask.ts";
 import { recordVersion, restoreVersion } from "@core/versions.ts";
+import { focusNodePatch } from "./graphHelpers.ts";
 
 type Actions = Pick<CanvasState,
   | "openImageEdit"
@@ -124,7 +125,7 @@ export function createEditorActions(context: ActionContext): Actions {
           ),
         ],
         edges: parent.kind === "edit" ? edges : [...edges, { from: parent.id, to: id }],
-        selectedIds: [id],
+        ...focusNodePatch(get().lastAddedNode, id),
         imageEdit: null,
       });
       notify("已保存独立图片副本，原图保留");

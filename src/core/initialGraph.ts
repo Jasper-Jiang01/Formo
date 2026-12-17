@@ -1,6 +1,6 @@
-import type { ArtworkSpec, IconColorMode, VisualTreatment } from "@core/posterSvg.ts";
-import { syncEditInputs } from "@core/editInputs.ts";
-import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "@core/types.ts";
+import type { ArtworkSpec, IconColorMode, VisualTreatment } from "./posterSvg.ts";
+import { syncEditInputs } from "./editInputs.ts";
+import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "./types.ts";
 
 export interface Snapshot {
   nodes: CanvasNode[];
@@ -137,7 +137,7 @@ export function createInitialGraph(): Snapshot {
     ratio: "3:4",
     bg: "#12162E",
     fg: "#F5F7FF",
-    accent: "#8B74FF",
+    accent: "#6247EF",
     colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"],
     image: "/moon.png",
     title: "月球漫游",
@@ -149,10 +149,10 @@ export function createInitialGraph(): Snapshot {
   const dirB: ArtworkSpec = {
     layout: "ticket",
     ratio: "3:4",
-    bg: "#FFF1DA",
-    fg: "#211B19",
-    accent: "#FF7749",
-    colors: ["#211B19", "#6E2E1D", "#FF7749", "#FFB685", "#FFF1DA"],
+    bg: "#F3F1FF",
+    fg: "#16132B",
+    accent: "#6247EF",
+    colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#F3F1FF"],
     image: "/moon.png",
     title: "月球漫游",
     sub: "12 月 19 日 19:30 · 佘山天文台",
@@ -163,10 +163,10 @@ export function createInitialGraph(): Snapshot {
   const dirC: ArtworkSpec = {
     layout: "split",
     ratio: "3:4",
-    bg: "#102320",
-    fg: "#E6FAF6",
-    accent: "#14B8A6",
-    colors: ["#0D1F1C", "#1B433B", "#14B8A6", "#6EE7D8", "#E6FAF6"],
+    bg: "#1B2142",
+    fg: "#EEF0FF",
+    accent: "#6247EF",
+    colors: ["#0D1229", "#1B2142", "#6247EF", "#C3B8FF", "#EEF0FF"],
     image: "/moon.png",
     title: "月球漫游",
     sub: "12 月 19 日 19:30 · 佘山天文台",
@@ -252,20 +252,23 @@ export function createInitialGraph(): Snapshot {
           label: "A",
           concept: "氛围沉浸",
           rationale: "满版月夜摄影放大情绪张力，标题聚焦视觉中心",
+          locks: { lockColor: "#6247EF" },
           artwork: dirA,
         },
         {
           id: "d-b",
           label: "B",
           concept: "票面秩序",
-          rationale: "高对比票根分区强化时间地点，信息扫描高效",
+          rationale: "浅紫纸感票根分区强化时间地点，守住锁定主色且扫描高效",
+          locks: { lockColor: "#6247EF" },
           artwork: dirB,
         },
         {
           id: "d-c",
           label: "C",
           concept: "杂志分栏",
-          rationale: "左右图文分栏配松林冷绿，克制且具杂志感",
+          rationale: "左右图文分栏配月夜深靛，严守锁定主色且具杂志感",
+          locks: { lockColor: "#6247EF" },
           artwork: dirC,
         },
       ],

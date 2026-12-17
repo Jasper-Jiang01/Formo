@@ -32,8 +32,8 @@
   --al-dot: rgba(253, 248, 236, 0.22);
   --al-surface: #191918;
   --al-surface-2: #222221;
-  --al-glass: rgba(25, 25, 24, 0.9);
-  --al-floating-panel: rgba(32, 32, 32, 0.9);
+  --al-glass: rgba(22, 22, 21, 0.94);
+  --al-floating-panel: rgba(28, 28, 27, 0.94);
   --al-well: #141413;
   --al-ink: #eeeeec;
   --al-ink-2: #b5b3ad;
@@ -82,8 +82,8 @@
   --al-dot: rgba(25, 25, 24, 0.14);
   --al-surface: #ffffff;
   --al-surface-2: #f3f3f0;
-  --al-glass: rgba(255, 255, 255, 0.88);
-  --al-floating-panel: rgba(248, 248, 246, 0.92);
+  --al-glass: rgba(255, 255, 255, 0.94);
+  --al-floating-panel: rgba(248, 248, 246, 0.95);
   --al-well: #f2f2ef;
   --al-ink: #191918;
   --al-ink-2: #494844;
@@ -182,8 +182,8 @@ select:focus-visible {
 
 .altera-glass {
   background: var(--al-glass);
-  backdrop-filter: blur(24px) saturate(1.25);
-  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  -webkit-backdrop-filter: blur(40px) saturate(1.35);
+  backdrop-filter: blur(40px) saturate(1.35);
   box-shadow: var(--al-highlight), var(--al-shadow-float);
   transition:
     background-color 200ms var(--ease-ui),
@@ -194,8 +194,8 @@ select:focus-visible {
 
 .altera-floating-panel {
   background: var(--al-floating-panel);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(36px) saturate(1.25);
+  backdrop-filter: blur(36px) saturate(1.25);
   box-shadow: var(--al-highlight);
   transition:
     background-color 200ms var(--ease-ui),
@@ -219,6 +219,25 @@ select:focus-visible {
 
   button:not(:disabled):not(.react-flow__handle):active {
     transform: scale(0.975);
+  }
+
+  /* Unified frosted-glass readability: ensure every translucent surface container blurs its backdrop */
+  :is(
+    [class^="bg-canvas/"],
+    [class*=" bg-canvas/"],
+    [class^="bg-surface/"],
+    [class*=" bg-surface/"],
+    [class^="bg-surface-2/"],
+    [class*=" bg-surface-2/"],
+    [class^="bg-well/"],
+    [class*=" bg-well/"],
+    [class^="bg-black/"],
+    [class*=" bg-black/"],
+    [class^="bg-white/"],
+    [class*=" bg-white/"]
+  ):not(.altera-glass):not(.altera-floating-panel):not([class*="backdrop-blur"]) {
+    -webkit-backdrop-filter: blur(28px) saturate(1.25);
+    backdrop-filter: blur(28px) saturate(1.25);
   }
 }
 
@@ -332,22 +351,20 @@ select:focus-visible {
 }
 
 .altera-panel-enter {
-  animation: altera-panel-in 220ms var(--ease-ui) both;
-  will-change: transform, opacity;
+  animation: altera-panel-in 220ms var(--ease-ui) backwards;
 }
 
 .altera-toast-enter {
-  animation: altera-toast-in 260ms var(--ease-spring) both;
-  will-change: transform, opacity;
+  animation: altera-toast-in 260ms var(--ease-spring) backwards;
 }
 
 .altera-tile-enter {
-  animation: altera-tile-in 240ms var(--ease-ui) both;
+  animation: altera-tile-in 240ms var(--ease-ui) backwards;
   transition:
-    transform 220ms var(--ease-ui),
-    border-color 200ms var(--ease-ui),
-    background-color 200ms var(--ease-ui),
-    box-shadow 220ms var(--ease-ui);
+    transform 280ms var(--ease-ui),
+    border-color 220ms var(--ease-ui),
+    background-color 220ms var(--ease-ui),
+    box-shadow 280ms var(--ease-ui);
 }
 
 .altera-fade-in {

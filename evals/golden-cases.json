@@ -306,6 +306,60 @@
         ]
       },
       "expect": { "count": 1, "firstColor": "#0F172A", "secondColor": "#10B981" }
+    },
+    {
+      "id": "vspec-01",
+      "category": "visual_spec",
+      "name": "海报默认保持呼吸感不硬锁顶部且三方向真差异",
+      "input": {
+        "subject": "柠檬气泡水玻璃瓶",
+        "paletteColors": ["#F2FBF7", "#14B89A", "#0E231E"]
+      },
+      "expect": {
+        "domain": "poster",
+        "uniqueCount": 3,
+        "promptIncludes": ["intentional visual breathing room", "Do not add any text"]
+      }
+    },
+    {
+      "id": "vspec-02",
+      "category": "visual_spec",
+      "name": "3D 磨砂玻璃图标按图标意图锁正交视角、材质与纯色隔离底",
+      "input": {
+        "subject": "3D 磨砂玻璃图标徽章",
+        "paletteColors": ["#F4F6FA", "#3B82F6"]
+      },
+      "expect": {
+        "domain": "visual_3d",
+        "uniqueCount": 3,
+        "promptIncludes": ["front orthographic", "frosted glass", "isolated on clean uncluttered solid studio background"]
+      }
+    },
+    {
+      "id": "vspec-03",
+      "category": "visual_spec",
+      "name": "UI 页面模式锁平面 2D 正视且禁止斜拍设备照片",
+      "input": {
+        "subject": "SaaS 官网 Hero 首屏 UI 界面",
+        "paletteColors": ["#090908", "#191918", "#14B89A"]
+      },
+      "expect": {
+        "domain": "ui_page",
+        "uniqueCount": 3,
+        "promptIncludes": ["Strictly flat 2D orthographic UI view"],
+        "negativeIncludes": ["angled laptop photo", "tilted smartphone mockup"]
+      }
+    },
+    {
+      "id": "qa-01",
+      "category": "qa_gate",
+      "name": "出现乱码字硬伤必须触发重试并在两次候选中择优",
+      "input": {
+        "domain": "poster",
+        "first": { "subjectMatch": true, "noGarbledText": false, "exposureOk": true, "domainClean": true, "aestheticFloor": 4 },
+        "second": { "subjectMatch": true, "noGarbledText": true, "exposureOk": true, "domainClean": true, "aestheticFloor": 3 }
+      },
+      "expect": { "shouldRetryFirst": true, "winnerIndex": 1 }
     }
   ]
 }

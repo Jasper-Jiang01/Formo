@@ -58,28 +58,42 @@ export function createExportActions(context: ActionContext): Actions {
         }
       }
 
-      const baseName = (artwork.title || state.projectName || "formo-design").replace(
-        /[^\w\u4e00-\u9fa5-]+/g,
-        "-",
-      );
+      const baseName =
+        (artwork.title || state.projectName || "formo-design")
+          .replace(/[^\w\u4e00-\u9fa5-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "formo-design";
       try {
         trackEvent("export_click", { meta: { format } });
         if (format === "copy") {
           await copyArtworkSvg(artwork);
           notify("已复制 SVG，目标工具的文字支持可能不同");
         } else if (format === "png") {
-          await exportArtworkAsPng(artwork, baseName, 2);
+          notify("正在生成高清 PNG…");
+          const receipt = await exportArtworkAsPng(artwork, baseName, 2);
+          const kb = Math.max(1, Math.round(receipt.bytes / 1024));
           notify(
-            artwork.nativeSize
-              ? "已按图片实际尺寸导出 PNG"
-              : `已导出高清 2× PNG 图片：${baseName}.png`,
+            `已导出 ${receipt.filename}（${receipt.width}×${receipt.height} px · ${kb} KB）`,
+            receipt.redownload
+              ? { label: "再次下载", onClick: receipt.redownload }
+              : undefined,
           );
         } else {
-          await exportArtworkAsSvg(artwork, baseName);
-          notify(`已导出可编辑矢量图：${baseName}.svg`);
+          notify("正在导出可编辑 SVG…");
+          const receipt = await exportArtworkAsSvg(artwork, baseName);
+          const kb = Math.max(1, Math.round(receipt.bytes / 1024));
+          notify(
+            `已导出 ${receipt.filename}（${receipt.width}×${receipt.height} · ${kb} KB）`,
+            receipt.redownload
+              ? { label: "再次下载", onClick: receipt.redownload }
+              : undefined,
+          );
         }
       } catch (err) {
-        notify(err instanceof Error ? err.message : "图片导出失败");
+        const msg = err instanceof Error ? err.message : "图片导出失败";
+        notify(`导出失败：${msg}`, {
+          label: "重试导出",
+          onClick: () => void get().exportNodeImage(nodeId, format, index, draft),
+        });
       }
     },
     closeReview: () => set({ review: null }),

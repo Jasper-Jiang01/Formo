@@ -1,5 +1,10 @@
 import type { AssetRepository } from "@core/assetRepository.ts";
-import { type Capabilities, type Quality, type ServiceMode } from "@core/platform.ts";
+import {
+  type Capabilities,
+  type CreditBreakdownItem,
+  type Quality,
+  type ServiceMode,
+} from "@core/platform.ts";
 import { type AiConfig } from "@core/aiClient.ts";
 import {
   type ArtworkSpec,
@@ -48,6 +53,7 @@ export interface CanvasState {
     photos: ReferencePhoto[];
     model: string;
     estimate?: number;
+    breakdown?: CreditBreakdownItem[];
     fullImage?: boolean;
     attachment?: string;
     resolve: (allow: boolean, chosen?: number[]) => void;
@@ -84,6 +90,8 @@ export interface CanvasState {
   editingNodeId: number | null;
   pendingEdit: (CanvasNode & { parentId: number }) | null;
   saveError: string | null;
+  /** Transient map of arrived direction images while a generate node is running (never persisted). */
+  streamingImages: Record<number, Record<number, string>>;
   settingsOpen: boolean;
   exportOpen: boolean;
   setExportOpen: (open: boolean) => void;
@@ -203,6 +211,7 @@ export interface CanvasState {
   composeCrossBranchMix: () => void;
   retryDirectionSlot: (genNodeId: number, dirIdx: number) => Promise<void>;
   inlineEditDirectionTitle: (genNodeId: number, dirIdx: number, nextTitle: string) => void;
+  snapDirectionToLockedPalette: (genNodeId: number, dirIdx: number) => void;
   updateGenerateConstraint: (
     nodeId: number,
     patch: {
@@ -217,6 +226,7 @@ export interface CanvasState {
       divergence?: CanvasNode["divergence"];
       avoid?: string;
       directionCount?: number;
+      upstreamDirectionLabel?: string;
     },
   ) => void;
   cancelExplore: (nodeId: number) => void;
@@ -283,6 +293,7 @@ export interface ActionContext {
   approve: (
     photos: ReferencePhoto[], signal: AbortSignal, model: string,
     estimate?: number, fullImage?: boolean, attachment?: string,
+    breakdown?: CreditBreakdownItem[],
   ) => Promise<ReferencePhoto[] | null>;
   exploreTarget: (id: number) => CanvasEdge | null | undefined;
   afterQuickConnect: (id: number) => void;

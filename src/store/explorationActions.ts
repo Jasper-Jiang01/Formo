@@ -10,20 +10,20 @@ import {
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import type { VisualTarget, VisualTreatment } from "@core/posterSvg.ts";
 import type { CanvasNode, DirectionItem } from "@core/types.ts";
-import { collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
+import { collectUpstreamNodes, focusNodePatch, inputConflict } from "./graphHelpers.ts";
 import { CONCEPT_INFO, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan } from "@core/references.ts";
 import { planLayouts } from "@core/directions.ts";
 import {
   isAmbiguousIntent,
-  visualPlan,
   visualRequest,
   treatments,
   imageInstruction,
 } from "@core/imageTask.ts";
 import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
-import { explorationBrief, resolvedBriefLocks } from "@core/briefFacts.ts";
+import { explorationBrief } from "@core/briefFacts.ts";
+import { compileBriefPacket } from "@core/briefPacket.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
 import { inferSemanticPalette } from "@core/localSemantics.ts";
 import { compileDesignIR } from "@core/designIr.ts";
@@ -77,8 +77,27 @@ export function createExplorationActions(context: ActionContext): Actions {
     if (!automatic) notify("已在本机基于固定版本更新分支");
   };
 
+  const clearStreaming = (id: number) => {
+    set((s) => {
+      if (!s.streamingImages[id]) return s;
+      const next = { ...s.streamingImages };
+      delete next[id];
+      return { streamingImages: next };
+    });
+  };
+
+  const setStreamingImage = (id: number, index: number, dataUrl: string) => {
+    set((s) => ({
+      streamingImages: {
+        ...s.streamingImages,
+        [id]: { ...(s.streamingImages[id] ?? {}), [index]: dataUrl },
+      },
+    }));
+  };
+
   const failRun = (id: number, reason: string) => {
     jobs.delete(id);
+    clearStreaming(id);
     const state = get();
     const gen = state.nodes.find((n) => n.id === id);
     const model = state.aiConfig.model;
@@ -116,6 +135,7 @@ export function createExplorationActions(context: ActionContext): Actions {
 
     cancelExplore: (nodeId) => {
       cancel(nodeId);
+      clearStreaming(nodeId);
       set((s) => ({
         nodes: s.nodes.map((n) =>
           n.id === nodeId
@@ -164,25 +184,22 @@ export function createExplorationActions(context: ActionContext): Actions {
       };
 
       const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
-      const conflict = inputConflict(upstream);
+      const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
       if (conflict) return finishRetry(conflict);
-      const brief = explorationBrief(upstream.find((n) => n.kind === "brief"));
-      if (brief && fileReads.has(brief.id)) return finishRetry("文档读取中，请稍后再试");
+      const rawBrief = upstream.find((n) => n.kind === "brief");
+      if (rawBrief && fileReads.has(rawBrief.id)) return finishRetry("文档读取中，请稍后再试");
+      const retryPacket = compileBriefPacket(rawBrief, gen, upstream);
+      const brief = retryPacket.brief;
       const pal = upstream.find((n) => n.kind === "palette");
       const style = upstream.find((n) => n.kind === "style");
-      const isVisual = curDir.artwork.mode === "visual" || gen.mode === "visual";
-      const locked = isVisual ? undefined : resolvedBriefLocks(brief);
+      const isVisual = curDir.artwork.mode === "visual" || retryPacket.isVisual;
+      const locked = isVisual ? undefined : retryPacket.lockedFacts;
 
-      const { main, scope, instruction: visualText, requiresSource } = visualPlan(
-        gen,
-        brief,
-        upstream,
-      );
-      const instruction = visualText && withExplorationSettings(visualText, gen);
+      const { main, scope, visualInstruction: instruction, requiresSource } = retryPacket;
       const img = main?.image;
       if (isVisual && requiresSource && !img) return finishRetry("换版需要主图，请指定唯一的原稿");
       if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图");
-      const retryPlan = referencePlan(upstream);
+      const retryPlan = referencePlan(upstream, gen.upstreamDirectionLabel);
       let run;
       try {
         run = canvasRequest(base, retryPlan.photos, isVisual, img, gen.frameMode === "extend");
@@ -225,6 +242,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               run.cost,
               directImage,
               brief?.document?.status === "ready" ? brief.document.name : undefined,
+              run.breakdown,
             )
           : run.photos;
       if (!retryPhotos) {
@@ -338,7 +356,11 @@ export function createExplorationActions(context: ActionContext): Actions {
         });
         const image = await client!.generateImageWithAi(
           imageInstruction(
-            visualRequest(instruction, dirIdx, nextTreat, (curDir.version ?? 1) + 1),
+            visualRequest(instruction, dirIdx, nextTreat, (curDir.version ?? 1) + 1, {
+              dimension: gen.exploreDimension,
+              divergence: gen.divergence,
+              scope,
+            }),
             scope,
             !!img,
             dirIdx,
@@ -377,7 +399,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               replacement,
               img,
               signal,
-              job.qualityOptions,
+              { ...job.qualityOptions, skipOcr: true },
             );
           } catch (e) {
             if (signal.aborted) return;
@@ -474,11 +496,11 @@ export function createExplorationActions(context: ActionContext): Actions {
     },
 
     runExplore: async (nodeId, automatic = false, pending) => {
-      const { nodes: currentNodes, edges: currentEdges, aiConfig: base } = get();
+      const { nodes: currentNodes, edges: currentEdges, aiConfig: initialBase } = get();
       const nodes = pending?.nodes ?? currentNodes;
       const edges = pending?.edges ?? currentEdges;
       const gen = nodes.find((n) => n.id === nodeId);
-      if (!gen || gen.kind !== "generate" || (automatic && base.enabled)) return;
+      if (!gen || gen.kind !== "generate" || (automatic && initialBase.enabled)) return;
       if (gen.disabled) return notify("请先启用该探索节点");
       if (gen.status === "running") return;
       if (gen.branchBase) return refreshBranch(gen, automatic);
@@ -488,6 +510,17 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (automatic && gen.directions?.some((d) => d.artwork.isAiGeneratedImage)) return;
 
       const signal = begin(nodeId);
+      if (
+        !automatic &&
+        typeof document !== "undefined" &&
+        get().serviceMode === "smart" &&
+        !get().service &&
+        !initialBase.enabled
+      ) {
+        await get().refreshPlatform();
+        if (signal.aborted) return;
+      }
+      const base = get().aiConfig;
       const rejectInput = (reason: string) => {
         if (!pending) return failRun(nodeId, reason);
         jobs.delete(nodeId);
@@ -496,8 +529,9 @@ export function createExplorationActions(context: ActionContext): Actions {
       };
 
       // Stage 1: L1 + L2 Hybrid Intent Resolution & Upstream Input Collection
+      // Skip slow remote L2 intent classification when the node already has an explicit/resolved mode (e.g. re-explore).
       let effectiveGen = gen;
-      if (base.enabled && base.platform?.agentPlan && !gen.imageTask) {
+      if (base.enabled && base.platform?.agentPlan && !gen.imageTask && !gen.mode) {
         const preUpstream = collectUpstreamNodes(nodes, edges, gen.id);
         const preBrief = explorationBrief(preUpstream.find((n) => n.kind === "brief"));
         const rawIntentText = [preBrief?.title, preBrief?.text, gen.note].filter(Boolean).join(" ").trim();
@@ -564,6 +598,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               run.cost,
               directImage,
               brief?.document?.status === "ready" ? brief.document.name : undefined,
+              run.breakdown,
             )
           : run.photos;
       if (!approvedPhotos) {
@@ -584,6 +619,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
 
       const t0 = performance.now();
+      clearStreaming(nodeId);
       const setRunStatus = (msg: string) => {
         set((s) => ({
           nodes: s.nodes.map((n) =>
@@ -657,6 +693,9 @@ export function createExplorationActions(context: ActionContext): Actions {
               nodes: s.nodes.map((n) => (n.id === styleId ? { ...n, styleDna: dna } : n)),
             }));
           },
+          onImageReady: (index, dataUrl) => {
+            if (!signal.aborted) setStreamingImage(nodeId, index, dataUrl);
+          },
         });
         if (renderRes.aborted || signal.aborted) return;
         if (renderRes.failedError) return failRun(nodeId, renderRes.failedError);
@@ -689,6 +728,7 @@ export function createExplorationActions(context: ActionContext): Actions {
 
       if (signal.aborted) return;
       jobs.delete(nodeId);
+      clearStreaming(nodeId);
       set((s) => ({
         ...(automatic ? {} : pushHistory(gen)),
         nodes: s.nodes.map((n) =>
@@ -714,6 +754,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               )
             : n,
         ),
+        ...(!automatic ? focusNodePatch(s.lastAddedNode, nodeId) : {}),
       }));
 
       if (!automatic) {
@@ -728,17 +769,29 @@ export function createExplorationActions(context: ActionContext): Actions {
           imageErrors.length
             ? `部分方向未完成，未生成的方向保留可用旧稿（${aiError}）`
             : isVisual && !usedImageGen
-              ? aiConfig.enabled
-                ? "未配置图片模型，当前仅生成本机滤镜预览；如需改图请在右上角「模型」中设置图片模型"
-                : "已生成本机滤镜预览，未调用图片模型"
+              ? inputs.scope === "background"
+                ? aiConfig.enabled
+                  ? "未配置图片编辑模型，当前仅生成本机预览；更换背景请在右上角「模型」中配置图片模型"
+                  : "更换背景需要云端图片模型，当前仅为本机预览；请在右上角开启云端模型"
+                : aiConfig.enabled
+                  ? "未配置图片模型，当前仅生成本机滤镜预览；如需改图请在右上角「模型」中设置图片模型"
+                  : "已生成本机滤镜预览，未调用图片模型"
               : aiDirs || usedImageGen
-                ? `AI 模型（${aiConfig.model}）已生成 ${count} 个差异化方向`
+                ? `AI 模型（${usedImageGen ? model : aiConfig.model}）已生成 ${count} 个差异化方向${run.cost ? `（本次上限 ${run.cost} 积分，以用量明细为准）` : ""}`
                 : `已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`,
         );
       }
     },
 
     runMix: async (nodeId) => {
+      if (
+        typeof document !== "undefined" &&
+        get().serviceMode === "smart" &&
+        !get().service &&
+        !get().aiConfig.enabled
+      ) {
+        await get().refreshPlatform();
+      }
       const { nodes, edges, aiConfig: base } = get();
       const mix = nodes.find((n) => n.id === nodeId);
       if (!mix || mix.kind !== "mix" || mix.status === "running") return;
@@ -782,6 +835,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                   }
                 : n,
             ),
+            ...focusNodePatch(s.lastAddedNode, nodeId),
           }));
         }
         trackEvent("mix_complete", { meta: { cloud: false } });
@@ -803,6 +857,8 @@ export function createExplorationActions(context: ActionContext): Actions {
               run.label || `${model} · 混搭融合 × 1`,
               run.cost,
               directImage,
+              undefined,
+              run.breakdown,
             )
           : run.photos;
       if (!approvedPhotos) {
@@ -902,6 +958,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               }
             : n,
         ),
+        ...focusNodePatch(s.lastAddedNode, nodeId),
       }));
       notify("混搭融合新图已生成！可直接导出 PNG 或转入精修编辑");
     },

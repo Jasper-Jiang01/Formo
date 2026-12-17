@@ -21,6 +21,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { AuthUser } from "@core/auth.ts";
+import { estimateExportDimensions } from "@core/exportImage.ts";
 import { chooseNode } from "@/store/graphHelpers.ts";
 import { needsApiKey } from "@core/aiConfig.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
@@ -49,9 +50,12 @@ function BrandEmblem() {
 
 export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
   const [sharing, setSharing] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const exportOpen = useCanvasStore((s) => s.exportOpen);
   const setExportOpen = useCanvasStore((s) => s.setExportOpen);
   const projectName = useCanvasStore((s) => s.projectName);
+  const setProjectName = useCanvasStore((s) => s.setProjectName);
 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const mode = useCanvasStore((s) => s.serviceMode);
@@ -75,6 +79,15 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
       if (ok) resetExample();
     });
   };
+
+  const exportTarget = exportOpen
+    ? chooseNode(useCanvasStore.getState(), (n) => !!(n.artwork || n.directions?.length))
+    : undefined;
+  const exportArtwork =
+    exportTarget?.artwork ||
+    exportTarget?.directions?.[exportTarget.keepIdx ?? 0]?.artwork;
+  const pngDims = exportArtwork ? estimateExportDimensions(exportArtwork, 2) : null;
+  const svgDims = exportArtwork ? estimateExportDimensions(exportArtwork, 1) : null;
 
   const handleExportFormat = (format: "png" | "svg" | "copy") => {
     const target = chooseNode(
@@ -115,7 +128,43 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
 
         <div className="flex flex-col">
           <div className="flex h-8 items-center gap-0.5">
-            <span className="px-1.5 text-sm font-medium text-ink">{projectName}</span>
+            {editingTitle ? (
+              <input
+                autoFocus
+                aria-label="重命名项目"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => {
+                  const clean = titleDraft.trim();
+                  if (clean && clean !== projectName) setProjectName(clean);
+                  setEditingTitle(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const clean = titleDraft.trim();
+                    if (clean && clean !== projectName) setProjectName(clean);
+                    setEditingTitle(false);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setEditingTitle(false);
+                  }
+                }}
+                className="h-7 w-44 rounded-lg border border-line-strong bg-surface px-2 text-sm font-medium text-ink outline-none"
+              />
+            ) : (
+              <button
+                type="button"
+                title="点击重命名项目"
+                onClick={() => {
+                  setTitleDraft(projectName);
+                  setEditingTitle(true);
+                }}
+                className="max-w-[240px] truncate rounded-lg px-1.5 py-0.5 text-sm font-medium text-ink transition hover:bg-fill-hover"
+              >
+                {projectName}
+              </button>
+            )}
           </div>
           <span className="-mt-1 px-1.5 text-[11.5px] text-muted">Formo · 灵感探索工作台</span>
         </div>
@@ -288,7 +337,14 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
               >
                 <ImageIcon className="h-3.5 w-3.5 text-ink-2" />
                 <div>
-                  <div className="font-medium text-ink">高清 PNG (2×)</div>
+                  <div className="font-medium text-ink">
+                    高清 PNG (2×)
+                    {pngDims && (
+                      <span className="ml-1.5 font-mono text-[10px] font-normal text-muted">
+                        {pngDims[0]}×{pngDims[1]} px
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[10.5px] text-muted">适合直接演示与发图</div>
                 </div>
               </button>
@@ -299,7 +355,14 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
               >
                 <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
                 <div>
-                  <div className="font-medium text-ink">可编辑 SVG</div>
+                  <div className="font-medium text-ink">
+                    可编辑 SVG
+                    {svgDims && (
+                      <span className="ml-1.5 font-mono text-[10px] font-normal text-muted">
+                        {svgDims[0]}×{svgDims[1]}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[10.5px] text-muted">保留矢量文字与形状，嵌入图片</div>
                 </div>
               </button>

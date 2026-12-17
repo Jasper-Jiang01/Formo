@@ -147,7 +147,7 @@ export const GroupSectionNode = memo(function GroupSectionNode({
       {/* Draggable Header Bar */}
       <div
         className={`pointer-events-auto flex h-10 cursor-grab items-center justify-between gap-2 rounded-t-[21px] border-b px-3.5 active:cursor-grabbing ${
-          selected ? "border-primary/30 bg-surface/85" : "border-line/70 bg-surface/65"
+          selected ? "border-primary/30 bg-surface/85 backdrop-blur-md" : "border-line/70 bg-surface/65 backdrop-blur-md"
         } backdrop-blur-sm`}
       >
         <div className="flex min-w-0 items-center gap-2">

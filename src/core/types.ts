@@ -228,6 +228,8 @@ export interface CanvasNode {
   // Explore (generate)
   mode?: ExploreMode;
   imageTask?: "style" | "visual" | "poster";
+  /** When wired directly from an upstream generate node, picks which direction ("A" | "B" | "C"...) is used as source. */
+  upstreamDirectionLabel?: string;
   visualTarget?: VisualTarget;
   exploreDimension?: "smart" | "style" | "composition" | "palette" | "texture" | "concept";
   divergence?: "faithful" | "balanced" | "bold";

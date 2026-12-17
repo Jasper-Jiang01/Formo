@@ -26,6 +26,7 @@ import { BoardImages } from "@/components/nodes/BoardImages.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
+import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeProps) {
@@ -428,7 +429,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
               className="absolute overflow-hidden rounded-[7px] border border-[#fafaf2]/15 bg-surface"
             >
               {m.image ? (
-                <img
+                <SmoothImage
                   src={m.image}
                   alt={m.name || "参考图"}
                   className="h-full w-full object-cover"

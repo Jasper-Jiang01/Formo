@@ -1,8 +1,11 @@
-import { ArrowUpRight, Bookmark, Maximize2, Sparkles } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Check, Maximize2, RotateCcw, Sparkles } from "lucide-react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { QualityNote } from "@/components/nodes/VersionList.tsx";
+import { auditArtworkPaletteCompliance } from "@core/artworkQuality.ts";
 import { renderArtworkSvg, type ArtworkSpec, type LayerKey } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
+import { collectUpstreamNodes } from "@/store/graphHelpers.ts";
+import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const ratioCache = new Map<string, string>();
@@ -61,12 +64,14 @@ export function ArtworkStage({
 
   if (isRawVisual && artwork.image) {
     return (
-      <img
-        src={artwork.image}
-        alt={alt}
-        draggable={false}
-        className="block h-auto w-full"
-      />
+      <div className="relative min-h-[140px] w-full overflow-hidden bg-well">
+        <SmoothImage
+          src={artwork.image}
+          alt={alt}
+          draggable={false}
+          className="block h-auto w-full"
+        />
+      </div>
     );
   }
 
@@ -123,6 +128,21 @@ export const DirectionTile = memo(function DirectionTile({
   );
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
   const promoteDirectionToAsset = useCanvasStore((s) => s.promoteDirectionToAsset);
+  const snapDirectionToLockedPalette = useCanvasStore((s) => s.snapDirectionToLockedPalette);
+  const upstreamPalette = useCanvasStore(
+    (s) => collectUpstreamNodes(s.nodes, s.edges, nodeId).find((n) => n.kind === "palette") ?? null,
+  );
+  const paletteAudit = useMemo(
+    () =>
+      auditArtworkPaletteCompliance(dir.artwork, {
+        lockColor: upstreamPalette?.lockColor || dir.locks?.lockColor,
+        lockedColors: upstreamPalette?.lockedColors?.length
+          ? upstreamPalette.lockedColors
+          : dir.locks?.lockedColors,
+        paletteColors: upstreamPalette?.colors,
+      }),
+    [dir.artwork, dir.locks, upstreamPalette],
+  );
   const isVisualTile = dir.artwork.mode === "visual" || Boolean(dir.artwork.isAiGeneratedImage);
 
   return (
@@ -133,7 +153,7 @@ export const DirectionTile = memo(function DirectionTile({
           onSelectDirection(dir.id, true);
         }
       }}
-      className={`altera-tile-enter group/tile flex min-w-0 flex-col border bg-well/65 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-12px_rgba(0,0,0,0.65)] ${
+      className={`altera-tile-enter group/tile flex min-w-0 flex-col border bg-well/65 hover:-translate-y-1 hover:bg-surface/85 hover:shadow-[0_18px_36px_-14px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.08)] ${
         compact ? "rounded-xl p-1.5" : "rounded-2xl p-2.5"
       } ${
         isSelected
@@ -151,10 +171,10 @@ export const DirectionTile = memo(function DirectionTile({
               onSelectDirection(dir.id, multiSelectMode || e.shiftKey || e.metaKey || e.ctrlKey);
             }}
             title={isSelected ? "已选中此方向（可多选组合）" : "点击选中此方向，按住 Shift 多选"}
-            className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-[10.5px] font-semibold transition ${
+            className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-[10.5px] font-semibold transition duration-200 ${
               isSelected
                 ? "bg-primary text-primary-foreground ring-1 ring-primary/50"
-                : "bg-fill-selected text-ink hover:bg-fill-hover"
+                : "bg-fill-selected text-ink hover:bg-fill-hover group-hover/tile:bg-primary/90 group-hover/tile:text-primary-foreground"
             }`}
           >
             {dir.label}
@@ -190,9 +210,9 @@ export const DirectionTile = memo(function DirectionTile({
               onFocusDetail(idx);
             }}
             title="查看方向详情"
-            className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-muted transition hover:bg-fill-hover hover:text-ink"
+            className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-muted transition duration-200 hover:bg-fill-hover hover:text-ink group-hover/tile:text-ink-2"
           >
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-ui)] group-hover/tile:translate-x-0.5 group-hover/tile:-translate-y-0.5" />
           </button>
         </div>
       </div>
@@ -209,21 +229,68 @@ export const DirectionTile = memo(function DirectionTile({
           }
         }}
         title={multiSelectMode ? "点击勾选/取消此方向" : "点击查看方向详情"}
-        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-xl border border-line transition hover:border-primary/60 ${
+        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-xl border border-line transition duration-300 group-hover/tile:border-line-strong hover:border-primary/60 ${
           grayscale ? "grayscale" : ""
         }`}
       >
-        <ArtworkStage
-          artwork={dir.artwork}
-          alt={dir.concept || "探索方向"}
-          scope={`gen-${nodeId}-${idx}`}
-        />
+        <div className="transition-transform duration-500 ease-[var(--ease-ui)] will-change-transform group-hover/tile:scale-[1.03]">
+          <ArtworkStage
+            artwork={dir.artwork}
+            alt={dir.concept || "探索方向"}
+            scope={`gen-${nodeId}-${idx}`}
+          />
+        </div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/18 via-transparent to-white/[0.04] opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100" />
       </div>
 
       {dir.error && (
         <p className="mt-1 rounded-md bg-rose-500/12 px-1.5 py-0.5 text-[10px] text-rose-300">
           {dir.error}
         </p>
+      )}
+      {!compact && dir.artwork.mode !== "visual" && !dir.artwork.image && (
+        <p className="mt-1 rounded-md border border-line bg-well px-1.5 py-0.5 text-[10px] text-muted">
+          当前使用几何占位底图（未调用生图模型 · 可上传主图替换）
+        </p>
+      )}
+      {!compact && paletteAudit.hasLocks && (
+        <div
+          className={`mt-1.5 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10px] ${
+            paletteAudit.compliant
+              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+              : "border-amber-500/35 bg-amber-500/12 text-amber-200"
+          }`}
+        >
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            {paletteAudit.compliant ? (
+              <Check className="h-3 w-3 shrink-0" />
+            ) : (
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+            )}
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/30"
+              style={{ background: paletteAudit.lockedAccent || paletteAudit.missingHexes[0] }}
+            />
+            <span className="truncate">
+              {paletteAudit.compliant
+                ? `主色合规 ${paletteAudit.lockedAccent || ""}`
+                : `偏离锁定色 ${paletteAudit.missingHexes[0] || ""}`}
+            </span>
+          </span>
+          {!paletteAudit.compliant && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                snapDirectionToLockedPalette(nodeId, idx);
+              }}
+              className="nodrag nopan inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/20 px-1.5 py-0.5 font-medium text-amber-100 transition hover:bg-amber-400/30"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              一键拉回
+            </button>
+          )}
+        </div>
       )}
       {!compact && <QualityNote report={dir.artwork.quality} />}
 

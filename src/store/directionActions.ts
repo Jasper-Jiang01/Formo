@@ -1,13 +1,16 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { branchVariants, directionLocks } from "@core/explorationSettings.ts";
 import type { CanvasNode, CrossMixSlot } from "@core/types.ts";
-import { collectUpstreamNodes, editPosition, freeSlot } from "./graphHelpers.ts";
+import { collectUpstreamNodes, editPosition, focusNodePatch, freeSlot } from "./graphHelpers.ts";
 import { captureDirection, planArtworkMix, sourceLabel as versionLabel } from "@core/directions.ts";
+import { applyLockedPaletteToArtwork } from "@core/artworkQuality.ts";
 import { recordVersion } from "@core/versions.ts";
+import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import { trackEvent } from "@core/telemetry.ts";
 
 type Actions = Pick<CanvasState,
   | "inlineEditDirectionTitle"
+  | "snapDirectionToLockedPalette"
   | "extractPaletteFromDirection"
   | "promoteDirectionToAsset"
   | "setMixSelection"
@@ -55,6 +58,49 @@ export function createDirectionActions(context: ActionContext): Actions {
       }));
       notify(`已就地微调方向标题为「${clean}」`);
     },
+    snapDirectionToLockedPalette: (genNodeId, dirIdx) => {
+      const { nodes, edges } = get();
+      const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
+      const dir = gen?.directions?.[dirIdx];
+      if (!gen || !dir || gen.status === "running") return;
+      const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
+      const pal = upstream.find((n) => n.kind === "palette");
+      const lockColor = pal?.lockColor || dir.locks?.lockColor;
+      const lockedColors = pal?.lockedColors?.length ? pal.lockedColors : dir.locks?.lockedColors;
+      const paletteColors = pal?.colors?.length ? pal.colors : dir.artwork.colors;
+      if (!lockColor && !lockedColors?.length) {
+        notify("当前未设置锁定配色");
+        return;
+      }
+      const fixedArtwork = applyLockedPaletteToArtwork(dir.artwork, {
+        lockColor,
+        lockedColors,
+        paletteColors,
+      });
+      cancel(genNodeId);
+      set((s) => ({
+        ...pushHistory(),
+        nodes: s.nodes.map((n) => {
+          if (n.id !== genNodeId || !n.directions?.[dirIdx]) return n;
+          const nextDirs = n.directions.map((d, idx) =>
+            idx === dirIdx
+              ? {
+                  ...d,
+                  version: (d.version ?? 1) + 1,
+                  locks: {
+                    ...d.locks,
+                    ...(lockColor ? { lockColor } : {}),
+                    ...(lockedColors?.length ? { lockedColors } : {}),
+                  },
+                  artwork: fixedArtwork,
+                }
+              : d,
+          );
+          return recordVersion(n, { ...n, directions: nextDirs }, "一键拉回锁定色");
+        }),
+      }));
+      notify(`已将方向 ${dir.label} 一键拉回锁定色 ${lockColor || lockedColors?.[0] || ""}`);
+    },
     extractPaletteFromDirection: (genNodeId, dirIdx) => {
       const { nodes } = get();
       const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
@@ -84,8 +130,48 @@ export function createDirectionActions(context: ActionContext): Actions {
       set((s) => ({
         ...pushHistory(),
         nodes: [...s.nodes, palNode],
-        selectedIds: [palId],
+        ...focusNodePatch(s.lastAddedNode, palId),
       }));
+
+      // For visual / AI-generated directions with an actual image, sample real OKLab colors
+      // from the pixels instead of keeping placeholder neutral swatches.
+      if (dir.artwork.image && typeof document !== "undefined") {
+        void extractColorsFromImage(dir.artwork.image, 5)
+          .then((extracted) => {
+            if (!extracted.colors.length) return;
+            set((s) => ({
+              nodes: s.nodes.map((n) =>
+                n.id === palId && n.kind === "palette"
+                  ? {
+                      ...n,
+                      colors: extracted.colors,
+                      lockColor: extracted.lockColor,
+                    }
+                  : n.id === genNodeId && n.kind === "generate" && n.directions?.[dirIdx]
+                    ? {
+                        ...n,
+                        directions: n.directions.map((d, idx) =>
+                          idx === dirIdx
+                            ? {
+                                ...d,
+                                artwork: {
+                                  ...d.artwork,
+                                  colors: extracted.colors,
+                                  accent: extracted.lockColor,
+                                },
+                              }
+                            : d,
+                        ),
+                      }
+                    : n,
+              ),
+            }));
+          })
+          .catch(() => {
+            // Keep fallback swatches if image sampling fails
+          });
+      }
+
       notify(`已提取方向 ${dir.label} 的配色为独立节点`);
     },
 
@@ -119,11 +205,11 @@ export function createDirectionActions(context: ActionContext): Actions {
         analyzedRatio: dir.artwork.ratio,
         analyzedLock: dir.artwork.accent,
       };
-      set({
+      set((s) => ({
         ...pushHistory(),
         nodes: [...nodes, assetNode],
-        selectedIds: [newId],
-      });
+        ...focusNodePatch(s.lastAddedNode, newId),
+      }));
       notify(`已将方向 ${dir.label} 转为新「参考」节点，可继续拖线进入下一轮迭代`);
     },
     setMixSelection: (id, kind, idx) => {
@@ -169,12 +255,12 @@ export function createDirectionActions(context: ActionContext): Actions {
         origins: { color, layout },
         artwork: composed,
       };
-      set({
+      set((s) => ({
         ...pushHistory(),
         nodes: [...nodes, editNode],
-        selectedIds: [newId],
+        ...focusNodePatch(s.lastAddedNode, newId),
         crossMix: {},
-      });
+      }));
       trackEvent("mix_start", { meta: { cloud: false, crossBranch: true } });
       trackEvent("mix_complete", { meta: { cloud: false, crossBranch: true } });
       notify(`已生成组合稿（${reason}）`);
@@ -265,14 +351,14 @@ export function createDirectionActions(context: ActionContext): Actions {
           borrowIdx: 0,
           keepIdx: 0,
         };
-        set({
+        set((s) => ({
           ...pushHistory(),
           nodes: [...nodes, editNode, childGen],
           edges: [...edges, { from: nodeId, to: editId }, { from: editId, to: genId }],
-          selectedIds: [genId],
+          ...focusNodePatch(s.lastAddedNode, genId),
           selectedDirections: [],
           selectedLayer: null,
-        });
+        }));
         notify(`已基于方向 ${dir.label} 创建下一轮探索，可连入新参考图后开始探索`);
         return;
       }
@@ -294,11 +380,13 @@ export function createDirectionActions(context: ActionContext): Actions {
         borrowIdx: 0, keepIdx: 1, status: "ready", lastRunMeta: { engine: "local" },
       };
       child.directions = branchVariants(child);
-      set({
+      set((s) => ({
         ...pushHistory(),
         nodes: [...nodes, child],
-        selectedIds: [id], selectedDirections: [], selectedLayer: null,
-      });
+        ...focusNodePatch(s.lastAddedNode, id),
+        selectedDirections: [],
+        selectedLayer: null,
+      }));
       notify("已基于 " + dir.label + " v" + (dir.version ?? 1) + " 创建本机分支");
     },
   };

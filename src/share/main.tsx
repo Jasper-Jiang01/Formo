@@ -113,7 +113,7 @@ function GuestView({ example }: { example: Example }) {
       </div>
       {approval && <section className="mt-4 rounded-xl bg-well p-4 text-sm">
         <p>{approval.label} · 使用访客额度</p>
-        <p className="my-2 text-ink-2">仅发送上方新文案和可用版式，由模型建议排列和理由。确认后可能消耗点数。</p>
+        <p className="my-2 text-ink-2">仅发送上方新文案和可用版式，由模型建议排列和理由。确认后可能消耗积分。</p>
         <button type="button" className={primary} onClick={() => void confirm()}>确认使用模型</button>
         <button type="button" className="ml-4" onClick={() => setApproval(undefined)}>取消</button>
       </section>}

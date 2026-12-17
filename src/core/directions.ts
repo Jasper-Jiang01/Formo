@@ -1,7 +1,13 @@
 import type { ArtworkSpec, CanvasNode, CrossMixSlot, DirectionItem } from "./types.ts";
-import { normalizeHex } from "../features/exploration/colorUtils.ts";
 import {
-  meanColorDistance, MIN_DIRECTION_DISTANCE, repairTokenContrast,
+  buildFullLayerColors,
+  collectLockedHexes,
+  enforceArtworkContrast,
+  isHexLocked,
+  lockImageAtmosphere,
+} from "./artworkQuality.ts";
+import {
+  meanColorDistance, MIN_DIRECTION_DISTANCE,
 } from "../features/exploration/guardrail.ts";
 
 type Layout = ArtworkSpec["layout"];
@@ -31,8 +37,7 @@ export function planLayouts(
 export function captureDirection(node: CanvasNode, idx: number): CrossMixSlot | undefined {
   const dir = node.directions?.[idx];
   if (!dir) return;
-  const lockedColors = [...new Set([dir.locks?.lockColor, ...(dir.locks?.lockedColors ?? [])]
-    .map((hex) => normalizeHex(hex ?? "")).filter((hex): hex is string => !!hex))];
+  const lockedColors = [...collectLockedHexes(dir.locks?.lockColor, dir.locks?.lockedColors)];
   return {
     ...(lockedColors.length ? { lockedColors } : {}),
     nodeId: node.id,
@@ -60,19 +65,7 @@ export function similarPalette(a: ArtworkSpec, b: ArtworkSpec) {
 }
 
 export function checkArtworkText(art: ArtworkSpec, fixed: (hex: string) => boolean) {
-  const layers = art.layerColors ?? {};
-  const colors: Record<string, string> = { bg: layers.bg || art.bg, fg: art.fg };
-  if (layers.title) colors.title = layers.title;
-  if (layers.sub) colors.sub = layers.sub;
-  const text = Object.keys(colors).filter((id) => id !== "bg");
-  const { tokenMap, contrastFixes, conflicts } = repairTokenContrast(
-    [{ id: "bg", role: "canvas_bg" }, ...text.map((id) => ({ id, role: "text" as const, on: "bg" }))],
-    colors, 4.5, new Set(text.filter((id) => fixed(colors[id]!))),
-  );
-  const layerColors = { ...layers };
-  if (layers.title) layerColors.title = tokenMap.title!;
-  if (layers.sub) layerColors.sub = tokenMap.sub!;
-  return { artwork: { ...art, fg: tokenMap.fg!, layerColors }, contrastFixes, conflicts };
+  return enforceArtworkContrast(art, fixed);
 }
 
 interface MixPlan {
@@ -88,8 +81,7 @@ export function planArtworkMix(layout: CrossMixSlot, color: CrossMixSlot): MixPl
       layout.version === color.version) return { artwork: { ...art } };
 
   // Preserve the layout's locked roles, including colors inherited from defaults.
-  const locks = new Set(layout.lockedColors);
-  const fixed = (hex: string) => locks.has(normalizeHex(hex) ?? "");
+  const fixed = isHexLocked(collectLockedHexes(undefined, layout.lockedColors));
   let preserved = false;
   const keep = (original: string, replacement: string) => {
     if (!fixed(original)) return replacement;
@@ -99,16 +91,11 @@ export function planArtworkMix(layout: CrossMixSlot, color: CrossMixSlot): MixPl
   const bg = keep(palette(art).bg, palette(paint).bg);
   const fg = keep(art.fg, paint.fg);
   const accent = keep(art.accent, paint.accent);
-  const layerColors = { ...paint.layerColors };
-  if (layerColors.bg) layerColors.bg = bg;
-  for (const key of ["title", "sub", "badge", "cta"] as const) {
-    const text = key === "title" || key === "sub";
-    const original = art.layerColors?.[key] || (text ? art.fg : art.accent);
-    if (fixed(original)) {
-      preserved = true;
-      layerColors[key] = original;
-    }
-  }
+  const layerColors = buildFullLayerColors(
+    art,
+    { bg, fg, accent, layerColors: paint.layerColors },
+    keep,
+  );
   const colors = [...paint.colors];
   art.colors.forEach((hex, i) => {
     if (fixed(hex)) {
@@ -117,19 +104,28 @@ export function planArtworkMix(layout: CrossMixSlot, color: CrossMixSlot): MixPl
       else colors.push(hex);
     }
   });
-  const mixed = {
-    ...art, bg, fg, accent, colors, layerColors,
-    iconTint: art.iconColorMode ? keep(art.iconTint || art.accent, accent) : art.iconTint,
-  };
+  const mixed = lockImageAtmosphere(
+    {
+      ...art,
+      bg,
+      fg,
+      accent,
+      colors,
+      layerColors,
+      iconTint: art.iconColorMode ? keep(art.iconTint || art.accent, accent) : art.iconTint,
+    },
+    art,
+  );
   const checked = art.mode === "visual"
     ? { artwork: mixed, conflicts: [], contrastFixes: 0 }
-    : checkArtworkText(mixed, fixed);
+    : enforceArtworkContrast(mixed, fixed);
   if (checked.conflicts.length) {
     return { artwork: checked.artwork, blocked: "锁定文字与背景对比度低于 4.5:1，请换一组配色或版式。" };
   }
   const note = [
+    mixed.atmosphereLocked && "已锁图片氛围",
     preserved && "已保留版式锁定色",
-    checked.contrastFixes && "已调整文字对比度",
+    checked.contrastFixes && "已校验对比度",
     similarPalette(art, checked.artwork) && "底色和强调色与原版式接近",
   ].filter(Boolean).join(" · ");
   return { artwork: checked.artwork, note };

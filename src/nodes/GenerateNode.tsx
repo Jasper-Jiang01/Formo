@@ -14,6 +14,7 @@ import { useShallow } from "zustand/react/shallow";
 import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { sameDirection } from "@core/directions.ts";
+import { compileBriefPacket } from "@core/briefPacket.ts";
 import { buildGeneRecipe } from "@core/references.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -30,6 +31,7 @@ const DirectionDetail = lazy(() => import("./DirectionDetail.tsx"));
 export const GenerateNode = memo(function GenerateNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const crossMix = useCanvasStore((s) => s.crossMix);
+  const streamingImages = useCanvasStore((s) => s.streamingImages[node.id]);
   const setMixSelection = useCanvasStore((s) => s.setMixSelection);
   const clearCrossMix = useCanvasStore((s) => s.clearCrossMix);
   const composeCrossBranchMix = useCanvasStore((s) => s.composeCrossBranchMix);
@@ -51,6 +53,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const [mixBarOpen, setMixBarOpen] = useState(false);
   const [galleryView, setGalleryView] = useState<"auto" | "compact" | "full">("auto");
   const [onlySelected, setOnlySelected] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
@@ -63,12 +66,15 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     const selectedSet = new Set(selectedDirections.map((s) => s.directionId));
     return indexed.filter(({ dir }) => selectedSet.has(dir.id));
   }, [directions, onlySelected, selectedDirections]);
+  const isRunning = node.status === "running";
+  const isBusy = isRunning || starting;
   const startExplore = () => {
+    if (isBusy) return;
     setConfigOpen(false);
     setFocusedIdx(null);
-    void runExplore(node.id);
+    setStarting(true);
+    void Promise.resolve(runExplore(node.id)).finally(() => setStarting(false));
   };
-  const isRunning = node.status === "running";
   const [elapsedSec, setElapsedSec] = useState(0);
   useEffect(() => {
     if (!isRunning) {
@@ -88,7 +94,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const showConfigPanel = !isRunning && (!hasDirections || configOpen);
   const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
   const upstreamNodes = useCanvasStore(inputs);
-  const briefTitle = upstreamNodes.find((n) => n.kind === "brief")?.title;
+  const briefNode = upstreamNodes.find((n) => n.kind === "brief");
+  const briefTitle = briefNode?.title;
+  const briefPacket = useMemo(
+    () => compileBriefPacket(briefNode, node, upstreamNodes),
+    [briefNode, node, upstreamNodes],
+  );
   const geneRecipe = useMemo(() => buildGeneRecipe(upstreamNodes), [upstreamNodes]);
   const editableDirections = useMemo(
     () =>
@@ -137,16 +148,16 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     <>
       <button
         type="button"
-        disabled={isRunning}
+        disabled={isBusy}
         onClick={startExplore}
         className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
       >
-        {isRunning ? (
+        {isBusy ? (
           <Loader2 className="h-3 w-3 animate-spin" />
         ) : (
           <Sparkles className="h-3 w-3" />
         )}
-        {isRunning ? "探索中…" : "重新探索"}
+        {isRunning ? "探索中…" : starting ? "准备中…" : "重新探索"}
       </button>
 
       {hasDirections && (
@@ -184,7 +195,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={`${currentDimLabel} · ${count} 个方向`}
+      subtitle={
+        briefPacket.rawDirective
+          ? `${briefPacket.intentSummary} · ${count} 方向`
+          : `${currentDimLabel} · ${count} 个方向`
+      }
       toolbarActions={toolbarActions}
       disableEditDialog
       widthOverride={adaptedWidth}
@@ -233,57 +248,98 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         setFocusedIdx(null);
       }}>
         {isRunning ? (
-          <div className="p-4">
-            <div className="mb-3.5 flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-[14px] font-medium text-ink">
-                <Sparkles className="h-4 w-4 animate-pulse text-ink" />
-                正在探索 {count} 个方向
-                {elapsedSec > 0 && (
-                  <span className="font-mono text-[11.5px] font-normal tabular-nums text-muted">
-                    {elapsedSec}s
+          (() => {
+            const labels = "ABCDEFGHIJKL";
+            const readyCount = streamingImages ? Object.keys(streamingImages).length : 0;
+            const pct = readyCount > 0 ? Math.min(96, Math.max(12, Math.round((readyCount / Math.max(1, count)) * 100))) : 0;
+            return (
+              <div className="p-4">
+                <div className="mb-3.5 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-2 text-[14px] font-medium text-ink">
+                    <Sparkles className="h-4 w-4 animate-pulse text-ink" />
+                    正在探索 {count} 个方向
+                    {readyCount > 0 && (
+                      <span className="font-mono text-[11.5px] font-normal tabular-nums text-ink-2">
+                        {readyCount}/{count}
+                      </span>
+                    )}
+                    {elapsedSec > 0 && (
+                      <span className="font-mono text-[11.5px] font-normal tabular-nums text-muted">
+                        {elapsedSec}s
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={() => cancelExplore(node.id)}
-                className="nodrag nopan inline-flex h-8 items-center gap-1.5 rounded-xl border border-line bg-well px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-              >
-                <Square className="h-3 w-3" />
-                停止
-              </button>
-            </div>
-
-            <div
-              className={`grid gap-3 ${
-                count >= 3 ? "grid-cols-3" : count === 2 ? "grid-cols-2" : "grid-cols-1"
-              }`}
-            >
-              {Array.from({ length: count }).map((_, i) => (
-                <div
-                  key={i}
-                  className="altera-node-running relative flex h-[220px] flex-col items-center justify-center gap-3.5 overflow-hidden rounded-2xl border border-line bg-well/70 text-muted"
-                >
-                  <ShapeFlipLoader variant={i} delayMs={i * 260} size="md" />
-                  <span className="relative z-10 text-[12px] text-ink-2">
-                    正在生成方向 {"ABCD"[i]}…
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => cancelExplore(node.id)}
+                    className="nodrag nopan inline-flex h-8 items-center gap-1.5 rounded-xl border border-line bg-well px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  >
+                    <Square className="h-3 w-3" />
+                    停止
+                  </button>
                 </div>
-              ))}
-            </div>
 
-            <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-well">
-              <div className="altera-progress-indeterminate h-full w-2/5 rounded-full bg-primary" />
-            </div>
-            {node.runMessage && (
-              <p
-                key={node.runMessage}
-                className="altera-fade-in mt-2 text-[11.5px] text-ink-2"
-              >
-                {node.runMessage}
-              </p>
-            )}
-          </div>
+                <div
+                  className={`grid gap-3 ${
+                    count >= 3 ? "grid-cols-3" : count === 2 ? "grid-cols-2" : "grid-cols-1"
+                  }`}
+                >
+                  {Array.from({ length: count }).map((_, i) => {
+                    const label = labels[i] ?? `${i + 1}`;
+                    const arrivedUrl = streamingImages?.[i];
+                    if (arrivedUrl) {
+                      return (
+                        <div
+                          key={i}
+                          className="altera-fade-in relative h-[220px] overflow-hidden rounded-2xl border border-line-strong bg-well"
+                        >
+                          <img
+                            src={arrivedUrl}
+                            alt={`方向 ${label}`}
+                            draggable={false}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute top-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/95 backdrop-blur-md">
+                            方向 {label} · 已就绪
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={i}
+                        className="altera-node-running relative flex h-[220px] flex-col items-center justify-center gap-3.5 overflow-hidden rounded-2xl border border-line bg-well/70 text-muted"
+                      >
+                        <ShapeFlipLoader variant={i} delayMs={(i % 4) * 260} size="md" />
+                        <span className="relative z-10 text-[12px] text-ink-2">
+                          正在生成方向 {label}…
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-well">
+                  {pct > 0 ? (
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
+                      style={{ width: `${pct}%` }}
+                    />
+                  ) : (
+                    <div className="altera-progress-indeterminate h-full w-2/5 rounded-full bg-primary" />
+                  )}
+                </div>
+                {node.runMessage && (
+                  <p
+                    key={node.runMessage}
+                    className="altera-fade-in mt-2 text-[11.5px] text-ink-2"
+                  >
+                    {node.runMessage}
+                  </p>
+                )}
+              </div>
+            );
+          })()
         ) : showConfigPanel ? (
           <ExploreConfig node={node} onClose={() => setConfigOpen(false)} onRun={startExplore} />
         ) : focusedDir && focusedIdx !== null ? (

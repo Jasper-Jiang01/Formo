@@ -138,6 +138,7 @@ export async function unpackWorkspace(packed: PackedWorkspace, blobs: Map<string
 }
 
 export interface IdbWriteStore {
+  get(key: IDBValidKey | IDBKeyRange): Promise<unknown>;
   getAllKeys(query?: IDBValidKey | IDBKeyRange): Promise<IDBValidKey[]>;
   put(value: unknown, key?: IDBValidKey): Promise<IDBValidKey>;
   delete(key: IDBValidKey | IDBKeyRange): Promise<void>;
@@ -147,22 +148,47 @@ export interface IdbReadStore {
   get(key: IDBValidKey | IDBKeyRange): Promise<unknown>;
 }
 
+function partitionStoreKeys(allKeys: IDBValidKey[], currentKey: string) {
+  const existingAssets = new Set<string>();
+  const otherWorkspaceKeys: IDBValidKey[] = [];
+  for (const k of allKeys) {
+    const s = String(k);
+    if (s.startsWith(prefix)) existingAssets.add(s);
+    else if (s !== currentKey) otherWorkspaceKeys.push(k);
+  }
+  return { existingAssets, otherWorkspaceKeys };
+}
+
+function addReferencedAssetKeys(referenced: Set<string>, record: unknown) {
+  const packed = record as PackedWorkspace | undefined;
+  if (packed?.schema === "altera.assets.v1" && Array.isArray(packed.keys)) {
+    for (const refKey of packed.keys) referenced.add(refKey);
+  }
+}
+
 export async function writePackedIdb(
   store: IdbWriteStore,
   key: string,
   packed: PackedWorkspace,
   urls: Map<string, string>,
 ) {
-  const existing = new Set(
-    await store.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff")),
+  const { existingAssets, otherWorkspaceKeys } = partitionStoreKeys(
+    await store.getAllKeys(),
+    key,
   );
   for (const [id, url] of urls) {
-    if (!existing.has(id)) await store.put(makeBlob(url), id);
-  }
-  for (const id of existing) {
-    if (!urls.has(String(id))) await store.delete(id);
+    if (!existingAssets.has(id)) await store.put(makeBlob(url), id);
   }
   await store.put(packed, key);
+
+  // Never delete asset blobs that are still referenced by other projects in the same store.
+  const referenced = new Set<string>(urls.keys());
+  for (const otherKey of otherWorkspaceKeys) {
+    addReferencedAssetKeys(referenced, await store.get(otherKey));
+  }
+  for (const id of existingAssets) {
+    if (!referenced.has(id)) await store.delete(id);
+  }
 }
 
 export async function readPackedIdb(store: IdbReadStore, packed: PackedWorkspace) {
@@ -179,13 +205,31 @@ export function writePacked(
   packed: PackedWorkspace,
   urls: Map<string, string>,
 ) {
-  const req = store.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+  const req = store.getAllKeys();
   req.onsuccess = () => {
     try {
-      const existing = new Set(req.result);
-      for (const [id, url] of urls) if (!existing.has(id)) store.put(makeBlob(url), id);
-      for (const id of existing) if (!urls.has(String(id))) store.delete(id);
+      const { existingAssets, otherWorkspaceKeys } = partitionStoreKeys(req.result, key);
+      for (const [id, url] of urls) if (!existingAssets.has(id)) store.put(makeBlob(url), id);
       store.put(packed, key);
+
+      const referenced = new Set<string>(urls.keys());
+      if (!otherWorkspaceKeys.length) {
+        for (const id of existingAssets) if (!referenced.has(id)) store.delete(id);
+        return;
+      }
+      let remaining = otherWorkspaceKeys.length;
+      for (const otherKey of otherWorkspaceKeys) {
+        const getReq = store.get(otherKey);
+        getReq.onsuccess = () => {
+          addReferencedAssetKeys(referenced, getReq.result);
+          if (--remaining === 0) {
+            for (const id of existingAssets) if (!referenced.has(id)) store.delete(id);
+          }
+        };
+        getReq.onerror = () => {
+          store.transaction.abort();
+        };
+      }
     } catch {
       store.transaction.abort();
     }

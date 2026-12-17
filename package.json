@@ -17,6 +17,7 @@
     "eval:models": "node scripts/evaluate-models.mjs",
     "eval:images": "node --env-file-if-exists=.env.local scripts/eval-image-models.mjs",
     "eval:golden": "node scripts/eval-golden.mjs",
+    "eval:golden:images": "node --env-file-if-exists=.env.local scripts/eval-image-golden.mjs",
     "doctor": "node --env-file-if-exists=.env.local scripts/doctor.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -5,27 +5,29 @@ import {
   directionLocks,
   withExplorationSettings,
 } from "../core/explorationSettings.ts";
-import { quote, type EditIntent } from "../core/platform.ts";
+import { quoteExploreRun, type CreditBreakdownItem, type EditIntent } from "../core/platform.ts";
 import { supportsMultiImageModel } from "../core/ai/providerAdapters.ts";
 import { imageRoute, type AiConfig } from "../core/aiConfig.ts";
 import type { AiDirectionProposal } from "../core/aiClient.ts";
 import type {
   ArtworkSpec,
   IconColorMode,
+  ImageCropStrategy,
   VisualTarget,
   VisualTreatment,
 } from "../core/posterSvg.ts";
+import type { FontPersonality } from "../core/typography.ts";
 import type { CanvasEdge, CanvasNode, DirectionItem, StyleDna } from "../core/types.ts";
 import {
   collectUpstreamNodes,
   inputConflict,
-  inferExploreMode,
   isIconColorRepairIntent,
   sourceImage,
 } from "./graphHelpers.ts";
 import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan, type ReferencePhoto } from "../core/references.ts";
-import { checkArtworkText, planLayouts } from "../core/directions.ts";
+import { planLayouts } from "../core/directions.ts";
+import { applyLockedPaletteToArtwork } from "../core/artworkQuality.ts";
 import {
   buildLocalDirectionMeta,
   inferSemanticLayoutOrder,
@@ -35,14 +37,13 @@ import {
   type SemanticPaletteResult,
 } from "../core/localSemantics.ts";
 import {
-  visualPlan,
   visualRequest,
   imageInstruction,
   isPageRedesignRequest,
   requestedColor,
 } from "../core/imageTask.ts";
 import { hexToHsv } from "../core/paletteTools.ts";
-import { explorationBrief, briefSummary, editableFacts, posterFacts, resolvedBriefLocks } from "../core/briefFacts.ts";
+import { compileBriefPacket, type BriefPacket } from "../core/briefPacket.ts";
 import { hasUpstreamContent } from "../core/nodeRegistry.ts";
 import { compileDesignIR } from "../core/designIr.ts";
 import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
@@ -112,6 +113,8 @@ export function styleTransferJob(input: {
       styleRefScopes: styleRefs.map((r) => r.scope),
       paletteName: ir.palette?.name || colorRef?.analyzedPaletteName,
       paletteColors: ir.palette?.colors?.length ? ir.palette.colors : colorRef?.analyzedColors,
+      paletteAccent: ir.palette?.accent,
+      paletteOverride: ir.palette?.explicitOverride,
       moodTags: input.moodTags,
       styleStrength: ir.style.strength ?? style?.strength,
       styleDna: formatStyleDna(input.styleDna),
@@ -153,9 +156,26 @@ export function canvasRequest(
   count = 1,
 ) {
   const p = base.platform;
-  if (!p || !base.enabled) return { cfg: base, photos: refs, label: "", directImage: false };
+  if (!p || !base.enabled)
+    return { cfg: base, photos: refs, label: "", directImage: false, breakdown: [] as CreditBreakdownItem[] };
+  const quoted = quoteExploreRun(p, {
+    isVisual: visual,
+    hasMainImage: Boolean(img),
+    extend,
+    refCount: refs.length,
+    count,
+  });
+  if (!quoted) {
+    return {
+      cfg: { ...base, enabled: false },
+      photos: [],
+      label: "",
+      directImage: false,
+      breakdown: [] as CreditBreakdownItem[],
+    };
+  }
   if (visual) {
-    const { offer, label, cost } = quote(p, extend ? "extend" : img ? "edit" : "generate", count);
+    const { offer, label, cost, breakdown } = quoted;
     const canMultiImage =
       Boolean(img && !extend) &&
       ((offer.provider === "火山方舟" &&
@@ -171,24 +191,18 @@ export function canvasRequest(
     const photos = img ? [{ image: img, scope: "编辑主图", required: true }, ...styleRefs] : [];
     return {
       cost,
+      breakdown,
       cfg: { ...base, model: offer.model },
       photos,
-      label: label + " · " + count + " 张",
+      label,
       directImage: true,
     };
   }
-  if (!p.routes.vision && !p.routes.plan)
-    return { cfg: { ...base, enabled: false }, photos: [], label: "", directImage: false };
-  const planTask =
-    p.routes.vision && (refs.length || !p.routes.plan) ? ("vision" as const) : ("plan" as const);
-  const usesAgentHarness =
-    Boolean(p.agentPlan) &&
-    p.quality !== "fast" &&
-    (!refs.length || (refs.length <= 3 && Boolean(p.routes.vision)));
-  const planMultiplier = usesAgentHarness ? 3 : 1;
-  const { offer, label, cost } = quote(p, planTask, planMultiplier);
+  const { offer, label, cost, breakdown, task } = quoted;
+  const planTask = task === "vision" ? ("vision" as const) : ("plan" as const);
   return {
     cost,
+    breakdown,
     cfg: { ...base, model: offer.model, platform: { ...p, planTask } },
     photos: planTask === "vision" ? refs : [],
     label,
@@ -285,8 +299,9 @@ export interface ExploreInputs {
   layoutSequence: ArtworkSpec["layout"][];
   resolvedMode: "visual" | "poster";
   isVisual: boolean;
-  main?: ReturnType<typeof visualPlan>["main"];
-  scope: ReturnType<typeof visualPlan>["scope"];
+  briefPacket: BriefPacket;
+  main?: BriefPacket["main"];
+  scope: BriefPacket["scope"];
   instruction: string;
   requiresSource: boolean;
   img?: string;
@@ -309,17 +324,19 @@ export function collectExploreInputs(
   fileReads: { has(id: number): boolean },
 ): { ok: true; data: ExploreInputs } | { ok: false; error: string } {
   const upstream = collectUpstreamNodes(nodes, edges, gen.id);
-  const conflict = inputConflict(upstream);
+  const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
   if (conflict) return { ok: false, error: conflict };
 
-  const brief = explorationBrief(upstream.find((n) => n.kind === "brief"));
-  if (brief && fileReads.has(brief.id)) return { ok: false, error: "文档读取中，请稍后再试" };
+  const rawBrief = upstream.find((n) => n.kind === "brief");
+  if (rawBrief && fileReads.has(rawBrief.id)) return { ok: false, error: "文档读取中，请稍后再试" };
+  const briefPacket = compileBriefPacket(rawBrief, gen, upstream);
+  const brief = briefPacket.brief;
   const pal = upstream.find((n) => n.kind === "palette");
   const lay = upstream.find((n) => n.kind === "layout");
   const style = upstream.find((n) => n.kind === "style");
 
   const { color: colorAsset, composition: compAsset, moods, photos, refs: planRefs } =
-    referencePlan(upstream);
+    referencePlan(upstream, gen.upstreamDirectionLabel);
   const semanticQuery = [
     brief?.title,
     brief?.text,
@@ -369,11 +386,12 @@ export function collectExploreInputs(
     return { ok: false, error: "请先输入探索要求或连接有效素材" };
   }
 
-  const resolvedMode = inferExploreMode(brief, gen);
-  const isVisual = resolvedMode === "visual";
-  const { main, scope, instruction: visualText, requiresSource } = visualPlan(gen, brief, upstream);
-  const instruction = visualText && withExplorationSettings(visualText, gen);
-  const img = isVisual ? (main?.image ?? main?.artwork?.image) : sourceImage(upstream);
+  const resolvedMode = briefPacket.mode;
+  const isVisual = briefPacket.isVisual;
+  const { main, scope, visualInstruction: instruction, requiresSource } = briefPacket;
+  const img = isVisual
+    ? (main?.image ?? main?.artwork?.image)
+    : sourceImage(upstream, gen.upstreamDirectionLabel);
   if (isVisual && requiresSource && !img) {
     return {
       ok: false,
@@ -382,20 +400,10 @@ export function collectExploreInputs(
   }
   const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
 
-  const locked = isVisual ? undefined : resolvedBriefLocks(brief);
+  const locked = briefPacket.lockedFacts;
   const fallbackNameFromUpstream = gen.note?.slice(0, 12);
-  const briefContent = brief?.text?.trim() || "";
-  const suggested = isVisual ? {} : posterFacts(editableFacts(briefContent));
-  const title = isVisual
-    ? ""
-    : locked?.title || brief?.title || (briefContent ? briefSummary(briefContent) : "");
-  const sub = isVisual
-    ? ""
-    : locked?.sub || suggested.sub || "";
-  const badgeDefault = locked?.badge || suggested.badge || "";
-  const ctaDefault = locked?.cta || suggested.cta || "";
+  const { title, sub, badge: badgeDefault, cta: ctaDefault, idea } = briefPacket.posterCopy;
   const uniqueMoodTags = [...new Set([...(style?.tags || []), ...moods])].slice(0, 6);
-  const idea = isVisual ? "" : brief?.idea || "";
 
   const borrowSummaryParts: string[] = [];
   if (pal) borrowSummaryParts.push(`配色:${pal.name || "自定"}`);
@@ -423,6 +431,7 @@ export function collectExploreInputs(
       layoutSequence,
       resolvedMode,
       isVisual,
+      briefPacket,
       main,
       scope,
       instruction,
@@ -537,6 +546,7 @@ export async function renderAndInspectImagesStage(params: {
   signal: AbortSignal;
   setRunStatus: (msg: string) => void;
   onStyleDnaUpdate: (styleId: number, dna: StyleDna) => void;
+  onImageReady?: (index: number, dataUrl: string) => void;
 }): Promise<RenderImagesResult> {
   const {
     client,
@@ -549,6 +559,7 @@ export async function renderAndInspectImagesStage(params: {
     signal,
     setRunStatus,
     onStyleDnaUpdate,
+    onImageReady,
   } = params;
   let { model } = params;
   const { count, img, instruction, scope, brief, pal, style, planRefs, uniqueMoodTags, requiresSource } =
@@ -610,7 +621,12 @@ export async function renderAndInspectImagesStage(params: {
         i,
         styles[i],
         (gen.directions?.find((d) => d.label === "ABCD"[i])?.version ?? 0) + 1,
-        { dimension: gen.exploreDimension, divergence: gen.divergence },
+        {
+          dimension: gen.exploreDimension,
+          divergence: gen.divergence,
+          scope,
+          paletteLocked: Boolean(job.designIr.palette?.explicitOverride),
+        },
       );
       return imageInstruction(request, scope, !!img, i, job.styleContext);
     }),
@@ -626,6 +642,11 @@ export async function renderAndInspectImagesStage(params: {
       onProgress: (done, total) => {
         if (!signal.aborted) {
           setRunStatus(`正在调用 ${model} 生成图片（已完成 ${done}/${total}）…`);
+        }
+      },
+      onImageReady: (index, result) => {
+        if (!signal.aborted && result.data && result.data !== img) {
+          onImageReady?.(index, result.data);
         }
       },
     },
@@ -654,14 +675,16 @@ export async function renderAndInspectImagesStage(params: {
 
   const reports: (QualityReport | undefined)[] = [];
   if (typeof document !== "undefined") {
-    const skipOcr = job.qualityOptions.skipOcr;
-    setRunStatus(skipOcr ? "正在检查成图尺寸与画面变化…" : "正在检查成图文字与画面变化…");
+    // Never block direction reveal on slow local Tesseract OCR (serial CPU queue can stall 40–90s).
+    // Fast local pixel checks (flatness, palette adherence, SSIM, subject/bg delta) complete in <50ms.
+    setRunStatus("正在检查成图尺寸与画面变化…");
     const { checkQuality } = await import("@core/imageQuality.ts");
+    const fastQualityOptions = { ...job.qualityOptions, skipOcr: true };
     await Promise.all(
       imgResults.map(async (imgResult, i) => {
         if (!imgResult.data) return;
         try {
-          reports[i] = await checkQuality(imgResult.data, img, signal, job.qualityOptions);
+          reports[i] = await checkQuality(imgResult.data, img, signal, fastQualityOptions);
         } catch (e) {
           if (signal.aborted) return;
           imgResult.data = null;
@@ -784,7 +807,7 @@ export function buildExploreDirections(params: {
         colors: baseColors,
       },
       {
-        bg: "#1A1724",
+        bg: pal ? baseColors[2] || baseColors[0] || "#1A1724" : "#1A1724",
         fg: "#F8F7FC",
         accent,
         colors: baseColors,
@@ -892,8 +915,16 @@ export function buildExploreDirections(params: {
               ? { name: localPosterMeta.concept, rationale: localPosterMeta.rationale }
               : CONCEPT_INFO[layKey];
     const typographyCycle: ArtworkSpec["typography"][] = ["display", "balanced", "compact"];
+    const personalityCycle: FontPersonality[] = ["geometric", "editorial", "mono", "grotesque"];
+    const cropCycle: ImageCropStrategy[] = ["cover", "top", "right", "contain"];
     const resolvedTypography =
       gen.typography || (!isVisual && !isColorOnlyExplore ? typographyCycle[i % typographyCycle.length] : undefined);
+    const resolvedPersonality = !isVisual && !isColorOnlyExplore
+      ? personalityCycle[i % personalityCycle.length]
+      : undefined;
+    const resolvedCrop = !isVisual && !isColorOnlyExplore
+      ? cropCycle[i % cropCycle.length]
+      : undefined;
     const rawArtwork: ArtworkSpec = {
       mode: resolvedMode,
       visualTreatment: treat,
@@ -908,6 +939,8 @@ export function buildExploreDirections(params: {
       visualMotif: inferredMotif,
       layout: layKey,
       typography: resolvedTypography,
+      fontPersonality: resolvedPersonality,
+      imageCrop: resolvedCrop,
       ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
       bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
       fg: th.fg,
@@ -921,7 +954,25 @@ export function buildExploreDirections(params: {
       idea: isVisual ? "" : ai?.idea || localPosterMeta?.idea || idea,
       layerColors: {},
     };
-    const checkedArtwork = isVisual ? rawArtwork : checkArtworkText(rawArtwork, () => false).artwork;
+    const checkedArtwork = isVisual
+      ? pal?.lockColor || pal?.lockedColors?.length
+        ? {
+            ...rawArtwork,
+            accent: pal.lockColor || pal.lockedColors?.[0] || rawArtwork.accent,
+            colors: [
+              ...new Set([
+                ...(pal.lockColor ? [pal.lockColor] : []),
+                ...(pal.lockedColors ?? []),
+                ...rawArtwork.colors,
+              ]),
+            ].slice(0, Math.max(5, rawArtwork.colors.length)),
+          }
+        : rawArtwork
+      : applyLockedPaletteToArtwork(rawArtwork, {
+          lockColor: pal?.lockColor,
+          lockedColors: pal?.lockedColors,
+          paletteColors: pal?.colors,
+        });
     return {
       error: imageErrors[i],
       locks: {

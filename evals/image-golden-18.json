@@ -1,0 +1,262 @@
+{
+  "version": "1.0",
+  "description": "Formo / Altera 18-Case Multi-Domain Image Golden Set (Tier 1: 10 Poster/E-commerce core cases; Tier 2: 3 UI Page + 3 3D Visual + 2 Brand Icon/Mockup).",
+  "cases": [
+    {
+      "id": "t1-01-lemon-soda",
+      "tier": 1,
+      "domain": "poster",
+      "name": "柠檬气泡水",
+      "stressPoint": "透明玻璃瓶 + 液体反光 + 气泡水珠",
+      "watchOut": ["瓶身扭曲", "玻璃边缘融化", "底图过亮洗白"],
+      "input": {
+        "subject": "chilled frosted glass bottle of lemon sparkling water with fine condensation droplets and fresh citrus slices",
+        "paletteColors": ["#F2FBF7", "#14B89A", "#0E231E", "#D9F99D"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-02-shanwaishan-coffee",
+      "tier": 1,
+      "domain": "poster",
+      "name": "山外山咖啡",
+      "stressPoint": "深色高级感 + 棕黑低照度氛围",
+      "watchOut": ["暗部死黑一片", "文字压上去对比度不够"],
+      "input": {
+        "subject": "artisanal pour-over dark roast coffee in hand-thrown dark stoneware cup with delicate rising steam on dark slate",
+        "paletteColors": ["#1A1512", "#C8955A", "#F5EFE6", "#3E2F26"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-03-hyaluronic-serum",
+      "tier": 1,
+      "domain": "poster",
+      "name": "玻尿酸精华",
+      "stressPoint": "美妆滴管 + 洁净科技感 + 高光反射",
+      "watchOut": ["滴管畸形", "画面发灰显得廉价"],
+      "input": {
+        "subject": "minimalist translucent blue-tinted glass hyaluronic acid serum dropper bottle with crystal clear water ripple reflection",
+        "paletteColors": ["#EFF6FF", "#2563EB", "#0F172A", "#BAE6FD"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-04-summer-music-fest",
+      "tier": 1,
+      "domain": "poster",
+      "name": "夏夜音乐节",
+      "stressPoint": "高饱和霓虹 + 复杂动态氛围",
+      "watchOut": ["画面太满太乱", "留白区塞满元素压不住标题"],
+      "input": {
+        "subject": "open-air summer night music festival stage silhouette with warm violet and coral atmospheric light beams under twilight sky",
+        "paletteColors": ["#120B24", "#FF4D8D", "#6366F1", "#FEF08A"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-05-ai-design-salon",
+      "tier": 1,
+      "domain": "poster",
+      "name": "AI 设计沙龙招募",
+      "stressPoint": "极简纯概念活动（无实物商品主体）",
+      "watchOut": ["瞎拼无关元素", "画面里自己乱写英文"],
+      "input": {
+        "subject": "abstract sculptural paper and translucent glass geometric wave installation symbolizing creative design dialogue",
+        "paletteColors": ["#F7F5F0", "#18181B", "#EA580C", "#D6D3CD"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-06-artisan-croissant",
+      "tier": 1,
+      "domain": "poster",
+      "name": "手工烘焙可颂",
+      "stressPoint": "食物摄影 + 食欲感暖色调",
+      "watchOut": ["质感像塑料或蜡像", "色调发青发暗没食欲"],
+      "input": {
+        "subject": "freshly baked golden flaky butter croissant with crisp honeycomb layers on warm linen cloth and ceramic plate",
+        "paletteColors": ["#FDF6EC", "#B45309", "#29180B", "#F59E0B"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-07-luxury-watch",
+      "tier": 1,
+      "domain": "poster",
+      "name": "轻奢腕表上新",
+      "stressPoint": "金属拉丝 + 极细机械结构 + 黑金风",
+      "watchOut": ["表盘指针扭曲乱码", "金属反光脏乱"],
+      "input": {
+        "subject": "minimalist brushed champagne gold and obsidian mechanical dress watch resting on dark architectural basalt stone",
+        "paletteColors": ["#0D0D0D", "#D4AF37", "#F4F1EA", "#262626"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-08-sunscreen-hand",
+      "tier": 1,
+      "domain": "poster",
+      "name": "户外防晒霜（手持）",
+      "stressPoint": "人物手部互动 + 自然强阳光",
+      "watchOut": ["手指畸形", "皮肤过度磨皮塑料感"],
+      "input": {
+        "subject": "natural human hand cleanly holding a sleek matte cream sunscreen tube against bright coastal morning sky",
+        "paletteColors": ["#FFFBEB", "#F59E0B", "#0C4A6E", "#38BDF8"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t1-09-headphone-promo",
+      "tier": 1,
+      "domain": "poster",
+      "name": "双 11 耳机直降主图",
+      "stressPoint": "电商高密度促销 + 强视觉抓手",
+      "watchOut": ["产品主体被背景吞没", "没有留出价格角标位"],
+      "input": {
+        "subject": "sleek matte silver over-ear wireless noise-cancelling headphones floating dynamically with crisp studio rim light",
+        "paletteColors": ["#18181B", "#EF4444", "#FAFAFA", "#71717A"],
+        "safeZone": "left_40",
+        "aspectRatio": "1:1"
+      }
+    },
+    {
+      "id": "t1-10-indie-bookstore",
+      "tier": 1,
+      "domain": "poster",
+      "name": "独立书店周末市集",
+      "stressPoint": "插画/拼贴风格（非摄影类基因）",
+      "watchOut": ["风格飘回写实摄影", "三方向只是换滤镜"],
+      "input": {
+        "subject": "risograph editorial collage illustration of stacked art books, botanical leaves, and warm reading lamp",
+        "paletteColors": ["#F6F1E7", "#1F4E5F", "#E05A47", "#2B2B2B"],
+        "safeZone": "top_35",
+        "aspectRatio": "3:4"
+      }
+    },
+    {
+      "id": "t2-11-saas-hero-ui",
+      "tier": 2,
+      "domain": "ui_page",
+      "name": "SaaS 官网 Hero 首屏",
+      "stressPoint": "UI 网页平视界面 + 信息层级与留白",
+      "watchOut": ["画成斜拍笔记本电脑照片", "乱码英文铺满屏幕", "导航按钮比例失调"],
+      "input": {
+        "subject": "modern AI creative workflow SaaS landing page hero interface with sleek dark sand canvas and subtle glowing workspace preview",
+        "paletteColors": ["#090908", "#191918", "#E5E0D8", "#14B89A"],
+        "uiArchetype": "saas_hero",
+        "aspectRatio": "16:9"
+      }
+    },
+    {
+      "id": "t2-12-mobile-feed-ui",
+      "tier": 2,
+      "domain": "ui_page",
+      "name": "移动端 App 首页卡片流",
+      "stressPoint": "移动端卡片层级 + 统一圆角与间距",
+      "watchOut": ["画成手持手机照片", "信息密度失控", "Tab Bar 畸形"],
+      "input": {
+        "subject": "clean lifestyle discovery mobile app home feed UI with curated visual cards, calm warm neutral surface and clear pill filters",
+        "paletteColors": ["#FAF8F5", "#FFFFFF", "#18181B", "#F97316"],
+        "uiArchetype": "mobile_feed",
+        "aspectRatio": "9:16"
+      }
+    },
+    {
+      "id": "t2-13-bento-grid-ui",
+      "tier": 2,
+      "domain": "ui_page",
+      "name": "Bento Grid 功能特性页",
+      "stressPoint": "多模块网格对齐 + 卡片风格统一",
+      "watchOut": ["网格线不对齐", "一半扁平一半 3D 风格割裂"],
+      "input": {
+        "subject": "precision Bento Grid product feature showcase UI section with 5 aligned modular dark cards and subtle luminous accent icons",
+        "paletteColors": ["#0B0C0E", "#16181D", "#F3F4F6", "#6366F1"],
+        "uiArchetype": "bento_grid",
+        "aspectRatio": "16:9"
+      }
+    },
+    {
+      "id": "t2-14-3d-frosted-glass",
+      "tier": 2,
+      "domain": "visual_3d",
+      "name": "3D 磨砂玻璃拟态主视觉",
+      "stressPoint": "3D 玻璃折射质感 + 干净留白",
+      "watchOut": ["玻璃发灰发糊", "边缘廉价塑料反光", "背景太花压不住字"],
+      "input": {
+        "subject": "sculptural 3D interlocking frosted glass prism rings floating over a subtle luminous gradient core",
+        "paletteColors": ["#F4F6FA", "#3B82F6", "#8B5CF6", "#1E293B"],
+        "cameraProjection": "three_quarter_studio",
+        "materialPreset": "frosted_glass",
+        "aspectRatio": "1:1"
+      }
+    },
+    {
+      "id": "t2-15-3d-clay-icons",
+      "tier": 2,
+      "domain": "visual_3d",
+      "name": "C4D 粘土软萌 3D 图标组",
+      "stressPoint": "3D 正交视角统一 + 哑光粘土质感 + 纯底易抠图",
+      "watchOut": ["光照和视角不统一", "底座阴影脏", "无法干净抠图"],
+      "input": {
+        "subject": "single iconic friendly 3D matte clay creative palette and magic spark tool emblem with soft rounded bevels",
+        "paletteColors": ["#FFF7ED", "#FB923C", "#14B8A6", "#1E1B4B"],
+        "cameraProjection": "front_ortho",
+        "materialPreset": "matte_clay",
+        "aspectRatio": "1:1"
+      }
+    },
+    {
+      "id": "t2-16-3d-isometric-scene",
+      "tier": 2,
+      "domain": "visual_3d",
+      "name": "Isometric 等距微缩场景",
+      "stressPoint": "45° 等距正交投影 + 微缩建筑细节",
+      "watchOut": ["近大远小透视变形", "小物件融化粘连"],
+      "input": {
+        "subject": "minimalist 3D isometric miniature design studio desk island with sunlit skylight, color swatches, and miniature plant",
+        "paletteColors": ["#F5F3EE", "#334155", "#10B981", "#F59E0B"],
+        "cameraProjection": "isometric_45",
+        "materialPreset": "ceramic_soft",
+        "aspectRatio": "1:1"
+      }
+    },
+    {
+      "id": "t2-17-brand-app-icon",
+      "tier": 2,
+      "domain": "visual_3d",
+      "name": "App Icon 极简几何徽标",
+      "stressPoint": "正视居中 + 缩小后清晰可辨 + 精致金属/玻璃质感",
+      "watchOut": ["细节过多缩小糊成一团", "不居中或边缘被裁切"],
+      "input": {
+        "subject": "minimalist geometric folded ribbon App Icon emblem centered inside a clean squircle silhouette",
+        "paletteColors": ["#0F172A", "#14B89A", "#E2E8F0", "#38BDF8"],
+        "cameraProjection": "front_ortho",
+        "materialPreset": "anodized_metal",
+        "aspectRatio": "1:1"
+      }
+    },
+    {
+      "id": "t2-18-packaging-mockup",
+      "tier": 2,
+      "domain": "poster",
+      "name": "极简包装线下物料 Mockup",
+      "stressPoint": "包装盒透视贴合 + 品牌色不被环境光污染",
+      "watchOut": ["盒子透视畸变", "品牌色被暖光污染跑偏"],
+      "input": {
+        "subject": "unbranded minimalist tactile matte paper gift box and ceramic bottle packaging mockup on clean architectural limestone",
+        "paletteColors": ["#F5F2EB", "#1F2937", "#0F766E", "#D6CFC2"],
+        "safeZone": "top_35",
+        "aspectRatio": "4:5"
+      }
+    }
+  ]
+}

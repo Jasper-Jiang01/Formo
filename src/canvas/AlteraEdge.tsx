@@ -108,8 +108,8 @@ export function AlteraEdge({
             }}
             className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
               active
-                ? "border-accent-bright/45 bg-surface/95 text-ink"
-                : "border-line bg-surface/90 text-ink-2"
+                ? "border-accent-bright/45 bg-surface/95 text-ink backdrop-blur-md"
+                : "border-line bg-surface/90 text-ink-2 backdrop-blur-md"
             }`}
           >
             {data.groupLabel}

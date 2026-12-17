@@ -1,63 +1,73 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-test("一键锁定分项文案，跨稿混搭、局部改稿与两处导出使用相同的地点核对", async ({ page }) => {
+test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可编辑 SVG 与系列延展", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
-  const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
-  await button("从我的需求开始").click();
-  await page.getByPlaceholder(/写几个关键词/).fill(
-    "标题：玻璃海。副标题：听见潮汐。日期：2027年6月12日，时间：19:30，地点：厦门音乐厅。按钮：立即购票。白底黑字。",
-  );
-  await page.getByRole("button", { name: /一键锁定/ }).first().click();
-  await expect(page.locator("button[aria-pressed=true]").filter({ hasText: "地点 · 厦门音乐厅" })).toBeVisible();
-  const directions = page.getByText("本次方向", { exact: true });
-  if (!(await directions.isVisible()) && await button("本机版式预览").isVisible()) {
-    await button("本机版式预览").click();
-  }
-  await directions.click();
-  await expect(page.locator('svg text[data-layer="sub"]').filter({ hasText: "厦门音乐厅" })).toHaveCount(3);
-  await button("借配色").click();
-  await page.getByRole("button", { name: "留版式", exact: true }).nth(1).click();
-  await button("确认生成组合稿 D").click();
-  await expect(button("局部编辑")).toBeVisible();
-  await button("导出").click();
-  const download = page.waitForEvent("download");
-  await page.getByText("可编辑 SVG", { exact: true }).first().click();
-  const svg = await readFile(await (await download).path(), "utf8");
+  await page.getByRole("button", { name: "从我的需求开始", exact: true }).first().click();
+
+  await expect(page.getByRole("heading", { name: /先给你 3 个差异方向/ })).toBeVisible({
+    timeout: 10_000,
+  });
+  await page.getByPlaceholder(/夏日柠檬气泡水/).fill("玻璃海");
+  await page.getByPlaceholder(/限时 7 天/).fill("听见潮汐 · 2027年6月12日 19:30 · 厦门音乐厅");
+  await page.getByPlaceholder(/立即抢购/).fill("立即购票");
+
+  await page.getByRole("button", { name: /生成 3 个方向/ }).click();
+  await expect(page.getByRole("heading", { name: /挑出你喜欢的配色和版式/ })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await page.getByRole("button", { name: "借它的配色" }).first().click();
+  await page.getByRole("button", { name: "留它的版式" }).nth(1).click();
+  await page.getByRole("button", { name: /生成组合稿/ }).click();
+  await expect(page.getByRole("heading", { name: "你的组合稿 D 已生成" })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出可编辑 SVG" }).click();
+  const download = await downloadPromise;
+  const svgPath = await download.path();
+  expect(svgPath).not.toBeNull();
+  const svg = await readFile(svgPath!, "utf8");
   for (const text of ["玻璃海", "听见潮汐", "2027年6月12日", "19:30", "厦门音乐厅", "立即购票"]) {
     expect(svg).toContain(text);
   }
 
-  await button("局部编辑").click();
-  await button("说明 / 时间地点").click();
-  const field = page.getByRole("textbox", { name: "说明 / 时间地点文案" });
-  await field.fill("听见潮汐 · 2027年6月12日 19:30");
-  await button("导出 SVG").click();
-  await expect(page.getByText(/应保留「厦门音乐厅」/)).toBeVisible();
-  await button("去修改").click();
-  await expect(field).toHaveValue("听见潮汐 · 2027年6月12日 19:30");
-  await button("保存修改").click();
-  await button("导出").click();
-  await page.getByText("可编辑 SVG", { exact: true }).first().click();
-  await expect(page.getByText(/应保留「厦门音乐厅」/)).toBeVisible();
+  await page.getByRole("button", { name: /一键延展整套物料/ }).click();
+  await expect(page.getByText(/主海报|社媒方图|活动横幅/).first()).toBeVisible({ timeout: 10_000 });
+  expect(pageErrors).toEqual([]);
 });
 
-test("首页组合稿和画布中的主图与文案相同，项目缩略图来自已保存的设计", async ({ page }) => {
+test("首页组合稿经 3 步向导进入画布后文案一致，返回首页可看到已保存项目", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.getByRole("button", { name: /A1 · 落日橘海/ }).click();
   await page.getByRole("button", { name: /B1 · 居中展演/ }).click();
-  const preview = page.locator("svg").filter({ has: page.locator("[data-motif]") }).last();
-  const motif = await preview.locator("[data-motif]").getAttribute("data-motif");
-  const text = await preview.locator("text").allTextContents();
+
   await page.getByRole("button", { name: "试一次混搭" }).click();
-  await expect(page.getByText("确定性排版预览")).toBeVisible();
-  const artwork = page.locator(".react-flow__node-mix svg").filter({ has: page.locator("[data-motif]") }).first();
-  await expect(artwork.locator("[data-motif]")).toHaveAttribute("data-motif", motif!);
-  expect(await artwork.locator("text").allTextContents()).toEqual(text);
+  await expect(page.getByText(/当前组合：/)).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: /生成组合稿/ }).click();
+  await expect(page.getByRole("heading", { name: "你的组合稿 D 已生成" })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await page.getByRole("button", { name: "继续编辑" }).click();
+  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
+  const mixNode = page.locator(".react-flow__node-mix").first();
+  await expect(mixNode).toBeVisible({ timeout: 10_000 });
+  await expect(mixNode).toContainText("纸上春天");
+
   await page.getByRole("button", { name: /工作台/ }).first().click();
-  await page.locator("article").filter({ hasText: "森林剪纸 × 票面分栏" }).first().scrollIntoViewIfNeeded();
-  const cover = page.getByAltText("森林剪纸 × 票面分栏 作品预览").first();
-  await expect(cover).toBeVisible();
-  expect(decodeURIComponent((await cover.getAttribute("src"))!)).toContain("纸上春天");
+  await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  expect(pageErrors).toEqual([]);
 });

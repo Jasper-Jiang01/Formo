@@ -7,6 +7,7 @@ import {
   effectiveConfig,
   qualityNames,
   type Capabilities,
+  type CreditBreakdownItem,
 } from "@core/platform.ts";
 import { canFollowEdit, editInputChanged, snapshotOrigin, syncEditInputs } from "@core/editInputs.ts";
 import { mixPicksForNewSource, syncMixNodes } from "@core/mixEngine.ts";
@@ -25,7 +26,7 @@ import {
   saveSharedAssetLibrary,
 } from "@core/assetLibraryStorage.ts";
 import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
-import { updateProjectMeta } from "@core/projects.ts";
+import { resolveProjectName, updateProjectMeta } from "@core/projects.ts";
 import type { BorrowDimension, CanvasNode } from "@core/types.ts";
 import { estimatedHeight, findVisibleViewportSlot, freeSlot } from "./graphHelpers.ts";
 import {
@@ -116,6 +117,7 @@ export const useCanvasStore = create<CanvasState>()(
         return controller.signal;
       };
       let revision = 0;
+      let openProjectSeq = 0;
       let approvalId = 0;
       const approve = (
         photos: ReferencePhoto[],
@@ -124,6 +126,7 @@ export const useCanvasStore = create<CanvasState>()(
         estimate?: number,
         fullImage = false,
         attachment?: string,
+        breakdown?: CreditBreakdownItem[],
       ) => {
         get().approval?.resolve(false);
         return new Promise<ReferencePhoto[] | null>((done) => {
@@ -138,7 +141,18 @@ export const useCanvasStore = create<CanvasState>()(
             );
           };
           signal.addEventListener("abort", abort, { once: true });
-          set({ approval: { id: ++approvalId, photos, model, estimate, fullImage, attachment, resolve } });
+          set({
+            approval: {
+              id: ++approvalId,
+              photos,
+              model,
+              estimate,
+              breakdown,
+              fullImage,
+              attachment,
+              resolve,
+            },
+          });
         });
       };
       const fileReads = new Map<number, symbol>();
@@ -259,6 +273,7 @@ export const useCanvasStore = create<CanvasState>()(
         editingNodeId: null,
         pendingEdit: null,
         saveError: null,
+        streamingImages: {},
         settingsOpen: false,
         exportOpen: false,
         setExportOpen: (exportOpen) => set({ exportOpen }),
@@ -276,11 +291,15 @@ export const useCanvasStore = create<CanvasState>()(
               serviceError = "暂时无法连接平台，仍可使用本机工具";
             }
             const { serviceMode, quality, developerConfig } = get();
+            const nextAiConfig = effectiveConfig(serviceMode, quality, developerConfig, service);
             set({
               service,
               serviceError,
-              ...(serviceMode === "smart"
-                ? { aiConfig: effectiveConfig(serviceMode, quality, developerConfig, service) }
+              ...(serviceMode === "smart" || nextAiConfig.platform
+                ? {
+                    serviceMode: nextAiConfig.platform ? "smart" : serviceMode,
+                    aiConfig: nextAiConfig,
+                  }
                 : {}),
             });
           })().finally(() => {
@@ -296,6 +315,9 @@ export const useCanvasStore = create<CanvasState>()(
           const saved = savePreferences(serviceMode, quality);
           const aiConfig = effectiveConfig(serviceMode, quality, developerConfig, service);
           set({ developerConfig, serviceMode, quality, aiConfig, nodes: settledNodes(nodes) });
+          if (serviceMode === "smart" && !service) {
+            void get().refreshPlatform();
+          }
           if (!stored || !saved) return notify("配置已生效，但无法保存到浏览器，请检查存储权限");
           notify(
             serviceMode === "smart"
@@ -560,7 +582,7 @@ export const useCanvasStore = create<CanvasState>()(
             kind === "generate"
               ? 668
               : kind === "series"
-                ? 540
+                ? 640
                 : kind === "palette"
                   ? 428
                   : kind === "brief"
@@ -697,11 +719,23 @@ export const useCanvasStore = create<CanvasState>()(
                 },
             );
             const restoredNodes = settledNodes(migrateExample(saved.nodes, saved.edges, initial));
+            const validNodeIds = new Set(restoredNodes.map((n) => n.id));
+            const restoredCrossMix = saved.crossMix
+              ? {
+                  ...(saved.crossMix.layout && validNodeIds.has(saved.crossMix.layout.nodeId)
+                    ? { layout: saved.crossMix.layout }
+                    : {}),
+                  ...(saved.crossMix.color && validNodeIds.has(saved.crossMix.color.nodeId)
+                    ? { color: saved.crossMix.color }
+                    : {}),
+                }
+              : {};
             set({
               projectName: saved.projectName || "月球漫游",
               nodes: restoredNodes,
               edges: saved.edges,
               groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
+              crossMix: restoredCrossMix,
               selectedGroupId: null,
               selectedIds: [],
               collections: mergeAssetCollections(saved.collections ?? [], sharedAssets),
@@ -716,9 +750,11 @@ export const useCanvasStore = create<CanvasState>()(
 
         openProject: async (projectId, fallbackName) => {
           if (get().hydrated && get().projectId === projectId) return;
+          const seq = ++openProjectSeq;
           if (get().hydrated) {
             await workspaceSave.flush().catch(() => undefined);
           }
+          if (seq !== openProjectSeq) return;
           cancelAll();
           useCanvasStore.temporal.getState().clear();
           set({
@@ -726,6 +762,7 @@ export const useCanvasStore = create<CanvasState>()(
             hydrated: false,
             loading: true,
             saveError: null,
+            streamingImages: {},
             selectedIds: [],
             selectedDirections: [],
             selectedLayer: null,
@@ -740,11 +777,13 @@ export const useCanvasStore = create<CanvasState>()(
               loadWorkspaceFromIndexedDb(projectId),
               loadSharedAssetLibrary(),
             ]);
+            if (seq !== openProjectSeq) return;
             if (!saved) {
               const fresh = createInitialGraph();
+              const resolvedName = resolveProjectName(projectId, undefined, fallbackName);
               set({
                 projectId,
-                projectName: fallbackName || "月球漫游",
+                projectName: resolvedName,
                 nodes: fresh.nodes,
                 edges: fresh.edges,
                 groups: [],
@@ -754,6 +793,7 @@ export const useCanvasStore = create<CanvasState>()(
                 hydrated: true,
                 loading: false,
               });
+              workspaceSave.changed(true);
               return;
             }
             const techniques = saved.techniques.map(
@@ -766,19 +806,36 @@ export const useCanvasStore = create<CanvasState>()(
                 },
             );
             const restoredNodes = settledNodes(migrateExample(saved.nodes, saved.edges, initial));
+            const validNodeIds = new Set(restoredNodes.map((n) => n.id));
+            const restoredCrossMix = saved.crossMix
+              ? {
+                  ...(saved.crossMix.layout && validNodeIds.has(saved.crossMix.layout.nodeId)
+                    ? { layout: saved.crossMix.layout }
+                    : {}),
+                  ...(saved.crossMix.color && validNodeIds.has(saved.crossMix.color.nodeId)
+                    ? { color: saved.crossMix.color }
+                    : {}),
+                }
+              : {};
+            const resolvedName = resolveProjectName(projectId, saved.projectName, fallbackName);
             set({
               projectId,
-              projectName: saved.projectName || fallbackName || "未命名探索",
+              projectName: resolvedName,
               nodes: restoredNodes,
               edges: saved.edges,
               groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
+              crossMix: restoredCrossMix,
               selectedGroupId: null,
               collections: mergeAssetCollections(saved.collections ?? [], sharedAssets),
               techniques: techniques.length ? techniques : DEFAULT_TECHNIQUES,
               hydrated: true,
               loading: false,
             });
+            if (resolvedName !== saved.projectName) {
+              workspaceSave.changed(true);
+            }
           } catch (err) {
+            if (seq !== openProjectSeq) return;
             set({ loading: false, saveError: err instanceof Error ? err.message : "恢复项目失败" });
           }
         },
@@ -792,6 +849,7 @@ export const useCanvasStore = create<CanvasState>()(
           } catch {
             // ignore in headless test environments
           }
+          if (get().hydrated) workspaceSave.changed(true);
         },
 
         deleteSelected: () => {
@@ -952,28 +1010,32 @@ useCanvasStore.temporal.subscribe((tState, prevTState) => {
 export const workspaceSave = createAutosave(
   async () => {
     const state = useCanvasStore.getState();
-    if (!state.hydrated) return;
+    if (!state.hydrated || !state.projectId) return;
+    const targetProjectId = state.projectId;
+    const targetProjectName = state.projectName;
+    const targetNodes = settledNodes(state.nodes);
     const now = Date.now();
     await saveWorkspaceToIndexedDb(
       {
         schema: "altera.workspace.v1",
         graphVersion: 2,
-        projectName: state.projectName,
-        nodes: settledNodes(state.nodes),
+        projectName: targetProjectName,
+        nodes: targetNodes,
         edges: state.edges,
         groups: state.groups,
+        crossMix: state.crossMix,
         collections: state.collections,
         techniques: state.techniques,
         savedAt: now,
       },
-      state.projectId,
+      targetProjectId,
     );
     try {
       if (typeof localStorage !== "undefined") {
-        updateProjectMeta(state.projectId, {
-          name: state.projectName,
+        updateProjectMeta(targetProjectId, {
+          name: targetProjectName,
           updatedAt: now,
-          nodeCount: state.nodes.length,
+          nodeCount: targetNodes.length,
         });
       }
     } catch {
@@ -993,6 +1055,11 @@ useCanvasStore.subscribe((state, previous) => {
   const immediate = state.edges !== previous.edges ||
     state.groups !== previous.groups ||
     state.collections !== previous.collections || state.techniques !== previous.techniques;
-  if (immediate || state.nodes !== previous.nodes || state.projectName !== previous.projectName)
+  if (
+    immediate ||
+    state.nodes !== previous.nodes ||
+    state.projectName !== previous.projectName ||
+    state.crossMix !== previous.crossMix
+  )
     workspaceSave.changed(immediate);
 });

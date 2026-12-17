@@ -1,6 +1,12 @@
-import type { CanvasNode, VisualTarget } from "./types.ts";
+import type { CanvasNode, DirectionItem, VisualTarget } from "./types.ts";
 import type { LayerKey } from "./posterSvg.ts";
-import { describePalette, SWATCH_SCOPE } from "./paletteSwatch.ts";
+import { describeHexColor, describePalette, SWATCH_SCOPE } from "./paletteSwatch.ts";
+import {
+  buildThreeDirectionSpecs,
+  compileVisualSpecPrompt,
+  detectVisualDomain,
+  isUiDeviceMockupRequest,
+} from "./visualSpec.ts";
 
 export type TaskChoice = "auto" | "edit" | "visual" | "style" | "poster";
 export type EditScope = "subject" | "background" | "region" | "both";
@@ -306,13 +312,38 @@ export function editSource(node: CanvasNode, directionId?: string) {
       ? node.artwork?.image
       : undefined;
 }
-export function mainAsset(upstream: CanvasNode[]) {
+export function pickUpstreamDirection(
+  upstreamGen: CanvasNode,
+  preferredLabel?: string,
+): DirectionItem | undefined {
+  const dirs = upstreamGen.directions;
+  if (!dirs?.length) return undefined;
+  if (preferredLabel) {
+    const exact = dirs.find((d) => d.label === preferredLabel);
+    if (exact) return exact;
+  }
+  return dirs.find((d) => Boolean(d.artwork?.image)) ?? dirs[0];
+}
+export function mainAsset(upstream: CanvasNode[], gen?: CanvasNode) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
   const edits = upstream.filter((n) => n.kind === "edit" && (n.artwork?.image || n.image) && !n.disabled);
+  const genMains = upstream.flatMap((n): CanvasNode[] => {
+    if (n.kind !== "generate" || n.disabled) return [];
+    const picked = pickUpstreamDirection(n, gen?.upstreamDirectionLabel);
+    if (!picked?.artwork?.image) return [];
+    return [
+      {
+        ...n,
+        name: `${n.name || `探索 #${n.id}`} · ${picked.label}`,
+        image: picked.artwork.image,
+        artwork: picked.artwork,
+      },
+    ];
+  });
   const drafts = assets.filter((n) => n.role === "已有原稿");
   const mains = drafts.length
-    ? [...drafts, ...edits]
-    : [...assets.filter((n) => n.role === "作为主图"), ...edits];
+    ? [...drafts, ...edits, ...genMains]
+    : [...assets.filter((n) => n.role === "作为主图"), ...edits, ...genMains];
   return mains.length === 1 ? mains[0] : undefined;
 }
 export function editScope(text: string, target?: VisualTarget): EditScope {
@@ -334,11 +365,14 @@ function cleanVisualClause(value: string) {
     .trim();
 }
 export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstream: CanvasNode[]) {
-  const main = mainAsset(upstream);
+  const main = mainAsset(upstream, gen);
   const explicit = gen.imageTask === "style" || gen.imageTask === "visual";
   const note = gen.note?.trim() || "";
+  const hasLockedFacts = Boolean(
+    brief?.lockedFacts && Object.values(brief.lockedFacts).some((v) => v?.trim()),
+  );
   const oldPoster =
-    !!brief?.lockedFacts || poster.test(brief?.title || "") || poster.test(brief?.text || "");
+    hasLockedFacts || poster.test(brief?.title || "") || poster.test(brief?.text || "");
   const related = !(note && oldPoster && note !== brief?.text);
   const input = [note, ...(related ? [brief?.text, brief?.title] : [])];
   const editText = !explicit && input.find((t) => t && resolveTask(t) === "edit");
@@ -347,7 +381,7 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
     .flatMap((v) => splitActions(v || ""))
     .map(cleanVisualClause)
     .filter(Boolean);
-  const title = !note && !brief?.lockedFacts ? cleanVisualClause(brief?.title || "") : "";
+  const title = !note && !hasLockedFacts ? cleanVisualClause(brief?.title || "") : "";
   const instruction =
     [...new Set(visualText)].join("\n") || title || (main ? "保持原图主体，探索无字画面" : "");
   const scope: EditScope =
@@ -357,7 +391,8 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
       !n.disabled &&
       ((n.kind === "asset" && n.image) ||
         (n.kind === "style" && n.images?.length) ||
-        (n.kind === "edit" && Boolean(n.artwork?.image || n.image))),
+        (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+        (n.kind === "generate" && Boolean(pickUpstreamDirection(n, gen.upstreamDirectionLabel)?.artwork?.image))),
   );
   const asksForImage = explicit || input.some((t) => t && imageCreation.test(t));
   const requiresSource = Boolean(
@@ -368,7 +403,8 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
         (n) =>
           !n.disabled &&
           ((n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图")) ||
-            (n.kind === "edit" && Boolean(n.artwork?.image || n.image))),
+            (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+            (n.kind === "generate" && Boolean(pickUpstreamDirection(n, gen.upstreamDirectionLabel)?.artwork?.image))),
       ) ||
       (hasSources && !asksForImage),
   );
@@ -400,7 +436,12 @@ export function visualRequest(
   variant: number,
   treatment?: string,
   version = 1,
-  options?: { dimension?: string; divergence?: string },
+  options?: {
+    dimension?: string;
+    divergence?: string;
+    scope?: EditScope;
+    paletteLocked?: boolean;
+  },
 ) {
   if (isPageRedesignRequest(text)) {
     const isStructureChange = isPageStructureChangeRequest(text);
@@ -484,10 +525,23 @@ export function visualRequest(
       "Direction D: Bold atmospheric reinterpretation with strong tonal contrast and spatial drama.",
     ],
   };
+  const backgroundFocus = options?.paletteLocked
+    ? [
+        "Direction A (New Background): Replace the original background with a clean, airy architectural/studio environment dominated by the target palette's lighter and accent tones with soft directional light.",
+        "Direction B (New Background): Replace the original background with a layered, luminous gradient and translucent atmospheric studio backdrop strictly graded in the target palette's dominant and highlight hues.",
+        "Direction C (New Background): Replace the original background with a deep editorial moody backdrop built from the target palette's darkest base tones, crisp accent rim lighting, and tactile surfaces.",
+        "Direction D (New Background): Replace the original background with a bold sculptural geometric backdrop with strong spatial depth and cohesive color grading strictly constrained to the target palette.",
+      ]
+    : [
+        "Direction A (New Background): Replace the original background with a clean, bright architectural/studio environment and soft natural directional light.",
+        "Direction B (New Background): Replace the original background with a warm, atmospheric natural/outdoor lifestyle scene with soft bokeh depth.",
+        "Direction C (New Background): Replace the original background with a rich editorial moody backdrop featuring dramatic rim lighting and tactile surfaces.",
+        "Direction D (New Background): Replace the original background with a bold stylized environmental backdrop with strong spatial depth and cohesive color grading.",
+      ];
   const dimKey = options?.dimension && Object.hasOwn(dimensionFocus, options.dimension)
     ? options.dimension
     : "smart";
-  const focus = dimensionFocus[dimKey]!;
+  const focus = options?.scope === "background" ? backgroundFocus : dimensionFocus[dimKey]!;
   const divergenceHint =
     options?.divergence === "faithful"
       ? "Keep divergence subtle and highly faithful to the original subject and references."
@@ -532,6 +586,8 @@ export interface ImageStyleContext {
   styleRefScopes?: string[];
   paletteName?: string;
   paletteColors?: string[];
+  paletteAccent?: string;
+  paletteOverride?: boolean;
   moodTags?: string[];
   styleStrength?: string;
   styleDna?: string;
@@ -554,11 +610,19 @@ function parseRefDimensions(scopeText: string): ParsedRefDimensions {
   };
 }
 
-function describeSingleReference(refLabel: string, scopeText: string): string {
+const explicitTextureIntent =
+  /质感|材质|纹理|笔触|渲染风格|风格.{0,6}(?:和|与|跟)?情绪[板版]|(?:和|与|跟)情绪[板版].{0,4}一致|3d|黏土|粘土|盲盒|插画风|手绘风|油画风|水彩风|像素风/i;
+
+function describeSingleReference(
+  refLabel: string,
+  scopeText: string,
+  forceTexture = false,
+): string {
   if (scopeText === SWATCH_SCOPE) {
     return `[COLOR SWATCH CARD from ${refLabel}]: ${refLabel} is a pure color palette swatch card (NOT a scene or layout). Strictly re-grade Image 1's ambient lighting, backdrop, surfaces, shadows, and accents to match the exact hues and tonal balance shown in ${refLabel}, completely replacing any conflicting original color cast. Do NOT copy ${refLabel}'s rectangular color bars.`;
   }
-  const dims = parseRefDimensions(scopeText);
+  const parsed = parseRefDimensions(scopeText);
+  const dims: ParsedRefDimensions = forceTexture ? { ...parsed, texture: true } : parsed;
   const parts: string[] = [];
   const keepFromSource: string[] = [];
 
@@ -572,7 +636,7 @@ function describeSingleReference(refLabel: string, scopeText: string): string {
 
   if (dims.texture) {
     parts.push(
-      `[TEXTURE & MATERIAL from ${refLabel}]: Transfer ${refLabel}'s rendering medium, surface material, brushstroke/shading finish, specularity, and tactile micro-detail onto Image 1.`,
+      `[TEXTURE & MATERIAL from ${refLabel}]: Completely re-render Image 1's subject and environment in ${refLabel}'s exact rendering medium, surface material, shading finish, bevel/volume styling, specularity, and tactile brushwork (e.g., fully transform photographic glass/surfaces into ${refLabel}'s stylized 3D/clay/illustrated material world). Do NOT keep Image 1's original photographic material and do NOT just paste flat stickers or eyes onto a realistic photo.`,
     );
   } else {
     keepFromSource.push("rendering medium and surface texture");
@@ -618,17 +682,29 @@ export function imageInstruction(
   const perRefScopes = styleContext?.styleRefScopes ?? [];
   const scopesText = perRefScopes.filter(Boolean).join("; ");
   const allDims = parseRefDimensions(scopesText);
+  const forceTextureTransfer = hasStyleRefs && !isPage && explicitTextureIntent.test(text);
+  const wantsTextureTransfer = hasStyleRefs && !isPage && (allDims.texture || forceTextureTransfer);
   const wantsComposition = hasStyleRefs && !isPage && allDims.composition;
   const paletteOnlyFromRef =
-    !hasStyleRefs && hasSource && !isPage && Boolean(styleContext?.paletteColors?.length);
+    !hasStyleRefs &&
+    hasSource &&
+    !isPage &&
+    scope !== "background" &&
+    scope !== "region" &&
+    Boolean(styleContext?.paletteColors?.length);
 
+  const hasLockedPalette = Boolean(
+    styleContext?.paletteOverride && styleContext?.paletteColors?.length,
+  );
   const area =
     wantsComposition && hasSource
       ? "Recompose Image 1's subject into the composition, camera perspective, pose, and spatial framing of the composition reference."
       : paletteOnlyFromRef
         ? "Recolor Image 1 using the target color palette while preserving Image 1's original composition, pose, and rendering style."
         : {
-            background: "Modify the background only. Keep all foreground subjects unchanged.",
+            background: hasLockedPalette
+              ? "REPLACE THE BACKGROUND ONLY USING THE TARGET PALETTE: Completely remove and replace the entire original background/environment of Image 1 with a brand-new background strictly colored by the target palette hues. Keep all foreground subjects (silhouette, identity, pose, and original surface material/color) strictly unchanged, with natural relighting and edge blending."
+              : "REPLACE THE BACKGROUND ONLY: Completely remove and replace the entire original background/environment of Image 1 with a brand-new background matching the request. Keep all foreground subjects (silhouette, identity, pose, and surface details) strictly unchanged, with natural relighting and edge blending.",
             subject: "Modify the foreground subject only. Keep the entire background unchanged.",
             region: "Only modify the specified region. Preserve all other details.",
             both: hasSource
@@ -659,7 +735,7 @@ export function imageInstruction(
       for (let i = 0; i < refCount; i++) {
         const refLabel = `Image ${i + 2}`;
         const refScope = perRefScopes[i] ?? "";
-        styleLines.push(describeSingleReference(refLabel, refScope));
+        styleLines.push(describeSingleReference(refLabel, refScope, forceTextureTransfer));
       }
     }
   }
@@ -670,8 +746,16 @@ export function imageInstruction(
   }
   if (styleContext?.paletteColors?.length) {
     const names = describePalette(styleContext.paletteColors);
+    const accentDesc = styleContext.paletteAccent
+      ? ` Primary accent: ${styleContext.paletteAccent} (${describeHexColor(styleContext.paletteAccent)}).`
+      : "";
+    const strictRule = styleContext.paletteOverride
+      ? scope === "background"
+        ? " MANDATORY COLOR LOCK: The entire new background, ambient lighting, shadows, and surface accents MUST strictly use these target palette hues (do NOT introduce unrelated conflicting hues or off-palette warm/green/orange scenery), while preserving the foreground subject's own material and color."
+        : " MANDATORY COLOR LOCK: Strictly anchor the image's dominant backdrop, ambient lighting, and accents to these exact palette hues; do NOT introduce conflicting off-palette color casts."
+      : " Apply these hues cleanly as the primary/accent palette.";
     styleLines.push(
-      `[COLOR PALETTE INPUT]${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}${names.length ? ` — ${names.join(", ")}` : ""}. Apply these hues cleanly as the primary/accent palette.`,
+      `[COLOR PALETTE INPUT]${styleContext.paletteName ? ` (${styleContext.paletteName})` : ""}: ${styleContext.paletteColors.slice(0, 6).join(", ")}${names.length ? ` — ${names.join(", ")}` : ""}.${accentDesc}${strictRule}`,
     );
   }
   if (styleContext?.moodTags?.length) {
@@ -680,19 +764,54 @@ export function imageInstruction(
     );
   }
 
+  const detectedDomain = isPage ? "ui_page" : detectVisualDomain(text);
+  const domainGuardrailLines: string[] = [];
+  if (detectedDomain === "visual_3d" && !hasSource) {
+    const spec3d = buildThreeDirectionSpecs({
+      subject: text.trim(),
+      domain: "visual_3d",
+      paletteColors: styleContext?.paletteColors,
+    })[Math.min(2, Math.max(0, variant ?? 0))]!;
+    const compiled3d = compileVisualSpecPrompt(spec3d);
+    const cameraLine = compiled3d.prompt.match(/Camera:[^.]+/)?.[0];
+    const materialLine = compiled3d.prompt.match(/Material:[^.]+/)?.[0];
+    if (cameraLine) domainGuardrailLines.push(`[3D CAMERA LOCK]: ${cameraLine}.`);
+    if (materialLine) domainGuardrailLines.push(`[3D MATERIAL]: ${materialLine}.`);
+    if (spec3d.locks.backdropIsolation) {
+      domainGuardrailLines.push(
+        "[3D BACKDROP]: Isolated on a clean uncluttered solid studio background for easy cutout.",
+      );
+    }
+  } else if (detectedDomain === "ui_page" && !isUiDeviceMockupRequest(text)) {
+    domainGuardrailLines.push(
+      "[UI VIEW LOCK]: Strictly flat 2D orthographic UI view (NEVER a tilted laptop, phone mockup, or desk photo). Maintain crisp pixel-aligned grid hierarchy and clean spacing.",
+    );
+  } else if (!hasSource && !isPage) {
+    domainGuardrailLines.push(
+      "[BREATHING ROOM]: Maintain intentional negative space and clean figure-ground separation so typography can overlay comfortably without crowding or washing out the subject.",
+    );
+  }
+
   return [
     area,
     text.trim(),
     ...styleLines,
+    ...domainGuardrailLines,
     variant === undefined ? "" : "Visual variation " + (variant + 1) + ".",
     hasSource
       ? isStructureChange
         ? "Actively reorganize the page layout, section order, and component arrangement to match the requested structure, while keeping Image 1's real product/content information and readable interface copy."
         : isPage
           ? "Keep the core page layout hierarchy, product/content structure, and readable interface copy from Image 1 while thoroughly restyling its colors, cards, buttons, and visual language."
-          : wantsComposition
-            ? "Keep Image 1's subject identity and key traits while actively adopting the composition reference's camera angle, perspective, pose, and framing. Preserve aspect ratio."
-            : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
+          : wantsTextureTransfer && wantsComposition
+            ? "Keep Image 1's recognizable core subject identity while completely re-rendering its surface material, texture, shading medium, and spatial framing to match the style reference. Preserve aspect ratio."
+            : wantsTextureTransfer
+              ? "Preserve framing, aspect ratio, geometry and recognizable subject silhouette while thoroughly transforming its surface material, texture, and artistic rendering medium to fully match the reference style."
+              : wantsComposition
+                ? "Keep Image 1's subject identity and key traits while actively adopting the composition reference's camera angle, perspective, pose, and framing. Preserve aspect ratio."
+                : scope === "background"
+                  ? "Preserve the foreground subject's exact framing, scale, geometry, and identity while completely replacing the entire background with a new environment."
+                  : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
       : "",
     isPage
       ? "Do not add watermarks or unrelated decorative text. Keep all existing UI elements crisp and well-aligned."

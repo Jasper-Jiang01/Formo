@@ -120,7 +120,7 @@ test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibl
   assert.deepEqual(compatibleDownstream("brief").sort(), ["generate", "style"]);
   assert.deepEqual(compatibleDownstream("palette").sort(), ["generate", "mix"]);
   assert.deepEqual(compatibleDownstream("style").sort(), ["generate", "mix"]);
-  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "mix", "series"]);
+  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "generate", "mix", "series"]);
   assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "series"]);
   assert.deepEqual(compatibleDownstream("edit").sort(), ["generate", "mix", "palette", "series", "style"]);
   assert.deepEqual(compatibleDownstream("series"), []);
@@ -320,9 +320,20 @@ test("inputConflict catches dual main images (direct or via moodboard) and legac
   );
   assert.ok(inputConflict(upstream));
 
-  // 3) legacy generate -> generate => conflict
+  // 3) empty upstream generate -> generate => conflict; populated generate -> generate => allowed
   const oldGen = makeNode(5, "generate");
   assert.ok(inputConflict([oldGen]));
+  const populatedGen = makeNode(6, "generate", {
+    directions: [
+      makeDirection("dir-a", "A", "方向A", { image: "data:image/png;base64,GA" }),
+      makeDirection("dir-b", "B", "方向B", { image: "data:image/png;base64,GB" }),
+    ],
+  });
+  assert.equal(inputConflict([populatedGen]), undefined);
+  assert.equal(inputConflict([populatedGen, refAsset]), undefined);
+  assert.ok(inputConflict([populatedGen, mainAsset]));
+  assert.equal(sourceImage([populatedGen]), "data:image/png;base64,GA");
+  assert.equal(sourceImage([populatedGen], "B"), "data:image/png;base64,GB");
 });
 
 // ============================================================================

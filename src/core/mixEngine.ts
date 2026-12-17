@@ -1,5 +1,10 @@
 import type { ArtworkSpec, BorrowDimension, CanvasEdge, CanvasNode, DesignDecomposition } from "./types.ts";
 import { buildDecompositionPromptDirectives } from "./designDeconstruct.ts";
+import {
+  buildFullLayerColors,
+  enforceArtworkContrast,
+  lockImageAtmosphere,
+} from "./artworkQuality.ts";
 import { fingerprintParts, imageFingerprint } from "./inputSignature.ts";
 import {
   buildSwatchReference,
@@ -334,35 +339,58 @@ export function composeMixedArtwork(
   const isVisual = base.mode === "visual";
   const colorChanged = Boolean(paletteSrc && paletteSrc.key !== layoutSrc.key && paletteSrc.accent);
 
-  const artwork: ArtworkSpec = {
-    ...base,
-    ...(paletteSrc
-      ? {
-          bg: paletteSrc.bg ?? base.bg,
-          fg: paletteSrc.fg ?? base.fg,
-          accent: paletteSrc.accent ?? base.accent,
-          colors: paletteSrc.colors?.length ? paletteSrc.colors : base.colors,
-        }
-      : {}),
-    ...(imageSrc?.image ? { image: imageSrc.image } : {}),
-    // In local visual mode with an external palette/style, preview the target tint cleanly
-    ...(isVisual && colorChanged && !base.isAiGeneratedImage
-      ? {
-          iconColorMode: "recolor" as const,
-          iconTint: paletteSrc?.accent,
-        }
-      : {}),
-    ...(!isVisual && copySrc
-      ? {
-          title: copySrc.title ?? base.title,
-          sub: copySrc.sub ?? base.sub,
-          badge: copySrc.badge ?? base.badge,
-          cta: copySrc.cta ?? base.cta,
-          idea: copySrc.idea ?? base.idea,
-        }
-      : {}),
-    layerColors: {},
-  };
+  const nextBg = paletteSrc?.bg ?? base.bg;
+  const nextFg = paletteSrc?.fg ?? base.fg;
+  const nextAccent = paletteSrc?.accent ?? base.accent;
+  const nextColors = paletteSrc?.colors?.length ? paletteSrc.colors : base.colors;
+  const paletteLayerColors = paletteSrc?.artwork?.layerColors;
+
+  const nextLayerColors: NonNullable<ArtworkSpec["layerColors"]> = isVisual
+    ? {}
+    : paletteSrc
+      ? buildFullLayerColors(base, {
+          bg: nextBg,
+          fg: nextFg,
+          accent: nextAccent,
+          layerColors: paletteLayerColors,
+        })
+      : { ...(base.layerColors ?? {}) };
+
+  const rawArtwork = lockImageAtmosphere(
+    {
+      ...base,
+      bg: nextBg,
+      fg: nextFg,
+      accent: nextAccent,
+      colors: nextColors,
+      ...(imageSrc?.image ? { image: imageSrc.image } : {}),
+      // In local visual mode with an external palette/style, preview the target tint cleanly
+      ...(isVisual && colorChanged && !base.isAiGeneratedImage
+        ? {
+            iconColorMode: "recolor" as const,
+            iconTint: paletteSrc?.accent,
+          }
+        : {}),
+      ...(!isVisual && copySrc
+        ? {
+            title: copySrc.title ?? base.title,
+            sub: copySrc.sub ?? base.sub,
+            badge: copySrc.badge ?? base.badge,
+            cta: copySrc.cta ?? base.cta,
+            idea: copySrc.idea ?? base.idea,
+          }
+        : {}),
+      layerColors: nextLayerColors,
+    },
+    base,
+    Boolean(imageSrc?.image),
+  );
+
+  // Quality gatekeeper: auto-verify WCAG 4.5:1 text & >= 3.0:1 UI contrast on every poster mix.
+  const checked = isVisual
+    ? { artwork: rawArtwork, contrastFixes: 0 }
+    : enforceArtworkContrast(rawArtwork);
+  const artwork = checked.artwork;
 
   const parts: string[] = [];
   if (isVisual) {
@@ -380,6 +408,9 @@ export function composeMixedArtwork(
     }
     if (copySrc && copySrc.key !== layoutSrc.key) {
       parts.push(`用「${copySrc.shortLabel}」文案`);
+    }
+    if (checked.contrastFixes > 0) {
+      parts.push("已自动校验对比度");
     }
   }
 
@@ -619,6 +650,12 @@ function sameArtwork(a?: ArtworkSpec, b?: ArtworkSpec): boolean {
     a.badge === b.badge &&
     a.cta === b.cta &&
     a.idea === b.idea &&
+    a.atmosphereLocked === b.atmosphereLocked &&
+    a.layerColors?.bg === b.layerColors?.bg &&
+    a.layerColors?.title === b.layerColors?.title &&
+    a.layerColors?.sub === b.layerColors?.sub &&
+    a.layerColors?.badge === b.layerColors?.badge &&
+    a.layerColors?.cta === b.layerColors?.cta &&
     a.colors.length === b.colors.length &&
     a.colors.every((c, i) => c === b.colors[i])
   );

@@ -142,6 +142,31 @@ function storagePath(customFile?: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return path.join(dir, "altera-usage.sqlite");
 }
+export function detectPlaceholderImagePayload(value: ReturnType<typeof output>): string | null {
+  if (!value || !("data" in value) || !Array.isArray(value.data) || !value.data[0]) return null;
+  const file = value.data[0]!;
+  if ("b64_json" in file && typeof file.b64_json === "string") {
+    const raw = file.b64_json.trim();
+    if (!raw) return "模型返回了空图像，已自动退回本次积分";
+    if (raw.startsWith("PHN2Zy") || raw.startsWith("<svg")) {
+      return "检测到占位矢量图而非有效像素图，已自动退回本次积分";
+    }
+    const approxBytes = Math.floor((raw.length * 3) / 4);
+    if (approxBytes < 32) {
+      return "检测到异常空图/占位图，已自动退回本次积分";
+    }
+  } else if ("url" in file && typeof file.url === "string") {
+    const u = file.url.trim();
+    if (!u || !/^(https?:\/\/|data:image\/)/i.test(u)) {
+      return "模型返回了无效图像地址，已自动退回本次积分";
+    }
+    if (u.startsWith("data:image/svg")) {
+      return "检测到占位矢量图而非有效像素图，已自动退回本次积分";
+    }
+  }
+  return null;
+}
+
 export function createPlatform(
   env: Record<string, string>,
   options: {
@@ -646,8 +671,9 @@ export function createPlatform(
               throw primaryErr;
             }
           }
-          spend = Math.min(maxUnits, Math.max(1, result.turns) * activeCandidate.units);
-          const charge = ctrl.signal.aborted ? 0 : spend;
+          const stepUnits = Math.min(plan.offer.units, activeCandidate.units);
+          spend = Math.min(maxUnits, Math.max(1, result.turns) * stepUnits);
+          const charge = ctrl.signal.aborted ? 0 : Math.min(maxUnits, spend);
           const agentStatus = ctrl.signal.aborted ? "cancelled" : "ready";
           await budget.finish(
             record,
@@ -922,11 +948,22 @@ export function createPlatform(
                 usedBackup = true;
                 answer = await call(routed.backup, payload);
               }
-              if (answer.result) {
+              let placeholderErr = answer.result
+                ? detectPlaceholderImagePayload(answer.result)
+                : null;
+              if (!ctrl.signal.aborted && placeholderErr && routed.backup && !usedBackup) {
+                usedBackup = true;
+                answer = await call(routed.backup, payload);
+                placeholderErr = answer.result
+                  ? detectPlaceholderImagePayload(answer.result)
+                  : null;
+              }
+              if (answer.result && !placeholderErr) {
                 answers[idx] = { value: answer.result, model: answer.model, units: answer.units };
               } else {
                 answers[idx] = {
                   error:
+                    placeholderErr ??
                     answer.classified?.userMessage ??
                     (answer.status === 429
                       ? "服务繁忙，请稍后再试"
@@ -969,7 +1006,15 @@ export function createPlatform(
           [...names].join(" · ") ||
           (usedBackup ? plan.backup?.model : undefined) ||
           plan.primary.model;
-        await budget.finish(record, state, ctrl.signal.aborted ? 0 : charge, spend, model, usedBackup);
+        const cappedCharge = Math.min(record.units, charge);
+        await budget.finish(
+          record,
+          state,
+          ctrl.signal.aborted ? 0 : cappedCharge,
+          spend,
+          model,
+          usedBackup,
+        );
         finished = true;
         void tracer.recordGeneration({
           requestId: id,

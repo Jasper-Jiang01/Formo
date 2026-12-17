@@ -7,15 +7,42 @@ import {
 } from "./posterSvg.ts";
 import type { DirectionItem } from "./types.ts";
 
+export interface ExportReceipt {
+  filename: string;
+  format: "png" | "svg";
+  width: number;
+  height: number;
+  bytes: number;
+  /** Synchronous re-trigger helper in case the browser blocked an async download gesture */
+  redownload?: () => void;
+}
+
+export function estimateExportDimensions(spec: ArtworkSpec, scale = 2): [number, number] {
+  if (
+    spec.mode === "visual" &&
+    spec.nativeSize &&
+    spec.image?.startsWith("data:image/png;base64,")
+  ) {
+    return [spec.nativeSize[0], spec.nativeSize[1]];
+  }
+  const [W, H] = artworkDimensions(spec);
+  return [Math.round(W * scale), Math.round(H * scale)];
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
+  if (!blob || blob.size === 0) {
+    throw new Error("生成的导出文件为空，请重试");
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /**
@@ -25,22 +52,21 @@ async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
   if (!spec.image || spec.image.startsWith("data:")) return spec;
   try {
     const res = await fetch(spec.image);
-    if (!res.ok) throw new Error("图片不可用");
+    if (!res.ok) throw new Error(`图片读取失败（HTTP ${res.status}）`);
     const blob = await res.blob();
-    if (!blob.type.startsWith("image/")) throw new Error("图片格式无效");
+    if (!blob.size || !blob.type.startsWith("image/")) throw new Error("图片格式无效或内容为空");
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () =>
-        typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("转换失败"));
-      reader.onerror = () => reject(new Error("读取失败"));
+        typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("图片编码转换失败"));
+      reader.onerror = () => reject(new Error("图片读取失败"));
       reader.readAsDataURL(blob);
     });
-    const image = new Image();
-    image.src = dataUrl;
-    await image.decode();
+    if (!dataUrl.startsWith("data:image/")) throw new Error("图片数据格式无效");
     return { ...spec, image: dataUrl };
-  } catch {
-    throw new Error("素材读取失败，已停止导出。请检查图片链接是否失效或重新上传");
+  } catch (err) {
+    const reason = err instanceof Error && err.message ? err.message : "图片链接失效";
+    throw new Error(`素材读取失败（${reason}），已停止导出。请检查图片或重新上传`);
   }
 }
 
@@ -82,10 +108,20 @@ export async function exportArtworkAsSvg(
   spec: ArtworkSpec,
   baseName = "formo-design",
   options?: RenderSvgOptions,
-): Promise<void> {
+): Promise<ExportReceipt> {
   const svgMarkup = await editableSvg(spec, options);
+  const [W, H] = artworkDimensions(spec);
   const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
-  triggerDownload(blob, `${baseName}.svg`);
+  const filename = `${baseName || "formo-design"}.svg`;
+  triggerDownload(blob, filename);
+  return {
+    filename,
+    format: "svg",
+    width: W,
+    height: H,
+    bytes: blob.size,
+    redownload: () => triggerDownload(blob, filename),
+  };
 }
 
 export async function rasterizeArtworkToDataUrl(
@@ -134,49 +170,90 @@ export async function rasterizeArtworkToDataUrl(
   }
 }
 
+async function loadSvgImage(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = "anonymous";
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("无法光栅化生成 PNG"));
+    el.src = src;
+  });
+}
+
+async function renderSvgMarkupToPngBlob(
+  svgMarkup: string,
+  width: number,
+  height: number,
+  scale: number,
+): Promise<Blob> {
+  const trySource = async (src: string): Promise<Blob> => {
+    const img = await loadSvgImage(src);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("浏览器画布上下文不可用");
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, 0, 0, width, height);
+    return new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b && b.size > 0 ? resolve(b) : reject(new Error("PNG 编码失败"))),
+        "image/png",
+      );
+    });
+  };
+
+  const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+  const svgUrl = URL.createObjectURL(svgBlob);
+  try {
+    return await trySource(svgUrl);
+  } catch {
+    // Fallback to UTF-8 data URI if blob SVG taints canvas on strict WebKit/Chromium builds
+    const dataSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+    return await trySource(dataSrc);
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
+}
+
 export async function exportArtworkAsPng(
   spec: ArtworkSpec,
   baseName = "formo-design",
   scale = 2,
   options?: RenderSvgOptions,
-): Promise<void> {
+): Promise<ExportReceipt> {
+  const safeName = baseName || "formo-design";
+  const filename = `${safeName}.png`;
   if (
     spec.mode === "visual" &&
     spec.nativeSize &&
     spec.image?.startsWith("data:image/png;base64,")
   ) {
-    triggerDownload(makeBlob(spec.image), baseName + ".png");
-    return;
+    const blob = makeBlob(spec.image);
+    triggerDownload(blob, filename);
+    return {
+      filename,
+      format: "png",
+      width: spec.nativeSize[0],
+      height: spec.nativeSize[1],
+      bytes: blob.size,
+      redownload: () => triggerDownload(blob, filename),
+    };
   }
   const inlined = await ensureInlineImage(spec);
   const svgMarkup = renderArtworkSvg(inlined, null, undefined, options);
   const [W, H] = artworkDimensions(inlined);
 
-  const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
-  const svgUrl = URL.createObjectURL(svgBlob);
-
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("无法光栅化生成 PNG"));
-      el.src = svgUrl;
-    });
-
-    const canvas = document.createElement("canvas");
-    canvas.width = W * scale;
-    canvas.height = H * scale;
-    const ctx = canvas.getContext("2d")!;
-    ctx.scale(scale, scale);
-    ctx.drawImage(img, 0, 0, W, H);
-
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG 编码失败"))), "image/png");
-    });
-    triggerDownload(pngBlob, `${baseName}.png`);
-  } finally {
-    URL.revokeObjectURL(svgUrl);
-  }
+  const pngBlob = await renderSvgMarkupToPngBlob(svgMarkup, W, H, scale);
+  triggerDownload(pngBlob, filename);
+  return {
+    filename,
+    format: "png",
+    width: Math.round(W * scale),
+    height: Math.round(H * scale),
+    bytes: pngBlob.size,
+    redownload: () => triggerDownload(pngBlob, filename),
+  };
 }
 
 export function exportPaletteJson(name: string, colors: string[], lockColor?: string): void {

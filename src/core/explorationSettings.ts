@@ -2,8 +2,14 @@ import { reviewFacts } from "./briefFacts.ts";
 import { variants, type LayoutVariant } from "../features/exploration/posterLayouts.ts";
 import type { ArtworkSpec } from "./posterSvg.ts";
 import type { CanvasNode, DirectionItem } from "./types.ts";
-import { hexToHsv, hsvToHex, normalizeHex } from "./paletteTools.ts";
-import { checkArtworkText, similarPalette } from "./directions.ts";
+import { hexToHsv, hsvToHex } from "./paletteTools.ts";
+import {
+  applyLockedPaletteToArtwork,
+  collectLockedHexes,
+  enforceArtworkContrast,
+  isHexLocked,
+} from "./artworkQuality.ts";
+import { similarPalette } from "./directions.ts";
 
 const axes = {
   smart: "智能发散，改变视觉重心或阅读顺序",
@@ -39,9 +45,7 @@ export function directionLocks(brief?: CanvasNode, palette?: CanvasNode) {
 }
 
 function tint(base: ArtworkSpec, locks: DirectionItem["locks"], step: number) {
-  const locked = new Set([locks?.lockColor, ...(locks?.lockedColors ?? [])]
-    .map((hex) => hex && normalizeHex(hex)).filter(Boolean));
-  const fixed = (hex: string) => locked.has(normalizeHex(hex));
+  const fixed = isHexLocked(collectLockedHexes(locks?.lockColor, locks?.lockedColors));
   const rotate = (hex: string) => {
     if (fixed(hex)) return hex;
     const { h, s, v } = hexToHsv(hex);
@@ -51,7 +55,7 @@ function tint(base: ArtworkSpec, locks: DirectionItem["locks"], step: number) {
   const bg = rotate(base.bg);
   const layerColors = Object.fromEntries(Object.entries(base.layerColors ?? {})
     .map(([key, hex]) => [key, rotate(hex)]));
-  const { artwork, conflicts } = checkArtworkText({
+  const { artwork, conflicts } = enforceArtworkContrast({
     ...base, bg, fg: rotate(base.fg), accent: rotate(base.accent), colors: base.colors.map(rotate), layerColors,
   }, fixed);
   return {
@@ -72,10 +76,14 @@ export function applyPosterThemes(gen: CanvasNode, dir: DirectionItem, index: nu
   const preserve = gen.exploreDimension === "composition" || gen.exploreDimension === "texture";
   if (preserve && gen.branchBase) return dir;
   const theme = themes[preserve ? 0 : (index + (dir.version ?? 1) - 1) % themes.length]!;
+  const checked = applyLockedPaletteToArtwork(
+    { ...dir.artwork, ...theme },
+    { lockColor: dir.locks?.lockColor, lockedColors: dir.locks?.lockedColors },
+  );
   return {
     ...dir,
-    concept: gen.exploreDimension === "palette" ? "配色变体 · " + theme.bg : dir.concept,
-    artwork: { ...dir.artwork, ...theme },
+    concept: gen.exploreDimension === "palette" ? "配色变体 · " + checked.bg : dir.concept,
+    artwork: checked,
   };
 }
 

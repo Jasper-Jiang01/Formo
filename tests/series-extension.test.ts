@@ -6,6 +6,7 @@ import {
   syncSeriesFromUpstream,
   syncSeriesItems,
   toggleSeriesItemLock,
+  toggleSeriesItemPaletteLock,
 } from "../src/core/seriesEngine.ts";
 import { connection } from "../src/features/exploration/graph.ts";
 import type { ArtworkSpec } from "../src/core/types.ts";
@@ -94,4 +95,55 @@ test("seriesEngine syncSeriesFromUpstream preserves locked items and graph allow
     2,
   );
   assert.ok(bad.error, "brief should not connect directly to series");
+});
+
+test("seriesEngine promotes visual upstream to structured poster series and supports palette-only lock + layout priority", () => {
+  const visualArt: ArtworkSpec = {
+    mode: "visual",
+    layout: "hero",
+    ratio: "1:1",
+    nativeSize: [1024, 1024],
+    image: "data:image/png;base64,AAAA",
+    bg: "#12162E",
+    fg: "#F5F7FF",
+    accent: "#8B74FF",
+    colors: ["#12162E", "#222954", "#8B74FF", "#38BDF8", "#F5F7FF"],
+    title: "潮汐现场",
+    sub: "06.12 · 海边剧场",
+    badge: "",
+    cta: "",
+  };
+
+  const initial = generateSeriesFromArtwork(visualArt);
+  for (const item of initial) {
+    assert.equal(item.artwork.mode, "poster");
+    assert.equal(item.artwork.nativeSize, undefined);
+    assert.equal(item.artwork.image, "data:image/png;base64,AAAA");
+  }
+
+  // Lock ONLY banner's palette
+  const withBannerPaletteLocked = toggleSeriesItemPaletteLock(initial, "banner");
+  const updated = syncSeriesItems(withBannerPaletteLocked, {
+    sub: "06.19 · 海边剧场",
+    layoutPriority: "title",
+    palette: {
+      bg: "#0A1B47",
+      fg: "#F0F6FF",
+      accent: "#5B8DEF",
+      colors: ["#0A1B47", "#193678", "#5B8DEF", "#7AD3F6", "#F0F6FF"],
+    },
+  });
+
+  const poster = updated.find((i) => i.id === "poster")!;
+  const banner = updated.find((i) => i.id === "banner")!;
+  // Poster gets new palette, new date, and title-first editorial layout
+  assert.equal(poster.artwork.bg, "#0A1B47");
+  assert.equal(poster.artwork.sub, "06.19 · 海边剧场");
+  assert.equal(poster.artwork.layout, "split");
+  assert.equal(poster.artwork.typography, "display");
+  // Banner keeps its original palette, but STILL syncs the new date!
+  assert.equal(banner.lockedPalette, true);
+  assert.equal(banner.artwork.bg, "#12162E");
+  assert.equal(banner.artwork.sub, "06.19 · 海边剧场");
+  assert.equal(banner.artwork.layout, "split");
 });

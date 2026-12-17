@@ -1288,7 +1288,7 @@ test("智能选模仅发送主图，精修先进入选区界面，拒绝不会�
       state().approval.photos.map((x) => x.image),
       [find(2).image],
     );
-    assert.match(state().approval.model, /10 点/);
+    assert.match(state().approval.model, /10 积分/);
     state().approval.resolve(false);
     await task;
     assert.equal(calls.length, 0);
@@ -1320,7 +1320,7 @@ test("智能海报按需选择读图模型，用户去掉可选图片后遵循�
   replace("document", {});
   try {
     const task = state().runExplore(6);
-    assert.match(state().approval.model, /读图分析.*2 点/);
+    assert.match(state().approval.model, /读图分析.*2 积分/);
     state().approval.resolve(true, []);
     delete globalThis.document;
     await task;
@@ -1339,7 +1339,7 @@ test("纯文本也需确认，切换模式撤销待确认任务，已有设置�
   try {
     const task = state().runExplore(6);
     assert.equal(state().approval.photos.length, 0);
-    assert.match(state().approval.model, /创意与排版.*1 点/);
+    assert.match(state().approval.model, /创意与排版.*1 积分/);
     state().setService("local", "high");
     await task;
     assert.equal(state().approval, null);
@@ -1990,7 +1990,7 @@ test("直接输入与情绪板成员去重，间接需求和上代探索的输�
   S.setState({ nodes, edges });
   cloud();
   await state().runExplore(6);
-  assert.match(gen().lastRunMeta.error, /没有指定版本/);
+  assert.match(gen().lastRunMeta.error, /有多个主图或原稿/);
   assert.equal(calls.length, 0);
 });
 
@@ -2135,7 +2135,7 @@ test("混搭沿用版式的锁色和文字，预览与落稿对比度一致，�
   state().setMixSelection(6, "keep", 1);
   const selection = state().crossMix;
   const preview = planArtworkMix(selection.layout, selection.color);
-  assert.match(preview.note, /调整文字对比度/);
+  assert.match(preview.note, /已校验对比度/);
   assert.match(preview.note, /底色和强调色/);
   assert.equal(preview.blocked, undefined);
   state().composeCrossBranchMix();

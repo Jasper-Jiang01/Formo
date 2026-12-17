@@ -198,48 +198,58 @@ export async function generateDirectionsWithAi(
               (v): v is string => typeof v === "string" && !!v.trim(),
             )
           : [];
-      const agentResp = await dispatchPlatformAgentPlan(
-        cfg.platform,
-        {
-          mode: request.mode === "visual" ? "visual" : "poster",
-          briefText: [request.briefTitle, request.briefText, request.note]
-            .filter(Boolean)
-            .join(" · "),
-          directionCount: count,
-          paletteColors: input.paletteColors,
-          lockedColorIndices: input.lockedColorIndices,
-          paletteOverride: input.paletteOverride,
-          designIrSummary: input.designIrSummary,
-          allowedLayouts: request.allowedLayouts,
-          lockedFacts: lockedList,
-          moodTags: request.moodTags,
-          hasReferenceImage: hasAgentRefs,
-          references: hasAgentRefs ? request.references : undefined,
-          maxSteps: 3,
-        },
-        signal,
-      );
-      const committed = agentResp.result.plan?.directions;
-      if (committed && committed.length >= count) {
-        const mapped: AiDirectionProposal[] = committed.slice(0, count).map((d) => ({
-          concept: d.concept,
-          rationale: d.rationale,
-          idea: request.idea || d.concept,
-          layout: d.layout,
-          target:
-            d.editTarget === "icon"
-              ? "subject"
-              : d.editTarget === "background"
-                ? "background"
-                : "both",
-          imagePrompt: d.prompt,
-          accent: d.palette[1] || d.palette[0],
-          title: request.mode === "poster" ? request.lockedFacts?.title || d.title || "" : "",
-          sub: request.mode === "poster" ? request.lockedFacts?.sub || d.sub || "" : "",
-          cta: request.mode === "poster" ? request.lockedFacts?.cta || d.cta || "" : "",
-          badge: request.mode === "poster" ? request.lockedFacts?.badge || d.badge || "" : "",
-        }));
-        return { data: mapped, actualModel: agentResp.result.model };
+      try {
+        const agentResp = await dispatchPlatformAgentPlan(
+          cfg.platform,
+          {
+            mode: request.mode === "visual" ? "visual" : "poster",
+            briefText: [request.briefTitle, request.briefText, request.note]
+              .filter(Boolean)
+              .join(" · "),
+            directionCount: count,
+            paletteColors: input.paletteColors,
+            lockedColorIndices: input.lockedColorIndices,
+            paletteOverride: input.paletteOverride,
+            designIrSummary: input.designIrSummary,
+            allowedLayouts: request.allowedLayouts,
+            lockedFacts: lockedList,
+            moodTags: request.moodTags,
+            hasReferenceImage: hasAgentRefs,
+            references: hasAgentRefs ? request.references : undefined,
+            maxSteps: 3,
+          },
+          signal,
+        );
+        const committed = agentResp.result.plan?.directions;
+        if (committed && committed.length >= count) {
+          const mapped: AiDirectionProposal[] = committed.slice(0, count).map((d) => ({
+            concept: d.concept,
+            rationale: d.rationale,
+            idea: request.idea || d.concept,
+            layout: d.layout,
+            target:
+              d.editTarget === "icon"
+                ? "subject"
+                : d.editTarget === "background"
+                  ? "background"
+                  : "both",
+            imagePrompt: d.prompt,
+            accent: d.palette[1] || d.palette[0],
+            title: request.mode === "poster" ? request.lockedFacts?.title || d.title || "" : "",
+            sub: request.mode === "poster" ? request.lockedFacts?.sub || d.sub || "" : "",
+            cta: request.mode === "poster" ? request.lockedFacts?.cta || d.cta || "" : "",
+            badge: request.mode === "poster" ? request.lockedFacts?.badge || d.badge || "" : "",
+          }));
+          return { data: mapped, actualModel: agentResp.result.model };
+        }
+      } catch (agentErr) {
+        if (signal?.aborted) throw agentErr;
+        const msg = agentErr instanceof Error ? agentErr.message : "";
+        // Auth, tier, and quota errors must surface immediately; otherwise fall back to single-shot plan.
+        if (/请先登录|登录态|订阅方案|额度|积分|上限|繁忙|401|402|403|429/.test(msg)) {
+          throw agentErr;
+        }
+        console.warn("[directions] agentPlan failed, falling back to single-shot plan:", msg);
       }
     }
     const data = cfg.platform

@@ -2,6 +2,12 @@ import { exportReviewPosterPng } from "@core/exportImage.ts";
 import type { DirectionItem } from "@core/types.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, RefreshCw, Sparkles } from "lucide-react";
+import {
+  formatCreditBalance,
+  formatCredits,
+  isUnlimitedCredits,
+  needsCloudAuth,
+} from "@core/platform.ts";
 import { useId, useMemo, useState } from "react";
 import { sourceLabel, planArtworkMix } from "@core/directions.ts";
 import { renderArtworkSvg, type ArtworkSpec } from "@core/posterSvg.ts";
@@ -49,10 +55,12 @@ function summarizeModelInfo(baseUrl: string, model: string): string {
   return model || baseUrl;
 }
 
-export function ImageApproval() {
+export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) {
   const approval = useCanvasStore((s) => s.approval);
   const baseUrl = useCanvasStore((s) => s.aiConfig.baseUrl);
-  const available = useCanvasStore((s) => s.service?.usage.available);
+  const service = useCanvasStore((s) => s.service);
+  const available = service?.usage.available;
+  const needsLogin = needsCloudAuth(service);
   const refresh = useCanvasStore((s) => s.refreshPlatform);
   const [omitted, setOmitted] = useState<{ forApproval: number | null; indexes: number[] }>({
     forApproval: null,
@@ -60,11 +68,12 @@ export function ImageApproval() {
   });
   if (!approval) return null;
   const excluded = omitted.forApproval === approval.id ? omitted.indexes : [];
-  const { photos, model, resolve, estimate, fullImage, attachment } = approval;
+  const { photos, model, resolve, estimate, breakdown, fullImage, attachment } = approval;
   const selected = photos.length - excluded.length;
-  const unlimited = available !== undefined && available >= 999000;
+  const unlimited = isUnlimitedCredits(available);
   const over = !unlimited && estimate !== undefined && available !== undefined && estimate > available;
   const summaryText = summarizeModelInfo(baseUrl, model);
+  const balanceText = formatCreditBalance(available);
 
   return (
     <Dialog.Root
@@ -104,14 +113,41 @@ export function ImageApproval() {
               <span className="shrink-0 text-muted">生成方案</span>
               <span className="truncate font-medium text-ink">{summaryText}</span>
             </div>
+            {breakdown && breakdown.length > 0 && (
+              <div className="space-y-1.5 px-3.5 py-2.5">
+                <div className="text-[11px] font-medium text-muted">分项模型与硬封顶明细</div>
+                {breakdown.map((item, idx) => (
+                  <div
+                    key={`${item.task}-${idx}`}
+                    className="flex items-start justify-between gap-2 text-[11.5px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium text-ink">{item.label}</span>
+                      <span className="ml-1.5 text-muted">
+                        {item.provider} / {item.model}
+                      </span>
+                      {item.backup && (
+                        <span className="block text-[10.5px] text-muted">
+                          限流时备用 {item.backup}（不超封顶）
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 tabular-nums text-ink-2">
+                      {item.unitPrice} × 最多 {item.quantity} {item.unitLabel} = 最多{" "}
+                      <strong className="text-ink">{formatCredits(item.maxCost)}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {estimate !== undefined ? (
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                <span className="shrink-0 text-muted">预计消耗</span>
+                <span className="shrink-0 text-muted">总计上限（硬封顶）</span>
                 <div className="flex items-center gap-2.5">
-                  <span className="font-medium text-ink">最多 {estimate} 积分</span>
-                  {available !== undefined && (
+                  <span className="font-semibold text-ink">最多 {formatCredits(estimate)}</span>
+                  {balanceText && (
                     <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-ink-2">
-                      {unlimited ? "当前：无限积分" : `今日剩余 ${available} 积分`}
+                      {unlimited ? "当前：无限积分" : `今日剩余 ${balanceText}`}
                     </span>
                   )}
                 </div>
@@ -119,16 +155,41 @@ export function ImageApproval() {
             ) : (
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <span className="shrink-0 text-muted">计费说明</span>
-                <span className="text-ink-2">使用自定义接口，费用以服务商账单为准</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-ink-2">使用自定义接口，费用以服务商账单为准</span>
+                  {balanceText && (
+                    <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-ink-2">
+                      {unlimited ? "当前：无限积分" : `今日剩余 ${balanceText}`}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
             <div className="flex items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-ink-2">
               <span className="shrink-0 text-muted">保障说明</span>
-              <span className="text-right">失败自动退回积分 · 草稿仅存本机浏览器</span>
+              <span className="text-right">按实际成功结算，超限自动停止 · 失败退回积分</span>
             </div>
           </div>
 
-          {over && (
+          {needsLogin && (
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              <span>使用云端 AI 生成需要先登录账号（本机混搭与排版可免登录使用）。</span>
+              {onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resolve(false);
+                    onOpenAuth();
+                  }}
+                  className="shrink-0 rounded-lg bg-primary px-2.5 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  去登录
+                </button>
+              )}
+            </div>
+          )}
+
+          {over && !needsLogin && (
             <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300">
               <span>当前剩余积分不足，请减少生成方向数或稍后再试。</span>
               <button
@@ -221,7 +282,7 @@ export function ImageApproval() {
             </button>
             <button
               type="button"
-              disabled={over}
+              disabled={over || needsLogin}
               className="inline-flex h-9 items-center justify-center rounded-xl bg-primary px-5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               onClick={() =>
                 resolve(
@@ -372,7 +433,7 @@ function ReviewSelection({ items }: { items: DirectionItem[] }) {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/70" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/70 backdrop-blur-xl" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,760px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line bg-surface p-5 text-ink shadow-2xl">
           <Dialog.Title className="text-base font-semibold">{project} · 评审选稿</Dialog.Title>
           <Dialog.Description className="my-2 text-xs text-ink-2">
@@ -448,7 +509,7 @@ export function CompareButton({ items }: { items: DirectionItem[] }) {
       </Dialog.Trigger>
       {snapshot && (
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/75" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-xl" />
           <Dialog.Content
             className="nodrag nopan nowheel fixed left-1/2 top-1/2 z-50 max-h-[92dvh] w-[min(94vw,960px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line bg-surface p-5 text-sm text-ink shadow-2xl"
             onClick={(e) => e.stopPropagation()}

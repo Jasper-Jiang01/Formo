@@ -10,7 +10,7 @@ import {
   type PackedWorkspace,
 } from "./assetStorage.ts";
 import { restoreGraph, validGraph } from "./recipe.ts";
-import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "./types.ts";
+import type { CanvasEdge, CanvasGroup, CanvasNode, CrossMixState, TechniqueItem } from "./types.ts";
 
 export interface PersistedWorkspace {
   schema: "altera.workspace.v1";
@@ -19,6 +19,7 @@ export interface PersistedWorkspace {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   groups?: CanvasGroup[];
+  crossMix?: CrossMixState;
   techniques: TechniqueItem[];
   collections?: Collection[];
   savedAt: number;

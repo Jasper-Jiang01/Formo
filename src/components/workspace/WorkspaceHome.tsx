@@ -27,7 +27,13 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
-import { buildHeroRemixGraph, type HeroRemixPreset, type ProjectMeta, type ProjectTemplate } from "@core/projects.ts";
+import {
+  buildHeroRemixGraph,
+  type DuplicateProjectResult,
+  type HeroRemixPreset,
+  type ProjectMeta,
+  type ProjectTemplate,
+} from "@core/projects.ts";
 import { SmoothImage, preloadImages } from "@/components/ui/SmoothImage.tsx";
 import { trackEvent } from "@core/telemetry.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
@@ -54,7 +60,7 @@ interface WorkspaceHomeProps {
     remixPreset?: HeroRemixPreset,
   ) => Promise<void>;
   onRenameProject: (id: string, name: string) => void;
-  onDuplicateProject: (id: string) => Promise<void>;
+  onDuplicateProject: (id: string) => Promise<DuplicateProjectResult | null>;
   onDeleteProject: (id: string) => Promise<void>;
   onOpenAuth: () => void;
   onSignOut: () => Promise<void>;
@@ -163,6 +169,7 @@ export function WorkspaceHome({
   const [creating, setCreating] = useState(false);
   const [favorites, setFavorites] = useState(readFavorites);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLElement>(null);
   const home = page === "首页";
@@ -174,6 +181,9 @@ export function WorkspaceHome({
   const visible = recent ? filtered.slice(0, 4) : filtered;
 
   useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = "Formo · 设计工作台";
+    }
     preloadTemplateCovers();
     trackEvent("landing_view");
     function keydown(e: KeyboardEvent) {
@@ -259,6 +269,19 @@ export function WorkspaceHome({
     setRenamingId(null);
   };
 
+  const handleDuplicate = async (id: string) => {
+    setError("");
+    setNotice("");
+    try {
+      const res = await onDuplicateProject(id);
+      if (res) {
+        setNotice(`已创建副本「${res.meta.name}」（已校验共 ${res.nodeCount} 个节点）`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "无法复制项目，请检查本机存储空间。");
+    }
+  };
+
   return (
     <div className="flex h-dvh w-full bg-well text-ink [&_button:enabled]:cursor-pointer [&_button:disabled]:opacity-50">
       <button
@@ -266,7 +289,7 @@ export function WorkspaceHome({
         aria-label="关闭侧栏"
         aria-hidden={!drawer}
         tabIndex={drawer ? 0 : -1}
-        className={`fixed inset-0 z-20 bg-canvas/70 transition-opacity duration-300 ease-out md:hidden ${
+        className={`fixed inset-0 z-20 bg-canvas/70 backdrop-blur-xl transition-opacity duration-300 ease-out md:hidden ${
           drawer ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
         onClick={() => setDrawer(false)}
@@ -398,7 +421,7 @@ export function WorkspaceHome({
                         重命名
                       </ContextMenu.Item>
                       <ContextMenu.Item
-                        onSelect={() => void onDuplicateProject(p.id)}
+                        onSelect={() => void handleDuplicate(p.id)}
                         className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 outline-none transition hover:bg-fill-hover data-[highlighted]:bg-fill-hover"
                       >
                         <Copy size={14} className="text-ink-2" />
@@ -545,10 +568,22 @@ export function WorkspaceHome({
           {error && (
             <button
               type="button"
-              className="mb-4 flex items-center gap-2 text-sm"
+              role="alert"
+              className="mb-4 flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
               onClick={() => setError("")}
             >
               {error}
+              <X size={14} />
+            </button>
+          )}
+          {notice && (
+            <button
+              type="button"
+              role="status"
+              className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300"
+              onClick={() => setNotice("")}
+            >
+              {notice}
               <X size={14} />
             </button>
           )}
@@ -840,11 +875,7 @@ export function WorkspaceHome({
                     onOpen={() => onOpenProject(project.id)}
                     onFavorite={() => toggleFavorite(project.id)}
                     onRename={(name) => onRenameProject(project.id, name)}
-                    onDuplicate={() =>
-                      void onDuplicateProject(project.id).catch(() =>
-                        setError("无法复制项目，请检查本机存储空间。"),
-                      )
-                    }
+                    onDuplicate={() => void handleDuplicate(project.id)}
                     onDelete={() =>
                       void onDeleteProject(project.id).catch(() => setError("删除失败，请重试。"))
                     }

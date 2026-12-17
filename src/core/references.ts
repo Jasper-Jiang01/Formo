@@ -1,4 +1,5 @@
 import { analyzeImageSource, type AnalyzedImage } from "./imageAnalyzer.ts";
+import { pickUpstreamDirection } from "./imageTask.ts";
 import {
   BORROW_DIMENSION_META,
   type CanvasNode,
@@ -7,6 +8,12 @@ import {
 } from "./types.ts";
 
 export const defaultDimensions: BorrowDimension[] = ["palette", "composition", "mood"];
+export const defaultStyleBoardDimensions: BorrowDimension[] = [
+  "palette",
+  "composition",
+  "texture",
+  "mood",
+];
 export const dimensionKeys = Object.keys(BORROW_DIMENSION_META) as BorrowDimension[];
 export type ImageInput = ReferenceSettings & { image: string; role?: string };
 export type ReferencePhoto = { image: string; scope: string; required: boolean };
@@ -43,7 +50,14 @@ export async function readImages(files: File[], analyze = analyzeImageSource) {
 }
 
 export function boardItems(board: CanvasNode): ImageInput[] {
-  return (board.images || []).map((image, i) => ({ ...board.imageSettings?.[i], image }));
+  return (board.images || []).map((image, i) => {
+    const settings = board.imageSettings?.[i];
+    return {
+      ...settings,
+      dimensions: settings?.dimensions ?? [...defaultStyleBoardDimensions],
+      image,
+    };
+  });
 }
 export function boardPatch(items: ImageInput[]) {
   return {
@@ -59,8 +73,19 @@ export function appendToBoard(board: CanvasNode, items: ImageInput[]) {
   for (const item of items) {
     if (existing.has(item.image)) continue;
     existing.add(item.image);
-    if (current.length >= 4) overflow.push(item);
-    else current.push(item);
+    const normalized: ImageInput = {
+      ...item,
+      dimensions:
+        item.dimensions &&
+        !(
+          item.dimensions.length === defaultDimensions.length &&
+          defaultDimensions.every((d) => item.dimensions!.includes(d))
+        )
+          ? item.dimensions
+          : [...defaultStyleBoardDimensions],
+    };
+    if (current.length >= 4) overflow.push(normalized);
+    else current.push(normalized);
   }
   return { patch: boardPatch(current), added: current.length - start, overflow };
 }
@@ -86,7 +111,7 @@ export function referenceHint(item: Partial<ImageInput>, enabled: boolean) {
 }
 
 // A standalone reference's explicit choices override an older copy inside a moodboard.
-export function referencePlan(upstream: CanvasNode[]) {
+export function referencePlan(upstream: CanvasNode[], preferredDirectionLabel?: string) {
   const style = upstream.find((n) => n.kind === "style");
   const candidates: ImageInput[] = upstream.flatMap((n) => {
     if (n.kind === "asset" && n.image) return [{ ...n, image: n.image }];
@@ -99,6 +124,20 @@ export function referencePlan(upstream: CanvasNode[]) {
           dimensions: [],
         },
       ];
+    }
+    if (n.kind === "generate") {
+      const picked = pickUpstreamDirection(n, preferredDirectionLabel);
+      if (picked?.artwork?.image) {
+        return [
+          {
+            ...n,
+            name: `${n.name || `探索 #${n.id}`} · ${picked.label}`,
+            image: picked.artwork.image,
+            role: "作为主图",
+            dimensions: [],
+          },
+        ];
+      }
     }
     return [];
   });

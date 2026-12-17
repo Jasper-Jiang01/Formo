@@ -1,5 +1,60 @@
 // The canvas and SVG use the same system fonts. Keep node:test and non-DOM rendering deterministic.
 export const fontFamily = "-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif";
+
+export type FontPersonality = "editorial" | "geometric" | "grotesque" | "mono";
+
+export interface FontProfile {
+  titleFamily: string;
+  bodyFamily: string;
+  badgeFamily: string;
+  titleWeight: number;
+  subWeight: number;
+  titleTracking: string;
+  badgeTracking: string;
+}
+
+const FONT_PROFILES: Record<FontPersonality, FontProfile> = {
+  editorial: {
+    titleFamily: "'Songti SC', 'Noto Serif SC', 'STSong', Georgia, 'Times New Roman', serif",
+    bodyFamily: "'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif",
+    badgeFamily: "'Songti SC', Georgia, serif",
+    titleWeight: 700,
+    subWeight: 400,
+    titleTracking: "0.02em",
+    badgeTracking: "0.08em",
+  },
+  geometric: {
+    titleFamily: "'PingFang SC', 'Helvetica Neue', 'Arial Black', sans-serif",
+    bodyFamily: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif",
+    badgeFamily: "'Helvetica Neue', 'PingFang SC', sans-serif",
+    titleWeight: 900,
+    subWeight: 500,
+    titleTracking: "-0.025em",
+    badgeTracking: "0.06em",
+  },
+  grotesque: {
+    titleFamily: "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif",
+    bodyFamily: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif",
+    badgeFamily: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif",
+    titleWeight: 800,
+    subWeight: 500,
+    titleTracking: "-0.01em",
+    badgeTracking: "0.04em",
+  },
+  mono: {
+    titleFamily: "'PingFang SC', 'SF Pro Display', -apple-system, sans-serif",
+    bodyFamily: "'SF Mono', 'JetBrains Mono', 'Menlo', 'PingFang SC', monospace",
+    badgeFamily: "'SF Mono', 'JetBrains Mono', 'Menlo', monospace",
+    titleWeight: 700,
+    subWeight: 500,
+    titleTracking: "0.01em",
+    badgeTracking: "0.12em",
+  },
+};
+
+export function fontProfile(personality: FontPersonality = "grotesque"): FontProfile {
+  return FONT_PROFILES[personality] ?? FONT_PROFILES.grotesque;
+}
 let measure: CanvasRenderingContext2D | null | undefined;
 function widthAt100(text: string, weight: number) {
   if (measure === undefined && typeof document !== "undefined" && document.createElement)

@@ -67,6 +67,15 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     await expect(page.getByRole("button", { name: /B2 · 票面分栏/ })).toBeVisible();
 
     await page.getByRole("button", { name: "试一次混搭" }).click();
+    await expect(page.getByRole("heading", { name: /挑出你喜欢的配色和版式/ })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByText(/演示项目副本.*纸上春天/)).toBeVisible();
+    await page.getByRole("button", { name: /生成组合稿/ }).click();
+    await expect(page.getByRole("heading", { name: "你的组合稿 D 已生成" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByRole("button", { name: "继续编辑" }).click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/纸上春天/).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/混搭 ·/).first()).toBeVisible({ timeout: 10_000 });

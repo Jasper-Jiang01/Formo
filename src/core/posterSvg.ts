@@ -1,5 +1,11 @@
 import { posterGeometry, type LayoutVariant, type PosterLayout } from "../features/exploration/posterLayouts.ts";
-import { fitLine, titleLines, fontFamily, detailLines } from "./typography.ts";
+import {
+  fitLine,
+  titleLines,
+  fontProfile,
+  detailLines,
+  type FontPersonality,
+} from "./typography.ts";
 import { ensureContrast, normalizeHex } from "../features/exploration/colorUtils.ts";
 import { inferSemanticMotif } from "./localSemantics.ts";
 
@@ -23,6 +29,7 @@ export type VisualMotif =
   | "abstract";
 export type IconColorMode = "vivid" | "recolor" | "warm" | "cool";
 export type VisualTarget = "auto" | "subject" | "background" | "both";
+export type ImageCropStrategy = "cover" | "top" | "bottom" | "left" | "right" | "contain";
 
 export interface ArtworkSpec {
   mode?: ExploreMode;
@@ -40,6 +47,12 @@ export interface ArtworkSpec {
   iconHueRotate?: number;
   texture?: "dots" | "linen" | "lines" | "mesh";
   typography?: "balanced" | "display" | "compact";
+  /** Typographic voice that differentiates font family, weight, and tracking across directions */
+  fontPersonality?: FontPersonality;
+  /** Image crop / framing strategy for poster photo slots */
+  imageCrop?: ImageCropStrategy;
+  /** True when remix quality gatekeeper locked the layout's image atmosphere */
+  atmosphereLocked?: boolean;
   /** Semantic procedural vector motif rendered when poster mode has no uploaded/AI bitmap */
   visualMotif?: VisualMotif;
   layout: PosterLayout;
@@ -449,22 +462,51 @@ function renderSvg(
     '<path d="M0 12L12 0M0 0L12 12" stroke="currentColor"/>';
   const display = spec.typography === "display";
   const compact = spec.typography === "compact";
+  const defaultPersonality: FontPersonality =
+    spec.layout === "split"
+      ? "editorial"
+      : spec.layout === "ticket"
+        ? "mono"
+        : spec.layout === "hero"
+          ? "geometric"
+          : "grotesque";
+  const typeVoice = fontProfile(spec.fontPersonality ?? defaultPersonality);
+  const cropAttr =
+    spec.imageCrop === "top"
+      ? "xMidYMin slice"
+      : spec.imageCrop === "bottom"
+        ? "xMidYMax slice"
+        : spec.imageCrop === "left"
+          ? "xMinYMid slice"
+          : spec.imageCrop === "right"
+            ? "xMaxYMid slice"
+            : spec.imageCrop === "contain"
+              ? "xMidYMid meet"
+              : "xMidYMid slice";
   const {
     titleX, titleY, textWidth, anchor, top, ctaX, ctaY, ctaW,
     gridX, gridW, gridH, tileX, tileW, ticketH, splitX, splitW,
   } = posterGeometry(W, H, spec.layout, spec.layoutVariant, spec.typography);
+  const heroPhotoOpacity = spec.atmosphereLocked ? "0.72" : "0.62";
+  const containBackdrop = (x: number, y: number, w: number, h: number, rx: number) =>
+    spec.imageCrop === "contain"
+      ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fg}" fill-opacity="0.06" stroke="${fg}" stroke-opacity="0.18" stroke-width="1.5"/>`
+      : "";
   const imgTag = spec.image
     ? spec.layout === "hero"
-      ? `<image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" opacity="0.62"/>
+      ? `<image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="${cropAttr}" opacity="${heroPhotoOpacity}"/>
          <rect x="0" y="0" width="${W}" height="${H}" fill="url(#heroGrad)"/>`
       : spec.layout === "split"
-        ? `<clipPath id="splitClip"><rect x="${splitX}" y="44" width="${splitW}" height="${H - 170}" rx="26"/></clipPath>
-           <image href="${escXml(spec.image)}" x="${splitX}" y="44" width="${splitW}" height="${H - 170}" preserveAspectRatio="xMidYMid slice" clip-path="url(#splitClip)"/>`
+        ? `${containBackdrop(splitX, 44, splitW, H - 170, 26)}
+           <clipPath id="splitClip"><rect x="${splitX}" y="44" width="${splitW}" height="${H - 170}" rx="26"/></clipPath>
+           <image href="${escXml(spec.image)}" x="${splitX}" y="44" width="${splitW}" height="${H - 170}" preserveAspectRatio="${cropAttr}" clip-path="url(#splitClip)"/>`
         : spec.layout === "ticket"
-          ? `<clipPath id="ticketClip"><rect x="44" y="44" width="${W - 88}" height="${ticketH}" rx="24"/></clipPath>
-             <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${ticketH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#ticketClip)"/>`
-          : `<clipPath id="gridClip"><rect x="${gridX}" y="136" width="${gridW}" height="${gridH}" rx="24"/></clipPath>
-             <image href="${escXml(spec.image)}" x="${gridX}" y="136" width="${gridW}" height="${gridH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gridClip)"/>`
+          ? `${containBackdrop(44, 44, W - 88, ticketH, 24)}
+             <clipPath id="ticketClip"><rect x="44" y="44" width="${W - 88}" height="${ticketH}" rx="24"/></clipPath>
+             <image href="${escXml(spec.image)}" x="44" y="44" width="${W - 88}" height="${ticketH}" preserveAspectRatio="${cropAttr}" clip-path="url(#ticketClip)"/>`
+          : `${containBackdrop(gridX, 136, gridW, gridH, 24)}
+             <clipPath id="gridClip"><rect x="${gridX}" y="136" width="${gridW}" height="${gridH}" rx="24"/></clipPath>
+             <image href="${escXml(spec.image)}" x="${gridX}" y="136" width="${gridW}" height="${gridH}" preserveAspectRatio="${cropAttr}" clip-path="url(#gridClip)"/>`
     : renderProceduralVisual(
         spec,
         spec.layout === "hero"
@@ -483,14 +525,19 @@ function renderSvg(
   const isSplit = spec.layout === "split";
   const isGrid = spec.layout === "grid";
 
-  const detail = detailLines(spec.sub, textWidth, compact ? 22 : 26, ctaY - titleY);
+  const detail = detailLines(
+    spec.sub,
+    textWidth,
+    compact ? 20 : display ? 23 : 26,
+    ctaY - titleY,
+  );
   const subY = titleY + (detail.lines.length > 1 ? 36 : 52);
   const lastSubY = subY + (detail.lines.length - 1) * detail.step;
   const fit = fitLine;
   const heading = titleLines(
     spec.title || "",
     textWidth,
-    (isSplit ? 54 : 66) * (display ? 1.24 : compact ? 0.78 : 1),
+    (isSplit ? 54 : 68) * (display ? 1.32 : compact ? 0.76 : 1.02),
     titleY - top,
   );
   const titleSize = heading.size;
@@ -509,64 +556,92 @@ function renderSvg(
           .join("");
   const backingTop = titleY - heading.step - Math.ceil(titleSize) - 12;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  // Differentiate badge & CTA structural geometry by layout family, clamped strictly inside safe margins.
+  const badgeW = Math.min(isGrid || isTicket ? 172 : 158, W - 72);
+  const badgeH = isGrid ? 40 : 46;
+  const badgeRx = isGrid ? 8 : isTicket ? 10 : isSplit ? 12 : 23;
+  const rawBadgeX = isSplit
+    ? anchor === "end"
+      ? Math.max(48, Math.round(titleX - badgeW))
+      : anchor === "middle"
+        ? Math.round(titleX - badgeW / 2)
+        : Math.round(titleX)
+    : isGrid || isTicket
+      ? 48
+      : W - 210;
+  const badgeX = Math.max(36, Math.min(rawBadgeX, W - 36 - badgeW));
+  const badgeY = Math.max(36, Math.min(isSplit ? 54 : isGrid ? 50 : 54, H - 36 - badgeH));
+  const ctaH = 68;
+  const safeCtaW = Math.max(140, Math.min(ctaW, W - 72));
+  const safeCtaX = Math.max(36, Math.min(ctaX, W - 36 - safeCtaW));
+  const safeCtaY = Math.max(36, Math.min(ctaY, H - 32 - ctaH));
+  const ctaRx = isGrid ? 10 : isTicket ? 14 : isSplit ? 14 : 34;
+
+  const structureDecor = isTicket
+    ? `<line x1="44" y1="${ticketH + 54}" x2="${W - 44}" y2="${ticketH + 54}" stroke="${fg}" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="10 10"/>
+       <circle cx="0" cy="${ticketH + 54}" r="18" fill="${fg}" fill-opacity="0.16"/>
+       <circle cx="${W}" cy="${ticketH + 54}" r="18" fill="${fg}" fill-opacity="0.16"/>`
+    : isSplit
+      ? `<line x1="${spec.layoutVariant === "reverse" ? splitX + splitW + 12 : splitX - 12}" y1="44" x2="${spec.layoutVariant === "reverse" ? splitX + splitW + 12 : splitX - 12}" y2="${H - 44}" stroke="${fg}" stroke-opacity="0.18" stroke-width="1.5"/>`
+      : isGrid
+        ? `<line x1="44" y1="112" x2="${W - 44}" y2="112" stroke="${fg}" stroke-opacity="0.22" stroke-width="1.5"/>
+           <rect x="${tileX}" y="136" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${normalizeHex(spec.colors[1] || "") || ctaColor}" fill-opacity="0.26"/>
+           <rect x="${tileX}" y="${152 + Math.round((gridH - 16) / 2)}" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
+        : "";
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-font="${spec.fontPersonality ?? defaultPersonality}" data-crop="${spec.imageCrop ?? "cover"}">
   <defs>
     <linearGradient id="heroGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${bg}" stop-opacity="0.18"/>
-      <stop offset="55%" stop-color="${bg}" stop-opacity="0.52"/>
+      <stop offset="0%" stop-color="${bg}" stop-opacity="${spec.atmosphereLocked ? "0.12" : "0.18"}"/>
+      <stop offset="55%" stop-color="${bg}" stop-opacity="${spec.atmosphereLocked ? "0.42" : "0.52"}"/>
       <stop offset="100%" stop-color="${bg}" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="heroTextScrim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${bg}" stop-opacity="0"/>
+      <stop offset="28%" stop-color="${bg}" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="${bg}" stop-opacity="0.92"/>
     </linearGradient>
   </defs>
   <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${bg}"${ring("bg")} style="cursor:pointer"/>
   ${imgTag}
   ${texture ? `<defs><pattern id="texture" width="12" height="12" patternUnits="userSpaceOnUse" color="${fg}">${pattern}</pattern></defs>
   <rect width="${W}" height="${H}" rx="28" opacity="0.14" fill="url(#texture)" pointer-events="none"/>` : ""}
-  ${compact && !isSplit && ctaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${ctaY + 34}" y2="${ctaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
+  ${compact && !isSplit && safeCtaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${safeCtaY + 34}" y2="${safeCtaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
     spec.layout === "hero" && (safeTitle || safeSub)
-      ? `<rect x="36" y="${backingTop}" width="${W - 72}" height="${(safeSub ? lastSubY + 14 : titleY + 20) - backingTop}" rx="16" fill="${bg}"/>`
+      ? `<rect x="0" y="${Math.max(0, backingTop - 36)}" width="${W}" height="${Math.min(H - Math.max(0, backingTop - 36), (safeSub ? lastSubY + 48 : titleY + 56) - Math.max(0, backingTop - 36))}" fill="url(#heroTextScrim)" pointer-events="none"/>`
       : ""
   }
-  ${
-    isTicket
-      ? `<line x1="44" y1="${ticketH + 50}" x2="${W - 44}" y2="${ticketH + 50}" stroke="${fg}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10"/>`
-      : ""
-  }
-  ${
-    isGrid
-      ? `<rect x="${tileX}" y="136" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${normalizeHex(spec.colors[1] || "") || ctaColor}" fill-opacity="0.26"/>
-         <rect x="${tileX}" y="${152 + Math.round((gridH - 16) / 2)}" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
-      : ""
-  }
+  ${structureDecor}
   ${
     safeIdea
       ? `<rect x="116" y="56" width="${W - 340}" height="44" rx="10" fill="${bg}"/>
-        <text x="128" y="88" fill="${fg}" font-size="${fit(spec.idea || "", W - 400, 22)}" font-weight="600" letter-spacing="0" font-family="${fontFamily}">${safeIdea}</text>`
+        <text x="128" y="88" fill="${fg}" font-size="${fit(spec.idea || "", W - 400, 22)}" font-weight="600" letter-spacing="0" font-family="${typeVoice.bodyFamily}">${safeIdea}</text>`
       : ""
   }
   ${
     safeBadge
       ? `<g data-layer="badge" style="cursor:pointer">
-    <rect x="${W - 210}" y="54" width="158" height="46" rx="23" fill="${badgeColor}"${ring("badge")}/>
-    <text x="${W - 131}" y="84" text-anchor="middle" fill="${badgeInk}" font-size="${fit(spec.badge, 140, 20)}" font-weight="700" font-family="${fontFamily}">${safeBadge}</text>
+    <rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="${badgeRx}" fill="${badgeColor}"${ring("badge")}/>
+    <text x="${badgeX + badgeW / 2}" y="${badgeY + Math.round(badgeH * 0.65)}" text-anchor="middle" fill="${badgeInk}" font-size="${fit(spec.badge, badgeW - 18, 19)}" font-weight="700" letter-spacing="${typeVoice.badgeTracking}" font-family="${typeVoice.badgeFamily}">${safeBadge}</text>
   </g>`
       : ""
   }
   ${
     safeTitle
-      ? `<text data-layer="title" text-anchor="${anchor}" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="800" xml:space="preserve" font-family="${fontFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
+      ? `<text data-layer="title" text-anchor="${anchor}" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="${typeVoice.titleWeight}" letter-spacing="${typeVoice.titleTracking}" xml:space="preserve" font-family="${typeVoice.titleFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
       : ""
   }
   ${
     safeSub
-      ? `<text data-layer="sub" xml:space="preserve" aria-label="${safeSub}" text-anchor="${anchor}" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="500" font-family="${fontFamily}"${ring("sub")} style="cursor:pointer">${subMarkup}</text>`
+      ? `<text data-layer="sub" xml:space="preserve" aria-label="${safeSub}" text-anchor="${anchor}" x="${titleX}" y="${subY}" fill="${subColor}" font-size="${subSize}" font-weight="${typeVoice.subWeight}" font-family="${typeVoice.bodyFamily}"${ring("sub")} style="cursor:pointer">${subMarkup}</text>`
       : ""
   }
   ${
     safeCta
       ? `<g data-layer="cta" style="cursor:pointer">
-    <rect x="${ctaX}" y="${ctaY}" width="${ctaW}" height="68" rx="34" fill="${ctaColor}"${ring("cta")}/>
-    <text x="${ctaX + ctaW / 2}" y="${ctaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="${fit(spec.cta, ctaW - 30, 26)}" font-weight="700" font-family="${fontFamily}">${safeCta}</text>
+    <rect x="${safeCtaX}" y="${safeCtaY}" width="${safeCtaW}" height="${ctaH}" rx="${ctaRx}" fill="${ctaColor}"${ring("cta")}/>
+    <text x="${safeCtaX + safeCtaW / 2}" y="${safeCtaY + 42}" text-anchor="middle" fill="${ctaInk}" font-size="${fit(spec.cta, safeCtaW - 30, 26)}" font-weight="700" font-family="${typeVoice.bodyFamily}">${safeCta}</text>
   </g>`
       : ""
   }

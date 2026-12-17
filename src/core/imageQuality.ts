@@ -27,7 +27,7 @@ async function vision(canvas: HTMLCanvasElement, action: "ocr" | "mask", signal?
   const body = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("无法读取缩略图"))), "image/png"),
   );
-  const timeout = AbortSignal.timeout(action === "mask" ? 8500 : 40000);
+  const timeout = AbortSignal.timeout(action === "mask" ? 8500 : 6000);
   const res = await fetch("/api/vision/" + action, {
     method: "POST",
     body,
@@ -143,7 +143,7 @@ function scan(url: string, img: HTMLImageElement, signal: AbortSignal) {
   const jobs = scans.get(signal) ?? new Map<string, Promise<string[]>>();
   scans.set(signal, jobs);
   if (!jobs.has(url)) {
-    const scaled = thumbnail(img, 1400);
+    const scaled = thumbnail(img, 960);
     scaled.globalCompositeOperation = "destination-over";
     scaled.fillStyle = "white";
     scaled.fillRect(0, 0, scaled.canvas.width, scaled.canvas.height);
@@ -258,6 +258,28 @@ export function paletteAdherenceScore(
   };
 }
 
+/**
+ * Detects near-flat solid/gray placeholder images by measuring RGB luminance standard deviation.
+ */
+export function isLowVariancePlaceholder(pixels: Uint8ClampedArray): boolean {
+  const n = Math.floor(pixels.length / 4);
+  if (n < 16) return true;
+  let sum = 0;
+  let sumSq = 0;
+  let opaque = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3]! < 16) continue;
+    const lum = 0.299 * pixels[i]! + 0.587 * pixels[i + 1]! + 0.114 * pixels[i + 2]!;
+    sum += lum;
+    sumSq += lum * lum;
+    opaque++;
+  }
+  if (opaque < n * 0.05) return true;
+  const mean = sum / opaque;
+  const variance = Math.max(0, sumSq / opaque - mean * mean);
+  return Math.sqrt(variance) < 5.5;
+}
+
 export async function checkQuality(
   output: string,
   source: string | undefined,
@@ -276,7 +298,9 @@ export async function checkQuality(
   const after = sample(image);
   const density = flatness(after);
   if (density === "empty") throw new Error("图片完全透明，未生成可用画面");
-  if (density === "flat") report.warnings.push("画面接近纯色，请检查主体");
+  if (density === "flat" || isLowVariancePlaceholder(after)) {
+    report.warnings.push("疑似空图或单色占位图，请点击重试");
+  }
   if (options?.targetPalette?.length) {
     const { score } = paletteAdherenceScore(after, options.targetPalette);
     report.paletteMatch = score;

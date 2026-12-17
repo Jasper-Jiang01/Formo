@@ -18,6 +18,11 @@ import { selectEdges } from "@/store/graphIndex.ts";
 import { type VisualTarget } from "@core/posterSvg.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import {
+  formatCreditBalance,
+  isUnlimitedCredits,
+  quoteExploreRun,
+} from "@core/platform.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import {
   calculateAffordableDirections,
@@ -26,6 +31,7 @@ import {
   MAX_DIRECTIONS,
 } from "@core/subscriptions.ts";
 import { createInputSelector, inferExploreMode } from "@/store/graphHelpers.ts";
+import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { LAYOUT_MAP } from "@/store/initialGraph.ts";
 import { EXPLORE_DIMENSIONS } from "./exploreOptions.ts";
 
@@ -78,24 +84,43 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
   const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
+  const isVisualMode = node.mode === "visual";
   const perDirUnits = aiConfig.platform
-    ? (aiConfig.platform.routes.edit?.units ?? aiConfig.platform.routes.generate?.units ?? 0)
+    ? isVisualMode
+      ? (aiConfig.platform.routes.edit?.units ?? aiConfig.platform.routes.generate?.units ?? 0)
+      : 0
     : 0;
-  const planUnits = aiConfig.platform ? (aiConfig.platform.routes.plan?.units ?? 0) : 0;
+  const planUnits = aiConfig.platform
+    ? (() => {
+        if (isVisualMode) return 0;
+        try {
+          const q = quoteExploreRun(aiConfig.platform, {
+            isVisual: false,
+            count: 1,
+          });
+          return q?.cost ?? 0;
+        } catch {
+          return aiConfig.platform.routes.plan?.units ?? 0;
+        }
+      })()
+    : 0;
   const estimatedUnits = (n: number) => estimateDirectionUnits(n, planUnits, perDirUnits);
   const availableUnits =
     aiConfig.platform && typeof serviceUsage?.available === "number"
       ? serviceUsage.available
       : undefined;
+  const unlimitedCredits = isUnlimitedCredits(availableUnits);
   const affordableMax =
     availableUnits !== undefined
-      ? calculateAffordableDirections(availableUnits, planUnits, perDirUnits, maxDirections)
+      ? unlimitedCredits
+        ? maxDirections
+        : calculateAffordableDirections(availableUnits, planUnits, perDirUnits, maxDirections)
       : undefined;
   const parsedCustom = Math.round(Number(customCountDraft));
   const customValid = Number.isFinite(parsedCustom) && parsedCustom >= 1 && parsedCustom <= MAX_DIRECTIONS;
   const customEst = customValid ? estimatedUnits(parsedCustom) : 0;
   const customOverBudget =
-    customValid && availableUnits !== undefined && customEst > availableUnits;
+    customValid && !unlimitedCredits && availableUnits !== undefined && customEst > availableUnits;
   const customTierLocked = customValid && Boolean(tier) && parsedCustom > maxDirections;
   const dimension = node.exploreDimension || "smart";
   const dimBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -324,7 +349,9 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               (u) => !(u.kind === "asset" && u.groupId && upstreamIds.has(u.groupId) && !directSet.has(u.id)),
             );
             const hasEditPrimary = upstream.some(
-              (n) => n.kind === "edit" && Boolean(n.artwork?.image || n.image),
+              (n) =>
+                (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+                (n.kind === "generate" && Boolean(pickUpstreamDirection(n, node.upstreamDirectionLabel)?.artwork?.image)),
             );
             const toggleAssetPrimaryRole = (target: CanvasNode) => {
               const isPrimaryNow = target.role === "作为主图" || target.role === "已有原稿";
@@ -352,6 +379,12 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               const Icon = upstreamIcon(u.kind);
               const isDirect = directSet.has(u.id);
               const isEditPrimary = u.kind === "edit" && Boolean(u.artwork?.image || u.image);
+              const pickedUpstreamDir =
+                u.kind === "generate"
+                  ? pickUpstreamDirection(u, node.upstreamDirectionLabel)
+                  : undefined;
+              const isGeneratePrimary =
+                u.kind === "generate" && Boolean(pickedUpstreamDir?.artwork?.image);
               const isAssetPrimary =
                 u.kind === "asset" && (u.role === "作为主图" || u.role === "已有原稿");
               const isAssetRef = u.kind === "asset" && !isAssetPrimary && u.role !== "Logo";
@@ -368,19 +401,23 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                       ? u.editLink?.label
                         ? `编辑 · ${u.editLink.label}`
                         : `编辑 #${u.id}`
-                      : u.name || u.kind;
+                      : u.kind === "generate"
+                        ? u.directions?.length
+                          ? `探索 #${u.id}`
+                          : `探索 #${u.id}（待生成）`
+                        : u.name || u.kind;
               return (
                 <span
                   key={u.id}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11.5px] ${
-                    isEditPrimary || isAssetPrimary
+                    isEditPrimary || isGeneratePrimary || isAssetPrimary
                       ? "border-line-strong bg-surface-2 text-ink"
                       : u.kind === "style"
                         ? "border-line-strong bg-surface-2 text-ink"
                         : "border-line bg-well text-ink-2"
                   }`}
                 >
-                  {isEditPrimary ? (
+                  {isEditPrimary || isGeneratePrimary ? (
                     <span className="rounded bg-primary px-1 py-0.5 text-[10px] font-semibold text-primary-foreground">
                       主图
                     </span>
@@ -409,6 +446,35 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     />
                   )}
                   <span className="max-w-[150px] truncate">{chipLabel}</span>
+                  {u.kind === "generate" && u.directions && u.directions.length > 0 && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-well p-0.5"
+                      title="选择采用上游探索的哪一张结果作为本轮主图"
+                    >
+                      {u.directions.slice(0, 6).map((dir) => {
+                        const active = pickedUpstreamDir?.label === dir.label;
+                        return (
+                          <button
+                            key={dir.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              updateGenerateConstraint(node.id, {
+                                upstreamDirectionLabel: dir.label,
+                              })
+                            }
+                            className={`h-4 min-w-[18px] rounded px-1 text-[10px] font-semibold transition ${
+                              active
+                                ? "bg-primary text-primary-foreground"
+                                : "text-muted hover:bg-fill-hover hover:text-ink"
+                            }`}
+                          >
+                            {dir.label}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  )}
                   {isDirect && (
                     <button
                       type="button"
@@ -619,7 +685,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               <span className="truncate">
                 {count} 个方向
                 {estimatedUnits(count) > 0 && (
-                  <span className="ml-1 text-[10.5px] text-muted">· ~{estimatedUnits(count)}点</span>
+                  <span className="ml-1 text-[10.5px] text-muted">· 最多 {estimatedUnits(count)} 积分</span>
                 )}
               </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
@@ -634,7 +700,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             >
               {availableUnits !== undefined && affordableMax !== undefined && (
                 <div className="mb-1.5 flex items-center justify-between rounded-lg bg-well/90 px-2.5 py-1.5 text-[10.5px] text-ink-2">
-                  <span>剩余 {availableUnits} 点</span>
+                  <span>{unlimitedCredits ? "当前：无限积分" : `剩余 ${formatCreditBalance(availableUnits)}`}</span>
                   <span className="font-medium text-[#c4b5fd]">
                     最多可生 {affordableMax} 个
                   </span>
@@ -645,7 +711,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                 const locked = Boolean(tier) && n > maxDirections;
                 const est = estimatedUnits(n);
                 const overBudget =
-                  !locked && availableUnits !== undefined && est > availableUnits;
+                  !locked && !unlimitedCredits && availableUnits !== undefined && est > availableUnits;
                 return (
                   <button
                     key={n}
@@ -661,7 +727,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                       }
                       if (overBudget && affordableMax !== undefined) {
                         showToast(
-                          `当前剩余 ${availableUnits} 点（需约 ${est} 点），最多可生成 ${affordableMax} 个方向`,
+                          `当前剩余 ${formatCreditBalance(availableUnits)}（最多需 ${est} 积分），最多可生成 ${affordableMax} 个方向`,
                         );
                         return;
                       }
@@ -694,7 +760,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     <span className="inline-flex items-center gap-1.5 text-[10.5px] text-muted">
                       {est > 0 && (
                         <span className={overBudget ? "text-amber-300/80" : ""}>
-                          ~{est}点
+                          最多 {est} 积分
                         </span>
                       )}
                       {!locked && !overBudget && count === n && (
@@ -719,7 +785,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   }
                   if (customOverBudget && affordableMax !== undefined) {
                     showToast(
-                      `积分不足：${parsedCustom} 个方向约需 ${customEst} 点，当前剩 ${availableUnits} 点，最多可生 ${affordableMax} 个`,
+                      `积分不足：${parsedCustom} 个方向约需 ${customEst} 积分，当前剩 ${availableUnits} 积分，最多可生 ${affordableMax} 个`,
                     );
                     return;
                   }
@@ -757,7 +823,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     ) : customOverBudget && availableUnits !== undefined && affordableMax !== undefined ? (
                       <>
                         <span className="text-amber-300">
-                          需 ~{customEst} 点（差 {customEst - availableUnits} 点）
+                          最多需 {customEst} 积分（差 {customEst - availableUnits} 积分）
                         </span>
                         {affordableMax >= 1 && (
                           <button
@@ -775,7 +841,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                       </>
                     ) : customEst > 0 ? (
                       <span className="text-muted">
-                        预计消耗 ~{customEst} 点{parsedCustom > 12 ? " · 自动分批生成" : ""}
+                        最多消耗 {customEst} 积分{parsedCustom > 12 ? " · 自动分批生成" : ""}
                       </span>
                     ) : null}
                   </div>

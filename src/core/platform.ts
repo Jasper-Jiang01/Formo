@@ -1,4 +1,4 @@
-import type { AiConfig } from "./aiConfig.ts";
+import { needsApiKey, type AiConfig } from "./aiConfig.ts";
 import type { SubscriptionTierId } from "./subscriptions.ts";
 import { safeRandomUUID } from "./uuid.ts";
 
@@ -45,6 +45,8 @@ export interface Capabilities {
   usage: Usage;
   maxTask: number;
   agentPlan?: boolean;
+  authRequired?: boolean;
+  authenticated?: boolean;
   tier?: {
     id: SubscriptionTierId;
     label: string;
@@ -60,6 +62,119 @@ export interface PlatformConfig {
   agentPlan?: boolean;
   tier?: Capabilities["tier"];
 }
+export const CREDIT_UNIT = "积分";
+export const UNLIMITED_CREDITS_THRESHOLD = 999000;
+
+export function isUnlimitedCredits(available?: number): boolean {
+  return available !== undefined && available >= UNLIMITED_CREDITS_THRESHOLD;
+}
+
+export function formatCredits(units: number): string {
+  return `${units} ${CREDIT_UNIT}`;
+}
+
+export function formatCreditBalance(available?: number): string {
+  if (available === undefined) return "";
+  return isUnlimitedCredits(available) ? "无限积分" : formatCredits(available);
+}
+
+export interface CreditBreakdownItem {
+  task: CloudTask;
+  label: string;
+  model: string;
+  provider: string;
+  backup?: string;
+  unitPrice: number;
+  quantity: number;
+  unitLabel: "次" | "步" | "张";
+  maxCost: number;
+}
+
+export interface ExploreQuoteResult {
+  task: CloudTask;
+  offer: Offer;
+  cost: number;
+  label: string;
+  breakdown: CreditBreakdownItem[];
+  directImage: boolean;
+}
+
+/**
+ * Single source of truth for estimating cloud exploration cost across
+ * ExploreConfig buttons, ImageApproval dialog, and server reservation.
+ */
+export function quoteExploreRun(
+  p: PlatformConfig,
+  opts: {
+    isVisual: boolean;
+    hasMainImage?: boolean;
+    extend?: boolean;
+    hasRefs?: boolean;
+    refCount?: number;
+    count: number;
+  },
+): ExploreQuoteResult | null {
+  const count = Math.max(1, Math.round(opts.count || 1));
+  if (opts.isVisual) {
+    const task: CloudTask = opts.extend ? "extend" : opts.hasMainImage ? "edit" : "generate";
+    const { offer, label, cost } = quote(p, task, count);
+    return {
+      task,
+      offer,
+      cost,
+      label: `${label} · ${count} 张`,
+      directImage: true,
+      breakdown: [
+        {
+          task,
+          label: taskNames[task],
+          model: offer.model,
+          provider: offer.provider,
+          backup: offer.backup,
+          unitPrice: offer.units,
+          quantity: count,
+          unitLabel: "张",
+          maxCost: cost,
+        },
+      ],
+    };
+  }
+  if (!p.routes.vision && !p.routes.plan) return null;
+  const refCount = opts.refCount ?? (opts.hasRefs ? 1 : 0);
+  const planTask: "vision" | "plan" =
+    p.routes.vision && (refCount > 0 || !p.routes.plan) ? "vision" : "plan";
+  const usesAgentHarness =
+    Boolean(p.agentPlan) &&
+    p.quality !== "fast" &&
+    (refCount === 0 || (refCount <= 3 && Boolean(p.routes.vision)));
+  const planMultiplier = usesAgentHarness ? 3 : 1;
+  const { offer, label, cost } = quote(p, planTask, planMultiplier);
+  return {
+    task: planTask,
+    offer,
+    cost,
+    label,
+    directImage: false,
+    breakdown: [
+      {
+        task: planTask,
+        label: taskNames[planTask],
+        model: offer.model,
+        provider: offer.provider,
+        backup: offer.backup,
+        unitPrice: offer.units,
+        quantity: planMultiplier,
+        unitLabel: usesAgentHarness ? "步" : "次",
+        maxCost: cost,
+      },
+    ],
+  };
+}
+
+export function needsCloudAuth(service?: Capabilities | null): boolean {
+  return Boolean(service?.authRequired && !service?.authenticated);
+}
+
 export const defaultCatalog = (): Catalog => ({ fast: {}, balanced: {}, high: {} });
 const key = "altera_model_preferences_v1";
 export function preferences(dev: AiConfig): { mode: ServiceMode; quality: Quality } {
@@ -69,12 +184,17 @@ export function preferences(dev: AiConfig): { mode: ServiceMode; quality: Qualit
   } catch {
     /* storage disabled */
   }
+  const hasUsableDev = Boolean(dev.enabled && !needsApiKey(dev));
   const mode =
-    p.mode === "smart" || p.mode === "local" || p.mode === "developer"
+    p.mode === "smart" || p.mode === "local"
       ? p.mode
-      : dev.enabled
-        ? "developer"
-        : "smart";
+      : p.mode === "developer"
+        ? hasUsableDev
+          ? "developer"
+          : "smart"
+        : hasUsableDev
+          ? "developer"
+          : "smart";
   return { mode, quality: p.quality === "fast" || p.quality === "high" ? p.quality : "balanced" };
 }
 export function savePreferences(mode: ServiceMode, quality: Quality) {
@@ -91,8 +211,12 @@ export function effectiveConfig(
   dev: AiConfig,
   service?: Capabilities,
 ): AiConfig {
-  if (mode === "developer") return dev;
-  const routes = mode === "smart" ? (service?.catalog[quality] ?? {}) : {};
+  const platformRoutes = service?.catalog[quality] ?? {};
+  const hasPlatform = Object.keys(platformRoutes).length > 0;
+  // Auto-heal trapped keyless BYOK sessions back to managed platform mode when platform routes are available.
+  if (mode === "developer" && (!needsApiKey(dev) || !hasPlatform)) return dev;
+  const effectiveMode: ServiceMode = mode === "developer" ? "smart" : mode;
+  const routes = effectiveMode === "smart" ? platformRoutes : {};
   const enabled = Object.keys(routes).length > 0;
   return {
     enabled,
@@ -104,7 +228,7 @@ export function effectiveConfig(
     imageModel: routes.edit?.model ?? "",
     textImageModel: routes.generate?.model ?? "",
     maskModel: routes.mask?.model ?? "",
-    ...(mode === "smart" && enabled
+    ...(effectiveMode === "smart" && enabled
       ? {
           platform: {
             quality,
@@ -130,7 +254,7 @@ export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
       taskNames[task],
       offer.provider + " / " + offer.model,
       offer.backup ? "限流时备用 " + offer.backup : "",
-      "最多 " + cost + " 点",
+      "最多 " + formatCredits(cost),
     ]
       .filter(Boolean)
       .join(" · "),

@@ -110,7 +110,58 @@ export function createBriefActions(context: ActionContext): Actions {
       scheduleDownstreamExplore([id]);
     },
 
-    updateBriefText: (id, text) => commitBrief(id, { text }, true),
+    updateBriefText: (id, text) => {
+      const target = get().nodes.find((n) => n.id === id && n.kind === "brief");
+      if (!target) return;
+      const trimmed = text.trim();
+      const docText = target.document?.status === "ready" ? briefContent({ ...target, text: "" }).trim() : "";
+      const hasDoc = Boolean(docText);
+      if (!trimmed && !hasDoc) {
+        commitBrief(
+          id,
+          {
+            text,
+            title: "",
+            lockedFacts: {},
+            lockedSnippets: [],
+            lockedCount: 0,
+          },
+          true,
+        );
+        return;
+      }
+
+      const fullSource = hasDoc ? `${trimmed}\n${docText}` : trimmed;
+      const patch: Partial<CanvasNode> = { text };
+
+      // Prune locked snippets that were deleted from the brief text.
+      if (target.lockedSnippets?.length) {
+        const keptSnippets = target.lockedSnippets.filter((s) => {
+          const clean = s.trim();
+          return clean.length > 0 && fullSource.includes(clean);
+        });
+        if (keptSnippets.length !== target.lockedSnippets.length) {
+          patch.lockedSnippets = keptSnippets;
+        }
+      }
+
+      // If user replaced the entire brief in one paste/edit (none of the old locked facts remain),
+      // drop stale lockedFacts so old template locks don't pollute the new brief.
+      const oldFacts = target.lockedFacts;
+      if (oldFacts && !hasDoc && target.text?.trim() && trimmed !== target.text.trim()) {
+        const entries = Object.entries(oldFacts).filter(([, v]) => Boolean(v?.trim()));
+        if (entries.length > 0) {
+          const anyStillPresent = entries.some(([, v]) => trimmed.includes(v!.trim()));
+          if (!anyStillPresent) {
+            patch.lockedFacts = {};
+            patch.title = "";
+            patch.lockedCount = 0;
+          }
+        }
+      }
+
+      commitBrief(id, patch, true);
+    },
 
     lockBriefFacts: (id) => {
       const node = get().nodes.find((n) => n.id === id && n.kind === "brief");

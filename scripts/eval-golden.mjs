@@ -18,6 +18,8 @@ import {
   buildOpenRouterImagePayload,
 } from "../src/core/ai/providerAdapters.ts";
 import { createDesignTools } from "../server/harness/tools.ts";
+import { buildThreeDirectionSpecs, compileVisualSpecPrompt } from "../src/core/visualSpec.ts";
+import { pickBestQaCandidate, shouldRetryImageQa } from "../src/core/ai/imageQaGate.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const suitePath = path.resolve(__dirname, "../evals/golden-cases.json");
@@ -140,6 +142,30 @@ async function runCase(c) {
       check(first?.palette?.[0] === expect.firstColor, `firstColor=${first?.palette?.[0]}`);
     if (expect.secondColor !== undefined)
       check(first?.palette?.[1] === expect.secondColor, `secondColor=${first?.palette?.[1]}`);
+  } else if (category === "visual_spec") {
+    const specs = buildThreeDirectionSpecs(input);
+    const compiled = specs.map((s) => compileVisualSpecPrompt(s));
+    const unique = new Set(compiled.map((x) => x.prompt));
+    if (expect.domain !== undefined)
+      check(specs[0]?.locks.domain === expect.domain, `domain=${specs[0]?.locks.domain}, expected ${expect.domain}`);
+    if (expect.uniqueCount !== undefined)
+      check(unique.size === expect.uniqueCount, `uniqueCount=${unique.size}, expected ${expect.uniqueCount}`);
+    for (const needle of expect.promptIncludes ?? []) {
+      check(compiled[0]?.prompt.includes(needle), `prompt missing "${needle}"`);
+    }
+    for (const needle of expect.negativeIncludes ?? []) {
+      check(compiled[0]?.negativePrompt.includes(needle), `negativePrompt missing "${needle}"`);
+    }
+  } else if (category === "qa_gate") {
+    const retry = shouldRetryImageQa(input.first);
+    const winner = pickBestQaCandidate([
+      { item: 0, qa: input.first },
+      { item: 1, qa: input.second },
+    ]);
+    if (expect.shouldRetryFirst !== undefined)
+      check(retry === expect.shouldRetryFirst, `shouldRetry=${retry}, expected ${expect.shouldRetryFirst}`);
+    if (expect.winnerIndex !== undefined)
+      check(winner.item === expect.winnerIndex, `winnerIndex=${winner.item}, expected ${expect.winnerIndex}`);
   }
 
   return { id: c.id, category, name: c.name, ok: failures.length === 0, failures };

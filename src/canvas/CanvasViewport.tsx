@@ -88,18 +88,33 @@ export function CanvasViewport() {
     setHighlightedNodeId(node.id);
     const clearTimer = window.setTimeout(() => {
       setHighlightedNodeId((cur) => (cur === node.id ? null : cur));
-    }, 1300);
+    }, 1500);
     const vp = getViewport();
-    if (
-      typeof window !== "undefined" &&
-      isNodeOutsideViewport(node, [vp.x, vp.y], vp.zoom, window.innerWidth, window.innerHeight)
-    ) {
-      const cx = node.x + node.width / 2;
-      const cy = node.y + estimatedHeight(node) / 2;
-      void setCenter(cx, cy, { zoom: vp.zoom, duration: 280 });
+    if (typeof window !== "undefined") {
+      const rfNode = getNodes().find((n) => n.id === String(node.id));
+      const w = rfNode?.measured?.width || node.width;
+      const h = rfNode?.measured?.height || estimatedHeight(node);
+      const sx1 = node.x * vp.zoom + vp.x;
+      const sy1 = node.y * vp.zoom + vp.y;
+      const sx2 = (node.x + w) * vp.zoom + vp.x;
+      const sy2 = (node.y + h) * vp.zoom + vp.y;
+      const marginX = 72;
+      const marginTop = 72;
+      const marginBottom = 112;
+      const clipped =
+        isNodeOutsideViewport(node, [vp.x, vp.y], vp.zoom, window.innerWidth, window.innerHeight) ||
+        sx1 < marginX ||
+        sx2 > window.innerWidth - marginX ||
+        sy1 < marginTop ||
+        sy2 > window.innerHeight - marginBottom;
+      if (clipped) {
+        const cx = node.x + w / 2;
+        const cy = node.y + h / 2;
+        void setCenter(cx, cy, { zoom: vp.zoom, duration: 300 });
+      }
     }
     return () => window.clearTimeout(clearTimer);
-  }, [lastAddedNode, getViewport, setCenter]);
+  }, [lastAddedNode, getNodes, getViewport, setCenter]);
   const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {
