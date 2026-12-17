@@ -1,3 +1,5 @@
+import { sha256Bytes } from "./sha256.ts";
+
 export interface AuthUser {
   id: string;
   email?: string;
@@ -106,8 +108,8 @@ function randomBase64Url(byteLength = 32): string {
 
 async function sha256Base64Url(input: string): Promise<string> {
   const data = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  return bytesToBase64Url(new Uint8Array(digest));
+  const digest = await sha256Bytes(data);
+  return bytesToBase64Url(digest);
 }
 
 export function decodeJwtPayload(token: string): Record<string, unknown> | null {

@@ -2,11 +2,11 @@
 
 # Altera Studio
 
-### 喜欢 A 的配色、B 的构图？把它们组合成你的下一稿
+### 从一张灵感，到一整套设计
 
-**从「盲盒抽卡」到「挑选基因 — 跨稿混搭 — 导出可编辑文件」的设计工作流。**
+**拆解你喜欢的设计，重组自己的创意，一键延展成完整的视觉系列。**
 
-*Pick A's color, keep B's layout, and compose deliverable D in 90 seconds — start with a 3-step Focus Mode, then seamlessly drop into a WYSIWYG node canvas for fine-tuning and editable SVG/PNG export.*
+*From a single spark to a complete visual system — pick A's color & B's layout into D in 90 seconds, extend into a live-synced multi-format series, and fine-tune on a WYSIWYG node canvas with editable SVG/PNG export.*
 
 <br />
 

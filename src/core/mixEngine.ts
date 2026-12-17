@@ -1,4 +1,5 @@
-import type { ArtworkSpec, CanvasEdge, CanvasNode } from "./types.ts";
+import type { ArtworkSpec, BorrowDimension, CanvasEdge, CanvasNode, DesignDecomposition } from "./types.ts";
+import { buildDecompositionPromptDirectives } from "./designDeconstruct.ts";
 import { fingerprintParts, imageFingerprint } from "./inputSignature.ts";
 import {
   buildSwatchReference,
@@ -20,6 +21,8 @@ export interface MixCandidate {
   accent?: string;
   colors?: string[];
   moodTags?: string[];
+  dimensions?: BorrowDimension[];
+  decomposition?: DesignDecomposition;
   image?: string;
   extraImages?: string[];
   title?: string;
@@ -140,6 +143,8 @@ export function collectMixCandidates(
         accent: src.analyzedLock || src.analyzedColors?.[2],
         colors: src.analyzedColors,
         moodTags: src.analyzedMoodTags,
+        dimensions: src.dimensions,
+        decomposition: src.decomposition,
       });
     } else if (src.kind === "style") {
       const memberNodes = nodes.filter(
@@ -509,6 +514,17 @@ export function buildMixGenerationSpec(
   if (moodTags.length > 0) {
     segments.push(`Target visual mood and texture keywords: ${moodTags.join(", ")}.`);
   }
+  const decompDirectives: string[] = [];
+  for (const c of candidates) {
+    if (c.kind === "asset" && c.decomposition) {
+      decompDirectives.push(
+        ...buildDecompositionPromptDirectives(c.decomposition, c.dimensions, { isVisual }),
+      );
+    }
+  }
+  if (decompDirectives.length > 0) {
+    segments.push(...decompDirectives.slice(0, 4));
+  }
   if (note?.trim()) {
     segments.push(`Additional user direction: ${note.trim()}.`);
   }
@@ -546,6 +562,20 @@ export function computeMixInputSignature(
       ...(c.extraImages ?? []).map((img) => imageFingerprint(img)),
     ]);
 
+  const decompSigs = candidates
+    .filter((c) => c.kind === "asset" && c.decomposition)
+    .map((c) =>
+      [
+        c.key,
+        c.dimensions?.join(",") ?? "",
+        c.decomposition?.layout.skeleton,
+        c.decomposition?.layout.focalPoint,
+        c.decomposition?.texture.lighting,
+        c.decomposition?.texture.material,
+        c.decomposition?.typography.style,
+      ].join(":"),
+    );
+
   return fingerprintParts([
     "mix:v1",
     resolved.layout,
@@ -566,6 +596,7 @@ export function computeMixInputSignature(
     copySrc?.badge,
     copySrc?.cta,
     styleExtras.join("|"),
+    decompSigs.join("|"),
     note?.trim() ?? "",
   ]);
 }

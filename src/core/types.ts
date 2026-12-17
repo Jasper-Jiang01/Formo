@@ -125,11 +125,46 @@ export interface StyleDna {
   spacing?: string;
 }
 
+export interface DesignDecomposition {
+  source: "local" | "vlm";
+  updatedAt: number;
+  palette: {
+    name: string;
+    colors: string[];
+    lockColor?: string;
+    mood?: string;
+  };
+  layout: {
+    skeleton: string;
+    ratio: string;
+    focalPoint: string;
+    whitespace: string;
+    summary: string;
+  };
+  subject: {
+    label: string;
+    background: string;
+    replaceable: boolean;
+    cutoutImage?: string;
+  };
+  typography: {
+    style: string;
+    hierarchy: string;
+    tone: string;
+  };
+  texture: {
+    lighting: string;
+    material: string;
+    moodTags: string[];
+  };
+}
+
 export interface CanvasNode {
   versions?: import("./versions.ts").Revision[];
   currentVersion?: number;
   frameMode?: import("./imageFrame.ts").FrameMode;
   styleDna?: StyleDna;
+  seriesItems?: import("./seriesEngine.ts").SeriesItem[];
   id: number;
   kind: Kind;
   x: number;
@@ -153,6 +188,7 @@ export interface CanvasNode {
   analyzedSize?: [number, number];
   analyzedLayouts?: string[];
   analyzedMoodTags?: string[];
+  decomposition?: DesignDecomposition;
   // Brief
   title?: string;
   text?: string;

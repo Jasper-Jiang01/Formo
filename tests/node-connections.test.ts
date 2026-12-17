@@ -120,9 +120,10 @@ test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibl
   assert.deepEqual(compatibleDownstream("brief").sort(), ["generate", "style"]);
   assert.deepEqual(compatibleDownstream("palette").sort(), ["generate", "mix"]);
   assert.deepEqual(compatibleDownstream("style").sort(), ["generate", "mix"]);
-  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "mix"]);
-  assert.deepEqual(compatibleDownstream("mix").sort(), ["edit"]);
-  assert.deepEqual(compatibleDownstream("edit").sort(), ["generate", "mix", "palette", "style"]);
+  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "mix", "series"]);
+  assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "series"]);
+  assert.deepEqual(compatibleDownstream("edit").sort(), ["generate", "mix", "palette", "series", "style"]);
+  assert.deepEqual(compatibleDownstream("series"), []);
   assert.deepEqual(compatibleDownstream("export"), []);
 });
 

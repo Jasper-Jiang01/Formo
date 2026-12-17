@@ -559,15 +559,17 @@ export const useCanvasStore = create<CanvasState>()(
           const width =
             kind === "generate"
               ? 668
-              : kind === "palette"
-                ? 428
-                : kind === "brief"
-                  ? 380
-                  : kind === "mix"
-                    ? 360
-                    : kind === "asset"
-                      ? 320
-                      : 260;
+              : kind === "series"
+                ? 540
+                : kind === "palette"
+                  ? 428
+                  : kind === "brief"
+                    ? 380
+                    : kind === "mix"
+                      ? 360
+                      : kind === "asset"
+                        ? 320
+                        : 260;
           const estH = estimatedHeight({ kind, width });
           let posX: number;
           let posY: number;
@@ -632,6 +634,10 @@ export const useCanvasStore = create<CanvasState>()(
               status: "idle",
               reason: "从左侧「探索 / 配色 / 参考」拖线连入，按维度自由混搭",
               mixPicks: {},
+            }),
+            ...(kind === "series" && {
+              status: "idle",
+              reason: "从左侧「混搭 / 编辑 / 探索」拖线连入，一键延展 4 种联动尺寸",
             }),
             ...(kind === "edit" && { reason: "等待上游方案", verifiedCount: 0 }),
           };

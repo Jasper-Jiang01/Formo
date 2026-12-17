@@ -37,6 +37,7 @@ const KIND_ICON: Record<Kind, typeof Image> = {
   generate: Sparkles,
   mix: Combine,
   edit: Pencil,
+  series: Layers,
   export: Layers,
 };
 

@@ -338,3 +338,19 @@ test("imageInstruction generates distinct isolated inputs for palette, compositi
   assert.match(multiPrompt, /\[MOOD & LIGHTING from Image 4\]/);
   assert.match(multiPrompt, /\[MOOD KEYWORDS\]: 柔和逆光, 梦幻通透/);
 });
+
+test("sha256Fallback matches native crypto.subtle SHA-256 byte-for-byte for HTTP PKCE and storage", async () => {
+  const { sha256Fallback } = await import(source("core/sha256.ts"));
+  const { createHash } = await import("node:crypto");
+  for (const sample of [
+    "",
+    "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    "Altera Studio 中文 UTF-8 测试内容 2026",
+    "a".repeat(200),
+  ]) {
+    const bytes = new TextEncoder().encode(sample);
+    const actual = Buffer.from(sha256Fallback(bytes)).toString("hex");
+    const expected = createHash("sha256").update(bytes).digest("hex");
+    assert.equal(actual, expected, `mismatch for sample length ${sample.length}`);
+  }
+});

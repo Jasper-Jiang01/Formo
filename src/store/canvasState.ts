@@ -23,6 +23,7 @@ import type { Collection } from "@core/assetStorage.ts";
 import { type DropTarget, type ImageInput, type ReferencePhoto } from "@core/references.ts";
 import { type EditScope, type EditSession, type TaskChoice } from "@core/imageTask.ts";
 import { type BriefPolishStyle } from "@core/briefDocument.ts";
+import { type DeconstructIntent } from "@core/designDeconstruct.ts";
 import { type QualityReport } from "@core/imageQuality.ts";
 
 export interface CanvasState {
@@ -222,7 +223,9 @@ export interface CanvasState {
   runMix: (nodeId: number) => Promise<void>;
   extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
   promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
-  decomposeAsset: (id: number) => Promise<void>;
+  decomposeAsset: (id: number, options?: { spawnNodes?: boolean }) => Promise<void>;
+  cutoutAssetSubject: (id: number, options?: { spawnNode?: boolean }) => Promise<string | null>;
+  applyDeconstructIntent: (id: number, intent: DeconstructIntent) => Promise<void>;
   runExplore: (
     nodeId: number,
     automatic?: boolean,

@@ -20,6 +20,7 @@ import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { createInputSelector } from "@/store/graphHelpers.ts";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
+import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { DirectionTile } from "./DirectionTile.tsx";
 import { EXPLORE_DIMENSIONS } from "./exploreOptions.ts";
 
@@ -261,16 +262,18 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               {Array.from({ length: count }).map((_, i) => (
                 <div
                   key={i}
-                  className="flex h-[220px] flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-well/70 text-muted"
+                  className="altera-node-running relative flex h-[220px] flex-col items-center justify-center gap-3.5 overflow-hidden rounded-2xl border border-line bg-well/70 text-muted"
                 >
-                  <Sparkles className="h-5 w-5 animate-pulse text-ink" />
-                  <span className="text-[12px]">正在生成方向 {"ABCD"[i]}…</span>
+                  <ShapeFlipLoader variant={i} delayMs={i * 260} size="md" />
+                  <span className="relative z-10 text-[12px] text-ink-2">
+                    正在生成方向 {"ABCD"[i]}…
+                  </span>
                 </div>
               ))}
             </div>
 
             <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-well">
-              <div className="h-full w-1/2 animate-pulse rounded-full bg-primary" />
+              <div className="altera-progress-indeterminate h-full w-2/5 rounded-full bg-primary" />
             </div>
             {node.runMessage && (
               <p

@@ -32,6 +32,8 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const { node } = data;
   const openImageEdit = useCanvasStore((s) => s.openImageEdit);
   const decomposeAsset = useCanvasStore((s) => s.decomposeAsset);
+  const cutoutAssetSubject = useCanvasStore((s) => s.cutoutAssetSubject);
+  const applyDeconstructIntent = useCanvasStore((s) => s.applyDeconstructIntent);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
   const toggleAssetDimension = useCanvasStore((s) => s.toggleAssetDimension);
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
@@ -61,6 +63,8 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const [adjustments, setAdjustments] = useState<ImageAdjustments>(DEFAULT_ADJUSTMENTS);
   const [comparingOriginal, setComparingOriginal] = useState(false);
   const [applyingTransform, setApplyingTransform] = useState(false);
+  const [deconstructing, setDeconstructing] = useState(false);
+  const [cuttingOut, setCuttingOut] = useState(false);
 
   // Crop panel state
   const [crop, setCrop] = useState<ImageCropState>(DEFAULT_CROP_STATE);
@@ -589,7 +593,28 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
               node={node}
               activeDims={activeDims}
               colors={colors}
+              deconstructing={deconstructing}
+              cuttingOut={cuttingOut}
               onToggleDim={(dim) => toggleAssetDimension(node.id, dim)}
+              onRunDeepDeconstruct={() => {
+                setDeconstructing(true);
+                void decomposeAsset(node.id, { spawnNodes: false }).finally(() =>
+                  setDeconstructing(false),
+                );
+              }}
+              onExtractPalette={() => {
+                extractPaletteFromAsset(node.id, colors, node.analyzedLock);
+              }}
+              onCutoutSubject={(spawnNode) => {
+                setCuttingOut(true);
+                void cutoutAssetSubject(node.id, { spawnNode }).finally(() =>
+                  setCuttingOut(false),
+                );
+              }}
+              onApplyIntent={(intent) => {
+                void applyDeconstructIntent(node.id, intent);
+                setPanel(null);
+              }}
               onConnectExplore={() => {
                 startExploreFromAsset(node.id);
                 setPanel(null);

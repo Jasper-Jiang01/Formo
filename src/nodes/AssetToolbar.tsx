@@ -5,6 +5,7 @@ import {
   Copy,
   Crop,
   ImagePlus,
+  Layers,
   LayoutGrid,
   MoreHorizontal,
   Pipette,
@@ -130,8 +131,8 @@ export function AssetToolbar({
                 : "text-ink-2 hover:bg-fill-hover hover:text-ink"
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 分析
+            <Layers className="h-3.5 w-3.5" />
+            设计解构
           </button>
 
           <button

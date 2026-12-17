@@ -19,6 +19,14 @@ import {
   computeGroupBounds,
   getGroupMembers,
 } from "@core/moodboard.ts";
+import {
+  buildBrandTechniqueFromDecomposition,
+  buildIntentNote,
+  buildLocalDecomposition,
+  mergeVlmDecomposition,
+  type VlmDeconstructFields,
+} from "@core/designDeconstruct.ts";
+import { runNeuralCutout } from "@core/smartCutout.ts";
 
 type Actions = Pick<CanvasState,
   | "assets"
@@ -47,6 +55,8 @@ type Actions = Pick<CanvasState,
   | "uploadAssetImage"
   | "toggleGene"
   | "decomposeAsset"
+  | "cutoutAssetSubject"
+  | "applyDeconstructIntent"
 >;
 
 export function createReferenceActions(context: ActionContext): Actions {
@@ -807,7 +817,8 @@ export function createReferenceActions(context: ActionContext): Actions {
       );
       scheduleDownstreamExplore([id]);
     },
-    decomposeAsset: async (id) => {
+    decomposeAsset: async (id, options) => {
+      const spawnNodes = options?.spawnNodes !== false;
       const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
       if (!asset?.image) return notify("请先上传一张参考图");
 
@@ -835,6 +846,17 @@ export function createReferenceActions(context: ActionContext): Actions {
       }
       if (signal.aborted) return;
 
+      const baseDecomp = buildLocalDecomposition({
+        name: asset.name,
+        analyzedColors: colors,
+        analyzedLock: lockColor,
+        analyzedPaletteName: paletteName,
+        analyzedRatio: ratio,
+        analyzedLayouts: layouts,
+        analyzedMoodTags: moodTags,
+        decomposition: asset.decomposition,
+      });
+
       const base = get().aiConfig;
       const cfg: AiConfig = base.platform
         ? {
@@ -846,6 +868,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         : base;
       let usedVlm = false;
       let vlmError: string | undefined;
+      let vlmFields: VlmDeconstructFields | undefined;
       if (cfg.enabled && asset.image) {
         let label = cfg.model;
         let estimate;
@@ -862,7 +885,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         if (
           typeof document !== "undefined" &&
           !(await approve(
-            [{ image: asset.image, scope: "拆解参考图", required: true }],
+            [{ image: asset.image, scope: "设计解构参考图", required: true }],
             signal,
             label,
             estimate,
@@ -872,7 +895,7 @@ export function createReferenceActions(context: ActionContext): Actions {
           return;
         }
         if (signal.aborted) return;
-        notify(`正在调用 ${cfg.model} 视觉拆解参考图…`);
+        notify(`正在调用 ${cfg.model} 进行 5 维度设计解构…`);
         let client;
         try {
           client = loadedModelClient ?? await loadModelClient();
@@ -886,6 +909,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         if (signal.aborted) return;
         if (cfg.platform && vlmOutcome.actualModel) cfg.model = vlmOutcome.actualModel;
         if (vlmOutcome.data) {
+          vlmFields = vlmOutcome.data;
           if (vlmOutcome.data.paletteName) paletteName = vlmOutcome.data.paletteName;
           if (vlmOutcome.data.layouts?.length) layouts = vlmOutcome.data.layouts;
           if (vlmOutcome.data.moodTags?.length) moodTags = vlmOutcome.data.moodTags;
@@ -895,41 +919,13 @@ export function createReferenceActions(context: ActionContext): Actions {
         }
       }
 
+      const finalDecomp = vlmFields ? mergeVlmDecomposition(baseDecomp, vlmFields) : baseDecomp;
+
       const { nodes, edges } = get();
       jobs.delete(id);
       if (!nodes.some((n) => n.id === id && n.image === asset.image)) return;
-      const existingOf = (k: Kind) =>
-        edges
-          .filter((e) => e.from === asset.id)
-          .map((e) => nodes.find((n) => n.id === e.to))
-          .find((t) => t?.kind === k);
 
-      const bottomY = Math.max(...nodes.map((n) => n.y + (n.kind === "generate" ? 460 : 280))) + 44;
-      let nextNodes = [...nodes];
-      let nextEdges = [...edges];
-      let nextId = Math.max(0, ...nextNodes.map((n) => n.id)) + 1;
-
-      const upsert = (k: Kind, x: number, patch: Partial<CanvasNode>): number => {
-        const found = existingOf(k);
-        // Existing boards and palettes may have been edited or paused independently.
-        if (found) {
-          return found.id;
-        }
-        const nid = nextId++;
-        nextNodes.push({
-          id: nid,
-          kind: k,
-          x,
-          y: bottomY,
-          width: k === "style" ? 260 : 248,
-          ...patch,
-        });
-        nextEdges.push({ from: asset.id, to: nid });
-        return nid;
-      };
-
-      // Make analysis available on the source even if its linked assets are user-owned.
-      nextNodes = nextNodes.map((n) =>
+      let nextNodes = nodes.map((n) =>
         n.id === id
           ? {
               ...n,
@@ -939,42 +935,366 @@ export function createReferenceActions(context: ActionContext): Actions {
               analyzedRatio: ratio,
               analyzedLayouts: layouts,
               analyzedMoodTags: moodTags,
+              decomposition: finalDecomp,
             }
           : n,
       );
-      const id1 = upsert("palette", asset.x + 20, { name: paletteName, colors, lockColor });
-      const id2 = upsert("style", asset.x + 296, {
-        name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 情绪板`,
-        images: [asset.image],
-        tags: moodTags,
-        strength: "适中融合",
-      });
+      let nextEdges = [...edges];
+      let nextSelectedIds: number[] = [id];
 
-      // Also wire decomposed palette/style to any generate node connected to this asset
-      const linkedGenIds = new Set(nextEdges.filter((e) => e.from === asset.id).map((e) => e.to));
-      for (const gid of linkedGenIds) {
-        const gnode = nextNodes.find((n) => n.id === gid);
-        if (gnode?.kind !== "generate") continue;
-        for (const from of [id1, id2]) {
-          const check = connection(nextNodes, nextEdges, from, gid);
-          if (!check.error && !check.replace) nextEdges.push({ from, to: gid });
+      if (spawnNodes) {
+        const existingOf = (k: Kind) =>
+          edges
+            .filter((e) => e.from === asset.id)
+            .map((e) => nodes.find((n) => n.id === e.to))
+            .find((t) => t?.kind === k);
+
+        const bottomY = Math.max(...nodes.map((n) => n.y + (n.kind === "generate" ? 460 : 280))) + 44;
+        let nextId = Math.max(0, ...nextNodes.map((n) => n.id)) + 1;
+
+        const upsert = (k: Kind, x: number, patch: Partial<CanvasNode>): number => {
+          const found = existingOf(k);
+          // Existing boards and palettes may have been edited or paused independently.
+          if (found) {
+            return found.id;
+          }
+          const nid = nextId++;
+          nextNodes.push({
+            id: nid,
+            kind: k,
+            x,
+            y: bottomY,
+            width: k === "style" ? 260 : 248,
+            ...patch,
+          });
+          nextEdges.push({ from: asset.id, to: nid });
+          return nid;
+        };
+
+        const id1 = upsert("palette", asset.x + 20, { name: paletteName, colors, lockColor });
+        const id2 = upsert("style", asset.x + 296, {
+          name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 情绪板`,
+          images: [asset.image],
+          tags: moodTags,
+          strength: "适中融合",
+        });
+
+        // Also wire decomposed palette/style to any generate node connected to this asset
+        const linkedGenIds = new Set(nextEdges.filter((e) => e.from === asset.id).map((e) => e.to));
+        for (const gid of linkedGenIds) {
+          const gnode = nextNodes.find((n) => n.id === gid);
+          if (gnode?.kind !== "generate") continue;
+          for (const from of [id1, id2]) {
+            const check = connection(nextNodes, nextEdges, from, gid);
+            if (!check.error && !check.replace) nextEdges.push({ from, to: gid });
+          }
         }
+        nextSelectedIds = [id1, id2];
       }
 
       set({
         ...pushHistory(),
         nodes: nextNodes,
         edges: nextEdges,
-        selectedIds: [id1, id2],
+        selectedIds: nextSelectedIds,
       });
       notify(
         usedVlm
-          ? `视觉模型（${cfg.model}）已完成拆解并同步到探索节点`
+          ? `视觉模型（${cfg.model}）已完成 5 维度设计解构`
           : vlmError
-            ? `视觉模型调用失败（${vlmError}），已降级为本地算法拆解`
-            : "已基于本地算法拆解：配色资产块 + 容器情绪板",
+            ? `视觉模型调用失败（${vlmError}），已降级为本地 5 维度解构`
+            : spawnNodes
+              ? "已基于本地算法拆解：配色资产块 + 容器情绪板"
+              : "已完成本地 5 维度设计解构（连接视觉模型可识别更细腻的排版与光影）",
       );
       scheduleDownstreamExplore([id]);
+    },
+
+    cutoutAssetSubject: async (id, options) => {
+      const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
+      if (!asset?.image) {
+        notify("请先上传参考图");
+        return null;
+      }
+      const signal = begin(id);
+      try {
+        notify("正在使用本机神经网络抠出前景主体…");
+        const { dataUrl } = await runNeuralCutout(asset.image, {
+          signal,
+          onProgress: (msg) => {
+            if (!signal.aborted) notify(msg);
+          },
+        });
+        if (signal.aborted) return null;
+        jobs.delete(id);
+
+        const { nodes, edges } = get();
+        const latest = nodes.find((n) => n.id === id && n.kind === "asset");
+        if (!latest || latest.image !== asset.image) return null;
+
+        const baseDecomp = latest.decomposition ?? buildLocalDecomposition(latest);
+        const nextDecomp = {
+          ...baseDecomp,
+          updatedAt: Date.now(),
+          subject: {
+            ...baseDecomp.subject,
+            cutoutImage: dataUrl,
+          },
+        };
+
+        let nextNodes = nodes.map((n) =>
+          n.id === id ? { ...n, decomposition: nextDecomp } : n,
+        );
+        let nextEdges = [...edges];
+        let nextSelectedIds = get().selectedIds;
+
+        if (options?.spawnNode) {
+          const cutoutId = Math.max(0, ...nextNodes.map((n) => n.id)) + 1;
+          const targetX = latest.x + Math.max(latest.width, 300) + 72;
+          const targetY = freeSlot(nextNodes, targetX, latest.y, 260, 320);
+          const cleanName = (latest.name || "参考图").replace(/\.[^.]+$/, "");
+          const cutoutNode: CanvasNode = {
+            id: cutoutId,
+            kind: "asset",
+            x: targetX,
+            y: targetY,
+            width: computeAssetCardWidth(latest.analyzedSize, 260),
+            name: `${cleanName} · 主体抠图`,
+            image: dataUrl,
+            role: "作为主图",
+            analyzedColors: latest.analyzedColors,
+            analyzedLock: latest.analyzedLock,
+            analyzedPaletteName: latest.analyzedPaletteName,
+            analyzedRatio: latest.analyzedRatio,
+            analyzedSize: latest.analyzedSize,
+            analyzedLayouts: latest.analyzedLayouts,
+            analyzedMoodTags: latest.analyzedMoodTags,
+          };
+          nextNodes = [...nextNodes, cutoutNode];
+          nextEdges = [...nextEdges, { from: id, to: cutoutId }];
+          nextSelectedIds = [cutoutId];
+        }
+
+        set({
+          ...pushHistory(),
+          nodes: nextNodes,
+          edges: nextEdges,
+          selectedIds: nextSelectedIds,
+        });
+        notify(
+          options?.spawnNode
+            ? "已抠出前景主体并生成独立主体节点"
+            : "已抠出前景主体，可在「保留光影换背景」或混搭中直接使用",
+        );
+        return dataUrl;
+      } catch (err) {
+        if (!signal.aborted) {
+          jobs.delete(id);
+          notify(err instanceof Error ? `主体抠图失败：${err.message}` : "主体抠图失败，请重试");
+        }
+        return null;
+      }
+    },
+
+    applyDeconstructIntent: async (id, intent) => {
+      const { nodes, edges, techniques } = get();
+      const asset = nodes.find((n) => n.id === id && n.kind === "asset");
+      if (!asset?.image) {
+        notify("请先上传一张参考图");
+        return;
+      }
+      const decomp = asset.decomposition ?? buildLocalDecomposition(asset);
+      const intentNote = buildIntentNote(intent, decomp);
+      const baseX = asset.x + Math.max(asset.width, 300) + 88;
+      let nextId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+
+      if (intent === "borrow_layout") {
+        const genId = nextId++;
+        const genY = freeSlot(nodes, baseX, Math.max(36, asset.y - 20), 668, 440);
+        const genNode: CanvasNode = {
+          id: genId,
+          kind: "generate",
+          x: baseX,
+          y: genY,
+          width: 668,
+          mode: "poster",
+          ratio: decomp.layout.ratio,
+          layouts: [decomp.layout.skeleton],
+          note: intentNote,
+          source: "待探索",
+          status: "idle",
+          directions: [],
+          borrowIdx: 0,
+          keepIdx: 0,
+        };
+        set({
+          ...pushHistory(),
+          nodes: [
+            ...nodes.map((n) =>
+              n.id === id
+                ? {
+                    ...n,
+                    role: "只作参考",
+                    dimensions: ["composition"] as CanvasNode["dimensions"],
+                    decomposition: decomp,
+                  }
+                : n,
+            ),
+            genNode,
+          ],
+          edges: [...edges, { from: id, to: genId }],
+          selectedIds: [genId],
+        });
+        notify("已锁定参考海报的排版骨架并连入探索，连入你的需求卡即可重排");
+        return;
+      }
+
+      if (intent === "swap_subject") {
+        const productAssetId = nextId++;
+        const productY = freeSlot(nodes, asset.x, asset.y + 420, 260, 320);
+        const productAsset: CanvasNode = {
+          id: productAssetId,
+          kind: "asset",
+          x: asset.x,
+          y: productY,
+          width: 260,
+          name: "我的产品图",
+          role: "作为主图",
+        };
+        const mixId = nextId++;
+        const mixY = freeSlot([...nodes, productAsset], baseX, Math.max(36, asset.y + 40), 360, 420);
+        const mixNode: CanvasNode = {
+          id: mixId,
+          kind: "mix",
+          x: baseX,
+          y: mixY,
+          width: 360,
+          note: intentNote,
+          status: "idle",
+        };
+        set({
+          ...pushHistory(),
+          nodes: [
+            ...nodes.map((n) =>
+              n.id === id
+                ? {
+                    ...n,
+                    role: "只作参考",
+                    dimensions: ["composition", "texture", "mood"] as CanvasNode["dimensions"],
+                    decomposition: decomp,
+                  }
+                : n,
+            ),
+            productAsset,
+            mixNode,
+          ],
+          edges: [
+            ...edges,
+            { from: id, to: mixId },
+            { from: productAssetId, to: mixId },
+          ],
+          selectedIds: [productAssetId],
+        });
+        notify("已建好「主体替换」混搭流：请上传你的产品图，再点混搭节点融合");
+        return;
+      }
+
+      if (intent === "keep_lighting_swap_bg") {
+        const mixId = nextId++;
+        const mixY = freeSlot(nodes, baseX, Math.max(36, asset.y), 360, 420);
+        const mixNode: CanvasNode = {
+          id: mixId,
+          kind: "mix",
+          x: baseX,
+          y: mixY,
+          width: 360,
+          note: intentNote,
+          status: "idle",
+        };
+        set({
+          ...pushHistory(),
+          nodes: [
+            ...nodes.map((n) =>
+              n.id === id
+                ? {
+                    ...n,
+                    role: "作为主图",
+                    dimensions: ["texture", "mood"] as CanvasNode["dimensions"],
+                    decomposition: decomp,
+                  }
+                : n,
+            ),
+            mixNode,
+          ],
+          edges: [...edges, { from: id, to: mixId }],
+          selectedIds: [mixId],
+        });
+        notify("已锁定原图主体与光影基因，可在混搭中连入新背景图或直接描述新背景");
+        return;
+      }
+
+      // intent === "apply_to_brand"
+      const technique = buildBrandTechniqueFromDecomposition(asset, decomp);
+      const palId = nextId++;
+      const palY = freeSlot(nodes, baseX, Math.max(36, asset.y - 30), 340, 220);
+      const palNode: CanvasNode = {
+        id: palId,
+        kind: "palette",
+        x: baseX,
+        y: palY,
+        width: 340,
+        name: decomp.palette.name,
+        colors: [...decomp.palette.colors],
+        lockColor: decomp.palette.lockColor,
+      };
+      const genId = nextId++;
+      const genX = baseX + 410;
+      const genY = freeSlot([...nodes, palNode], genX, Math.max(36, asset.y - 20), 668, 440);
+      const genNode: CanvasNode = {
+        id: genId,
+        kind: "generate",
+        x: genX,
+        y: genY,
+        width: 668,
+        mode: "poster",
+        ratio: decomp.layout.ratio,
+        layouts: [decomp.layout.skeleton],
+        note: intentNote,
+        source: "待探索",
+        status: "idle",
+        directions: [],
+        borrowIdx: 0,
+        keepIdx: 0,
+      };
+      set({
+        ...pushHistory(),
+        techniques: [technique, ...techniques],
+        nodes: [
+          ...nodes.map((n) =>
+            n.id === id
+              ? {
+                  ...n,
+                  role: "只作参考",
+                  dimensions: ["palette", "composition", "texture", "mood"] as CanvasNode["dimensions"],
+                  decomposition: decomp,
+                }
+              : n,
+          ),
+          palNode,
+          genNode,
+        ],
+        edges: [
+          ...edges,
+          { from: id, to: palId },
+          { from: id, to: genId },
+          { from: palId, to: genId },
+        ],
+        selectedIds: [genId],
+      });
+      notify(`已将「${technique.name}」存入技法卡并连入探索，连入你的品牌需求即可生成`, {
+        label: "查看技法卡",
+        onClick: () => set({ drawerOpen: true, drawerTab: "techniques" }),
+      });
     },
   };
 }

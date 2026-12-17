@@ -561,17 +561,17 @@ export function WorkspaceHome({
                     无需配置模型 · 60 秒体验跨稿混搭
                   </span>
                   <h2 className="text-[20px] font-semibold leading-snug tracking-tight text-ink sm:text-[22px]">
-                    喜欢 A 的配色、B 的构图？把它们组合成你的下一稿。
+                    从一张灵感，到一整套设计。
                   </h2>
                   <p className="text-[13px] leading-relaxed text-ink-2">
-                    帮设计师更快找到下一稿：放入参考、比较不同方向、保留喜欢的部分，组合成可继续编辑的 SVG / PNG 设计稿。
+                    拆解你喜欢的设计，重组自己的创意，一键延展成完整的视觉系列——支持联动改字、单张锁定与可编辑 SVG / PNG 导出。
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-[11.5px] text-muted">
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">1. 选 A 配色 + B 版式</span>
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">1. 拆解 A 配色 + B 版式</span>
                     <span>→</span>
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">2. 滑动预览生成 D 稿</span>
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">2. 重组生成组合稿 D</span>
                     <span>→</span>
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">3. 换文案导出可编辑文件</span>
+                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">3. 一键延展整套系列物料</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5 pt-2">
                     <button

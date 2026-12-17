@@ -11,8 +11,8 @@ const e = [
   { from: 1, to: 2 },
   { from: 2, to: 3 },
 ];
-test("nine node graph rejects duplicate and reverse edges and identifies replaceable input", () => {
-  assert.equal(Object.keys(inputs).length, 9);
+test("ten node graph rejects duplicate and reverse edges and identifies replaceable input", () => {
+  assert.equal(Object.keys(inputs).length, 10);
   assert.ok(connection([...nodes], e, 1, 2).error);
   assert.ok(connection([...nodes], e, 3, 2).error);
   assert.deepEqual(connection([...nodes], e, 4, 2).replace, e[0]);

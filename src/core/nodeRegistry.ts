@@ -147,6 +147,16 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
       hasMedia: Boolean(n.artwork?.image || n.image),
     }),
   },
+  series: {
+    kind: "series",
+    label: "延展",
+    color: "#f59e0b",
+    tip: "从一张定稿实时延展 4 种联动尺寸（主海报 / 方图 / 横幅 / 快拍），支持单张锁定与批量导出",
+    group: "aux",
+    inputs: inputs.series,
+    hasExploreContent: (n) => Boolean(n.seriesItems?.length),
+    describeUpstream: (n) => (n.seriesItems?.length ? `延展:${n.seriesItems.length}种尺寸` : null),
+  },
   export: {
     kind: "export",
     label: "导出",

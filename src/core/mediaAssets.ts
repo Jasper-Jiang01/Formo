@@ -61,7 +61,7 @@ function mapMediaFields<T>(value: T, convert: (src: string) => string): T {
   function visit(item: unknown, field: string): unknown {
     if (
       typeof item === "string" &&
-      (field === "image" || field === "images" || field === "thumbnail")
+      (field === "image" || field === "images" || field === "thumbnail" || field === "cutoutImage")
     ) {
       return convert(item);
     }

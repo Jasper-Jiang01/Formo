@@ -8,6 +8,7 @@ export type Kind =
   | "generate"
   | "mix"
   | "edit"
+  | "series"
   | "export";
 type NodeRef = { id: number; kind: Kind };
 type Wire = { from: number; to: number };
@@ -20,6 +21,7 @@ export const inputs: Record<Kind, Kind[]> = {
   generate: ["asset", "brief", "palette", "layout", "style", "edit"],
   mix: ["generate", "palette", "asset", "style", "edit"],
   edit: ["asset", "generate", "mix"],
+  series: ["mix", "edit", "generate"],
   export: ["generate", "edit", "mix"],
 };
 export function inputLimit(from: Kind, to: Kind) {

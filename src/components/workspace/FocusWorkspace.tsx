@@ -28,6 +28,8 @@ import {
   type FocusMixResult,
   type FocusSlotId,
 } from "@core/focusMode.ts";
+import { generateSeriesFromArtwork, type SeriesItem } from "@core/seriesEngine.ts";
+import { SeriesExtensionPanel } from "./SeriesExtensionPanel.tsx";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
@@ -95,8 +97,9 @@ export function FocusWorkspace({
   const [colorId, setColorId] = useState<FocusSlotId>(demoSession?.defaultColorId ?? "A");
   const [layoutId, setLayoutId] = useState<FocusSlotId>(demoSession?.defaultLayoutId ?? "B");
 
-  // Step 3: D Deliverable + Compare Slider
+  // Step 3: D Deliverable + Compare Slider + Series Extension
   const [mixResult, setMixResult] = useState<FocusMixResult | null>(null);
+  const [seriesItems, setSeriesItems] = useState<SeriesItem[] | null>(null);
   const [compareTarget, setCompareTarget] = useState<"color" | "layout">("layout");
   const [sliderPct, setSliderPct] = useState(50);
   const [exportNotice, setExportNotice] = useState("");
@@ -170,6 +173,7 @@ export function FocusWorkspace({
     trackEvent("mix_start", { meta: { mode: "focus", colorId, layoutId } });
     const composed = composeFocusResult(directions, colorId, layoutId);
     setMixResult(composed);
+    setSeriesItems(null);
     setCompareTarget(colorId === layoutId ? "color" : "layout");
     setSliderPct(50);
     setExportNotice("");
@@ -198,7 +202,12 @@ export function FocusWorkspace({
     if (!mixResult || busyCanvas) return;
     setBusyCanvas(true);
     try {
-      const graph = materializeFocusGraph(currentInput, directions, mixResult);
+      const graph = materializeFocusGraph(
+        currentInput,
+        directions,
+        mixResult,
+        seriesItems ?? undefined,
+      );
       const projectName = isDemo
         ? "我的第一次混搭"
         : (currentInput.title.slice(0, 20) || "聚焦混搭项目");
@@ -206,7 +215,7 @@ export function FocusWorkspace({
         name: projectName,
         nodes: graph.nodes,
         edges: graph.edges,
-        focusNodeId: graph.mixNodeId,
+        focusNodeId: graph.seriesNodeId ?? graph.mixNodeId,
         accent: mixResult.artwork.accent,
       });
     } finally {
@@ -826,6 +835,31 @@ export function FocusWorkspace({
                 </div>
               </div>
             </div>
+
+            {/* Series Extension: 1 -> 4 Live-Synced Visual Series */}
+            {!seriesItems ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent/35 bg-gradient-to-r from-accent/12 via-surface to-surface p-4 sm:p-5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <Sparkles className="h-4 w-4 text-accent-bright" />
+                    <span>把这张 D 稿一键延展成一整套系列物料</span>
+                  </div>
+                  <p className="text-xs text-ink-2">
+                    自动重排为 主海报（3:4）+ 社媒方图（1:1）+ 活动横幅（16:9）+ 竖版快拍（9:16），支持改字联动与单张锁定（0 积分）。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeriesItems(generateSeriesFromArtwork(mixResult.artwork))}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-primary px-4 text-xs font-medium text-primary-foreground transition hover:opacity-90 sm:text-[13px]"
+                >
+                  一键延展整套物料
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <SeriesExtensionPanel items={seriesItems} onChange={setSeriesItems} />
+            )}
           </section>
         )}
       </main>

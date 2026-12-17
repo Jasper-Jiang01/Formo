@@ -1,5 +1,6 @@
 import type { PersistedWorkspace } from "./persistence.ts";
 import type { ImageInput } from "./references.ts";
+import { sha256Bytes } from "./sha256.ts";
 export type AssetSourceType = "generated" | "web" | "upload" | "moodboard";
 
 export interface Collection {
@@ -80,8 +81,8 @@ export async function packWorkspace(doc: PersistedWorkspace) {
   const byUrl = await imageEntries([...pending], async (url) => {
     const known = lastImages.get(url);
     if (known) return known;
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
-    return prefix + Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+    const digest = await sha256Bytes(new TextEncoder().encode(url));
+    return prefix + Array.from(digest, (v) => v.toString(16).padStart(2, "0")).join("");
   });
   lastImages = byUrl;
   const urls = new Map(Array.from(byUrl, ([url, key]) => [key, url]));

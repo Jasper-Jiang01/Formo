@@ -14,12 +14,30 @@ const vlmDecomposeSchema = z.object({
   paletteName: z.string().optional(),
   layouts: z.array(z.unknown()).optional(),
   moodTags: z.array(z.unknown()).optional(),
+  layoutSummary: z.string().optional(),
+  focalPoint: z.string().optional(),
+  whitespace: z.string().optional(),
+  subjectLabel: z.string().optional(),
+  backgroundDesc: z.string().optional(),
+  typographyStyle: z.string().optional(),
+  typographyHierarchy: z.string().optional(),
+  lighting: z.string().optional(),
+  material: z.string().optional(),
 });
 
 export interface VlmDecomposeResult {
   paletteName?: string;
   layouts?: string[];
   moodTags?: string[];
+  layoutSummary?: string;
+  focalPoint?: string;
+  whitespace?: string;
+  subjectLabel?: string;
+  backgroundDesc?: string;
+  typographyStyle?: string;
+  typographyHierarchy?: string;
+  lighting?: string;
+  material?: string;
 }
 
 export async function analyzeImageWithVlm(
@@ -45,17 +63,20 @@ export async function analyzeImageWithVlm(
           {
             model: cfg.model,
             temperature: 0.35,
-            max_tokens: 240,
+            max_tokens: 420,
             messages: [
               {
                 role: "system",
                 content:
-                  '你是资深视觉设计师。请拆解参考图的设计基因，只返回合法 JSON：{"paletteName":"4字中文色系名","layouts":["从 大图沉浸/票面分区/杂志分栏/模块网格 中选2个"],"moodTags":["3个4字以内中文情绪或材质标签"]}',
+                  '你是资深平面与品牌视觉总监。请对参考图进行 5 维度「设计解构」，只返回合法 JSON：{"paletteName":"4字中文色系名","layouts":["从 大图沉浸/票面分区/杂志分栏/模块网格 中选2个"],"moodTags":["3个4字以内中文情绪或材质标签"],"focalPoint":"视觉重心如居中主体/黄金分割偏左","whitespace":"留白密度如高留白/均衡留白/满版","layoutSummary":"18字以内中文排版骨架概括","subjectLabel":"10字以内核心主体描述","backgroundDesc":"12字以内背景环境描述","typographyStyle":"字体气质如杂志衬线/几何无衬线/粗黑标题","typographyHierarchy":"12字以内字体层级对比","lighting":"10字以内光影方向与氛围","material":"10字以内材质肌理"}',
               },
               {
                 role: "user",
                 content: [
-                  { type: "text", text: "请拆解这张参考图的色系氛围、构图骨架和情绪材质标签。" },
+                  {
+                    type: "text",
+                    text: "请从配色、排版、主体与背景、字体气质、光影质感 5 个维度解构这张参考设计。",
+                  },
                   { type: "image_url", image_url: { url: compactImage } },
                 ],
               },
@@ -79,14 +100,35 @@ export async function analyzeImageWithVlm(
     const moodTags = obj.moodTags
       ?.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       .slice(0, 4);
+    const trim = (v?: string, max = 36) => {
+      const s = v?.trim();
+      return s ? s.slice(0, max) : undefined;
+    };
+    const resultData: VlmDecomposeResult = {
+      paletteName: trim(obj.paletteName, 10),
+      layouts: layouts?.length ? layouts : undefined,
+      moodTags: moodTags?.length ? moodTags : undefined,
+    };
+    const optionalFields: [keyof VlmDecomposeResult, string | undefined][] = [
+      ["layoutSummary", trim(obj.layoutSummary, 40)],
+      ["focalPoint", trim(obj.focalPoint, 20)],
+      ["whitespace", trim(obj.whitespace, 16)],
+      ["subjectLabel", trim(obj.subjectLabel, 24)],
+      ["backgroundDesc", trim(obj.backgroundDesc, 28)],
+      ["typographyStyle", trim(obj.typographyStyle, 24)],
+      ["typographyHierarchy", trim(obj.typographyHierarchy, 28)],
+      ["lighting", trim(obj.lighting, 24)],
+      ["material", trim(obj.material, 24)],
+    ];
+    for (const [key, val] of optionalFields) {
+      if (val !== undefined) {
+        (resultData as Record<string, unknown>)[key] = val;
+      }
+    }
     return {
       actualModel: data.actualModel as string | undefined,
       backup: !!data.backup,
-      data: {
-        paletteName: obj.paletteName ? obj.paletteName.slice(0, 10) : undefined,
-        layouts: layouts?.length ? layouts : undefined,
-        moodTags: moodTags?.length ? moodTags : undefined,
-      },
+      data: resultData,
     };
   } catch (err) {
     return {

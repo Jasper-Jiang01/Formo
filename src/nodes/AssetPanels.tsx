@@ -1,10 +1,12 @@
 import {
+  ArrowUpRight,
   Check,
   Columns2,
   Copy,
   Crop,
   FlipHorizontal2,
   GitBranch,
+  Layers,
   Loader2,
   Lock,
   Minus,
@@ -13,8 +15,11 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Scissors,
   SlidersHorizontal,
   Sparkles,
+  Sun,
+  Type,
   X,
 } from "lucide-react";
 import {
@@ -25,6 +30,11 @@ import {
   type ImageAdjustments,
   type ImageCropState,
 } from "@core/assetTransforms.ts";
+import {
+  buildLocalDecomposition,
+  DECONSTRUCT_INTENTS,
+  type DeconstructIntent,
+} from "@core/designDeconstruct.ts";
 import type { BorrowDimension, CanvasNode } from "@core/types.ts";
 
 export type AssetPanelMode = "analyze" | "adjust" | "crop" | "color" | null;
@@ -96,7 +106,7 @@ export function AssetAdjustPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -199,7 +209,7 @@ export function AssetCropPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -328,7 +338,7 @@ export function AssetColorPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -443,133 +453,279 @@ export function AssetAnalyzePanel({
   node,
   activeDims,
   colors,
+  deconstructing,
+  cuttingOut,
   onToggleDim,
+  onRunDeepDeconstruct,
+  onExtractPalette,
+  onCutoutSubject,
+  onApplyIntent,
   onConnectExplore,
   onClose,
 }: {
   node: CanvasNode;
   activeDims: BorrowDimension[];
   colors: string[];
+  deconstructing: boolean;
+  cuttingOut: boolean;
   onToggleDim: (dim: BorrowDimension) => void;
+  onRunDeepDeconstruct: () => void;
+  onExtractPalette: () => void;
+  onCutoutSubject: (spawnNode: boolean) => void;
+  onApplyIntent: (intent: DeconstructIntent) => void;
   onConnectExplore: () => void;
   onClose: () => void;
 }) {
   const isMain = node.role === "作为主图";
-  const items: {
-    dim: BorrowDimension;
-    title: string;
-    desc: string;
-    showSwatches?: boolean;
-  }[] = [
-    {
-      dim: "palette",
-      title: "配色",
-      desc: node.analyzedPaletteName
-        ? `${node.analyzedPaletteName} · 已提取 ${colors.length} 色阶`
-        : "深蓝到淡紫的冷色渐变",
-      showSwatches: true,
-    },
-    {
-      dim: "composition",
-      title: "构图",
-      desc: node.analyzedLayouts?.length
-        ? node.analyzedLayouts.join(" / ")
-        : "主体居中，地平线压低",
-    },
-    {
-      dim: "texture",
-      title: "质感",
-      desc: node.analyzedMoodTags?.[0]
-        ? `${node.analyzedMoodTags[0]}、细腻光影质感`
-        : "柔光、细密星尘和颗粒",
-    },
-    {
-      dim: "mood",
-      title: "氛围",
-      desc: node.analyzedMoodTags?.length
-        ? node.analyzedMoodTags.join("、")
-        : "安静、梦幻、空旷",
-    },
-  ];
+  const decomp = node.decomposition ?? buildLocalDecomposition(node);
+  const displayColors = colors.length > 0 ? colors : decomp.palette.colors;
+  const paletteChecked = activeDims.includes("palette");
+  const layoutChecked = activeDims.includes("composition");
+  const textureChecked = activeDims.includes("texture") || activeDims.includes("mood");
 
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[276px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
     >
-      <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
-        <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
-          <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
-          AI 分析
-        </span>
+      <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
+        <div className="flex items-center gap-1.5">
+          <Layers className="h-3.5 w-3.5 text-accent-bright" />
+          <span className="text-[13px] font-medium text-ink">设计解构</span>
+          <span className="rounded-md border border-line bg-well px-1.5 py-0.5 text-[10px] text-muted">
+            {decomp.source === "vlm" ? "AI 视觉解构" : "本机即时解构"}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={deconstructing}
+            onClick={onRunDeepDeconstruct}
+            title="调用视觉模型深度解构配色、排版、主体、字体与光影"
+            className="inline-flex h-6 items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 text-[10.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-50"
+          >
+            {deconstructing ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Sparkles className="h-3 w-3 text-accent-bright" />
+            )}
+            {deconstructing ? "解构中…" : "AI 深度解构"}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭设计解构"
+            className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* 5-Dimension Design Gene Breakdown */}
+      <div className="space-y-2">
+        {/* 1. Palette */}
+        <div
+          className={`rounded-xl border p-2.5 transition ${
+            paletteChecked
+              ? "border-accent-bright/55 bg-[var(--al-accent-tint)]"
+              : "border-line bg-well"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onToggleDim("palette")}
+              className="inline-flex items-center gap-2 text-[12px] font-medium text-ink"
+            >
+              <span
+                className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${
+                  paletteChecked
+                    ? "border-accent-bright bg-accent text-white"
+                    : "border-line-strong bg-transparent"
+                }`}
+              >
+                {paletteChecked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+              </span>
+              配色 · {decomp.palette.name}
+            </button>
+            <button
+              type="button"
+              onClick={onExtractPalette}
+              className="inline-flex items-center gap-0.5 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+            >
+              <Palette className="h-2.5 w-2.5" />
+              拆出色板
+            </button>
+          </div>
+          <div className="mt-1.5 flex h-4 overflow-hidden rounded-md border border-line">
+            {displayColors.slice(0, 5).map((c, i) => (
+              <span key={`${c}-${i}`} className="flex-1" style={{ background: c }} title={c} />
+            ))}
+          </div>
+        </div>
+
+        {/* 2. Layout */}
         <button
           type="button"
-          onClick={onClose}
-          aria-label="关闭 AI 分析"
-          className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+          onClick={() => onToggleDim("composition")}
+          className={`block w-full rounded-xl border p-2.5 text-left transition ${
+            layoutChecked
+              ? "border-accent-bright/55 bg-[var(--al-accent-tint)]"
+              : "border-line bg-well hover:border-line-strong"
+          }`}
         >
-          <X className="h-3.5 w-3.5" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[12px] font-medium text-ink">
+              <span
+                className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${
+                  layoutChecked
+                    ? "border-accent-bright bg-accent text-white"
+                    : "border-line-strong bg-transparent"
+                }`}
+              >
+                {layoutChecked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+              </span>
+              排版 · {decomp.layout.skeleton}
+            </span>
+            <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+              {decomp.layout.ratio}
+            </span>
+          </div>
+          <div className="mt-1 pl-6 text-[11px] text-muted">
+            {decomp.layout.focalPoint} · {decomp.layout.whitespace}
+          </div>
+        </button>
+
+        {/* 3. Subject & Background */}
+        <div className="rounded-xl border border-line bg-well p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink">
+              <Scissors className="h-3.5 w-3.5 text-ink-2" />
+              主体 · {decomp.subject.label}
+            </span>
+            <button
+              type="button"
+              disabled={cuttingOut}
+              onClick={() => onCutoutSubject(Boolean(decomp.subject.cutoutImage))}
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-50"
+            >
+              {cuttingOut ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              ) : (
+                <Scissors className="h-2.5 w-2.5" />
+              )}
+              {cuttingOut
+                ? "抠图中…"
+                : decomp.subject.cutoutImage
+                  ? "拆出主体节点"
+                  : "一键抠出主体"}
+            </button>
+          </div>
+          <div className="mt-1 flex items-center gap-2 pl-5">
+            {decomp.subject.cutoutImage && (
+              <img
+                src={decomp.subject.cutoutImage}
+                alt="主体抠图预览"
+                className="h-9 w-9 shrink-0 rounded-md border border-line bg-[repeating-conic-gradient(#262624_0%_25%,#1a1a18_0%_50%)] bg-[length:8px_8px] object-contain"
+              />
+            )}
+            <div className="text-[11px] text-muted">背景：{decomp.subject.background}</div>
+          </div>
+        </div>
+
+        {/* 4. Typography */}
+        <div className="rounded-xl border border-line bg-well p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink">
+              <Type className="h-3.5 w-3.5 text-ink-2" />
+              字体 · {decomp.typography.style}
+            </span>
+            <span className="text-[10px] text-muted">{decomp.typography.tone}</span>
+          </div>
+          <div className="mt-1 pl-5 text-[11px] text-muted">{decomp.typography.hierarchy}</div>
+        </div>
+
+        {/* 5. Lighting & Texture */}
+        <button
+          type="button"
+          onClick={() => {
+            onToggleDim("texture");
+            if (activeDims.includes("texture") === activeDims.includes("mood")) {
+              onToggleDim("mood");
+            }
+          }}
+          className={`block w-full rounded-xl border p-2.5 text-left transition ${
+            textureChecked
+              ? "border-accent-bright/55 bg-[var(--al-accent-tint)]"
+              : "border-line bg-well hover:border-line-strong"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[12px] font-medium text-ink">
+              <span
+                className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${
+                  textureChecked
+                    ? "border-accent-bright bg-accent text-white"
+                    : "border-line-strong bg-transparent"
+                }`}
+              >
+                {textureChecked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+              </span>
+              光影与质感
+            </span>
+            <Sun className="h-3 w-3 text-muted" />
+          </div>
+          <div className="mt-1 pl-6 text-[11px] text-muted">
+            {decomp.texture.lighting} · {decomp.texture.material}
+          </div>
+          {decomp.texture.moodTags.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
+              {decomp.texture.moodTags.slice(0, 4).map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-2"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </button>
       </div>
 
-      <div className="mb-3">
-        <div className="truncate text-[13px] font-medium text-ink">
-          {node.name || "参考图片"}
-        </div>
-        <div className="mt-0.5 text-[11px] text-muted">选择本次探索要借鉴的部分</div>
-      </div>
-
-      <div className="space-y-2">
-        {items.map((item) => {
-          const checked = activeDims.includes(item.dim);
-          return (
+      {/* 4 Flagship Direct-Use Intents */}
+      <div className="mt-3.5 border-t border-line pt-3">
+        <div className="mb-2 text-[11px] font-medium text-ink-2">选中某一部分，直接这样用</div>
+        <div className="grid grid-cols-1 gap-1.5">
+          {DECONSTRUCT_INTENTS.map((item) => (
             <button
-              key={item.dim}
+              key={item.id}
               type="button"
-              onClick={() => onToggleDim(item.dim)}
-              className={`block w-full rounded-xl border p-2.5 text-left transition ${
-                checked
-                  ? "border-accent-bright/60 bg-[var(--al-accent-tint)]"
-                  : "border-line bg-well hover:border-line-strong"
-              }`}
+              onClick={() => onApplyIntent(item.id)}
+              title={item.description}
+              className="group flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/80 px-2.5 py-2 text-left transition hover:border-line-strong hover:bg-fill-hover"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ink">
-                  <span
-                    className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${
-                      checked
-                        ? "border-accent-bright bg-accent text-white"
-                        : "border-line-strong bg-transparent"
-                    }`}
-                  >
-                    {checked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                  </span>
-                  {item.title}
-                </span>
-                {item.showSwatches && colors.length > 0 && (
-                  <span className="flex h-3.5 w-20 overflow-hidden rounded-full border border-line">
-                    {colors.slice(0, 5).map((c, i) => (
-                      <span key={`${c}-${i}`} className="flex-1" style={{ background: c }} />
-                    ))}
-                  </span>
-                )}
+              <div className="min-w-0">
+                <div className="text-[11.5px] font-medium text-ink">{item.label}</div>
+                <div className="truncate text-[10px] text-muted">{item.description}</div>
               </div>
-              <div className="mt-1 pl-6 text-[11px] text-muted">{item.desc}</div>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted transition group-hover:text-ink" />
             </button>
-          );
-        })}
+          ))}
+        </div>
       </div>
 
-      <p className="mt-3 text-[11px] text-muted">
+      <p className="mt-3 text-[10.5px] text-muted">
         {isMain
           ? "当前设为「作为主图」，原图将直接进入探索画面。"
-          : "只传递已选特征，原图不会放入成稿。"}
+          : "只传递已勾选的解构基因，原图不会直接放入成稿。"}
       </p>
 
       <button
         type="button"
         onClick={onConnectExplore}
-        className="mt-2.5 inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
+        className="mt-2 inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
       >
         <GitBranch className="h-3.5 w-3.5 shrink-0" />
         {formatBorrowCtaLabel(activeDims, node.role)}

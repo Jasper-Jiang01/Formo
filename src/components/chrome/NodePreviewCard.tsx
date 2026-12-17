@@ -61,6 +61,12 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
       "最多连入 4 个上游来源（探索 / 配色 / 参考 / 编辑），分别挑选版式、配色、画面与文案来源，实时合成带血缘标注的新稿并支持继续下游精修。",
     hint: "点击添加「混搭」节点 · 借 A 配色 + 留 B 版式 + 换 C 画面",
   },
+  series: {
+    subtitle: "一张定稿延展整套联动视觉系列",
+    description:
+      "连入混搭、编辑或探索节点，即时生成主海报（3:4）、社媒方图（1:1）、活动横幅（16:9）、竖版快拍（9:16），支持改字同步与单张锁定。",
+    hint: "点击添加「延展」节点 · 从一张灵感，到一整套设计",
+  },
 };
 
 function MiniNodePreview({ kind }: { kind: Kind }) {

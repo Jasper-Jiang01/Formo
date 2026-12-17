@@ -1,4 +1,5 @@
 import type { ArtworkSpec, CanvasEdge, CanvasNode, CrossMixSlot, DirectionItem } from "./types.ts";
+import type { SeriesItem } from "./seriesEngine.ts";
 import { planArtworkMix } from "./directions.ts";
 import {
   inferSemanticLayoutOrder,
@@ -352,7 +353,8 @@ export function materializeFocusGraph(
   input: FocusBriefInput,
   directions: FocusDirectionCard[],
   result: FocusMixResult,
-): { nodes: CanvasNode[]; edges: CanvasEdge[]; mixNodeId: number } {
+  seriesItems?: SeriesItem[],
+): { nodes: CanvasNode[]; edges: CanvasEdge[]; mixNodeId: number; seriesNodeId?: number } {
   const briefText = [input.title, input.sub, input.aux, input.extraNote || ""]
     .filter(Boolean)
     .join(" · ");
@@ -419,12 +421,30 @@ export function materializeFocusGraph(
     artwork: result.artwork,
   };
 
+  const nodes: CanvasNode[] = [briefNode, genNode, mixNode];
+  const edges: CanvasEdge[] = [
+    { from: 1, to: 2 },
+    { from: 2, to: 3 },
+  ];
+
+  if (seriesItems?.length) {
+    nodes.push({
+      id: 4,
+      kind: "series",
+      x: 1644,
+      y: 48,
+      width: 540,
+      status: "ready",
+      reason: `从 D 稿延展 ${seriesItems.length} 种联动尺寸`,
+      seriesItems,
+    });
+    edges.push({ from: 3, to: 4 });
+    return { nodes, edges, mixNodeId: 3, seriesNodeId: 4 };
+  }
+
   return {
-    nodes: [briefNode, genNode, mixNode],
-    edges: [
-      { from: 1, to: 2 },
-      { from: 2, to: 3 },
-    ],
+    nodes,
+    edges,
     mixNodeId: 3,
   };
 }

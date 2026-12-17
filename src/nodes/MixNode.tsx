@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Pencil, Sparkles, Square } from "lucide-react";
 import { collectMixCandidates, resolveMixPicks, type MixCandidate } from "@core/mixEngine.ts";
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
+import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -94,6 +95,15 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
       <button
         type="button"
         onClick={() =>
+          addNodeConnected(node.id, "series", node.x + (node.width || 360) + 64, node.y)
+        }
+        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2 py-1 text-amber-200 transition hover:bg-amber-500/20"
+      >
+        延展整套
+      </button>
+      <button
+        type="button"
+        onClick={() =>
           addNodeConnected(node.id, "edit", node.x + (node.width || 360) + 64, node.y)
         }
         className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
@@ -154,6 +164,14 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
           <div className="space-y-2">
             <div className="relative overflow-hidden rounded-[10px] border border-line bg-well">
               <PosterPreview art={node.artwork} />
+              {isRunning && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-canvas/75 backdrop-blur-[3px]">
+                  <ShapeFlipLoader variant={2} size="md" />
+                  <span className="text-[11.5px] font-medium text-ink">
+                    {node.runMessage || "正在融合生成新图…"}
+                  </span>
+                </div>
+              )}
               <span
                 className={`absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md ${
                   isAiFused

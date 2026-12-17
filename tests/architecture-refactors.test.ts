@@ -78,7 +78,7 @@ test("mediaAssets dehydrates large images to deduplicated media: pointers and re
 
 test("nodeRegistry serves as single source of truth for graph metadata and upstream context", () => {
   assert.deepEqual(CORE_KINDS, ["asset", "brief", "style", "generate"]);
-  assert.deepEqual(AUX_KINDS, ["mix", "palette", "edit"]);
+  assert.deepEqual(AUX_KINDS, ["mix", "palette", "edit", "series"]);
   assert.ok(GENE_KINDS.has("palette") && GENE_KINDS.has("style"));
   for (const kind of Object.keys(NODE_REGISTRY) as Array<keyof typeof NODE_REGISTRY>) {
     assert.equal(NODE_META[kind].label, getNodePlugin(kind).label);
