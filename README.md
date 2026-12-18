@@ -96,8 +96,8 @@
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/Jasper-Jiang01/Altera.git
-cd Altera
+git clone https://github.com/Jasper-Jiang01/Formo.git
+cd Formo
 
 # 2. 安装依赖
 npm ci
