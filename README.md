@@ -34,7 +34,7 @@
 
 <br />
 
-![Formo 画布预览：参考图、需求与多方向对比](docs/assets/altera-hero.png)
+![Formo 节点画布预览：需求、主图、情绪板、配色、三方向探索与精修联动](docs/assets/formo-canvas.png)
 
 </div>
 
@@ -57,7 +57,22 @@
 
 ## 核心能力
 
-### 1. 渐进式双工作流：聚焦模式 + 节点画布
+### 1. 渐进式双工作流：官网 → 工作台 → 聚焦模式 / 节点画布
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/formo-website.png" alt="Formo 品牌官网与作品画廊" />
+      <br />
+      <sub><strong>品牌官网（/）</strong> · 作品画廊与跨稿混搭交互演示</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/formo-workspace.png" alt="Formo 设计工作台与 Design DNA" />
+      <br />
+      <sub><strong>设计工作台（#/workspace）</strong> · 基因拆解、场景模板与项目管理</sub>
+    </td>
+  </tr>
+</table>
 
 | 入口 | 路由 | 定位与适用场景 |
 | --- | --- | --- |
