@@ -7,6 +7,7 @@ import { applyLockedPaletteToArtwork } from "@core/artworkQuality.ts";
 import { recordVersion } from "@core/versions.ts";
 import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import { trackEvent } from "@core/telemetry.ts";
+import { compileMatrixCells, createDefaultMatrix, type MatrixFixedBase } from "@core/variationMatrix.ts";
 
 type Actions = Pick<CanvasState,
   | "inlineEditDirectionTitle"
@@ -17,6 +18,8 @@ type Actions = Pick<CanvasState,
   | "clearCrossMix"
   | "composeCrossBranchMix"
   | "adoptToEdit"
+  | "createMatrixFromMix"
+  | "adoptMatrixCellToEdit"
   | "branchDirection"
 >;
 
@@ -388,6 +391,127 @@ export function createDirectionActions(context: ActionContext): Actions {
         selectedLayer: null,
       }));
       notify("已基于 " + dir.label + " v" + (dir.version ?? 1) + " 创建本机分支");
+    },
+    createMatrixFromMix: (mixNodeId) => {
+      const { nodes, edges } = get();
+      const mix = nodes.find((n) => n.id === mixNodeId && n.kind === "mix");
+      if (!mix || !mix.artwork) {
+        notify("请先连入来源生成混搭预览，再创建变量矩阵");
+        return null;
+      }
+      const nextId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const editId = nextId;
+      const genId = nextId + 1;
+      const editX = mix.x + (mix.width || 360) + 64;
+      const editY = freeSlot(nodes, editX, mix.y, 320, 420);
+      const genX = editX + 360;
+      const genY = freeSlot(nodes, genX, editY, 680, 560);
+      const isVisual = (mix.artwork.mode ?? "visual") === "visual";
+
+      const editNode: CanvasNode = {
+        id: editId,
+        kind: "edit",
+        x: editX,
+        y: editY,
+        width: 320,
+        name: "独立底稿 v1",
+        artwork: structuredClone(mix.artwork),
+        source: "来自混搭底稿 v1",
+        status: "ready",
+        sourceRef: {
+          nodeId: mix.id,
+          kind: "generate",
+          label: "混搭底稿",
+          version: 1,
+        },
+      };
+      const matrixNode: CanvasNode = {
+        id: genId,
+        kind: "generate",
+        x: genX,
+        y: genY,
+        width: 720,
+        mode: isVisual ? "visual" : "poster",
+        exploreView: "matrix",
+        matrix: createDefaultMatrix(isVisual ? "product_scene" : "poster_layout"),
+        ratio: mix.artwork.ratio || (isVisual ? "1:1" : "3:4"),
+        source: "变量矩阵 · 零付费本机预览",
+        status: "ready",
+        directions: [],
+        borrowIdx: 0,
+        keepIdx: 0,
+      };
+      // Single atomic pushHistory so one Cmd+Z undoes both nodes and both edges (mix -> edit -> generate)
+      set((s) => ({
+        ...pushHistory(),
+        nodes: [...nodes, editNode, matrixNode],
+        edges: [...edges, { from: mix.id, to: editId }, { from: editId, to: genId }],
+        ...focusNodePatch(s.lastAddedNode, genId),
+      }));
+      notify("已创建「独立底稿 v1 → 变量矩阵」（支持一次 ⌘Z 撤销）");
+      return genId;
+    },
+    adoptMatrixCellToEdit: (genNodeId, cellId) => {
+      const { nodes, edges } = get();
+      const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
+      if (!gen?.matrix) return null;
+      const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
+      const mainAsset = upstream.find(
+        (n) => n.kind === "asset" && (n.role === "作为主图" || n.role === "已有原稿"),
+      );
+      const editSrc = upstream.find((n) => n.kind === "edit" && n.artwork);
+      const brief = upstream.find((n) => n.kind === "brief");
+      const fixedBase: MatrixFixedBase = {
+        mode: gen.matrix.template === "poster_layout" ? "poster" : "visual",
+        ratio: gen.ratio || editSrc?.artwork?.ratio || (gen.matrix.template === "poster_layout" ? "3:4" : "1:1"),
+        baseImage: mainAsset?.image || editSrc?.artwork?.image,
+        productName: mainAsset?.name || editSrc?.name,
+        productProtectionMode: mainAsset?.productProtectionMode,
+        productMaskVersion: mainAsset?.productMaskVersion,
+        title: brief?.lockedFacts?.title || brief?.title || editSrc?.artwork?.title,
+        sub: brief?.text || editSrc?.artwork?.sub,
+        badge: brief?.lockedFacts?.badge || editSrc?.artwork?.badge,
+        cta: brief?.lockedFacts?.cta || editSrc?.artwork?.cta,
+      };
+      const cell = compileMatrixCells(gen.matrix, fixedBase).find((c) => c.cellId === cellId);
+      if (!cell) return null;
+
+      const editId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const x = gen.x + (gen.width || 720) + 64;
+      const y = freeSlot(nodes, x, gen.y, 340, 440);
+      const editNode: CanvasNode = {
+        id: editId,
+        kind: "edit",
+        x,
+        y,
+        width: 340,
+        name: `矩阵采用 · ${cell.displayCode}`,
+        artwork: structuredClone(cell.previewArtwork),
+        source: `来自矩阵 ${cell.displayCode}（${cell.rowLabel} × ${cell.colLabel}）`,
+        status: "ready",
+        sourceRef: {
+          nodeId: gen.id,
+          kind: "generate",
+          directionId: cell.cellId,
+          label: cell.displayCode,
+          version: cell.result?.version ?? 1,
+        },
+      };
+      set((s) => ({
+        ...pushHistory(),
+        nodes: [
+          ...nodes.map((n) =>
+            n.id === genNodeId && n.matrix
+              ? { ...n, matrix: { ...n.matrix, adoptedCellId: cell.cellId } }
+              : n,
+          ),
+          editNode,
+        ],
+        edges: [...edges, { from: genNodeId, to: editId }],
+        ...focusNodePatch(s.lastAddedNode, editId),
+      }));
+      notify(`已将矩阵格 ${cell.displayCode} 固化为独立编辑副本`);
+      return editId;
     },
   };
 }

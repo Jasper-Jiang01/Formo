@@ -270,14 +270,14 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   );
 
   const customToolbar = (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
+    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
       <button
         type="button"
         onClick={() => setSidePanel((p) => (p === "library" ? null : "library"))}
-        className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+        className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
           sidePanel === "library"
-            ? "bg-primary font-medium text-primary-foreground"
-            : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+            ? "bg-white/12 font-medium text-ink"
+            : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
         }`}
       >
         <Palette className="h-3.5 w-3.5" />
@@ -288,7 +288,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         type="button"
         disabled={colors.length === 0}
         onClick={() => shufflePaletteNode(node.id)}
-        className="inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-40"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink disabled:opacity-40"
       >
         <Shuffle className="h-3.5 w-3.5" />
         换一组
@@ -301,20 +301,22 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
           setSidePanel(null);
           setAiMode((v) => !v);
         }}
-        className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition disabled:opacity-40 ${
+        className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition disabled:opacity-40 ${
           aiMode
-            ? "bg-primary font-medium text-primary-foreground"
-            : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+            ? "bg-white/12 font-medium text-ink"
+            : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
         }`}
       >
-        <Sparkles className="h-3.5 w-3.5" />
+        <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
         AI 配色
       </button>
+
+      <span className="mx-1 h-3.5 w-px bg-white/15" />
 
       <button
         type="button"
         onClick={() => handleAddColor()}
-        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Plus className="h-3.5 w-3.5" />
         加色
@@ -325,20 +327,20 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         disabled={colors.length <= 1}
         onClick={() => handleDeleteAt(safeIdx)}
         title="移除当前选中的色块"
-        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
+        className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
       >
         <Minus className="h-3.5 w-3.5" />
         删色
       </button>
 
-      <span className="mx-1 h-4 w-px bg-line" />
+      <span className="mx-1 h-3.5 w-px bg-white/15" />
 
       <button
         type="button"
         title="收藏色板"
         aria-label="收藏色板"
         onClick={handleSaveToFavorites}
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Bookmark className="h-3.5 w-3.5" />
       </button>
@@ -348,7 +350,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
           <button
             type="button"
             aria-label="更多操作"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

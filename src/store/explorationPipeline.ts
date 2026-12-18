@@ -2,6 +2,7 @@ import {
   assignLayoutVariants,
   applyPosterThemes,
   constrainDirection,
+  directionLabel,
   directionLocks,
   withExplorationSettings,
 } from "../core/explorationSettings.ts";
@@ -28,6 +29,7 @@ import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from
 import { referencePlan, type ReferencePhoto } from "../core/references.ts";
 import { planLayouts } from "../core/directions.ts";
 import { applyLockedPaletteToArtwork } from "../core/artworkQuality.ts";
+import { resolveProductPolicy } from "../core/productProtection.ts";
 import {
   buildLocalDirectionMeta,
   inferSemanticLayoutOrder,
@@ -44,8 +46,10 @@ import {
 } from "../core/imageTask.ts";
 import { hexToHsv } from "../core/paletteTools.ts";
 import { compileBriefPacket, type BriefPacket } from "../core/briefPacket.ts";
+import type { SmartCompositionAnalysis } from "../core/smartLayout.ts";
 import { hasUpstreamContent } from "../core/nodeRegistry.ts";
 import { compileDesignIR } from "../core/designIr.ts";
+import { buildModel3dRenderDirective } from "../core/model3d.ts";
 import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
 import type { QualityReport } from "../core/imageQuality.ts";
 import type { ModelClient } from "./loadModelClient.ts";
@@ -91,11 +95,18 @@ export function styleTransferJob(input: {
   moodTags: string[];
   styleDna?: StyleDna;
   multiImageSupported: boolean;
+  isModel3dSource?: boolean;
+  mainAssetNode?: CanvasNode;
 }) {
-  const { img, instruction, scope, gen, pal, style, colorRef } = input;
+  const { img, instruction, scope, gen, pal, style, colorRef, mainAssetNode } = input;
   const ir = compileDesignIR(
-    [...(pal ? [pal] : []), ...(style ? [style] : [])],
-    { isVisual: gen.mode === "visual", brief: input.brief, styleDnaSummary: formatStyleDna(input.styleDna) },
+    [...(pal ? [pal] : []), ...(style ? [style] : []), ...(mainAssetNode ? [mainAssetNode] : [])],
+    {
+      isVisual: gen.mode === "visual",
+      brief: input.brief,
+      styleDnaSummary: formatStyleDna(input.styleDna),
+      geneBindings: gen.geneBindings,
+    },
   );
   const baseStyleRefs = input.photos.filter((p) => p.image !== img);
   const swatchRef =
@@ -105,8 +116,33 @@ export function styleTransferJob(input: {
       ? buildSwatchReference(ir.palette.colors, ir.palette.accent)
       : undefined;
   const styleRefs = swatchRef ? [...baseStyleRefs, swatchRef] : baseStyleRefs;
+  const productPolicy = resolveProductPolicy({
+    mainAsset: mainAssetNode
+      ? {
+          id: mainAssetNode.id,
+          name: mainAssetNode.name,
+          role: mainAssetNode.role,
+          image: mainAssetNode.image,
+          subjectProtection: mainAssetNode.subjectProtection,
+          productProtectionMode: mainAssetNode.productProtectionMode,
+          productMaskVersion: mainAssetNode.productMaskVersion,
+          isModel3d: input.isModel3dSource || mainAssetNode.kind === "model3d",
+        }
+      : input.isModel3dSource
+        ? { isModel3d: true }
+        : undefined,
+    explicitMode: gen.productProtectionMode,
+    explicitSubjectProtection: gen.subjectProtection,
+    task: "explore",
+    instruction,
+    scope: scope as "subject" | "background" | "region" | "both",
+    hasSceneReference: baseStyleRefs.length > 0,
+    hasExplicitPaletteNode: Boolean(ir.palette?.explicitOverride),
+  });
+  const protectProductSubject = productPolicy.protectProductSubject;
   return {
     designIr: ir,
+    productPolicy,
     styleRefs,
     styleContext: {
       styleRefCount: styleRefs.length,
@@ -119,6 +155,8 @@ export function styleTransferJob(input: {
       styleStrength: ir.style.strength ?? style?.strength,
       styleDna: formatStyleDna(input.styleDna),
       multiImageSupported: input.multiImageSupported,
+      isModel3dSource: input.isModel3dSource,
+      protectProductSubject,
     },
     frame: img
       ? (gen.frameMode ??
@@ -129,6 +167,9 @@ export function styleTransferJob(input: {
     intent: inferEditIntent(instruction, baseStyleRefs.length, scope, input.brief, gen),
     qualityOptions: {
       skipOcr: isPageRedesignRequest(instruction),
+      isPage: !input.isModel3dSource && isPageRedesignRequest(instruction),
+      isModel3dSource: input.isModel3dSource,
+      scope,
       styleImages: baseStyleRefs.filter((r) => r.scope !== SWATCH_SCOPE).map((r) => r.image),
       targetPalette: ir.palette?.explicitOverride ? ir.palette.colors : undefined,
     },
@@ -304,6 +345,7 @@ export interface ExploreInputs {
   scope: BriefPacket["scope"];
   instruction: string;
   requiresSource: boolean;
+  isModel3dSource: boolean;
   img?: string;
   count: number;
   locked?: CanvasNode["lockedFacts"];
@@ -332,34 +374,45 @@ export function collectExploreInputs(
   const briefPacket = compileBriefPacket(rawBrief, gen, upstream);
   const brief = briefPacket.brief;
   const pal = upstream.find((n) => n.kind === "palette");
+  const dnaNodes = upstream.filter((n) => n.kind === "dna");
+  const primaryDna = dnaNodes[dnaNodes.length - 1];
   const lay = upstream.find((n) => n.kind === "layout");
   const style = upstream.find((n) => n.kind === "style");
 
   const { color: colorAsset, composition: compAsset, moods, photos, refs: planRefs } =
     referencePlan(upstream, gen.upstreamDirectionLabel);
+  const dnaMoods = dnaNodes.flatMap((d) => d.tags || d.analyzedMoodTags || d.decomposition?.texture.moodTags || []);
   const semanticQuery = [
     brief?.title,
     brief?.text,
     gen.note,
     gen.avoid && "避免：" + gen.avoid,
     ...(style?.tags || []),
+    ...dnaMoods,
     ...moods,
   ]
     .filter(Boolean)
     .join("\n");
   const inferredSemantic = inferSemanticPalette(semanticQuery);
-  const hasLockedPalette = Boolean(pal?.colors?.length);
+  const dnaColors = primaryDna?.colors?.length
+    ? primaryDna.colors
+    : primaryDna?.analyzedColors?.length
+      ? primaryDna.analyzedColors
+      : undefined;
+  const hasLockedPalette = Boolean(pal?.colors?.length || dnaColors?.length);
   const hasRefColor = Boolean(colorAsset?.analyzedColors?.length);
-  // Priority: 1. Locked palette node > 2. Explicit user color/style constraint > 3. Reference image color > 4. Genre default > 5. Fallback
+  // Priority: 1. Locked palette / DNA node > 2. Explicit user color/style constraint > 3. Reference image color > 4. Genre default > 5. Fallback
   const useExplicitSemantic = !hasLockedPalette && inferredSemantic.priority === "explicit";
   const semanticPalette =
     hasLockedPalette || (hasRefColor && !useExplicitSemantic) ? undefined : inferredSemantic;
   const baseColors = pal?.colors?.length
     ? pal.colors
-    : useExplicitSemantic
-      ? inferredSemantic.colors
-      : colorAsset?.analyzedColors?.length
-        ? colorAsset.analyzedColors
+    : dnaColors?.length
+      ? dnaColors
+      : useExplicitSemantic
+        ? inferredSemantic.colors
+        : colorAsset?.analyzedColors?.length
+          ? colorAsset.analyzedColors
         : inferredSemantic.colors;
   const accent =
     pal?.lockColor ||
@@ -386,11 +439,23 @@ export function collectExploreInputs(
     return { ok: false, error: "请先输入探索要求或连接有效素材" };
   }
 
-  const resolvedMode = briefPacket.mode;
-  const isVisual = briefPacket.isVisual;
-  const { main, scope, visualInstruction: instruction, requiresSource } = briefPacket;
+  const model3dNode = upstream.find((n) => n.kind === "model3d" && n.image);
+  const hasExplicitPosterBrief = Boolean(
+    Object.values(briefPacket.lockedFacts ?? {}).some((v) => v?.trim()) ||
+      /海报|排版|邀请函|宣传单|报名卡|活动卡|宣传页|封面排版|标题|副标题|文案|按钮|角标|\b(?:poster|flyer|slogan)\b/i.test(
+        [brief?.title, brief?.text, gen.note].filter(Boolean).join(" "),
+      ),
+  );
+  const resolvedMode =
+    model3dNode && !hasExplicitPosterBrief ? "visual" : briefPacket.mode;
+  const isVisual = resolvedMode === "visual";
+  const { main, scope, requiresSource } = briefPacket;
+  const baseInstruction = briefPacket.visualInstruction;
+  const instruction = model3dNode
+    ? [buildModel3dRenderDirective(model3dNode.model3d), baseInstruction].filter(Boolean).join("\n")
+    : baseInstruction;
   const img = isVisual
-    ? (main?.image ?? main?.artwork?.image)
+    ? (main?.image ?? main?.artwork?.image ?? model3dNode?.image)
     : sourceImage(upstream, gen.upstreamDirectionLabel);
   if (isVisual && requiresSource && !img) {
     return {
@@ -406,6 +471,7 @@ export function collectExploreInputs(
   const uniqueMoodTags = [...new Set([...(style?.tags || []), ...moods])].slice(0, 6);
 
   const borrowSummaryParts: string[] = [];
+  if (model3dNode) borrowSummaryParts.push(`3D:${model3dNode.model3d?.fileName || model3dNode.name || "白模视角"}`);
   if (pal) borrowSummaryParts.push(`配色:${pal.name || "自定"}`);
   else if (colorAsset) borrowSummaryParts.push(`借色:${colorAsset.name || "参考图"}`);
   if (compAsset) borrowSummaryParts.push(`借构图:${compAsset.name || "参考图"}`);
@@ -436,6 +502,7 @@ export function collectExploreInputs(
       scope,
       instruction,
       requiresSource,
+      isModel3dSource: Boolean(model3dNode),
       img,
       count,
       locked,
@@ -612,6 +679,8 @@ export async function renderAndInspectImagesStage(params: {
     moodTags: uniqueMoodTags,
     styleDna: activeStyleDna,
     multiImageSupported: client.supportsMultiImageInput(aiConfig),
+    isModel3dSource: inputs.isModel3dSource,
+    mainAssetNode: inputs.main,
   });
 
   const imgResults = await client.generateImages(
@@ -620,12 +689,13 @@ export async function renderAndInspectImagesStage(params: {
         instruction,
         i,
         styles[i],
-        (gen.directions?.find((d) => d.label === "ABCD"[i])?.version ?? 0) + 1,
+        (gen.directions?.find((d) => d.label === directionLabel(i))?.version ?? 0) + 1,
         {
           dimension: gen.exploreDimension,
           divergence: gen.divergence,
           scope,
           paletteLocked: Boolean(job.designIr.palette?.explicitOverride),
+          isModel3dSource: inputs.isModel3dSource,
         },
       );
       return imageInstruction(request, scope, !!img, i, job.styleContext);
@@ -709,7 +779,7 @@ export async function renderAndInspectImagesStage(params: {
   const imageErrors: (string | undefined)[] = [];
   imgResults.forEach((result, i) => {
     sizes[i] = result.size;
-    if (!result.data) imageErrors[i] = `${"ABCD"[i]} · ${result.error || "未返回图片"}`;
+    if (!result.data) imageErrors[i] = `${directionLabel(i)} · ${result.error || "未返回图片"}`;
   });
 
   let aiError: string | undefined;
@@ -746,6 +816,7 @@ export function buildExploreDirections(params: {
   sizes: ([number, number] | undefined)[];
   reports: (QualityReport | undefined)[];
   imageErrors: (string | undefined)[];
+  smartCompositions?: Array<SmartCompositionAnalysis | null>;
   aiError?: string;
   latencyMs: number;
 }) {
@@ -762,6 +833,7 @@ export function buildExploreDirections(params: {
     sizes,
     reports,
     imageErrors,
+    smartCompositions,
     aiError,
     latencyMs,
   } = params;
@@ -877,7 +949,7 @@ export function buildExploreDirections(params: {
       iconColorIntent && !usedImageGen ? iconHueSteps[i % iconHueSteps.length] : undefined;
     const th = themeSets[i % themeSets.length]!;
     const aiImg = generatedImages[i];
-    const previous = gen.directions?.find((d) => d.label === "ABCD"[i]);
+    const previous = gen.directions?.find((d) => d.label === directionLabel(i));
     if (
       imageErrors[i] &&
       previous?.artwork.mode === resolvedMode &&
@@ -922,16 +994,23 @@ export function buildExploreDirections(params: {
     const resolvedPersonality = !isVisual && !isColorOnlyExplore
       ? personalityCycle[i % personalityCycle.length]
       : undefined;
+    const smartComp = smartCompositions?.[i] ?? null;
+    const assetCrop = !isVisual && finalImg && !aiImg ? main?.analyzedCrop : undefined;
+    const assetQuietZone = !isVisual && finalImg && !aiImg ? main?.analyzedQuietZone : undefined;
     const resolvedCrop = !isVisual && !isColorOnlyExplore
-      ? cropCycle[i % cropCycle.length]
+      ? smartComp?.recommendedCrop ?? assetCrop ?? cropCycle[i % cropCycle.length]
+      : undefined;
+    const resolvedTextZone = !isVisual && finalImg
+      ? smartComp?.quietZone ?? assetQuietZone
       : undefined;
     const rawArtwork: ArtworkSpec = {
       mode: resolvedMode,
       visualTreatment: treat,
       visualTarget: effectiveTarget,
-      nativeSize: sizes[i],
+      nativeSize: isVisual ? sizes[i] : undefined,
       quality: reports[i],
-      isAiGeneratedImage: Boolean(aiImg),
+      // In poster mode, keep isAiGeneratedImage=false so AI hero photography stays 100% vector-editable!
+      isAiGeneratedImage: isVisual ? Boolean(aiImg) : false,
       iconColorMode: aiImg ? undefined : iconColorMode,
       iconTint: !aiImg && iconColorMode ? wantedIconHex || accent : undefined,
       iconHueRotate: aiImg ? undefined : iconHueRotate,
@@ -941,6 +1020,7 @@ export function buildExploreDirections(params: {
       typography: resolvedTypography,
       fontPersonality: resolvedPersonality,
       imageCrop: resolvedCrop,
+      textZone: resolvedTextZone,
       ratio: isVisual ? gen.ratio || main?.analyzedRatio || compAsset?.analyzedRatio || "1:1" : ratio,
       bg: isVisual && effectiveTarget === "subject" ? "#161615" : th.bg,
       fg: th.fg,
@@ -980,7 +1060,7 @@ export function buildExploreDirections(params: {
         posterThemes: !isVisual && semanticPalette?.priority === "explicit" ? themeSets : undefined,
       },
       id: `exp-${nodeId}-${i}-${Date.now()}`,
-      label: "ABCD"[i] || "A",
+      label: directionLabel(i),
       version: (previous?.version ?? (previous ? 1 : 0)) + 1,
       concept:
         ((isVisual || !ai?.layout || ai.layout === layKey) ? ai?.concept : undefined) || info.name,

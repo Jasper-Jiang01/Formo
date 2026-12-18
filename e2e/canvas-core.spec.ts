@@ -55,30 +55,37 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("4. 首页切换「森林剪纸 + 票面分栏」点击试一次混搭后带入画布", async ({ page }) => {
+  test("4. 首页三大交互入口（拆解基因 / 产品摄影棚）均可正常带入画布且滑杆不跳值", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.getByRole("button", { name: /A1 · 落日橘海/ }).click();
-    await expect(page.getByRole("button", { name: /A2 · 森林剪纸/ })).toBeVisible();
-    await page.getByRole("button", { name: /B1 · 居中展演/ }).click();
-    await expect(page.getByRole("button", { name: /B2 · 票面分栏/ })).toBeVisible();
 
-    await page.getByRole("button", { name: "试一次混搭" }).click();
-    await expect(page.getByRole("heading", { name: /挑出你喜欢的配色和版式/ })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByText(/演示项目副本.*纸上春天/)).toBeVisible();
-    await page.getByRole("button", { name: /生成组合稿/ }).click();
-    await expect(page.getByRole("heading", { name: "你的组合稿 D 已生成" })).toBeVisible({
-      timeout: 10_000,
-    });
-    await page.getByRole("button", { name: "继续编辑" }).click();
+    // Tab 1: 拆解一张设计 -> 带这组基因进画布
+    await expect(page.getByRole("tab", { name: /拆解一张设计/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.getByRole("button", { name: "带这组基因进画布" }).click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(/纸上春天/).first()).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/混搭 ·/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".react-flow__node-palette").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".react-flow__node-style").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".react-flow__node-brief").first()).toBeVisible({ timeout: 10_000 });
+
+    // Return home -> Tab 3: 搭建产品摄影棚 -> 滑杆步进不跳值 -> 开棚拍进画布
+    await page.getByRole("button", { name: /工作台/ }).first().click();
+    await page.getByRole("tab", { name: /搭建产品摄影棚/ }).click();
+    await page.getByRole("button", { name: /平视正拍/ }).click();
+    const slider = page.getByLabel("旋转产品白模机位角度");
+    await slider.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveValue("18");
+
+    await page.getByRole("button", { name: "用这套机位布光开棚拍" }).click();
+    await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".react-flow__node-asset").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".react-flow__node-generate").first()).toBeVisible({ timeout: 10_000 });
     expect(pageErrors).toEqual([]);
   });
 

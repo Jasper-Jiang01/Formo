@@ -8,6 +8,7 @@ import {
 } from "../../src/core/paletteTools.ts";
 
 export type HarnessMode = "visual" | "poster";
+export type HarnessStrategy = "product_swap" | "visual_remix";
 export type EditTarget = "icon" | "background" | "full";
 export type LayoutKind = "hero" | "ticket" | "split" | "grid";
 
@@ -32,18 +33,15 @@ export interface CommittedDesignPlan {
 
 export interface DesignToolRuntime {
   mode: HarnessMode;
+  strategy?: HarnessStrategy;
   lockedFacts: string[];
   allowedLayouts?: LayoutKind[];
   paletteColors?: string[];
+  lockedColorIndices?: number[];
   paletteOverride?: boolean;
   directionCount?: number;
   onCommit: (plan: CommittedDesignPlan) => void;
 }
-
-const AnalyzeIntentParams = Type.Object({
-  briefText: Type.String({ description: "用户的原始需求或修改指令" }),
-  hasReferenceImage: Type.Boolean({ description: "是否连接了上游参考图" }),
-});
 
 const GeneratePaletteParams = Type.Object({
   baseColors: Type.Array(Type.String(), {
@@ -92,8 +90,15 @@ const CommitPlanParams = Type.Object({
   directions: Type.Array(DirectionItemSchema, { minItems: 1, maxItems: 12 }),
 });
 
-function detectEditTarget(text: string): EditTarget {
+export function detectEditTarget(text: string): EditTarget {
   const lower = text.toLowerCase();
+  if (
+    /保留.*(?:主体|前景|产品|商品).*背景|(?:换掉?|替换|更换)背景|只换背景|商品替换|主体替换|product\s*swap|swap\s*subject|replace\s*(?:the\s*)?background/i.test(
+      lower,
+    )
+  ) {
+    return "background";
+  }
   const wantsIcon = /图标|icon|主体|logo|前景|符号/.test(lower);
   const wantsBg = /背景|底色|background|backdrop/.test(lower);
   if (wantsIcon && !wantsBg) return "icon";
@@ -102,40 +107,6 @@ function detectEditTarget(text: string): EditTarget {
 }
 
 export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] {
-  const analyzeIntentTool: AgentTool<typeof AnalyzeIntentParams> = {
-    name: "analyze_design_intent",
-    label: "解析设计意图",
-    description:
-      "分析用户需求中的修改范围（仅改图标/仅改背景/整体发散）、模式边界（纯视觉禁止叠加海报文案）及锁定事实。",
-    parameters: AnalyzeIntentParams,
-    async execute(_toolCallId, params: Static<typeof AnalyzeIntentParams>) {
-      const editTarget = detectEditTarget(params.briefText);
-      const result = {
-        mode: runtime.mode,
-        editTarget,
-        forbidTextOverlay: runtime.mode === "visual",
-        lockedFacts: runtime.mode === "poster" ? runtime.lockedFacts : [],
-        allowedLayouts: runtime.allowedLayouts?.length ? runtime.allowedLayouts : undefined,
-        paletteOverride: Boolean(runtime.paletteOverride),
-        lockedPalette:
-          runtime.paletteOverride && runtime.paletteColors?.length
-            ? runtime.paletteColors
-            : undefined,
-        hasReferenceImage: params.hasReferenceImage,
-        guidance:
-          runtime.mode === "visual"
-            ? editTarget === "icon"
-              ? "纯视觉模式且仅修改图标主体颜色/质感，必须保持背景中性克制，严禁叠加标题/副标题/按钮文案。"
-              : "纯视觉模式，专注构图、材质、光影与色彩变化，严禁叠加任何海报文案。"
-            : "版式海报模式，必须完整保留锁定事实文案，并保证文字与背景对比度 >= 4.5:1。",
-      };
-      return {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        details: result,
-      };
-    },
-  };
-
   const generatePaletteTool: AgentTool<typeof GeneratePaletteParams> = {
     name: "generate_palette_options",
     label: "生成候选色板",
@@ -152,7 +123,7 @@ export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] 
       const lockedColors = (params.lockedIndices ?? [])
         .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < validColors.length)
         .map((idx) => validColors[idx]!);
-      const count = Math.min(3, Math.max(1, Math.round(params.count ?? 3)));
+      const count = Math.min(4, Math.max(1, Math.round(params.count ?? 3)));
       const branches = generatePaletteBranches(
         validColors,
         lockedColors,
@@ -245,6 +216,112 @@ export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] 
         }
         return base;
       });
+      const violations: string[] = [];
+
+      if (runtime.directionCount && sanitized.length !== runtime.directionCount) {
+        violations.push(
+          `方向数量不符：要求恰好 ${runtime.directionCount} 个方向，实际提交了 ${sanitized.length} 个。`,
+        );
+      }
+
+      if (sanitized.length > 1) {
+        const seenConcepts = new Set<string>();
+        const duplicates: string[] = [];
+        for (const d of sanitized) {
+          const key = d.concept.toLowerCase().replace(/\s+/g, "");
+          if (seenConcepts.has(key)) {
+            duplicates.push(d.concept);
+          } else {
+            seenConcepts.add(key);
+          }
+        }
+        if (duplicates.length) {
+          violations.push(
+            `存在重复的方向概念名（${duplicates.join("、")}），请为每个方向提供明显差异化的概念与视觉策略。`,
+          );
+        }
+      }
+
+      if (runtime.lockedColorIndices?.length && runtime.paletteColors?.length) {
+        const requiredLockedHexes = [
+          ...new Set(
+            runtime.lockedColorIndices
+              .filter(
+                (i) => Number.isInteger(i) && i >= 0 && i < runtime.paletteColors!.length,
+              )
+              .map((i) => normalizeHex(runtime.paletteColors![i]!))
+              .filter((c): c is string => Boolean(c)),
+          ),
+        ];
+        if (requiredLockedHexes.length) {
+          sanitized.forEach((d, idx) => {
+            const upperSet = new Set(d.palette.map((c) => c.toUpperCase()));
+            const missingHexes = requiredLockedHexes.filter(
+              (hex) => !upperSet.has(hex.toUpperCase()),
+            );
+            if (missingHexes.length) {
+              violations.push(
+                `方向 ${idx + 1}「${d.concept}」遗漏了用户锁定的品牌色（${missingHexes.join("、")}），必须在 palette 中原样保留。`,
+              );
+            }
+          });
+        }
+      }
+
+      if (runtime.strategy === "product_swap") {
+        const forbiddenProductEditRe =
+          /(?:recolor|repaint|change\s+color\s+of).*(?:bottle|product|packaging)|(?:add|paint|invent).*(?:brand\s*label|fictional\s*label|logo)|虚构.*标签|添加.*品牌标签|重绘产品颜色/i;
+        sanitized.forEach((d, idx) => {
+          if (d.editTarget === "icon") {
+            violations.push(
+              `方向 ${idx + 1}「${d.concept}」处于商品替换保护模式，editTarget 不得设为 icon（禁止重绘商品主体），请改为 background。`,
+            );
+          }
+          if (forbiddenProductEditRe.test(d.prompt)) {
+            violations.push(
+              `方向 ${idx + 1}「${d.concept}」的 prompt 违反商品替换保护约束（禁止重绘产品颜色或虚构品牌标签），请仅重绘背景与接触阴影。`,
+            );
+          }
+        });
+      }
+
+      if (runtime.mode === "poster") {
+        const requiredFacts = runtime.lockedFacts.map((f) => f.trim()).filter(Boolean);
+        sanitized.forEach((d, idx) => {
+          if (requiredFacts.length) {
+            const copy = [d.title, d.sub, d.cta, d.badge]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase();
+            const missing = requiredFacts.filter((f) => !copy.includes(f.toLowerCase()));
+            if (missing.length) {
+              violations.push(
+                `方向 ${idx + 1}「${d.concept}」缺少锁定事实文案（${missing.join("、")}），必须完整写入 title/sub/cta/badge。`,
+              );
+            }
+          }
+
+          if (!runtime.paletteOverride && d.palette.length >= 2) {
+            const bg = d.palette[0]!;
+            const bestRatio = Math.max(
+              ...d.palette.slice(1).map((fg) => getContrastRatio(fg, bg)),
+            );
+            if (bestRatio < 4.5) {
+              const safeFg = isLightHex(bg) ? "#111111" : "#F8FAFC";
+              violations.push(
+                `方向 ${idx + 1}「${d.concept}」色板对比度不足（背景 ${bg} 与文字/前景色最高仅 ${bestRatio.toFixed(2)}:1，低于 WCAG AA 4.5:1），请加入高对比色（如 ${safeFg}）。`,
+              );
+            }
+          }
+        });
+      }
+
+      if (violations.length) {
+        throw new Error(
+          `提交校验未通过，请修正以下问题后重新调用 commit_design_plan：\n- ${violations.join("\n- ")}`,
+        );
+      }
+
       const plan: CommittedDesignPlan = {
         summary: params.summary.trim(),
         mode: runtime.mode,
@@ -259,5 +336,5 @@ export function createDesignTools(runtime: DesignToolRuntime): AgentTool<any>[] 
     },
   };
 
-  return [analyzeIntentTool, generatePaletteTool, verifyContrastTool, commitPlanTool];
+  return [generatePaletteTool, verifyContrastTool, commitPlanTool];
 }

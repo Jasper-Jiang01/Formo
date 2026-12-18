@@ -35,8 +35,8 @@ const trajectoryStep = z.strictObject({
   directionCount: z.number().int().min(1).max(100).optional(),
   ratio: z.enum(["1:1", "3:4", "4:5", "16:9", "9:16"]).optional(),
   exploreDimension: z.enum(["smart", "composition", "palette", "texture", "style", "concept"]).optional(),
-  borrowedFrom: z.enum(["A", "B", "C", "D"]).optional(),
-  keptFrom: z.enum(["A", "B", "C", "D"]).optional(),
+  borrowedFrom: z.string().regex(/^[A-Z]{1,3}$/).optional(),
+  keptFrom: z.string().regex(/^[A-Z]{1,3}$/).optional(),
 });
 export type TrajectoryStep = z.infer<typeof trajectoryStep>;
 export const shareRecipe = z.strictObject({

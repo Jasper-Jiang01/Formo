@@ -62,6 +62,12 @@ npm run build       # vite build 生产构建必须成功
 - 画布状态与技法卡默认持久化至浏览器 **IndexedDB**（`src/core/persistence.ts`，自动降级 localStorage），确保刷新不丢稿。
 - 导出 `.altera.json` 配方必须经 `graph.ts` 的 `template()` 正白名单脱敏，**严禁序列化用户私人文案、原图、文件名或 API Key**。
 
+### 3.6 AI 工程防复发红线（Prompt / Schema / 节点全链路）
+- **宽进严出 + Token 冗余**：LLM/VLM 输出必须区分「硬约束」（锁定文案、版式白名单、全非法枚举 → 严拦截退点）与「软描述字段」（`moodTags`、`material`、`lighting` 等 → 在 `normalizeModelOutput` 统一归一化数组/字符串/脏值，严禁单个非关键字段漂移拖垮整包）；凡新增中文字段必须同步扩容 `max_tokens`（留 ≥2 倍冗余，如 6 维拆解 ≥600 tokens）。
+- **正则词边界铁律**：所有英文关键词正则一律加词边界 `\b...\b`（防 `UI` 误伤 `distinguishable`、`pose` 误伤 `compose`、`icon` 误伤 `silicon`），并在单测中维护反例回归断言。
+- **新节点 / 新模式 6 步全链路检查**：接入新输入节点或模式时必须一次性走通 ① 图连接（`graph.ts` / `nodeRegistry.ts`）→ ② 输入收集（`explorationPipeline.ts` + `mixEngine.ts`）→ ③ 模式判定（`briefPacket.ts`）→ ④ 生图提示词（`imageTask.ts`）→ ⑤ 质检逻辑（`imageQuality.ts`）→ ⑥ 单槽重试（`explorationActions.ts`）。
+- **校验失败可观测**：`validatedContent` 的 schema 失配原因必须写入 `server/metrics.ts`（`schema:<field>:<code...>`），便于追踪高频模型漂移。
+
 ---
 
 ## 4. UI / UX Design Conventions (FLORA Warm Sand Aesthetic)

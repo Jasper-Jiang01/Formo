@@ -15,16 +15,23 @@ import { CONCEPT_INFO, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
 import { referencePlan } from "@core/references.ts";
 import { planLayouts } from "@core/directions.ts";
 import {
+  buildPosterHeroPrompt,
   isAmbiguousIntent,
   visualRequest,
   treatments,
   imageInstruction,
 } from "@core/imageTask.ts";
+import { analyzeImageComposition, type SmartCompositionAnalysis } from "@core/smartLayout.ts";
 import { classifyIntentWithPlatform } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import { compileBriefPacket } from "@core/briefPacket.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
+import {
+  buildEmptyScenePrompt,
+  compositeProductOnCanvas,
+  type ProductVerificationReport,
+} from "@core/productComposite.ts";
 import { inferSemanticPalette } from "@core/localSemantics.ts";
 import { compileDesignIR } from "@core/designIr.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
@@ -340,6 +347,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         const retryStyleHash = retryRefs.length
           ? client!.computeStyleSourceHash(retryRefs.map((r) => r.image))
           : "";
+        const isModel3dSource = upstream.some((n) => n.kind === "model3d" && n.image);
         const job = styleTransferJob({
           photos: retryPhotos,
           img,
@@ -353,6 +361,8 @@ export function createExplorationActions(context: ActionContext): Actions {
           moodTags: [...new Set([...(style?.tags || []), ...retryPlan.moods])].slice(0, 6),
           styleDna: style?.styleDna?.sourceHash === retryStyleHash ? style.styleDna : undefined,
           multiImageSupported: client!.supportsMultiImageInput(aiConfig),
+          isModel3dSource,
+          mainAssetNode: main,
         });
         const image = await client!.generateImageWithAi(
           imageInstruction(
@@ -360,6 +370,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               dimension: gen.exploreDimension,
               divergence: gen.divergence,
               scope,
+              isModel3dSource,
             }),
             scope,
             !!img,
@@ -675,6 +686,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       let generatedImages: Array<string | null> = Array.from({ length: count }, () => null);
       let imageErrors: (string | undefined)[] = [];
       let reports: (QualityReport | undefined)[] = [];
+      let smartCompositions: Array<SmartCompositionAnalysis | null> = [];
 
       if (isVisual && aiConfig.enabled && model && (aiDirs || skipVisualPlanner) && !aiError) {
         const renderRes = await renderAndInspectImagesStage({
@@ -705,6 +717,56 @@ export function createExplorationActions(context: ActionContext): Actions {
         imageErrors = renderRes.imageErrors;
         reports = renderRes.reports;
         aiError = renderRes.aiError;
+      } else if (!isVisual && aiConfig.enabled && !img && !aiError && client) {
+        // Bridge AI Hero Visual + Editable Poster Typography:
+        // When cloud image generation is available and no photo was uploaded, generate text-free AI hero
+        // visuals and compose crisp, editable poster typography on top using content-aware quiet-zone analysis.
+        const canGenPosterHero = Boolean(
+          aiConfig.platform?.routes.generate || (!aiConfig.platform && aiConfig.textImageModel?.trim()),
+        );
+        if (canGenPosterHero) {
+          setRunStatus(`正在生成 ${count} 张 AI 海报主视觉并智能排版…`);
+          const assignedLayouts = planLayouts(inputs.layoutSequence, count, aiDirs);
+          const heroPrompts = Array.from({ length: count }, (_, i) =>
+            buildPosterHeroPrompt({
+              title: inputs.title,
+              sub: inputs.sub,
+              idea: aiDirs?.[i]?.idea || inputs.idea,
+              concept: aiDirs?.[i]?.concept,
+              paletteName: inputs.pal?.name || inputs.semanticPalette?.name,
+              paletteColors: inputs.baseColors,
+              moodTags: inputs.uniqueMoodTags,
+              layout: assignedLayouts[i] ?? "hero",
+              variantIndex: i,
+            }),
+          );
+          try {
+            const heroResults = await client.generateImages(heroPrompts, aiConfig, undefined, signal, {
+              requireSource: false,
+              ratio: inputs.ratio,
+              frame: "crop",
+              onImageReady: (index, res) => {
+                if (!signal.aborted && res.data) setStreamingImage(nodeId, index, res.data);
+              },
+            });
+            if (signal.aborted) return;
+            generatedImages = heroResults.map((r) => r.data);
+          } catch {
+            // Gracefully fall back to procedural poster motifs if hero visual generation fails.
+            generatedImages = Array.from({ length: count }, () => null);
+          }
+        }
+      }
+
+      // Content-aware smart layout & crop analysis for poster mode (both uploaded photos & AI hero visuals)
+      if (!isVisual && typeof document !== "undefined") {
+        const posterImgs = Array.from({ length: count }, (_, i) => generatedImages[i] || img || null);
+        if (posterImgs.some(Boolean)) {
+          smartCompositions = await Promise.all(
+            posterImgs.map((src) => (src ? analyzeImageComposition(src) : Promise.resolve(null))),
+          );
+          if (signal.aborted) return;
+        }
       }
 
       // Stage 6: Build directions & commit version
@@ -722,6 +784,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         sizes,
         reports,
         imageErrors,
+        smartCompositions,
         aiError,
         latencyMs,
       });
@@ -798,20 +861,50 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (mix.disabled) return notify("请先启用该混搭节点");
 
       const candidates = collectMixCandidates(nodes, edges, nodeId);
-      const spec = buildMixGenerationSpec(candidates, mix.mixPicks, mix.note);
+      const spec = buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
+        explicitProtectionMode: mix.productProtectionMode,
+        explicitSubjectProtection: mix.subjectProtection,
+        geneBindings: mix.geneBindings,
+      });
       if (!spec.fallbackArtwork && !spec.sourceImage) {
         return notify("请先连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点");
       }
       trackEvent("mix_start", { meta: { cloud: Boolean(base.enabled) } });
 
+      const primaryProductNode = nodes.find(
+        (n) =>
+          !n.disabled &&
+          n.kind === "asset" &&
+          (n.role === "作为主图" || n.role === "已有原稿") &&
+          candidates.some((c) => c.nodeId === n.id),
+      );
+      const confirmedCutout =
+        spec.productPolicy.executionMethod === "local_composite" &&
+        primaryProductNode?.productMask?.confirmed &&
+        primaryProductNode.productMask.foregroundCutout
+          ? primaryProductNode.productMask.foregroundCutout
+          : undefined;
+      const useLocalComposite = Boolean(confirmedCutout);
+
       const signal = begin(nodeId);
-      const photos = [
-        ...(spec.sourceImage ? [{ image: spec.sourceImage, scope: "混搭构图主图", required: true }] : []),
-        ...spec.styleImages,
-      ];
+      const photos = useLocalComposite
+        ? [...spec.styleImages]
+        : [
+            ...(spec.sourceImage
+              ? [{ image: spec.sourceImage, scope: "混搭构图主图", required: true }]
+              : []),
+            ...spec.styleImages,
+          ];
       let run;
       try {
-        run = canvasRequest(base, photos, true, spec.sourceImage, false, 1);
+        run = canvasRequest(
+          base,
+          photos,
+          true,
+          useLocalComposite ? undefined : spec.sourceImage,
+          false,
+          1,
+        );
       } catch (e) {
         return failRun(nodeId, (e as Error).message);
       }
@@ -890,18 +983,24 @@ export function createExplorationActions(context: ActionContext): Actions {
         ? spec
         : buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
             multiImageSupported: false,
+            explicitProtectionMode: mix.productProtectionMode,
+            explicitSubjectProtection: mix.subjectProtection,
+            geneBindings: mix.geneBindings,
           });
       const styleRefs = multiImageSupported
-        ? approvedPhotos.filter((p) => p.image !== spec.sourceImage)
+        ? approvedPhotos.filter((p) => useLocalComposite || p.image !== spec.sourceImage)
         : [];
+      const promptToSend = useLocalComposite
+        ? buildEmptyScenePrompt(finalSpec.prompt)
+        : finalSpec.prompt;
       const imageRes = await client.generateImageWithAi(
-        finalSpec.prompt,
+        promptToSend,
         aiConfig,
-        spec.sourceImage,
+        useLocalComposite ? undefined : spec.sourceImage,
         signal,
         {
           ratio: spec.ratio,
-          frame: spec.sourceImage ? "original" : "crop",
+          frame: !useLocalComposite && spec.sourceImage ? "original" : "crop",
           styleImages: styleRefs,
           intent: "page_style",
         },
@@ -909,6 +1008,16 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (signal.aborted) return;
       if (!imageRes.data) {
         return failRun(nodeId, imageRes.error || "混搭融合生图失败，请重试");
+      }
+
+      let finalImage = imageRes.data;
+      let finalSize = imageRes.size;
+      let productVerification: ProductVerificationReport | undefined;
+      if (useLocalComposite && confirmedCutout && typeof document !== "undefined") {
+        const composited = await compositeProductOnCanvas(imageRes.data, confirmedCutout);
+        finalImage = composited.dataUrl;
+        finalSize = [composited.width, composited.height];
+        productVerification = composited.report;
       }
 
       const latencyMs = Math.round(performance.now() - t0);
@@ -927,9 +1036,10 @@ export function createExplorationActions(context: ActionContext): Actions {
       };
       const fusedArtwork = {
         ...baseArt,
-        image: imageRes.data,
-        nativeSize: imageRes.size,
+        image: finalImage,
+        nativeSize: finalSize,
         isAiGeneratedImage: true,
+        productVerification,
         iconColorMode: undefined,
         iconTint: undefined,
       };

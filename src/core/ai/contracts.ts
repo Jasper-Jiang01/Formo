@@ -42,9 +42,18 @@ export const moodVocabulary = [
 ] as const;
 export const layoutVocabulary = ["大图沉浸", "票面分区", "杂志分栏", "模块网格"] as const;
 export const analysisResult = z.object({
-  paletteName: z.string().trim().min(1).max(10),
+  paletteName: z.string().trim().min(1).max(16),
   layouts: z.array(z.enum(layoutVocabulary)).min(1).max(2),
   moodTags: z.array(z.enum(moodVocabulary)).min(1).max(4),
+  focalPoint: z.string().trim().max(24).optional(),
+  whitespace: z.string().trim().max(20).optional(),
+  layoutSummary: z.string().trim().max(48).optional(),
+  subjectLabel: z.string().trim().max(28).optional(),
+  backgroundDesc: z.string().trim().max(32).optional(),
+  typographyStyle: z.string().trim().max(28).optional(),
+  typographyHierarchy: z.string().trim().max(32).optional(),
+  lighting: z.string().trim().max(28).optional(),
+  material: z.string().trim().max(28).optional(),
 });
 
 export const styleDnaResult = z.object({

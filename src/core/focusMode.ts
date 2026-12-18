@@ -167,11 +167,12 @@ function deriveContrastTriplet(colors: string[], fallbackBg: string, fallbackAcc
  * Pure TypeScript, zero network dependency, deterministic & < 20ms.
  */
 export function generateFocusDirections(input: FocusBriefInput): FocusDirectionCard[] {
-  const title = input.title.trim() || "夏日柠檬气泡水 · 第二杯半价";
-  const sub = input.sub.trim() || "限时 7 天 · 买一送一 · 全城门店通用";
+  const title = input.title.trim();
+  const sub = input.sub.trim();
   const auxRaw = input.aux.trim();
-  const badge = auxRaw && auxRaw.length <= 14 ? auxRaw : "限时特惠";
-  const cta = auxRaw && auxRaw.length <= 10 ? auxRaw : "立即抢购";
+  // Never fabricate promotional copy when the user leaves secondary/aux fields blank.
+  const badge = auxRaw && auxRaw.length <= 14 ? auxRaw : "";
+  const cta = auxRaw && auxRaw.length <= 10 ? auxRaw : "";
   const combinedBrief = [title, sub, auxRaw, input.extraNote || ""].filter(Boolean).join(" · ");
 
   const preset =

@@ -1,5 +1,17 @@
-import type { ArtworkSpec, BorrowDimension, CanvasEdge, CanvasNode, DesignDecomposition } from "./types.ts";
-import { buildDecompositionPromptDirectives } from "./designDeconstruct.ts";
+import {
+  DNA_DIMENSION_META,
+  type ArtworkSpec,
+  type BorrowDimension,
+  type CanvasEdge,
+  type CanvasNode,
+  type DesignDecomposition,
+  type DnaDimension,
+} from "./types.ts";
+import {
+  buildDecompositionPromptDirectives,
+  buildDnaDimensionDirective,
+  buildLocalDecomposition,
+} from "./designDeconstruct.ts";
 import {
   buildFullLayerColors,
   enforceArtworkContrast,
@@ -12,14 +24,30 @@ import {
   describePalette,
   SWATCH_SCOPE,
 } from "./paletteSwatch.ts";
+import {
+  resolveProductPolicy,
+  type ProductProtectionMode,
+  type ResolvedProductPolicy,
+} from "./productProtection.ts";
+import {
+  resolveGeneBindings,
+  type GeneBinding,
+  type ResolvedGeneState,
+} from "./geneBindings.ts";
 export { describeHexColor } from "./paletteSwatch.ts";
+
+export type MixStrategy = "product_swap" | "visual_remix";
 
 export interface MixCandidate {
   key: string;
   nodeId: number;
-  kind: "generate" | "palette" | "asset" | "style" | "edit";
+  kind: "generate" | "palette" | "dna" | "asset" | "style" | "edit" | "model3d";
   label: string;
   shortLabel: string;
+  assetRole?: string;
+  subjectProtection?: boolean;
+  productProtectionMode?: ProductProtectionMode;
+  productMaskVersion?: string;
   artwork?: ArtworkSpec;
   bg?: string;
   fg?: string;
@@ -27,6 +55,8 @@ export interface MixCandidate {
   colors?: string[];
   moodTags?: string[];
   dimensions?: BorrowDimension[];
+  /** When connected via a typed Design DNA wire, restricts this candidate strictly to that single dimension. */
+  edgeDimension?: DnaDimension;
   decomposition?: DesignDecomposition;
   image?: string;
   extraImages?: string[];
@@ -45,6 +75,10 @@ export interface ResolvedMixPicks {
 }
 
 export interface MixGenerationSpec {
+  strategy: MixStrategy;
+  productPolicy: ResolvedProductPolicy;
+  geneState: ResolvedGeneState;
+  outboundManifest: string[];
   sourceImage?: string;
   styleImages: { image: string; scope: string; required: boolean }[];
   ratio: string;
@@ -133,14 +167,50 @@ export function collectMixCandidates(
         accent: src.lockColor || src.colors[2] || src.colors[0] || "#8B74FF",
         colors: src.colors,
       });
+    } else if (src.kind === "dna") {
+      const decomp = src.decomposition ?? buildLocalDecomposition(src);
+      const colors = src.colors?.length
+        ? src.colors
+        : src.analyzedColors?.length
+          ? src.analyzedColors
+          : decomp.palette.colors;
+      const bg = colors[0] || "#12162E";
+      const dim = edge.dimension;
+      const dimLabel = dim ? DNA_DIMENSION_META[dim].label : undefined;
+      result.push({
+        key: dim ? `dna:${src.id}:dna:${dim}` : `dna:${src.id}`,
+        nodeId: src.id,
+        kind: "dna",
+        label: dimLabel
+          ? `${dimLabel}基因 · ${src.name || decomp.palette.name || "设计基因"}`
+          : `基因 · ${src.name || decomp.palette.name || "Design DNA"}`,
+        shortLabel: src.name || decomp.palette.name || "Design DNA",
+        image: src.image,
+        bg,
+        fg: contrastInkFor(bg),
+        accent: src.lockColor || src.analyzedLock || decomp.palette.lockColor || colors[2] || "#8B74FF",
+        colors,
+        moodTags: src.tags?.length ? src.tags : src.analyzedMoodTags ?? decomp.texture.moodTags,
+        dimensions: src.dimensions,
+        edgeDimension: dim,
+        decomposition: decomp,
+      });
     } else if (src.kind === "asset" && src.image) {
       const bg = src.analyzedColors?.[0];
+      const dim = edge.dimension;
+      const dimLabel = dim ? DNA_DIMENSION_META[dim].label : undefined;
       result.push({
-        key: `asset:${src.id}`,
+        key: dim ? `asset:${src.id}:dna:${dim}` : `asset:${src.id}`,
         nodeId: src.id,
         kind: "asset",
-        label: `参考 · ${src.name || "参考图"}`,
+        label: dimLabel
+          ? `${dimLabel}基因 · ${src.name || "参考图"}`
+          : `参考 · ${src.name || "参考图"}`,
         shortLabel: src.name || "参考图",
+        assetRole: src.role,
+        subjectProtection: src.subjectProtection,
+        productProtectionMode: src.productProtectionMode,
+        productMaskVersion: src.productMaskVersion,
         artwork: assetVisualArtwork(src),
         image: src.image,
         bg,
@@ -149,7 +219,8 @@ export function collectMixCandidates(
         colors: src.analyzedColors,
         moodTags: src.analyzedMoodTags,
         dimensions: src.dimensions,
-        decomposition: src.decomposition,
+        edgeDimension: dim,
+        decomposition: dim ? (src.decomposition ?? buildLocalDecomposition(src)) : src.decomposition,
       });
     } else if (src.kind === "style") {
       const memberNodes = nodes.filter(
@@ -194,6 +265,17 @@ export function collectMixCandidates(
           moodTags,
         });
       }
+    } else if (src.kind === "model3d" && src.image) {
+      result.push({
+        key: `model3d:${src.id}`,
+        nodeId: src.id,
+        kind: "model3d",
+        label: `3D 白模 · ${src.model3d?.fileName || src.name || "白模"}`,
+        shortLabel: src.model3d?.fileName || src.name || "3D 白模",
+        assetRole: "作为主图",
+        artwork: assetVisualArtwork(src),
+        image: src.image,
+      });
     } else if (src.kind === "edit" && src.artwork) {
       result.push({
         key: `edit:${src.id}`,
@@ -234,7 +316,23 @@ function findLast<T>(items: T[], pred: (item: T) => boolean): T | undefined {
 export function mixPicksForNewSource(
   fromNode: CanvasNode,
   currentPicks?: CanvasNode["mixPicks"],
+  dimension?: DnaDimension,
 ): CanvasNode["mixPicks"] | null {
+  if ((fromNode.kind === "asset" || fromNode.kind === "dna") && dimension) {
+    const prefix = fromNode.kind === "dna" ? "dna" : "asset";
+    const key = `${prefix}:${fromNode.id}:dna:${dimension}`;
+    if (dimension === "palette") {
+      return { ...currentPicks, palette: key };
+    }
+    if (dimension === "composition") {
+      return { ...currentPicks, layout: key };
+    }
+    // lighting / material / typography / mood ride via typed edges without clobbering subject/layout/palette
+    return null;
+  }
+  if (fromNode.kind === "dna") {
+    return { ...currentPicks, palette: `dna:${fromNode.id}` };
+  }
   if (fromNode.kind === "palette") {
     return { ...currentPicks, palette: `pal:${fromNode.id}` };
   }
@@ -269,30 +367,43 @@ export function resolveMixPicks(
   candidates: MixCandidate[],
   picks?: CanvasNode["mixPicks"],
 ): ResolvedMixPicks {
-  const layoutPool = candidates.filter((c) => Boolean(c.artwork));
-  const palettePool = candidates.filter((c) => Boolean(c.colors?.length || c.bg || c.moodTags?.length));
-  const imagePool = candidates.filter((c) => Boolean(c.image));
+  // Typed DNA edges (e.g. lighting/palette/material) must never hijack the primary subject image slot.
+  const layoutPool = candidates.filter(
+    (c) => Boolean(c.artwork) && (!c.edgeDimension || c.edgeDimension === "composition"),
+  );
+  const palettePool = candidates.filter(
+    (c) =>
+      Boolean(c.colors?.length || c.bg || c.moodTags?.length) &&
+      (!c.edgeDimension || c.edgeDimension === "palette"),
+  );
+  const imagePool = candidates.filter((c) => Boolean(c.image) && !c.edgeDimension);
   const copyPool = candidates.filter(
-    (c) => c.artwork && c.artwork.mode !== "visual" && Boolean(c.title || c.sub || c.cta),
+    (c) =>
+      c.artwork &&
+      c.artwork.mode !== "visual" &&
+      !c.edgeDimension &&
+      Boolean(c.title || c.sub || c.cta),
   );
 
   const valid = (pool: MixCandidate[], key?: string) =>
     key && pool.some((c) => c.key === key) ? key : undefined;
 
-  // Prefer the most recently connected generate/edit artwork for layout; otherwise newest asset.
+  // Prefer the most recently connected generate/edit artwork for layout; otherwise explicit composition DNA or newest asset.
   const structuredLayouts = layoutPool.filter((c) => c.kind === "generate" || c.kind === "edit");
   const latestStructuredNodeId = structuredLayouts[structuredLayouts.length - 1]?.nodeId;
   const latestGroup = structuredLayouts.filter((c) => c.nodeId === latestStructuredNodeId);
+  const explicitCompositionDna = findLast(layoutPool, (c) => c.edgeDimension === "composition");
   const defaultLayout = (
-    latestGroup.length >= 2
+    explicitCompositionDna ??
+    (latestGroup.length >= 2
       ? latestGroup[1]
-      : latestGroup[0] ?? layoutPool[layoutPool.length - 1]
+      : latestGroup[0] ?? layoutPool[layoutPool.length - 1])
   )?.key;
   const layout = valid(layoutPool, picks?.layout) ?? defaultLayout;
 
-  // Prefer the most recently connected explicit palette, then style moodboard, then distinct direction.
+  // Prefer the most recently connected explicit palette (node or palette DNA wire), then style moodboard, then distinct direction.
   const explicitPalette =
-    findLast(palettePool, (c) => c.kind === "palette") ??
+    findLast(palettePool, (c) => c.kind === "palette" || c.edgeDimension === "palette") ??
     findLast(palettePool, (c) => c.kind === "style");
   const distinctColor =
     findLast(palettePool, (c) => c.key !== layout) ?? palettePool[palettePool.length - 1];
@@ -414,15 +525,138 @@ export function composeMixedArtwork(
     }
   }
 
+  const dnaParts = candidates
+    .filter((c): c is MixCandidate & { edgeDimension: DnaDimension } => Boolean(c.edgeDimension))
+    .map((c) => `移植「${DNA_DIMENSION_META[c.edgeDimension].label}」`);
+
   return {
     artwork,
-    reason: parts.join(" · "),
+    reason: [...parts, ...dnaParts].join(" · "),
     resolved,
   };
 }
 
 export interface BuildMixSpecOptions {
   multiImageSupported?: boolean;
+  strategy?: MixStrategy;
+  explicitProtectionMode?: ProductProtectionMode;
+  explicitSubjectProtection?: boolean;
+  geneBindings?: GeneBinding[];
+}
+
+function candidatesToUpstreamStubs(candidates: MixCandidate[]): CanvasNode[] {
+  const byNodeId = new Map<number, CanvasNode>();
+  for (const c of candidates) {
+    if (byNodeId.has(c.nodeId)) continue;
+    byNodeId.set(c.nodeId, {
+      id: c.nodeId,
+      kind: c.kind,
+      x: 0,
+      y: 0,
+      width: 240,
+      name: c.shortLabel,
+      role: c.assetRole,
+      image: c.image,
+      colors: c.kind === "palette" ? c.colors : undefined,
+      lockColor: c.kind === "palette" ? c.accent : undefined,
+      analyzedColors: c.kind === "asset" || c.kind === "dna" ? c.colors : undefined,
+      analyzedLock: c.kind === "asset" || c.kind === "dna" ? c.accent : undefined,
+      analyzedMoodTags: c.kind === "asset" || c.kind === "dna" ? c.moodTags : undefined,
+      tags: c.kind === "style" ? c.moodTags : undefined,
+      dimensions: c.dimensions,
+      decomposition: c.decomposition,
+      artwork: c.artwork,
+      subjectProtection: c.subjectProtection,
+      productProtectionMode: c.productProtectionMode,
+      productMaskVersion: c.productMaskVersion,
+    });
+  }
+  return [...byNodeId.values()];
+}
+
+export function resolveMixGeneState(
+  candidates: MixCandidate[],
+  geneBindings: GeneBinding[] | undefined,
+  protectProduct: boolean,
+): ResolvedGeneState {
+  return resolveGeneBindings(geneBindings, candidatesToUpstreamStubs(candidates), {
+    protectProduct,
+  });
+}
+
+function findPrimaryProductCandidates(candidates: MixCandidate[]): MixCandidate[] {
+  const seenNodes = new Set<number>();
+  const primaries: MixCandidate[] = [];
+  for (const c of candidates) {
+    if (
+      c.kind === "asset" &&
+      (c.assetRole === "作为主图" || c.assetRole === "已有原稿") &&
+      c.image &&
+      !seenNodes.has(c.nodeId)
+    ) {
+      seenNodes.add(c.nodeId);
+      primaries.push(c);
+    }
+  }
+  return primaries;
+}
+
+export function resolveMixProductPolicy(
+  candidates: MixCandidate[],
+  resolved: ResolvedMixPicks,
+  note?: string,
+  options?: Pick<BuildMixSpecOptions, "explicitProtectionMode" | "explicitSubjectProtection">,
+): ResolvedProductPolicy {
+  const byKey = new Map(candidates.map((c) => [c.key, c]));
+  const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
+  const primaryAssets = findPrimaryProductCandidates(candidates);
+  const primaryAsset = primaryAssets[0];
+  const hasSceneReference = candidates.some(
+    (c) =>
+      c.kind === "asset" &&
+      c.assetRole === "只作参考" &&
+      (!c.dimensions?.length || !c.dimensions.includes("palette")),
+  );
+  const hasExplicitPaletteNode =
+    paletteSrc?.kind === "palette" || paletteSrc?.edgeDimension === "palette";
+
+  return resolveProductPolicy({
+    mainAsset: primaryAsset
+      ? {
+          id: primaryAsset.nodeId,
+          name: primaryAsset.shortLabel,
+          role: primaryAsset.assetRole,
+          image: primaryAsset.image,
+          subjectProtection: primaryAsset.subjectProtection,
+          productProtectionMode: primaryAsset.productProtectionMode,
+          productMaskVersion: primaryAsset.productMaskVersion,
+        }
+      : undefined,
+    explicitMode: options?.explicitProtectionMode,
+    explicitSubjectProtection: options?.explicitSubjectProtection,
+    task: "mix",
+    instruction: note,
+    hasSceneReference,
+    hasExplicitPaletteNode,
+    hasMultiplePrimaryAssets: primaryAssets.length > 1,
+  });
+}
+
+/**
+ * Classifies a mix operation into two distinct generation strategies:
+ * - "product_swap": protects product identity, packaging, blank/existing labels,
+ *   logos, and original product colors; redraws only the background scene and contact shadows.
+ * - "visual_remix": allows redesigning product materials, finishes, and overall color grading.
+ */
+export function resolveMixStrategy(
+  candidates: MixCandidate[],
+  resolved: ResolvedMixPicks,
+  note?: string,
+  explicitStrategy?: MixStrategy,
+  options?: Pick<BuildMixSpecOptions, "explicitProtectionMode" | "explicitSubjectProtection">,
+): MixStrategy {
+  if (explicitStrategy) return explicitStrategy;
+  return resolveMixProductPolicy(candidates, resolved, note, options).mixStrategy;
 }
 
 export function buildMixGenerationSpec(
@@ -436,22 +670,56 @@ export function buildMixGenerationSpec(
   const layoutSrc = resolved.layout ? byKey.get(resolved.layout) : undefined;
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
   const imageSrc = resolved.image ? byKey.get(resolved.image) : undefined;
+  const isModel3dSource = layoutSrc?.kind === "model3d" || imageSrc?.kind === "model3d";
+  const productPolicy = resolveMixProductPolicy(candidates, resolved, note, options);
+  const strategy = isModel3dSource ? "visual_remix" : (options?.strategy ?? productPolicy.mixStrategy);
+  const isProductSwap = !isModel3dSource && strategy === "product_swap";
+  const geneState = resolveMixGeneState(
+    candidates,
+    options?.geneBindings,
+    productPolicy.protectProductSubject,
+  );
 
-  const colors = paletteSrc?.colors?.length ? paletteSrc.colors : artwork?.colors ?? [];
-  const accent = paletteSrc?.accent || artwork?.accent;
+  const explicitPalGene =
+    geneState.entries.palette?.explicit &&
+    geneState.entries.palette.status !== "source_missing" &&
+    geneState.entries.palette.binding.key === "palette"
+      ? geneState.entries.palette.binding
+      : undefined;
+
+  const colors = explicitPalGene?.value.colors.length
+    ? explicitPalGene.value.colors
+    : paletteSrc?.colors?.length
+      ? paletteSrc.colors
+      : artwork?.colors ?? [];
+  const accent = explicitPalGene?.value.accent || paletteSrc?.accent || artwork?.accent;
   const colorDescriptions = describePalette(colors);
   const accentDesc = accent ? describeHexColor(accent) : undefined;
+  const explicitPaletteNode =
+    Boolean(explicitPalGene) ||
+    paletteSrc?.kind === "palette" ||
+    paletteSrc?.edgeDimension === "palette";
   const hasExplicitPaletteTransfer = Boolean(
-    paletteSrc && (paletteSrc.kind === "palette" || paletteSrc.key !== layoutSrc?.key) && colors.length > 0,
+    !isProductSwap &&
+      (explicitPalGene ||
+        (paletteSrc && (explicitPaletteNode || paletteSrc.key !== layoutSrc?.key))) &&
+      colors.length > 0,
+  );
+  const hasProtectedEnvPalette = Boolean(
+    isProductSwap && explicitPalGene && colors.length > 0,
   );
   const multiImageSupported = options?.multiImageSupported !== false;
   const swatch =
-    hasExplicitPaletteTransfer && multiImageSupported
+    (hasExplicitPaletteTransfer || hasProtectedEnvPalette) && multiImageSupported
       ? buildSwatchReference(colors, accent)
       : undefined;
   const maxNonSwatchRefs = swatch ? 2 : 3;
 
-  const sourceImage = imageSrc?.image || layoutSrc?.image;
+  // In product_swap mode, ALWAYS anchor Image 1 to the primary product asset being protected.
+  const primarySubjectAsset = isProductSwap
+    ? candidates.find((c) => c.kind === "asset" && c.assetRole === "作为主图" && c.image)
+    : undefined;
+  const sourceImage = primarySubjectAsset?.image || imageSrc?.image || layoutSrc?.image;
   const styleImages: { image: string; scope: string; required: boolean }[] = [];
   const seen = new Set<string>(sourceImage ? [sourceImage] : []);
 
@@ -461,17 +729,55 @@ export function buildMixGenerationSpec(
     styleImages.push({ image: img, scope, required: false });
   };
 
-  const explicitPaletteNode = paletteSrc?.kind === "palette";
-  if (paletteSrc && paletteSrc.key !== imageSrc?.key) {
-    pushStyleImg(paletteSrc.image, "配色与风格参考");
-    for (const extra of paletteSrc.extraImages ?? []) {
-      pushStyleImg(extra, "情绪板风格参考");
+  if (isProductSwap) {
+    // Pass scene/background reference assets as Image 2+ for environment & lighting transfer only.
+    for (const c of candidates) {
+      if (
+        c.kind === "asset" &&
+        c.image &&
+        c.image !== sourceImage &&
+        c.edgeDimension !== "palette" &&
+        c.edgeDimension !== "typography"
+      ) {
+        const scope =
+          c.edgeDimension === "lighting"
+            ? "光影参考"
+            : c.edgeDimension === "material"
+              ? "材质参考"
+              : c.edgeDimension === "composition"
+                ? "构图结构参考"
+                : "场景构图与布光参考";
+        pushStyleImg(c.image, scope);
+      }
     }
-  }
-  // When an explicit palette node is driving a recolor on an existing sourceImage,
-  // avoid sending a second full-color layout photo (which reinforces the old color cast).
-  if (layoutSrc && layoutSrc.key !== imageSrc?.key && !(explicitPaletteNode && sourceImage)) {
-    pushStyleImg(layoutSrc.image, "构图结构参考");
+    if (
+      layoutSrc &&
+      layoutSrc.image &&
+      layoutSrc.image !== sourceImage &&
+      layoutSrc.edgeDimension !== "palette"
+    ) {
+      pushStyleImg(layoutSrc.image, "场景构图与布光参考");
+    }
+  } else {
+    // Never send the full-color original photo for a palette-only DNA wire — its OKLab swatch card carries the hues cleanly.
+    if (paletteSrc && paletteSrc.key !== imageSrc?.key && paletteSrc.edgeDimension !== "palette") {
+      pushStyleImg(paletteSrc.image, "配色与风格参考");
+      for (const extra of paletteSrc.extraImages ?? []) {
+        pushStyleImg(extra, "情绪板风格参考");
+      }
+    }
+    // When an explicit palette node is driving a recolor on an existing sourceImage,
+    // avoid sending a second full-color layout photo (which reinforces the old color cast).
+    if (layoutSrc && layoutSrc.key !== imageSrc?.key && !(explicitPaletteNode && sourceImage)) {
+      pushStyleImg(layoutSrc.image, "构图结构参考");
+    }
+    // Push typed DNA visual references (lighting / material / mood) with strict single-dimension scopes
+    for (const c of candidates) {
+      if (c.kind === "asset" && c.edgeDimension && c.image && c.image !== sourceImage) {
+        if (c.edgeDimension === "lighting") pushStyleImg(c.image, "光影参考");
+        else if (c.edgeDimension === "material") pushStyleImg(c.image, "材质参考");
+      }
+    }
   }
   for (const c of candidates) {
     if (c.kind === "style") {
@@ -494,7 +800,27 @@ export function buildMixGenerationSpec(
   const isVisual = (artwork?.mode ?? "visual") === "visual";
 
   const segments: string[] = [];
-  if (sourceImage && hasExplicitPaletteTransfer) {
+  if (isModel3dSource && sourceImage) {
+    segments.push(
+      "CRITICAL — 3D CLAY-TO-RENDER MATERIALIZATION: Image 1 is ONLY an untextured grey/white 3D clay proxy mesh defining the exact 3D silhouette, proportions, and camera perspective. COMPLETELY REPLACE its raw white/grey clay surface and plain neutral viewport background with photorealistic physical materials, surface micro-texture, specular reflections, ambient occlusion, and grounded contact shadows inside a cohesive lit environment. NEVER leave the object as flat white clay and NEVER paste it as a cutout onto a reference photo.",
+    );
+  } else if (isProductSwap && sourceImage) {
+    segments.push(
+      "STRICT PRODUCT PRESERVATION & SCENE REPLACEMENT: Preserve the exact product from Image 1 pixel-faithfully — lock its original geometry, proportions, material finish, packaging, cap, logo, and original product colors (do NOT recolor, tint, or bleach the product's own hues).",
+    );
+    segments.push(
+      "CRITICAL LABEL & PACKAGING INTEGRITY: If the product in Image 1 has NO label or a blank unbranded surface, keep it 100% BLANK and UNBRANDED — NEVER invent, paint, or hallucinate any fictional brand label, logo, sticker, or text onto the product. If Image 1 already has a real label or logo, preserve it verbatim with zero distortion.",
+    );
+    segments.push(
+      "Prioritize redrawing ONLY the surrounding background environment, tabletop/pedestal surface, ambient scene lighting, realistic reflections, and physically grounded contact shadows around the product.",
+    );
+    if (hasProtectedEnvPalette) {
+      const envPaletteTitle = explicitPalGene?.value.name || explicitPalGene?.source.label || "selected palette";
+      segments.push(
+        `ENVIRONMENT PALETTE ONLY (${envPaletteTitle}): Apply ${colorDescriptions.join(", ")} ONLY to the background backdrop, tabletop surface, and ambient lighting. NEVER recolor or tint the protected product itself.${swatchImageIndex ? ` Follow the exact hues in swatch card Image ${swatchImageIndex} for the environment only.` : ""}`,
+      );
+    }
+  } else if (sourceImage && hasExplicitPaletteTransfer) {
     const paletteTitle = paletteSrc?.shortLabel || "custom palette";
     const leadTone = accentDesc || colorDescriptions[0] || accent || colors[0];
     segments.push(
@@ -510,11 +836,25 @@ export function buildMixGenerationSpec(
 
   if (multiImageSupported) {
     const indexedStyles = styleImages.map((ref, idx) => ({ ref, num: idx + 2 }));
+    const sceneRefs = indexedStyles.filter(({ ref }) => ref.scope === "场景构图与布光参考");
     const layoutRefs = indexedStyles.filter(({ ref }) => ref.scope === "构图结构参考");
+    const lightingRefs = indexedStyles.filter(({ ref }) => ref.scope === "光影参考");
+    const materialRefs = indexedStyles.filter(({ ref }) => ref.scope === "材质参考");
     const nonLayoutStyleRefs = indexedStyles.filter(
-      ({ ref }) => ref.scope !== SWATCH_SCOPE && ref.scope !== "构图结构参考",
+      ({ ref }) =>
+        ref.scope !== SWATCH_SCOPE &&
+        ref.scope !== "构图结构参考" &&
+        ref.scope !== "场景构图与布光参考" &&
+        ref.scope !== "光影参考" &&
+        ref.scope !== "材质参考",
     );
 
+    if (sceneRefs.length > 0) {
+      const nums = sceneRefs.map((s) => `Image ${s.num}`).join(", ");
+      segments.push(
+        `Use ${nums} ONLY as the target background environment, composition framing, surface pedestal, and studio lighting reference — DO NOT copy the original product from ${nums} and DO NOT alter the product pixels, packaging, or color from Image 1.`,
+      );
+    }
     if (layoutRefs.length > 0) {
       const nums = layoutRefs.map((s) => `Image ${s.num}`).join(", ");
       segments.push(
@@ -523,12 +863,28 @@ export function buildMixGenerationSpec(
           : `Follow the composition, framing, and spatial layout structure from ${nums}.`,
       );
     }
+    if (lightingRefs.length > 0) {
+      const nums = lightingRefs.map((s) => `Image ${s.num}`).join(", ");
+      segments.push(
+        `Use ${nums} STRICTLY for lighting direction, rim/key contrast, shadow falloff, and light temperature — DO NOT copy any objects, buildings, people, or backgrounds from ${nums}.`,
+      );
+    }
+    if (materialRefs.length > 0) {
+      const nums = materialRefs.map((s) => `Image ${s.num}`).join(", ");
+      segments.push(
+        `Use ${nums} STRICTLY for surface material finish, micro-texture, and specular reflectance — DO NOT copy the original subject geometry or unrelated objects from ${nums}.`,
+      );
+    }
     if (nonLayoutStyleRefs.length > 0) {
       const nums = nonLayoutStyleRefs.map((s) => `Image ${s.num}`).join(", ");
       segments.push(
-        paletteSrc?.kind === "palette"
-          ? `Adopt only the material texture, surface finish, and visual atmosphere from ${nums}, while strictly overriding all hues and lighting with the target palette below.`
-          : `Transfer the color harmony, lighting, material texture, and visual atmosphere from the additional reference image(s) (${nums}) seamlessly onto the primary subject/scene.`,
+        isModel3dSource
+          ? `Extract the color palette, physical material language, surface finish, specular reflections, and lighting atmosphere from ${nums} to FULLY RENDER both the 3D clay object's surface and a cohesive physically grounded environment with realistic contact shadows — NEVER paste the raw clay model as a cutout onto ${nums}'s original photo.`
+          : isProductSwap
+            ? `Apply visual atmosphere and ambient lighting cues from ${nums} ONLY to the background scene while keeping the product in Image 1 completely untouched.`
+            : paletteSrc?.kind === "palette"
+              ? `Adopt only the material texture, surface finish, and visual atmosphere from ${nums}, while strictly overriding all hues and lighting with the target palette below.`
+              : `Transfer the color harmony, lighting, material texture, and visual atmosphere from the additional reference image(s) (${nums}) seamlessly onto the primary subject/scene.`,
       );
     }
     if (swatchImageIndex !== undefined) {
@@ -538,32 +894,113 @@ export function buildMixGenerationSpec(
     }
   }
   if (colors.length > 0) {
-    segments.push(
-      `Dominant target color palette MUST be: ${colorDescriptions.join(", ")} (hex references: ${colors.slice(0, 5).join(", ")})${accentDesc ? `, led by ${accentDesc} (${accent}) as the hero accent color` : ""}. Completely replace any conflicting original color cast with this target palette.`,
-    );
+    if (isProductSwap) {
+      if (explicitPaletteNode) {
+        segments.push(
+          `Apply the target color palette (${colorDescriptions.join(", ")}; hex references: ${colors.slice(0, 5).join(", ")}) ONLY to the background backdrop, pedestal surface, and ambient lighting — keep the product's own original color, material, and packaging 100% untouched.`,
+        );
+      }
+    } else {
+      segments.push(
+        `Dominant target color palette MUST be: ${colorDescriptions.join(", ")} (hex references: ${colors.slice(0, 5).join(", ")})${accentDesc ? `, led by ${accentDesc} (${accent}) as the hero accent color` : ""}. Completely replace any conflicting original color cast with this target palette.`,
+      );
+    }
   }
   if (moodTags.length > 0) {
     segments.push(`Target visual mood and texture keywords: ${moodTags.join(", ")}.`);
   }
+  const hasExplicitLightingGene = Boolean(
+    geneState.entries.lighting?.explicit &&
+      geneState.entries.lighting.status !== "source_missing",
+  );
+  const hasExplicitCompositionGene = Boolean(
+    geneState.entries.composition?.explicit &&
+      geneState.entries.composition.status !== "source_missing",
+  );
   const decompDirectives: string[] = [];
   for (const c of candidates) {
-    if (c.kind === "asset" && c.decomposition) {
-      decompDirectives.push(
-        ...buildDecompositionPromptDirectives(c.decomposition, c.dimensions, { isVisual }),
-      );
+    if ((c.kind === "asset" || c.kind === "dna") && c.decomposition) {
+      if (c.edgeDimension) {
+        const single = buildDnaDimensionDirective(c.decomposition, c.edgeDimension, {
+          isVisual,
+          sourceLabel: c.shortLabel,
+        });
+        if (single) decompDirectives.push(single);
+      } else {
+        const baseDims: BorrowDimension[] = c.dimensions ?? [
+          "palette",
+          "composition",
+          "texture",
+          "mood",
+        ];
+        const filteredDims = baseDims.filter((d) => {
+          if (hasExplicitLightingGene && (d === "texture" || d === "mood")) return false;
+          if (hasExplicitCompositionGene && d === "composition") return false;
+          return true;
+        });
+        if (filteredDims.length > 0) {
+          decompDirectives.push(
+            ...buildDecompositionPromptDirectives(c.decomposition, filteredDims, { isVisual }),
+          );
+        }
+      }
     }
   }
   if (decompDirectives.length > 0) {
-    segments.push(...decompDirectives.slice(0, 4));
+    segments.push(...decompDirectives.slice(0, 6));
   }
   if (note?.trim()) {
     segments.push(`Additional user direction: ${note.trim()}.`);
   }
   if (isVisual) {
-    segments.push("Do not add any text, letters, numbers, labels, or watermarks.");
+    segments.push(
+      isProductSwap
+        ? "Do not add any fictional brand labels, stickers, text, letters, numbers, or watermarks onto the product or background."
+        : "Do not add any text, letters, numbers, fictional brand labels, or watermarks.",
+    );
   }
 
+  const explicitLightGene =
+    geneState.entries.lighting?.explicit &&
+    geneState.entries.lighting.status !== "source_missing" &&
+    geneState.entries.lighting.binding.key === "lighting"
+      ? geneState.entries.lighting.binding
+      : undefined;
+  if (explicitLightGene) {
+    const scopeHint =
+      explicitLightGene.scope === "background"
+        ? "Apply strictly to scene lighting and cast shadows; do NOT alter the product's own material or surface texture."
+        : "Apply lighting direction and mood without implicitly substituting surface material.";
+    segments.push(`[LIGHTING ONLY]: ${explicitLightGene.value.description}. ${scopeHint}`);
+  }
+
+  const explicitCompGene =
+    geneState.entries.composition?.explicit &&
+    geneState.entries.composition.status !== "source_missing" &&
+    geneState.entries.composition.binding.key === "composition"
+      ? geneState.entries.composition.binding
+      : undefined;
+  if (explicitCompGene) {
+    const parts = [
+      explicitCompGene.value.skeleton ? `skeleton=${explicitCompGene.value.skeleton}` : "",
+      explicitCompGene.value.focalPoint ? `focal=${explicitCompGene.value.focalPoint}` : "",
+      explicitCompGene.value.whitespace ? `whitespace=${explicitCompGene.value.whitespace}` : "",
+    ].filter(Boolean);
+    if (parts.length) {
+      segments.push(`[COMPOSITION REFERENCE]: ${parts.join(", ")}.`);
+    }
+  }
+
+  const outboundManifest = [
+    ...productPolicy.outboundSummary,
+    ...geneState.outboundManifest,
+  ];
+
   return {
+    strategy,
+    productPolicy,
+    geneState,
+    outboundManifest,
     sourceImage,
     styleImages: multiImageSupported ? styleImages : [],
     ratio: artwork?.ratio || "1:1",
@@ -571,7 +1008,7 @@ export function buildMixGenerationSpec(
     prompt: segments.join(" "),
     reason,
     resolved,
-    inputSignature: computeMixInputSignature(candidates, resolved, note),
+    inputSignature: computeMixInputSignature(candidates, resolved, note, options),
     fallbackArtwork: artwork,
   };
 }
@@ -580,12 +1017,23 @@ export function computeMixInputSignature(
   candidates: MixCandidate[],
   resolved: ResolvedMixPicks,
   note?: string,
+  options?: Pick<
+    BuildMixSpecOptions,
+    "explicitProtectionMode" | "explicitSubjectProtection" | "geneBindings"
+  >,
 ): string {
   const byKey = new Map(candidates.map((c) => [c.key, c]));
   const layoutSrc = resolved.layout ? byKey.get(resolved.layout) : undefined;
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
   const imageSrc = resolved.image ? byKey.get(resolved.image) : undefined;
   const copySrc = resolved.copy ? byKey.get(resolved.copy) : undefined;
+  const primarySubjectAsset = findPrimaryProductCandidates(candidates)[0];
+  const productPolicy = resolveMixProductPolicy(candidates, resolved, note, options);
+  const geneState = resolveMixGeneState(
+    candidates,
+    options?.geneBindings,
+    productPolicy.protectProductSubject,
+  );
   const styleExtras = candidates
     .filter((c) => c.kind === "style")
     .flatMap((c) => [
@@ -594,18 +1042,22 @@ export function computeMixInputSignature(
     ]);
 
   const decompSigs = candidates
-    .filter((c) => c.kind === "asset" && c.decomposition)
-    .map((c) =>
-      [
+    .filter((c) => (c.kind === "asset" || c.kind === "dna") && c.decomposition)
+    .map((c) => {
+      const trait = c.edgeDimension ? c.decomposition?.dnaTraits?.[c.edgeDimension] : undefined;
+      return [
         c.key,
+        c.edgeDimension ?? "",
+        trait?.summary ?? "",
+        trait?.locked ? "L" : "",
         c.dimensions?.join(",") ?? "",
         c.decomposition?.layout.skeleton,
         c.decomposition?.layout.focalPoint,
         c.decomposition?.texture.lighting,
         c.decomposition?.texture.material,
         c.decomposition?.typography.style,
-      ].join(":"),
-    );
+      ].join(":");
+    });
 
   return fingerprintParts([
     "mix:v1",
@@ -628,6 +1080,11 @@ export function computeMixInputSignature(
     copySrc?.cta,
     styleExtras.join("|"),
     decompSigs.join("|"),
+    primarySubjectAsset?.key,
+    primarySubjectAsset?.assetRole,
+    imageFingerprint(primarySubjectAsset?.image),
+    productPolicy.signaturePart,
+    geneState.signaturePart,
     note?.trim() ?? "",
   ]);
 }
@@ -686,7 +1143,11 @@ export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
     const { artwork, reason, resolved } = composeMixedArtwork(candidates, n.mixPicks);
     // Preserve an AI-generated fused result unless all upstream sources were removed.
     if (n.artwork?.isAiGeneratedImage && artwork) {
-      const currentSig = computeMixInputSignature(candidates, resolved, n.note);
+      const currentSig = computeMixInputSignature(candidates, resolved, n.note, {
+        explicitProtectionMode: n.productProtectionMode,
+        explicitSubjectProtection: n.subjectProtection,
+        geneBindings: n.geneBindings,
+      });
       const inputsChanged = n.lastRunInputSignature
         ? n.lastRunInputSignature !== currentSig
         : n.reason !== reason || !samePalette(n.artwork, artwork);

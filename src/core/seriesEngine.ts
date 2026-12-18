@@ -2,6 +2,7 @@ import type { ArtworkSpec } from "./types.ts";
 import { ensureContrast } from "../features/exploration/colorUtils.ts";
 
 export type SeriesFormatId = "poster" | "square" | "banner" | "story";
+export type SeriesExtendMode = "poster" | "visual";
 
 export type SeriesLayoutPriority = "title" | "visual" | "balanced";
 
@@ -135,12 +136,40 @@ export interface SeriesSyncPatch {
 
 /**
  * Generates a 4-format responsive campaign series from a single base ArtworkSpec.
- * Always promotes into structured poster mode (dropping nativeSize) so every format
- * restructures its layout geometry per aspect ratio instead of blindly cropping an image.
+ * - `mode: "poster"` (default): promotes into structured poster mode with WCAG 4.5:1 contrast.
+ * - `mode: "visual"`: strictly preserves pure visual mode (NEVER overlays title/sub/badge/cta).
  */
-export function generateSeriesFromArtwork(base: ArtworkSpec): SeriesItem[] {
+export function generateSeriesFromArtwork(
+  base: ArtworkSpec,
+  options?: { mode?: SeriesExtendMode },
+): SeriesItem[] {
+  const extendMode: SeriesExtendMode = options?.mode ?? "poster";
   const safeFg = ensureContrast(base.fg, base.bg, 4.5).hex;
   const { nativeSize: _dropNativeSize, ...structuredBase } = base;
+
+  if (extendMode === "visual") {
+    return SERIES_FORMATS.map((fmt) => ({
+      id: fmt.id,
+      label: fmt.label,
+      ratio: fmt.ratio,
+      usage: fmt.usage,
+      locked: false,
+      lockedPalette: false,
+      artwork: {
+        ...structuredBase,
+        mode: "visual",
+        fg: safeFg,
+        ratio: fmt.ratio,
+        layout: "hero",
+        imageCrop: structuredBase.imageCrop ?? "cover",
+        title: "",
+        sub: "",
+        badge: "",
+        cta: "",
+      },
+    }));
+  }
+
   return SERIES_FORMATS.map((fmt) => ({
     id: fmt.id,
     label: fmt.label,
@@ -177,16 +206,17 @@ export function syncSeriesItems(items: SeriesItem[], patch: SeriesSyncPatch): Se
     const nextFg = ensureContrast(rawFg, nextBg, 4.5).hex;
     const fmt = fmtById.get(item.id);
 
+    const isVisualOnly = item.artwork.mode === "visual";
     return {
       ...item,
       artwork: {
         ...item.artwork,
-        mode: "poster",
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.sub !== undefined ? { sub: patch.sub } : {}),
-        ...(patch.badge !== undefined ? { badge: patch.badge } : {}),
-        ...(patch.cta !== undefined ? { cta: patch.cta } : {}),
-        ...(patch.layoutPriority && fmt
+        mode: isVisualOnly ? "visual" : "poster",
+        ...(!isVisualOnly && patch.title !== undefined ? { title: patch.title } : {}),
+        ...(!isVisualOnly && patch.sub !== undefined ? { sub: patch.sub } : {}),
+        ...(!isVisualOnly && patch.badge !== undefined ? { badge: patch.badge } : {}),
+        ...(!isVisualOnly && patch.cta !== undefined ? { cta: patch.cta } : {}),
+        ...(!isVisualOnly && patch.layoutPriority && fmt
           ? {
               layout: fmt.adaptLayout(item.artwork.layout, patch.layoutPriority),
               typography: priorityMeta?.typography ?? item.artwork.typography,
@@ -228,8 +258,12 @@ export function toggleSeriesItemPaletteLock(items: SeriesItem[], id: SeriesForma
 export function syncSeriesFromUpstream(
   existing: SeriesItem[] | undefined,
   upstreamBase: ArtworkSpec,
+  options?: { mode?: SeriesExtendMode },
 ): SeriesItem[] {
-  const fresh = generateSeriesFromArtwork(upstreamBase);
+  const inferredMode: SeriesExtendMode =
+    options?.mode ??
+    (existing?.length && existing.every((i) => i.artwork.mode === "visual") ? "visual" : "poster");
+  const fresh = generateSeriesFromArtwork(upstreamBase, { mode: inferredMode });
   if (!existing?.length) return fresh;
   const byId = new Map(existing.map((item) => [item.id, item]));
   return fresh.map((nextItem) => {

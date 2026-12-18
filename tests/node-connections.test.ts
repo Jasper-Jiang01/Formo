@@ -116,13 +116,15 @@ test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibl
   }
 
   // Verify compatibleDownstream excludes legacy kinds (layout, export) and matches inputs
-  assert.deepEqual(compatibleDownstream("asset").sort(), ["edit", "generate", "mix", "palette", "style"]);
+  assert.deepEqual(compatibleDownstream("asset").sort(), ["dna", "edit", "generate", "mix", "palette", "style"]);
+  assert.deepEqual(compatibleDownstream("model3d").sort(), ["edit", "generate", "mix"]);
   assert.deepEqual(compatibleDownstream("brief").sort(), ["generate", "style"]);
   assert.deepEqual(compatibleDownstream("palette").sort(), ["generate", "mix"]);
-  assert.deepEqual(compatibleDownstream("style").sort(), ["generate", "mix"]);
+  assert.deepEqual(compatibleDownstream("dna").sort(), ["generate", "mix", "palette"]);
+  assert.deepEqual(compatibleDownstream("style").sort(), ["dna", "generate", "mix"]);
   assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "generate", "mix", "series"]);
   assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "series"]);
-  assert.deepEqual(compatibleDownstream("edit").sort(), ["generate", "mix", "palette", "series", "style"]);
+  assert.deepEqual(compatibleDownstream("edit").sort(), ["dna", "generate", "mix", "palette", "series", "style"]);
   assert.deepEqual(compatibleDownstream("series"), []);
   assert.deepEqual(compatibleDownstream("export"), []);
 });

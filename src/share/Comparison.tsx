@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { directionLabel } from "../core/explorationSettings.ts";
 import { BORROW_DIMENSION_META, type ArtworkSpec } from "../core/types.ts";
 import { renderArtworkSvg } from "../core/posterSvg.ts";
 import type { ShareRecipe } from "../core/shareContract.ts";
@@ -24,7 +25,7 @@ export function Comparison({ recipe, artworks, downloadable = false }: {
     setError("");
     try {
       const { exportArtworkAsSvg, exportArtworkAsPng } = await import("../core/exportImage.ts");
-      await (png ? exportArtworkAsPng : exportArtworkAsSvg)(art, "Formo-" + "ABCD"[index]);
+      await (png ? exportArtworkAsPng : exportArtworkAsSvg)(art, "Formo-" + directionLabel(index));
     } catch { setError("未能导出，请重试或选择其他格式"); }
   }
   return <>
@@ -46,11 +47,11 @@ export function Comparison({ recipe, artworks, downloadable = false }: {
       {artworks.map((art, i) => (
         <figure key={i} className="flex flex-col rounded-2xl border border-line bg-surface p-3">
           <div className="grid flex-1 place-items-center overflow-hidden rounded-xl bg-well">
-            <img className="max-h-[45vh] w-full object-contain" alt={"方向 " + "ABCD"[i] + " · " + art.title}
+            <img className="max-h-[45vh] w-full object-contain" alt={"方向 " + directionLabel(i) + " · " + art.title}
               src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art))} />
           </div>
           <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <strong>{"ABCD"[i]}　{layouts[art.layout]}</strong>
+            <strong>{directionLabel(i)}　{layouts[art.layout]}</strong>
             <Colors colors={art.colors.length ? art.colors : [art.bg, art.fg, art.accent]} />
             <span className="w-full text-muted">{variantNames[art.layoutVariant ?? "classic"]} · {art.ratio}</span>
             <span className="w-full text-ink-2">

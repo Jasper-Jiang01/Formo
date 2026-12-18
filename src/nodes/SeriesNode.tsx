@@ -135,7 +135,7 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   }, [node.seriesItems, upstreamArtwork]);
 
   const [exporting, setExporting] = useState(false);
-  const [showStory, setShowStory] = useState(false);
+  const [showStory, setShowStory] = useState(true);
   const [layoutPriority, setLayoutPriority] = useState<SeriesLayoutPriority>("title");
 
   const svgs = useMemo(() => {
@@ -263,18 +263,19 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
       <button
         type="button"
         onClick={handleSyncFromUpstream}
-        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
-        <RefreshCw className="h-3 w-3" />
+        <RefreshCw className="h-3.5 w-3.5" />
         同步上游
       </button>
+      <span className="mx-0.5 h-3.5 w-px bg-white/15" />
       <button
         type="button"
         disabled={exporting || !items.length}
         onClick={() => void handleBatchExport()}
-        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-45"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-45"
       >
-        <Download className="h-3 w-3" />
+        <Download className="h-3.5 w-3.5" />
         {exporting ? "导出中…" : `批量导出 (${visibleCount})`}
       </button>
     </>
@@ -423,14 +424,14 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
             {/* Footer Bar: Format Legend + Banner Palette Lock */}
             <div className="nodrag nopan flex items-center justify-between border-t border-line/70 pt-2 text-[11px] text-muted">
               <div className="flex items-center gap-2">
-                <span>主海报 / 方形封面 / 活动横幅</span>
+                <span>主海报 / 方形封面 / 活动横幅{showStory && storyItem ? " / 竖版快拍" : ""}</span>
                 {storyItem && (
                   <button
                     type="button"
                     onClick={() => setShowStory((v) => !v)}
                     className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
                   >
-                    {showStory ? "收起快拍" : "+ 快拍 9:16"}
+                    {showStory ? "收起快拍" : "+ 展开快拍 9:16"}
                   </button>
                 )}
               </div>

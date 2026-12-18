@@ -33,6 +33,7 @@
     "@types/quantize": "^1.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "5.9.3",
@@ -68,6 +69,7 @@
     "ssim.js": "^5.0.1",
     "tailwind-merge": "^3.7.3",
     "tesseract.js": "^7.0.0",
+    "three": "^0.187.0",
     "zod": "^4.6.7",
     "zundo": "^2.3.0",
     "zustand": "^5.1.0"

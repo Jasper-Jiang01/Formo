@@ -80,7 +80,11 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   const [countOpen, setCountOpen] = useState(false);
   const [customCountDraft, setCustomCountDraft] = useState("");
   const tier = aiConfig.platform?.tier;
-  const maxDirections = tier?.maxDirections ?? MAX_DIRECTIONS;
+  const CLOUD_MAX_DIRECTIONS = 12;
+  const maxDirections = Math.min(
+    tier?.maxDirections ?? MAX_DIRECTIONS,
+    aiConfig.enabled ? CLOUD_MAX_DIRECTIONS : MAX_DIRECTIONS,
+  );
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
   const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
@@ -448,14 +452,14 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   <span className="max-w-[150px] truncate">{chipLabel}</span>
                   {u.kind === "generate" && u.directions && u.directions.length > 0 && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-well p-0.5"
+                      className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-well p-0.5"
                       title="选择采用上游探索的哪一张结果作为本轮主图"
                     >
-                      {u.directions.slice(0, 6).map((dir) => {
+                      {u.directions.map((dir, idx) => {
                         const active = pickedUpstreamDir?.label === dir.label;
                         return (
                           <button
-                            key={dir.id}
+                            key={dir.id || `${dir.label}-${idx}`}
                             type="button"
                             aria-pressed={active}
                             onClick={() =>
@@ -779,7 +783,9 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   }
                   if (customTierLocked) {
                     showToast(
-                      `当前「${tier?.label ?? "免费体验"}」单次最多支持 ${maxDirections} 个方向，升级 Pro 后按积分不限数量`,
+                      aiConfig.enabled && (!tier || tier.maxDirections > CLOUD_MAX_DIRECTIONS)
+                        ? `云端单次最多生成 ${CLOUD_MAX_DIRECTIONS} 个方向`
+                        : `当前「${tier?.label ?? "免费体验"}」单次最多支持 ${maxDirections} 个方向，升级 Pro 后按积分不限数量`,
                     );
                     return;
                   }

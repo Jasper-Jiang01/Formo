@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import "../styles/tokens.css";
 import { loadShare } from "../core/shareApi.ts";
+import { directionLabel } from "../core/explorationSettings.ts";
 import { Comparison } from "./Comparison.tsx";
 import { TrajectoryReplay } from "./TrajectoryReplay.tsx";
 import { renderExample, sampleCopy, type PosterCopy } from "./renderExample.ts";
@@ -127,7 +128,7 @@ function GuestView({ example }: { example: Example }) {
     {recipe.mode !== "visual" && (
       <Comparison recipe={recipe} artworks={result?.artworks ?? renderExample(recipe, sampleCopy)} downloadable={!!result} />
     )}
-    {result?.notes?.map((note, i) => <p className="mt-3 text-sm text-ink-2" key={i}>{"ABCD"[i]}　{note}</p>)}
+    {result?.notes?.map((note, i) => <p className="mt-3 text-sm text-ink-2" key={i}>{directionLabel(i)}　{note}</p>)}
   </main>;
 }
 

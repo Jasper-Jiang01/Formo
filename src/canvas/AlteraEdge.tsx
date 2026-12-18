@@ -9,6 +9,7 @@ import {
 import { X } from "lucide-react";
 import { useEffect } from "react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import { DNA_DIMENSION_META, type DnaDimension } from "@core/types.ts";
 
 export interface AlteraEdgeData extends Record<string, unknown> {
   from: number;
@@ -19,6 +20,8 @@ export interface AlteraEdgeData extends Record<string, unknown> {
   flowing?: boolean;
   originLabel?: string;
   groupLabel?: string;
+  /** Optional Design DNA dimension transplanted along this edge */
+  dimension?: DnaDimension;
 }
 
 export type AlteraFlowEdge = Edge<AlteraEdgeData>;
@@ -55,6 +58,7 @@ export function AlteraEdge({
   const paused = Boolean(data?.paused);
   const flowing = !paused && Boolean(data?.flowing);
   const active = !paused && Boolean(data?.active || selected || flowing || hovered);
+  const dnaMeta = data?.dimension ? DNA_DIMENSION_META[data.dimension] : undefined;
 
   return (
     <>
@@ -65,12 +69,14 @@ export function AlteraEdge({
         style={{
           stroke: paused
             ? "var(--al-wire-idle)"
-            : active
-              ? "var(--al-wire-active)"
-              : "var(--al-wire-idle)",
-          strokeWidth: active ? 2.2 : 1.6,
+            : dnaMeta
+              ? dnaMeta.color
+              : active
+                ? "var(--al-wire-active)"
+                : "var(--al-wire-idle)",
+          strokeWidth: active ? 2.2 : dnaMeta ? 1.8 : 1.6,
           strokeDasharray: paused ? "5 5" : flowing ? "6 6" : undefined,
-          opacity: paused ? 0.35 : active ? 1 : 0.72,
+          opacity: paused ? 0.35 : active ? 1 : dnaMeta ? 0.82 : 0.72,
         }}
       />
       {active && data?.originLabel && (
@@ -98,7 +104,26 @@ export function AlteraEdge({
           </button>
         </EdgeLabelRenderer>
       )}
-      {!selected && data?.groupLabel && !data.originLabel && (
+      {!selected && dnaMeta && !data?.originLabel && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: "absolute",
+              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              pointerEvents: "none",
+              borderColor: active ? dnaMeta.color : undefined,
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-line bg-surface/95 px-2 py-0.5 text-[10.5px] font-medium text-ink shadow-sm backdrop-blur-md transition"
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: dnaMeta.color }}
+            />
+            {dnaMeta.label}
+          </div>
+        </EdgeLabelRenderer>
+      )}
+      {!selected && data?.groupLabel && !data.originLabel && !dnaMeta && (
         <EdgeLabelRenderer>
           <div
             style={{
@@ -122,7 +147,7 @@ export function AlteraEdge({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              removeEdge(data.from, data.to);
+              removeEdge(data.from, data.to, data.dimension);
             }}
             title="断开连线"
             aria-label="断开连线"

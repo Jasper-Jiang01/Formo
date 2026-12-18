@@ -20,7 +20,7 @@ export function SeriesExtensionPanel({ items, onChange }: SeriesExtensionPanelPr
   const lead = items.find((i) => !i.locked) ?? items[0];
   const [titleDraft, setTitleDraft] = useState(lead?.artwork.title ?? "");
   const [subDraft, setSubDraft] = useState(lead?.artwork.sub ?? "");
-  const [ctaDraft, setCtaDraft] = useState(lead?.artwork.cta ?? "");
+  const [ctaDraft, setCtaDraft] = useState(lead?.artwork.cta || lead?.artwork.badge || "");
   const [exportStatus, setExportStatus] = useState("");
   const [exportingAll, setExportingAll] = useState(false);
 
@@ -46,7 +46,7 @@ export function SeriesExtensionPanel({ items, onChange }: SeriesExtensionPanelPr
 
   const applyCta = (val: string) => {
     setCtaDraft(val);
-    onChange(syncSeriesItems(items, { cta: val }));
+    onChange(syncSeriesItems(items, { cta: val, badge: val }));
   };
 
   const applyPalettePreset = (presetId: string) => {

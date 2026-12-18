@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { createAssistantMessageEventStream } from "@mariozechner/pi-ai";
-import { runDesignHarness, candidateToPiModel } from "../server/harness/designAgent.ts";
+import {
+  runDesignHarness,
+  candidateToPiModel,
+  computeDynamicMaxTokens,
+} from "../server/harness/designAgent.ts";
 import { createAiServer } from "../server/http.ts";
 
 const mockCandidate = {
@@ -60,15 +64,10 @@ test("Pi Harness: candidateToPiModel 正确识别 OpenRouter 与标识头", () =
   assert.equal(model.headers?.["X-Title"], "Altera Studio");
 });
 
-test("Pi Harness: 多步工具循环（意图解析 → 配色 → 对比度 → 提交）且纯视觉模式剥离海报文字", async () => {
-  const streamFn = scriptedStream([
+test("Pi Harness: 多步工具循环（预判意图注入 → 配色 4 组 → 对比度 → 提交）且纯视觉模式剥离海报文字", async () => {
+  const seenContexts = [];
+  const innerStream = scriptedStream([
     makeAssistantMessage([
-      {
-        type: "toolCall",
-        id: "call_1",
-        name: "analyze_design_intent",
-        arguments: { briefText: "只改变图标颜色，背景不要动", hasReferenceImage: true },
-      },
       {
         type: "toolCall",
         id: "call_2",
@@ -77,7 +76,7 @@ test("Pi Harness: 多步工具循环（意图解析 → 配色 → 对比度 →
           baseColors: ["#7658F4", "#161615", "#E3D1FF"],
           lockedIndices: [1],
           prompt: "暖色系变化",
-          count: 2,
+          count: 4,
         },
       },
       {
@@ -118,6 +117,10 @@ test("Pi Harness: 多步工具循环（意图解析 → 配色 → 对比度 →
       },
     ]),
   ]);
+  const streamFn = (model, context, options) => {
+    seenContexts.push(context);
+    return innerStream(model, context, options);
+  };
 
   const result = await runDesignHarness({
     candidate: mockCandidate,
@@ -131,11 +134,22 @@ test("Pi Harness: 多步工具循环（意图解析 → 配色 → 对比度 →
   });
 
   assert.equal(result.turns, 2);
-  assert.equal(result.toolCalls, 4);
+  assert.equal(result.toolCalls, 3);
   assert.equal(result.stoppedByLimit, false);
   assert.ok(result.plan);
   assert.equal(result.plan.directions.length, 2);
   assert.equal(result.plan.directions[0].editTarget, "icon");
+  // 预计算编辑范围已直接注入首轮用户输入，无需冗余 analyze_design_intent 工具
+  const firstUserText = seenContexts[0]?.messages?.[0]?.content;
+  assert.equal(typeof firstUserText, "string");
+  assert.ok(firstUserText.includes("系统预判编辑范围: full"));
+  // generate_palette_options 支持 count=4（不再被误截断到 3）
+  const paletteResultMsg = seenContexts[1]?.messages?.find(
+    (m) => m.role === "toolResult" && m.toolName === "generate_palette_options",
+  );
+  assert.ok(paletteResultMsg);
+  const palettePayload = JSON.parse(paletteResultMsg.content[0].text);
+  assert.equal(palettePayload.count, 4);
   // 模式隔离硬约束：visual 模式严禁残留 title / cta
   assert.equal(result.plan.directions[0].title, undefined);
   assert.equal(result.plan.directions[0].cta, undefined);
@@ -147,8 +161,8 @@ test("Pi Harness: 达到 maxSteps 步数上限时主动停止以防失控消耗�
     {
       type: "toolCall",
       id: "call_loop",
-      name: "analyze_design_intent",
-      arguments: { briefText: "一直反复分析", hasReferenceImage: false },
+      name: "verify_wcag_contrast",
+      arguments: { foreground: "#FFFFFF", background: "#111827" },
     },
   ]);
 
@@ -380,8 +394,12 @@ test("Pi Harness: 支持多模态参考图输入、Ark 关闭思考链与末轮�
             {
               type: "toolCall",
               id: "c_img_1",
-              name: "analyze_design_intent",
-              arguments: { briefText: "按情绪板改版页面", hasReferenceImage: true },
+              name: "generate_palette_options",
+              arguments: {
+                baseColors: ["#4ECDC4", "#FFFFFF", "#111827"],
+                prompt: "薄荷清爽改版",
+                count: 2,
+              },
             },
           ])
         : makeAssistantMessage([
@@ -592,4 +610,308 @@ test("客户端 generateDirectionsWithAi 带参考图时走 /api/v1/agent/plan (
   assert.ok(traceEvent.tags.includes("palette_override"));
   assert.equal(traceEvent.output.toolCalls, 1);
   assert.ok(Array.isArray(traceEvent.output.trace) && traceEvent.output.trace.length >= 2);
+});
+
+test("Pi Harness: 动态 maxTokens 随方向数扩容，避免多方向 JSON 截断", async () => {
+  assert.equal(computeDynamicMaxTokens(1), 2048);
+  assert.equal(computeDynamicMaxTokens(3), 2250);
+  assert.equal(computeDynamicMaxTokens(8), 5000);
+  assert.equal(computeDynamicMaxTokens(12), 7200);
+
+  let seenModelMaxTokens = 0;
+  let seenOptionsMaxTokens = 0;
+  const directions = Array.from({ length: 6 }, (_, i) => ({
+    concept: `方向概念 ${i + 1}`,
+    rationale: `差异化视觉方案 ${i + 1}`,
+    layout: "hero",
+    editTarget: "full",
+    palette: ["#111827", "#F8FAFC"],
+    prompt: `distinct visual direction ${i + 1}`,
+  }));
+  const innerStream = scriptedStream([
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "c_6dirs",
+        name: "commit_design_plan",
+        arguments: { summary: "6 方向发散", directions },
+      },
+    ]),
+  ]);
+
+  const result = await runDesignHarness({
+    candidate: mockCandidate,
+    input: { mode: "visual", briefText: "探索 6 个视觉方向", directionCount: 6 },
+    streamFn: (model, context, options) => {
+      seenModelMaxTokens = model.maxTokens;
+      seenOptionsMaxTokens = options?.maxTokens ?? 0;
+      return innerStream(model, context, options);
+    },
+  });
+
+  assert.equal(result.plan?.directions.length, 6);
+  assert.equal(seenModelMaxTokens, computeDynamicMaxTokens(6));
+  assert.equal(seenOptionsMaxTokens, computeDynamicMaxTokens(6));
+});
+
+test("Pi Harness: commit_design_plan 校验闸门拦截数量/重复/锁定事实/对比度缺陷，并支持次轮自修复", async () => {
+  const seenContexts = [];
+  const innerStream = scriptedStream([
+    // 第 1 轮：刻意提交不合规方案（重复概念、缺少锁定事实、低对比度）
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "c_bad_1",
+        name: "commit_design_plan",
+        arguments: {
+          summary: "有缺陷的初稿",
+          directions: [
+            {
+              concept: "极简白卡",
+              rationale: "第一版",
+              layout: "hero",
+              editTarget: "full",
+              palette: ["#777777", "#888888"],
+              prompt: "low contrast poster",
+              title: "随便写的标题",
+            },
+            {
+              concept: "极简白卡",
+              rationale: "重复概念",
+              layout: "grid",
+              editTarget: "full",
+              palette: ["#111827", "#F8FAFC"],
+              prompt: "duplicate concept poster",
+              title: "Altera 2026 春季发布会",
+            },
+          ],
+        },
+      },
+    ]),
+    // 第 2 轮：根据报错自修复后重新提交
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "c_fixed_2",
+        name: "commit_design_plan",
+        arguments: {
+          summary: "修复后的合规海报方案",
+          directions: [
+            {
+              concept: "极简白卡",
+              rationale: "高对比深色文字与留白结构",
+              layout: "hero",
+              editTarget: "full",
+              palette: ["#F8FAFC", "#111827", "#4F46E5"],
+              prompt: "high contrast white editorial poster",
+              title: "Altera 2026 春季发布会",
+            },
+            {
+              concept: "暗夜霓虹",
+              rationale: "深底亮字突出科技感",
+              layout: "grid",
+              editTarget: "full",
+              palette: ["#0F172A", "#F8FAFC", "#38BDF8"],
+              prompt: "dark neon tech poster",
+              title: "Altera 2026 春季发布会",
+            },
+          ],
+        },
+      },
+    ]),
+  ]);
+
+  const result = await runDesignHarness({
+    candidate: mockCandidate,
+    input: {
+      mode: "poster",
+      briefText: "制作 Altera 2026 春季发布会海报",
+      directionCount: 2,
+      lockedFacts: ["Altera 2026 春季发布会"],
+      maxSteps: 3,
+    },
+    streamFn: (model, context, options) => {
+      seenContexts.push(context);
+      return innerStream(model, context, options);
+    },
+  });
+
+  assert.equal(result.turns, 2);
+  assert.ok(result.plan);
+  assert.equal(result.plan.directions.length, 2);
+  // 第 1 轮校验失败记录在 trace 中，并把具体报错反馈给了第 2 轮
+  assert.ok(result.trace.some((t) => t.type === "error" && t.tool === "commit_design_plan"));
+  const errorToolResult = seenContexts[1]?.messages?.find(
+    (m) => m.role === "toolResult" && m.toolName === "commit_design_plan" && m.isError,
+  );
+  assert.ok(errorToolResult);
+  const errText = errorToolResult.content[0].text;
+  assert.ok(errText.includes("重复的方向概念名"));
+  assert.ok(errText.includes("缺少锁定事实文案"));
+  assert.ok(errText.includes("色板对比度不足"));
+});
+
+test("POST /api/v1/agent/plan 未提交有效方案时零扣点，避免回退单发被双重计费", async (t) => {
+  const env = {
+    ALTERA_PLATFORM_ENABLED: "1",
+    OPENROUTER_API_KEY: "or-test-only",
+  };
+  const agentStreamFn = scriptedStream([
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "c_uncommitted_1",
+        name: "verify_wcag_contrast",
+        arguments: { foreground: "#FFFFFF", background: "#111827" },
+      },
+    ]),
+  ]);
+
+  const server = createAiServer(env, { file: ":memory:", agentStreamFn });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+
+  const capRes = await fetch(origin + "/api/v1/capabilities", { headers: { origin } });
+  const cookie = capRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const cap = await capRes.json();
+  const version = cap.catalog.balanced.plan.version;
+  const initialAvailable = cap.usage.available;
+
+  const res = await fetch(origin + "/api/v1/agent/plan", {
+    method: "POST",
+    headers: { origin, cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      requestId: randomUUID(),
+      version,
+      quality: "balanced",
+      input: { mode: "visual", briefText: "探索方向", directionCount: 2, maxSteps: 1 },
+    }),
+  });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.result.plan, undefined);
+  assert.equal(data.result.stoppedByLimit, true);
+  // 未产出有效方案，积分必须全额退还（0 扣点）
+  assert.equal(data.usage.available, initialAvailable);
+});
+
+test("Pi Harness: 超过 timeoutMs 硬超时后主动中止并抛出透明错误", async () => {
+  const hangingStreamFn = (_model, _context, options) => {
+    const stream = createAssistantMessageEventStream();
+    options?.signal?.addEventListener("abort", () => {
+      const msg = makeAssistantMessage([], "aborted", "aborted by timeout");
+      stream.push({ type: "error", reason: "aborted", error: msg });
+      stream.end(msg);
+    });
+    return stream;
+  };
+
+  await assert.rejects(
+    () =>
+      runDesignHarness({
+        candidate: mockCandidate,
+        input: { mode: "visual", briefText: "测试超时" },
+        timeoutMs: 40,
+        streamFn: hangingStreamFn,
+      }),
+    /设计规划 Agent 响应超时/,
+  );
+});
+
+test("Pi Harness: product_swap 策略保护无标商品、lockedColorIndices 硬校验、并注入解构与棚拍参数", async () => {
+  const seenContexts = [];
+  const innerStream = scriptedStream([
+    // Turn 1: 故意违反 product_swap（editTarget: "icon" + 虚构标签）且遗漏锁定色 #6247EF
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "call_bad",
+        name: "commit_design_plan",
+        arguments: {
+          summary: "违规尝试",
+          directions: [
+            {
+              concept: "错误改瓶身",
+              rationale: "试图重绘瓶身并加品牌标签",
+              layout: "hero",
+              editTarget: "icon",
+              palette: ["#161615", "#FF7749"],
+              prompt: "recolor the bottle to blue and add fictional brand label",
+            },
+          ],
+        },
+      },
+    ]),
+    // Turn 2: 按校验报错修正后重新提交
+    makeAssistantMessage([
+      {
+        type: "toolCall",
+        id: "call_good",
+        name: "commit_design_plan",
+        arguments: {
+          summary: "严格保护原琥珀无标精华瓶，仅重绘石材背景与接触阴影",
+          directions: [
+            {
+              concept: "暖砂洞石棚拍",
+              rationale: "保护产品像素与原色，仅重绘午后窗光与接触阴影",
+              layout: "hero",
+              editTarget: "background",
+              palette: ["#161615", "#6247EF", "#F5EFE6"],
+              prompt: "keep exact blank amber bottle untouched, redraw warm travertine backdrop and natural contact shadows",
+            },
+          ],
+        },
+      },
+    ]),
+  ]);
+  const streamFn = (model, context, options) => {
+    seenContexts.push(context);
+    return innerStream(model, context, options);
+  };
+
+  const result = await runDesignHarness({
+    candidate: mockCandidate,
+    input: {
+      mode: "visual",
+      strategy: "product_swap",
+      briefText: "保留前景产品主体，只换背景为暖砂洞石棚拍",
+      directionCount: 1,
+      paletteColors: ["#161615", "#6247EF", "#F5EFE6"],
+      lockedColorIndices: [1],
+      decompositionSummary: "杂志分栏 · 暖调自然光 · 极简石材",
+      studioLocks: {
+        cameraProjection: "45度商业俯拍",
+        lighting: "午后暖阳窗光",
+        materialPreset: "matte_clay",
+      },
+    },
+    streamFn,
+  });
+
+  assert.equal(result.turns, 2);
+  assert.ok(result.plan);
+  assert.equal(result.plan.directions[0].editTarget, "background");
+  assert.ok(result.plan.directions[0].palette.includes("#6247EF"));
+
+  // 验证首轮上下文包含预判 background、策略、解构基因与棚拍参数
+  const firstUserText = seenContexts[0]?.messages?.[0]?.content;
+  assert.equal(typeof firstUserText, "string");
+  assert.ok(firstUserText.includes("生成策略: product_swap"));
+  assert.ok(firstUserText.includes("系统预判编辑范围: background"));
+  assert.ok(firstUserText.includes("5 维设计解构基因: 杂志分栏"));
+  assert.ok(firstUserText.includes("棚拍锁定参数: 机位=45度商业俯拍 · 布光=午后暖阳窗光 · 材质=matte_clay"));
+
+  // 验证首轮违规确实被确定性闸门拦截并返回了锁色与商品替换错误
+  const errorResultMsg = seenContexts[1]?.messages?.find(
+    (m) => m.role === "toolResult" && m.toolName === "commit_design_plan",
+  );
+  assert.ok(errorResultMsg);
+  const errText = errorResultMsg.content[0].text;
+  assert.ok(errText.includes("遗漏了用户锁定的品牌色"));
+  assert.ok(errText.includes("商品替换保护"));
 });

@@ -67,6 +67,12 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
       "连入混搭、编辑或探索节点，即时生成主海报（3:4）、社媒方图（1:1）、活动横幅（16:9）、竖版快拍（9:16），支持改字同步与单张锁定。",
     hint: "点击添加「延展」节点 · 从一张灵感，到一整套设计",
   },
+  model3d: {
+    subtitle: "3D 白模机位与棚拍布光控制",
+    description:
+      "导入 .glb/.obj 白模或选用内置 6 款高频产品白模，自由旋转锁定相机视角与棚拍光向；连入「探索」配合情绪板与色板，稳定产出同机位商业渲染图。",
+    hint: "点击添加「3D」节点 · 锁定 3D 轮廓与视角再上材质",
+  },
 };
 
 function MiniNodePreview({ kind }: { kind: Kind }) {

@@ -2,6 +2,7 @@ import { collectUpstreamNodes } from "./graphHelpers.ts";
 import { layoutVocabulary, moodVocabulary } from "../core/ai/contracts.ts";
 import { referencePlan, defaultDimensions, dimensionKeys } from "../core/references.ts";
 import { normalizeHex } from "../features/exploration/colorUtils.ts";
+import { directionLabel } from "../core/explorationSettings.ts";
 import { shareRecipe, type ShareRecipe, type TrajectoryStep } from "../core/shareContract.ts";
 import type { CanvasNode, CanvasEdge } from "../core/types.ts";
 
@@ -87,20 +88,19 @@ export function buildShareSnapshot(
     layouts: [...new Set(directions.map((d) => d.layout))],
     ...(node.exploreDimension ? { exploreDimension: node.exploreDimension } : {}),
   });
-  const letters = ["A", "B", "C", "D"] as const;
   if (
     node.kind === "generate" &&
     directions.length > 1 &&
     typeof node.borrowIdx === "number" &&
     typeof node.keepIdx === "number" &&
     node.borrowIdx !== node.keepIdx &&
-    letters[node.borrowIdx] &&
-    letters[node.keepIdx]
+    node.borrowIdx >= 0 &&
+    node.keepIdx >= 0
   ) {
     steps.push({
       stage: "converge",
-      borrowedFrom: letters[node.borrowIdx],
-      keptFrom: letters[node.keepIdx],
+      borrowedFrom: directionLabel(node.borrowIdx),
+      keptFrom: directionLabel(node.keepIdx),
     });
   } else if (node.kind === "edit") {
     steps.push({ stage: "converge", layouts: [directions[0]!.layout] });

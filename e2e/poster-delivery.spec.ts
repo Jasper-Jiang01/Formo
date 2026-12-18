@@ -43,31 +43,35 @@ test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可�
   expect(pageErrors).toEqual([]);
 });
 
-test("首页组合稿经 3 步向导进入画布后文案一致，返回首页可看到已保存项目", async ({ page }) => {
+test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常，返回首页可见已保存项目", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await page.getByRole("button", { name: /A1 · 落日橘海/ }).click();
-  await page.getByRole("button", { name: /B1 · 居中展演/ }).click();
+  await page.getByRole("tab", { name: /生成一整套物料/ }).click();
 
-  await page.getByRole("button", { name: "试一次混搭" }).click();
-  await expect(page.getByText(/当前组合：/)).toBeVisible({ timeout: 10_000 });
-  await page.getByRole("button", { name: /生成组合稿/ }).click();
-  await expect(page.getByRole("heading", { name: "你的组合稿 D 已生成" })).toBeVisible({
+  // Initial input and SVG previews must share the same title ("月球漫游")
+  const titleInput = page.getByPlaceholder("输入你的活动名称…");
+  await expect(titleInput).toHaveValue("月球漫游");
+
+  await page.getByRole("button", { name: "带这套 4 尺寸进画布" }).click();
+  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
+  const seriesNode = page.locator(".react-flow__node-series").first();
+  await expect(seriesNode).toBeVisible({ timeout: 10_000 });
+  await expect(seriesNode).toContainText("月球漫游");
+
+  // Reload to verify IndexedDB persistence & recovery
+  await page.reload();
+  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".react-flow__node-series").first()).toContainText("月球漫游", {
     timeout: 10_000,
   });
-
-  await page.getByRole("button", { name: "继续编辑" }).click();
-  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
-  const mixNode = page.locator(".react-flow__node-mix").first();
-  await expect(mixNode).toBeVisible({ timeout: 10_000 });
-  await expect(mixNode).toContainText("纸上春天");
 
   await page.getByRole("button", { name: /工作台/ }).first().click();
   await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible({
     timeout: 10_000,
   });
+  await expect(page.getByText(/月球漫游 · 整套物料/).first()).toBeVisible({ timeout: 10_000 });
   expect(pageErrors).toEqual([]);
 });

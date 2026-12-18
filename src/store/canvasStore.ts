@@ -10,11 +10,14 @@ import {
   type CreditBreakdownItem,
 } from "@core/platform.ts";
 import { canFollowEdit, editInputChanged, snapshotOrigin, syncEditInputs } from "@core/editInputs.ts";
+import { normalizeDirectionLabels } from "@core/explorationSettings.ts";
 import { mixPicksForNewSource, syncMixNodes } from "@core/mixEngine.ts";
+import { syncDnaNodes } from "@core/designDeconstruct.ts";
 import { temporal } from "zundo";
 import { create } from "zustand";
 import { loadAiConfig, saveAiConfig } from "@core/aiConfig.ts";
 import { connection, NODE_META } from "@core/graph.ts";
+import { createDefaultModel3dState } from "@core/model3d.ts";
 import {
   settledNodes,
   loadWorkspaceFromIndexedDb,
@@ -27,8 +30,8 @@ import {
 } from "@core/assetLibraryStorage.ts";
 import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
 import { resolveProjectName, updateProjectMeta } from "@core/projects.ts";
-import type { BorrowDimension, CanvasNode } from "@core/types.ts";
-import { estimatedHeight, findVisibleViewportSlot, freeSlot } from "./graphHelpers.ts";
+import { DNA_DIMENSION_META, type BorrowDimension, type CanvasEdge, type CanvasNode } from "@core/types.ts";
+import { estimatedHeight, findVisibleViewportSlot, focusNodePatch, freeSlot } from "./graphHelpers.ts";
 import {
   createInitialGraph,
   migrateExample,
@@ -43,6 +46,7 @@ import { createExplorationActions } from "./explorationActions.ts";
 import { createBriefActions } from "./briefActions.ts";
 import { createReferenceActions } from "./referenceActions.ts";
 import { createDirectionActions } from "./directionActions.ts";
+import { createMatrixActions } from "./matrixActions.ts";
 import { createCommandActions } from "./commandActions.ts";
 import { createExportActions } from "./exportActions.ts";
 import { createEditorActions } from "./editorActions.ts";
@@ -94,7 +98,11 @@ export const useCanvasStore = create<CanvasState>()(
           if (patch === state || (!patch.nodes && !patch.edges)) return patch;
           const nodes = patch.nodes ?? state.nodes;
           const edges = patch.edges ?? state.edges;
-          const synced = syncEditInputs(syncMixNodes(nodes, edges), edges);
+          const normalized = normalizeDirectionLabels(nodes);
+          const synced = syncEditInputs(
+            syncMixNodes(syncDnaNodes(normalized, edges), edges),
+            edges,
+          );
           return synced === nodes ? patch : { ...patch, nodes: synced };
         });
       const initial = createInitialGraph();
@@ -116,6 +124,7 @@ export const useCanvasStore = create<CanvasState>()(
         jobs.set(id, controller);
         return controller.signal;
       };
+      let clipboard: { nodes: CanvasNode[]; edges: CanvasEdge[]; pasteCount: number } | null = null;
       let revision = 0;
       let openProjectSeq = 0;
       let approvalId = 0;
@@ -245,6 +254,7 @@ export const useCanvasStore = create<CanvasState>()(
         ...createBriefActions(context),
         ...createReferenceActions(context),
         ...createDirectionActions(context),
+        ...createMatrixActions(context),
         ...createCommandActions(context),
         ...createExportActions(context),
         ...createEditorActions(context),
@@ -437,6 +447,100 @@ export const useCanvasStore = create<CanvasState>()(
           notify(`已复制「${NODE_META[target.kind].label}」节点`);
         },
 
+        hasCopiedNodes: () => Boolean(clipboard && clipboard.nodes.length > 0),
+
+        copySelectedNodes: () => {
+          const { nodes, edges, selectedIds } = get();
+          if (!selectedIds.length) return false;
+          const picked = new Set(selectedIds);
+          // Include member assets when a style container node is copied
+          for (const n of nodes) {
+            if (n.groupId !== undefined && picked.has(n.groupId)) {
+              picked.add(n.id);
+            }
+          }
+          const sourceNodes = nodes.filter((n) => picked.has(n.id));
+          if (!sourceNodes.length) return false;
+          const settled = settledNodes(sourceNodes).map((n) => {
+            const orig = nodes.find((item) => item.id === n.id)!;
+            const cloned = structuredClone(n);
+            if (cloned.groupId !== undefined && !picked.has(cloned.groupId)) {
+              cloned.groupId = undefined;
+            }
+            if (cloned.editLink && (cloned.editLink.sourceId === undefined || !picked.has(cloned.editLink.sourceId))) {
+              cloned.editLink = undefined;
+              cloned.origins = cloned.origins ?? snapshotOrigin(orig, nodes);
+              cloned.reason = "独立副本";
+            }
+            return cloned;
+          });
+          const internalEdges = edges
+            .filter((e) => picked.has(e.from) && picked.has(e.to))
+            .map((e) => ({ ...e }));
+          clipboard = { nodes: settled, edges: internalEdges, pasteCount: 0 };
+          const primaryCount = selectedIds.length;
+          notify(
+            primaryCount === 1
+              ? `已复制「${NODE_META[sourceNodes[0]!.kind].label}」节点，按 ⌘V / Ctrl+V 粘贴`
+              : `已复制 ${primaryCount} 个节点，按 ⌘V / Ctrl+V 粘贴`,
+          );
+          return true;
+        },
+
+        pasteCopiedNodes: () => {
+          if (!clipboard || !clipboard.nodes.length) return [];
+          const { nodes, edges } = get();
+          clipboard.pasteCount += 1;
+          const offset = 44 * clipboard.pasteCount;
+          let nextId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+          const idMap = new Map<number, number>();
+          for (const n of clipboard.nodes) {
+            idMap.set(n.id, nextId++);
+          }
+          const pastedNodes: CanvasNode[] = clipboard.nodes.map((src) => {
+            const cloned = structuredClone(src);
+            const mappedId = idMap.get(src.id)!;
+            const mappedGroupId =
+              cloned.groupId !== undefined ? idMap.get(cloned.groupId) : undefined;
+            const mappedEditLink =
+              cloned.editLink && cloned.editLink.sourceId !== undefined && idMap.has(cloned.editLink.sourceId)
+                ? { ...cloned.editLink, sourceId: idMap.get(cloned.editLink.sourceId)! }
+                : cloned.editLink;
+            return {
+              ...cloned,
+              id: mappedId,
+              x: Math.round(cloned.x + offset),
+              y: Math.round(cloned.y + offset),
+              groupId: mappedGroupId,
+              editLink: mappedEditLink,
+            };
+          });
+          const pastedEdges: CanvasEdge[] = clipboard.edges
+            .map((e) => {
+              const from = idMap.get(e.from);
+              const to = idMap.get(e.to);
+              return from !== undefined && to !== undefined ? { from, to } : null;
+            })
+            .filter((e): e is CanvasEdge => e !== null);
+          const topLevelIds = pastedNodes
+            .filter((n) => n.groupId === undefined)
+            .map((n) => n.id);
+          const newSelected = topLevelIds.length ? topLevelIds : pastedNodes.map((n) => n.id);
+          set((s) => ({
+            ...pushHistory(),
+            ...focusNodePatch(s.lastAddedNode, newSelected[0]!),
+            nodes: [...nodes, ...pastedNodes],
+            edges: [...edges, ...pastedEdges],
+            selectedIds: newSelected,
+          }));
+          notify(
+            newSelected.length === 1
+              ? `已粘贴「${NODE_META[pastedNodes[0]!.kind].label}」节点`
+              : `已粘贴 ${newSelected.length} 个节点`,
+          );
+          return newSelected;
+        },
+
         toggleTheme: () =>
           set((s) => {
             const next = s.theme === "dark" ? "light" : "dark";
@@ -461,7 +565,7 @@ export const useCanvasStore = create<CanvasState>()(
 
         pushUndoSnapshot: () => set(() => pushHistory()),
 
-        connectNodes: (fromId, toId) => {
+        connectNodes: (fromId, toId, dimension) => {
           const { nodes, edges } = get();
           if (nodes.some((n) => n.id === toId && n.branchBase)) {
             notify("此分支固定使用来源快照。如需连接新输入，请新建探索");
@@ -472,7 +576,7 @@ export const useCanvasStore = create<CanvasState>()(
             notify("探索节点包含多个方向，请先连接到编辑节点选定方向，再从编辑节点继续探索");
             return false;
           }
-          const check = connection(nodes, edges, fromId, toId);
+          const check = connection(nodes, edges, fromId, toId, dimension);
           if ("error" in check && check.error) {
             notify(check.error);
             return false;
@@ -482,19 +586,29 @@ export const useCanvasStore = create<CanvasState>()(
             notify("此卡已保存为独立稿，请连接新的编辑卡，原稿已保留");
             return false;
           }
-          if (check.replace && typeof window !== "undefined" && typeof window.confirm === "function" &&
-              !window.confirm("此输入已有连接，是否替换为新来源？")) return false;
+          if (
+            check.replace &&
+            !dimension &&
+            typeof window !== "undefined" &&
+            typeof window.confirm === "function" &&
+            !window.confirm("此输入已有连接，是否替换为新来源？")
+          )
+            return false;
           const singleBase = target?.kind === "edit" || target?.kind === "export";
           const nextEdges = check.replace
-            ? edges.filter((e) => e.to !== toId || (!singleBase && e.from !== check.replace!.from))
+            ? edges.filter((e) => {
+                if (e.to !== toId) return true;
+                if (dimension) return e.dimension !== dimension;
+                return !singleBase && e.from !== check.replace!.from;
+              })
             : [...edges];
-          nextEdges.push({ from: fromId, to: toId });
+          nextEdges.push(dimension ? { from: fromId, to: toId, dimension } : { from: fromId, to: toId });
           const fromNode = nodes.find((n) => n.id === fromId);
           const nextNodes =
             target?.kind === "mix" && fromNode
               ? nodes.map((n) => {
                   if (n.id !== toId) return n;
-                  const nextPicks = mixPicksForNewSource(fromNode, n.mixPicks);
+                  const nextPicks = mixPicksForNewSource(fromNode, n.mixPicks, dimension);
                   return nextPicks ? { ...n, mixPicks: nextPicks } : n;
                 })
               : nodes;
@@ -504,7 +618,10 @@ export const useCanvasStore = create<CanvasState>()(
             edges: nextEdges,
           });
           const toNode = nodes.find((n) => n.id === toId);
-          if (toNode?.kind === "edit") {
+          if (dimension && fromNode && toNode) {
+            const dimLabel = DNA_DIMENSION_META[dimension].label;
+            notify(`已移植「${dimLabel}」基因 →「${NODE_META[toNode.kind].label}」`);
+          } else if (toNode?.kind === "edit") {
             notify(get().nodes.find((n) => n.id === toId)?.reason || "已连接编辑预览");
           } else if (fromNode && toNode) {
             notify(
@@ -515,11 +632,69 @@ export const useCanvasStore = create<CanvasState>()(
           return true;
         },
 
-        removeEdge: (fromId, toId) => {
-          const { edges } = get();
-          if (!edges.some((e) => e.from === fromId && e.to === toId)) return;
-          const nextEdges = edges.filter((e) => !(e.from === fromId && e.to === toId));
-          set({ ...pushHistory(), edges: nextEdges });
+        transplantDnaToAsset: (fromId, targetAssetId, dimension) => {
+          const { nodes, edges } = get();
+          if (fromId === targetAssetId) return null;
+          const fromNode = nodes.find((n) => n.id === fromId && n.kind === "asset");
+          const targetAsset = nodes.find((n) => n.id === targetAssetId && n.kind === "asset");
+          if (!fromNode || !targetAsset) return null;
+          // Reuse an existing downstream mix node if targetAsset already feeds one, otherwise spawn one.
+          const existingMixEdge = edges.find(
+            (e) =>
+              e.from === targetAssetId &&
+              !e.dimension &&
+              nodes.some((n) => n.id === e.to && n.kind === "mix"),
+          );
+          if (existingMixEdge) {
+            get().connectNodes(fromId, existingMixEdge.to, dimension);
+            return existingMixEdge.to;
+          }
+          const mixId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+          const mixX = targetAsset.x + (targetAsset.width || 280) + 110;
+          const mixY = freeSlot(nodes, mixX, Math.max(36, targetAsset.y), 360, 320);
+          const mixNode: CanvasNode = {
+            id: mixId,
+            kind: "mix",
+            x: mixX,
+            y: mixY,
+            width: 360,
+            status: "idle",
+            mixPicks: mixPicksForNewSource(fromNode, { image: `asset:${targetAssetId}` }, dimension) ?? {
+              image: `asset:${targetAssetId}`,
+            },
+          };
+          set({
+            ...pushHistory(),
+            nodes: [...nodes, mixNode],
+            edges: [
+              ...edges,
+              { from: targetAssetId, to: mixId },
+              { from: fromId, to: mixId, dimension },
+            ],
+            selectedIds: [mixId],
+          });
+          notify(
+            `已将「${DNA_DIMENSION_META[dimension].label}」基因移植到「${targetAsset.name || "目标设计"}」，可继续拖入其他维度或点击融合`,
+          );
+          scheduleDownstreamExplore([mixId]);
+          return mixId;
+        },
+
+        removeEdge: (fromId, toId, dimension) => {
+          const { nodes, edges } = get();
+          const match = (e: CanvasEdge) =>
+            e.from === fromId &&
+            e.to === toId &&
+            (dimension !== undefined ? e.dimension === dimension : true);
+          if (!edges.some(match)) return;
+          const nextEdges = edges.filter((e) => !match(e));
+          const fromNode = nodes.find((n) => n.id === fromId);
+          const toNode = nodes.find((n) => n.id === toId);
+          const nextNodes =
+            fromNode?.kind === "generate" && toNode?.kind === "generate" && toNode.upstreamDirectionLabel
+              ? nodes.map((n) => (n.id === toId ? { ...n, upstreamDirectionLabel: undefined } : n))
+              : undefined;
+          set({ ...pushHistory(), ...(nextNodes ? { nodes: nextNodes } : {}), edges: nextEdges });
           notify("已断开连线，已更新下游输入（⌘Z 可撤销）");
           scheduleDownstreamExplore([toId]);
         },
@@ -583,7 +758,9 @@ export const useCanvasStore = create<CanvasState>()(
               ? 668
               : kind === "series"
                 ? 640
-                : kind === "palette"
+                : kind === "model3d"
+                  ? 340
+                  : kind === "palette"
                   ? 428
                   : kind === "brief"
                     ? 380
@@ -660,6 +837,11 @@ export const useCanvasStore = create<CanvasState>()(
             ...(kind === "series" && {
               status: "idle",
               reason: "从左侧「混搭 / 编辑 / 探索」拖线连入，一键延展 4 种联动尺寸",
+            }),
+            ...(kind === "model3d" && {
+              name: "护肤滴管瓶",
+              role: "作为主图" as const,
+              model3d: createDefaultModel3dState("bottle"),
             }),
             ...(kind === "edit" && { reason: "等待上游方案", verifiedCount: 0 }),
           };

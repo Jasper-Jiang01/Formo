@@ -25,7 +25,6 @@ import {
   extractOpenRouterImage,
   imageDataUrlDimensions,
   isChatImageModel,
-  isOpenRouterImageEndpoint,
   supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
 import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalog.ts";
@@ -111,11 +110,11 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
   return { path: multipart ? "/images/edits" : "/images/generations", bodies };
 }
 // Only return the fields the canvas consumes. Never forward arbitrary provider errors or metadata.
-function output(raw: Dict, chat?: ChatPlan) {
+function output(raw: Dict, chat?: ChatPlan, onSchemaMismatch?: (reason: string) => void) {
   if (chat) {
     const content = (raw.choices as { message?: { content?: string } }[])?.[0]?.message?.content;
     if (!isText(content, 40000)) return;
-    const checked = validatedContent(chat, content);
+    const checked = validatedContent(chat, content, onSchemaMismatch);
     return checked ? { choices: [{ message: { content: checked } }] } : undefined;
   }
   const image =
@@ -671,10 +670,18 @@ export function createPlatform(
               throw primaryErr;
             }
           }
+          const expectedCount = Math.min(12, Math.max(1, Math.round(input.directionCount ?? 3)));
+          const committedOk = Boolean(
+            result.plan && result.plan.directions.length >= expectedCount,
+          );
           const stepUnits = Math.min(plan.offer.units, activeCandidate.units);
           spend = Math.min(maxUnits, Math.max(1, result.turns) * stepUnits);
-          const charge = ctrl.signal.aborted ? 0 : Math.min(maxUnits, spend);
-          const agentStatus = ctrl.signal.aborted ? "cancelled" : "ready";
+          const charge = ctrl.signal.aborted || !committedOk ? 0 : Math.min(maxUnits, spend);
+          const agentStatus = ctrl.signal.aborted
+            ? "cancelled"
+            : committedOk
+              ? "ready"
+              : "failed";
           await budget.finish(
             record,
             agentStatus,
@@ -697,6 +704,7 @@ export function createPlatform(
             units: charge,
             tags: [
               ...(result.stoppedByLimit ? ["stopped_by_limit"] : []),
+              ...(!committedOk ? ["uncommitted_plan"] : []),
               ...(hasRefs ? ["multimodal"] : []),
               ...(input.paletteOverride ? ["palette_override"] : []),
             ],
@@ -910,7 +918,18 @@ export function createPlatform(
               `[platform] upstream failed: provider=${candidate.provider} model=${candidate.model} status=${status} kind=${classified.kind}${classified.code ? ` code=${classified.code}` : ""}`,
             );
           }
-          const result = output(raw, work.chat);
+          const result = output(raw, work.chat, (reason) => {
+            try {
+              getMetrics().record({
+                sessionId: "server",
+                event: "generate_fail",
+                reason: `schema:${reason}`,
+                meta: { task, model: candidate.model },
+              });
+            } catch {
+              // Observability must never fail the main request
+            }
+          });
           return { result, status, classified, model: candidate.model, units: candidate.units };
         } finally {
           await budget.attempt(

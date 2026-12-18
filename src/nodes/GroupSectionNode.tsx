@@ -44,6 +44,7 @@ export const GroupSectionNode = memo(function GroupSectionNode({
         style={{ width, height }}
         onDoubleClick={(e) => {
           e.stopPropagation();
+          if ((e.target as HTMLElement).closest("button, input, textarea, .nodrag")) return;
           toggleCanvasGroupCollapse(group.id);
         }}
         className={`group/sec flex flex-col justify-center rounded-2xl border bg-surface/95 px-3.5 py-2.5 shadow-[var(--al-shadow-float)] backdrop-blur-md transition ${

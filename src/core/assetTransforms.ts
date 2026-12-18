@@ -156,7 +156,6 @@ export function computeAutoAdjustmentsFromPixels(
   let count = 0;
   let satSum = 0;
   let rSum = 0;
-  let gSum = 0;
   let bSum = 0;
   let neutralCount = 0;
 
@@ -179,7 +178,6 @@ export function computeAutoAdjustmentsFromPixels(
     // Sample mid-to-bright reasonably neutral pixels for gentle white balance
     if (lum >= 0.18 && lum <= 0.92 && sat <= 0.45) {
       rSum += r;
-      gSum += g;
       bSum += b;
       neutralCount += 1;
     }

@@ -53,31 +53,32 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       <button
         type="button"
         onClick={() => openEditor(node.id)}
-        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
-        <Pencil className="h-3 w-3" />
+        <Pencil className="h-3.5 w-3.5" />
         局部编辑
       </button>
       <button
         type="button"
         onClick={() => void saveEditToLibrary(node.id)}
-        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-ink-2 transition hover:border-line-strong hover:text-ink"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
-        <FolderHeart className="h-3 w-3" />
+        <FolderHeart className="h-3.5 w-3.5" />
         存资产库
       </button>
+      <span className="mx-0.5 h-3.5 w-px bg-white/15" />
       <button
         type="button"
         onClick={() => void exportNodeImage(node.id, "png")}
-        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 font-medium text-primary-foreground transition hover:opacity-90"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
       >
-        <Download className="h-3 w-3" />
+        <Download className="h-3.5 w-3.5" />
         导出 PNG
       </button>
       <button
         type="button"
         onClick={() => void exportNodeImage(node.id, "svg")}
-        className="rounded-lg px-2 py-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+        className="inline-flex h-7 items-center rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         SVG
       </button>
@@ -110,12 +111,12 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
           <div
             role="group"
             aria-label="编辑卡跟随方向"
-            className="flex gap-0.5 rounded-lg bg-well p-0.5"
+            className="flex flex-wrap justify-end gap-0.5 rounded-lg bg-well p-0.5"
           >
-            {options.map((d) => (
+            {options.map((d, idx) => (
               <button
                 type="button"
-                key={d.label}
+                key={d.id || `${d.label}-${idx}`}
                 disabled={!!source?.disabled}
                 aria-label={"跟随方向 " + d.label}
                 aria-pressed={link?.label === d.label}

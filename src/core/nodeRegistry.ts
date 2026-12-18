@@ -48,6 +48,20 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
       layouts: n.analyzedLayouts,
     }),
   },
+  model3d: {
+    kind: "model3d",
+    label: "3D",
+    color: "#38bdf8",
+    tip: "导入 .glb/.obj 或选用内置 3D 白模，旋转锁定机位与布光连入探索渲染",
+    group: "aux",
+    inputs: inputs.model3d,
+    hasExploreContent: (n) => Boolean(n.image),
+    describeUpstream: (n) =>
+      n.image ? `3D:${n.model3d?.fileName || n.name || "白模视角"}` : null,
+    toPromptContext: (n) => ({
+      hasMedia: Boolean(n.image),
+    }),
+  },
   brief: {
     kind: "brief",
     label: "需求",
@@ -120,6 +134,23 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
       paletteName: n.name,
       paletteColors: n.colors,
       lockColor: n.lockColor,
+    }),
+  },
+  dna: {
+    kind: "dna",
+    label: "设计基因",
+    color: "#a78bfa",
+    tip: "独立可复用的 6 维 Design DNA 资产卡（配色 / 构图 / 光影 / 材质 / 字体 / 氛围），支持单维拖线移植与 1 对多复用",
+    group: "aux",
+    inputs: inputs.dna,
+    isGene: true,
+    hasExploreContent: (n) => Boolean(n.decomposition || n.analyzedColors?.length || n.colors?.length),
+    describeUpstream: (n) => `基因:${n.name || n.decomposition?.palette.name || "6 维 DNA"}`,
+    toPromptContext: (n) => ({
+      paletteName: n.decomposition?.palette.name || n.name,
+      paletteColors: n.colors?.length ? n.colors : n.analyzedColors,
+      lockColor: n.lockColor || n.analyzedLock,
+      moodTags: n.tags?.length ? n.tags : n.analyzedMoodTags,
     }),
   },
   layout: {

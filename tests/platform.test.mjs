@@ -311,7 +311,7 @@ test("读图拆解只接收内嵌缩略图，按一次分析计点，拒绝远�
   const { data } = await f.post(analyze("data:image/jpeg;base64,/9j/AA=="));
   assert.equal(data.usage.available, 38);
   assert.equal(f.calls.length, 1);
-  assert.equal(JSON.parse(f.calls[0].body).max_tokens, 240);
+  assert.equal(JSON.parse(f.calls[0].body).max_tokens, 600);
 });
 test("用户取消时不自动重发，释放访客预留", { timeout: 5000 }, async (t) => {
   const started = Promise.withResolvers(),

@@ -222,7 +222,7 @@ export function generatePaletteBranches(
   count = 3,
   seed = 0,
 ): { name: string; colors: string[]; lockColor: string; lockedColors: string[] }[] {
-  const cleanCount = Math.max(1, Math.min(3, count));
+  const cleanCount = Math.max(1, Math.min(4, count));
   const preserved = [...new Set(lockedColors.map((c) => c.toUpperCase()))];
   const primary = (lockColor || preserved[0] || baseColors[2] || "#6247EF").toUpperCase();
   const restrained = /克制|低饱和|极简|安静|柔和/.test(instruction);
@@ -286,6 +286,13 @@ export function generatePaletteBranches(
           hueNudge: -18 + seedOffset,
           multiHue: [180 + seedOffset, 120 + seedOffset, 0, 35 + seedOffset, 210 + seedOffset],
         },
+        {
+          name: "柔和过渡 · 轻撞色",
+          harmony: "analogous",
+          chromaScale: restrained ? 0.54 : 0.82,
+          hueNudge: 28 + seedOffset,
+          multiHue: [30 + seedOffset, 75 + seedOffset, 0, 190 + seedOffset, 255 + seedOffset],
+        },
       ]
     : [
         {
@@ -305,6 +312,12 @@ export function generatePaletteBranches(
           harmony: restrained ? "monochrome" : "triadic",
           chromaScale: restrained ? 0.55 : 0.9,
           hueNudge: seedOffset,
+        },
+        {
+          name: restrained ? "沉静互补" : "高反差互补",
+          harmony: "complementary",
+          chromaScale: restrained ? 0.56 : 0.94,
+          hueNudge: (warmBias ? -14 : coolBias ? 14 : 10) + seedOffset,
         },
       ];
 

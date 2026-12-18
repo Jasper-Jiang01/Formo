@@ -452,3 +452,40 @@ export async function routeCommandWithPlatform(
     return { fallback: true };
   }
 }
+
+export interface PlatformJobStatus {
+  id: string;
+  task: CloudTask;
+  units: number;
+  status: string;
+  model: string;
+  backup: number;
+  time: number;
+}
+
+/**
+ * Queries real server-side settlement status for a previously submitted job ID.
+ * Used after page refresh or timeout so clients never blindly retry and double-charge.
+ */
+export async function fetchExplorationJobStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<{ found: boolean; job?: PlatformJobStatus; error?: string }> {
+  if (!/^[\da-f-]{36}$/i.test(jobId)) {
+    return { found: false, error: "无效的任务编号" };
+  }
+  const timeout = AbortSignal.timeout(6000);
+  try {
+    const res = await fetch(`/api/v1/explorations/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      redirect: "error",
+      headers: await authHeaders(),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (res.status === 404) return { found: false };
+    if (!res.ok) return { found: false, error: `状态查询失败（HTTP ${res.status}）` };
+    return { found: true, job: (await res.json()) as PlatformJobStatus };
+  } catch {
+    return { found: false, error: "网络异常，暂时无法核对服务端状态" };
+  }
+}

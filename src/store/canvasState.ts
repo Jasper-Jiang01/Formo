@@ -20,6 +20,8 @@ import type {
   CanvasNode,
   CrossMixState,
   DirectionItem,
+  DnaDimension,
+  DnaTraitOverride,
   Kind,
   TechniqueItem,
 } from "@core/types.ts";
@@ -153,14 +155,18 @@ export interface CanvasState {
   updateAiConfig: (cfg: AiConfig) => void;
   updateNode: (id: number, patch: Partial<CanvasNode>, toastMsg?: string) => void;
   duplicateNode: (id: number) => void;
+  copySelectedNodes: () => boolean;
+  pasteCopiedNodes: () => number[];
+  hasCopiedNodes: () => boolean;
   toggleTheme: () => void;
   setToolMode: (mode: "select" | "pan") => void;
   moveNode: (id: number, x: number, y: number) => void;
   moveNodesBatch: (updates: Array<{ id: number; x: number; y: number }>) => void;
   pushUndoSnapshot: () => void;
-  connectNodes: (fromId: number, toId: number) => boolean;
+  connectNodes: (fromId: number, toId: number, dimension?: DnaDimension) => boolean;
+  transplantDnaToAsset: (fromId: number, targetAssetId: number, dimension: DnaDimension) => number | null;
   selectEditDirection: (id: number, label: string) => void;
-  removeEdge: (fromId: number, toId: number) => void;
+  removeEdge: (fromId: number, toId: number, dimension?: DnaDimension) => void;
   setPan: (pan: [number, number]) => void;
   setViewportState: (pan: [number, number], scale: number) => void;
   zoomBy: (factor: number) => void;
@@ -172,7 +178,9 @@ export interface CanvasState {
 
   uploadAssetImage: (nodeId: number, file: File) => Promise<void>;
   toggleAssetDimension: (nodeId: number, dim: BorrowDimension) => void;
+  updateAssetDnaTrait: (nodeId: number, dim: DnaDimension, patch: Partial<DnaTraitOverride>) => void;
   extractPaletteFromAsset: (assetId: number, colors?: string[], lockColor?: string) => void;
+  extractDnaFromAsset: (assetId: number) => void;
   updateAssetPalette: (assetId: number, colors: string[], lockColor?: string) => void;
   applyAssetImageTransform: (
     assetId: number,
@@ -233,7 +241,7 @@ export interface CanvasState {
   runMix: (nodeId: number) => Promise<void>;
   extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
   promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
-  decomposeAsset: (id: number, options?: { spawnNodes?: boolean }) => Promise<void>;
+  decomposeAsset: (id: number, options?: { spawnNodes?: boolean; auto?: boolean }) => Promise<void>;
   cutoutAssetSubject: (id: number, options?: { spawnNode?: boolean }) => Promise<string | null>;
   applyDeconstructIntent: (id: number, intent: DeconstructIntent) => Promise<void>;
   runExplore: (
@@ -246,6 +254,15 @@ export interface CanvasState {
     },
   ) => Promise<void>;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
+  createMatrixFromMix: (mixNodeId: number) => number | null;
+  adoptMatrixCellToEdit: (genNodeId: number, cellId: string) => number | null;
+  runMatrixCells: (
+    genNodeId: number,
+    cellIds?: string[],
+    options?: { forceRegenerate?: boolean },
+  ) => Promise<void>;
+  retryMatrixCell: (genNodeId: number, cellId: string) => Promise<void>;
+  reconcileMatrixPendingCells: (genNodeId: number) => Promise<void>;
   branchDirection: (nodeId: number, dirIdx: number, axis?: CanvasNode["exploreDimension"], position?: { x: number; y: number }) => void;
   review: DirectionItem[] | null;
   closeReview: () => void;

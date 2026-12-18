@@ -49,6 +49,15 @@ export function restoreGraph<T extends GraphNode>(nodes: T[], edges: CanvasEdge[
   };
 }
 
+const VALID_DNA_DIMENSIONS = new Set([
+  "palette",
+  "composition",
+  "lighting",
+  "material",
+  "typography",
+  "mood",
+]);
+
 function checkGraph(
   nodes: GraphNode[], edges: CanvasEdge[], workspace: boolean,
   origins?: Map<number, CanvasNode["sourceRef"]>,
@@ -70,15 +79,23 @@ function checkGraph(
     ids.set(n.id, n);
   }
   // Validate a whole document in one pass over its wires, then check for cycles.
+  // Keep DAG adjacency (`outgoing`/`degree`) separate from multi-dimension edge dedup
+  // so multiple typed DNA dimensions between the same (from, to) pair stay valid.
   const outgoing = new Map<number, Set<number>>();
   const degree = new Map<number, number>();
+  const seenEdges = new Set<string>();
+  const seenDimensions = new Set<string>();
+  const totalIncoming = new Map<number, number>();
+  const mixUntypedIncoming = new Map<number, number>();
   const counts = new Map<string, number>();
   for (const edge of edges) {
     if (!edge) return false;
-    const { from, to } = edge;
+    const { from, to, dimension } = edge;
+    if (dimension !== undefined && !VALID_DNA_DIMENSIONS.has(dimension)) return false;
     const source = ids.get(from),
       target = ids.get(to);
     if (!source || !target) return false;
+    if (from === to) return false;
     if (!inputs[target.kind].includes(source.kind)) {
       const legacyGenBranch = workspace && source.kind === "generate" && target.kind === "generate";
       if (!legacyGenBranch) {
@@ -87,11 +104,22 @@ function checkGraph(
         origins.set(to, { nodeId: from, kind: source.kind });
       }
     }
+    const edgeKey = `${from}->${to}:${dimension ?? ""}`;
+    if (seenEdges.has(edgeKey)) return false;
+    seenEdges.add(edgeKey);
+    if (dimension) {
+      const dimKey = `${to}:${dimension}`;
+      if (seenDimensions.has(dimKey)) return false;
+      seenDimensions.add(dimKey);
+    }
     const children = outgoing.get(from) ?? new Set<number>();
-    if (children.has(to)) return false;
-    children.add(to);
-    outgoing.set(from, children);
-    degree.set(to, (degree.get(to) ?? 0) + 1);
+    if (!children.has(to)) {
+      children.add(to);
+      outgoing.set(from, children);
+      degree.set(to, (degree.get(to) ?? 0) + 1);
+    }
+    const incomingCount = (totalIncoming.get(to) ?? 0) + 1;
+    totalIncoming.set(to, incomingCount);
     const key = to + ":" + source.kind;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
@@ -100,8 +128,17 @@ function checkGraph(
     if (target.kind === "edit" || target.kind === "export") {
       // Only v1 imports may retain two generated parents for manual resolution.
       const legacyMix = origins && target.kind === "edit" && source.kind === "generate" &&
-        count === 2 && degree.get(to) === 2;
-      if (!workspace && degree.get(to)! > 1 && !legacyMix) return false;
+        count === 2 && incomingCount === 2;
+      if (!workspace && incomingCount > 1 && !legacyMix) return false;
+    } else if (target.kind === "mix") {
+      // Mix accepts up to 7 total inputs (primary subject + 6 typed DNA dimensions),
+      // and at most 4 untyped sources (matching graph.ts `connection()`).
+      if (incomingCount > 7) return false;
+      if (!dimension) {
+        const untypedCount = (mixUntypedIncoming.get(to) ?? 0) + 1;
+        mixUntypedIncoming.set(to, untypedCount);
+        if (untypedCount > inputLimit(source.kind, target.kind)) return false;
+      }
     } else {
       const limit = inputLimit(source.kind, target.kind);
       if (count > limit && (!workspace || limit > 1)) return false;

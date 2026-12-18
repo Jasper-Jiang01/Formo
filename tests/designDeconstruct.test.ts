@@ -191,3 +191,168 @@ test("applyDeconstructIntent builds WYSIWYG graphs for all 4 flagship intents an
     assert.ok(edges.some((e) => e.from === 10 && e.to === gen.id));
   }
 });
+
+test("mixEngine separates product_swap from visual_remix: protects blank bottle & original amber color during swap, keeps recolor override for visual remix", () => {
+  const sceneRefNode: CanvasNode = {
+    id: 1,
+    kind: "asset",
+    x: 0,
+    y: 0,
+    width: 260,
+    name: "大理石参考场景",
+    role: "只作参考",
+    dimensions: ["composition", "texture", "mood"],
+    image: "data:image/png;base64,SCENE_REF_IMAGE",
+    analyzedColors: ["#E5E8EC", "#B8C4D4", "#4A6FA5", "#243447", "#111827"],
+    analyzedLock: "#4A6FA5",
+  };
+  const userProductNode: CanvasNode = {
+    id: 2,
+    kind: "asset",
+    x: 0,
+    y: 360,
+    width: 260,
+    name: "我的琥珀无标精华瓶",
+    role: "作为主图",
+    image: "data:image/png;base64,USER_AMBER_SERUM_BOTTLE",
+    analyzedColors: ["#3A2112", "#8C5A3C", "#C98B56", "#E6D5C3", "#F8F3EC"],
+    analyzedLock: "#8C5A3C",
+  };
+  const mixNode: CanvasNode = {
+    id: 3,
+    kind: "mix",
+    x: 420,
+    y: 120,
+    width: 360,
+    note: "保留参考图的构图骨架，将主体替换为用户上传的新产品主体",
+  };
+  const edges = [
+    { from: 1, to: 3 },
+    { from: 2, to: 3 },
+  ];
+
+  // 1. Product swap strategy: strictly protect product pixels, blank unbranded surface, and original amber color
+  const swapCandidates = collectMixCandidates([sceneRefNode, userProductNode, mixNode], edges, 3);
+  const swapSpec = buildMixGenerationSpec(swapCandidates, undefined, mixNode.note);
+
+  assert.equal(swapSpec.strategy, "product_swap");
+  assert.equal(swapSpec.sourceImage, "data:image/png;base64,USER_AMBER_SERUM_BOTTLE");
+  assert.ok(
+    swapSpec.styleImages.some(
+      (ref) => ref.image === "data:image/png;base64,SCENE_REF_IMAGE" && ref.scope === "场景构图与布光参考",
+    ),
+    "scene reference should be passed as Image 2 for environment & lighting",
+  );
+  assert.match(swapSpec.prompt, /STRICT PRODUCT PRESERVATION/);
+  assert.match(swapSpec.prompt, /100% BLANK and UNBRANDED/);
+  assert.match(swapSpec.prompt, /NEVER invent, paint, or hallucinate any fictional brand label/);
+  assert.match(swapSpec.prompt, /contact shadows/);
+  assert.equal(
+    swapSpec.prompt.includes("HARD COLOR-GRADING OVERRIDE"),
+    false,
+    "product_swap must NEVER emit HARD COLOR-GRADING OVERRIDE",
+  );
+  assert.equal(
+    swapSpec.prompt.includes("eliminating all original conflicting warm/orange/amber/brown"),
+    false,
+    "product_swap must NEVER tell the model to eliminate original amber/brown product tones",
+  );
+
+  // 2. Visual remix strategy: explicit palette transfer without product-swap intent still allows full recolor
+  const paletteNode: CanvasNode = {
+    id: 4,
+    kind: "palette",
+    x: 0,
+    y: 0,
+    width: 240,
+    name: "冰川蓝紫",
+    colors: ["#0D1326", "#1F2E5C", "#6247EF", "#9EB4FF", "#F2F5FF"],
+    lockColor: "#6247EF",
+  };
+  const remixMixNode: CanvasNode = {
+    id: 5,
+    kind: "mix",
+    x: 420,
+    y: 120,
+    width: 360,
+    note: "冰川蓝紫材质重绘",
+  };
+  const remixCandidates = collectMixCandidates(
+    [userProductNode, paletteNode, remixMixNode],
+    [
+      { from: 2, to: 5 },
+      { from: 4, to: 5 },
+    ],
+    5,
+  );
+  const remixSpec = buildMixGenerationSpec(remixCandidates, undefined, remixMixNode.note);
+  assert.equal(remixSpec.strategy, "visual_remix");
+  assert.match(remixSpec.prompt, /HARD COLOR-GRADING OVERRIDE/);
+});
+
+test("standalone dna node: extractDnaFromAsset creates independent reusable 6-dim DNA node and supports typed wire transplant to mix", async () => {
+  const { useCanvasStore } = await import("../src/store/canvasStore.ts");
+  const asset: CanvasNode = {
+    id: 10,
+    kind: "asset",
+    x: 80,
+    y: 100,
+    width: 280,
+    name: "194f818f1751a5abc5f3aa18524d9999.png",
+    image: "data:image/png;base64,REF_IMG",
+    analyzedColors: ["#79C9FA", "#FFD23F", "#F2EFE9", "#2D6CDF", "#D94E34"],
+    analyzedLock: "#2D6CDF",
+    analyzedPaletteName: "蓝橙亮彩撞色",
+    analyzedLayouts: ["大图沉浸"],
+    analyzedMoodTags: ["活力", "明亮"],
+  };
+  useCanvasStore.setState({ nodes: [asset], edges: [], techniques: [], selectedIds: [10] });
+  useCanvasStore.getState().extractDnaFromAsset(10);
+
+  const { nodes, edges } = useCanvasStore.getState();
+  const dnaNode = nodes.find((n) => n.kind === "dna");
+  assert.ok(dnaNode, "should spawn standalone dna node");
+  assert.equal(dnaNode.name, "蓝橙亮彩撞色", "hash filename should fall back to friendly palette name");
+  assert.equal(dnaNode.image, undefined, "standalone dna node should not duplicate private image bytes");
+  assert.ok(dnaNode.decomposition, "dna node should carry 6-dim decomposition");
+  assert.ok(edges.some((e) => e.from === 10 && e.to === dnaNode.id));
+
+  // Mutate a single trait on the standalone dna node
+  useCanvasStore.getState().updateAssetDnaTrait(dnaNode.id, "lighting", {
+    summary: "明亮全域柔光",
+    locked: true,
+  });
+  const updatedDna = useCanvasStore.getState().nodes.find((n) => n.id === dnaNode.id)!;
+  assert.equal(updatedDna.decomposition?.dnaTraits?.lighting?.summary, "明亮全域柔光");
+  assert.equal(updatedDna.decomposition?.dnaTraits?.lighting?.locked, true);
+
+  // Even after original asset is deleted, standalone dna node can transplant lighting gene to a mix node
+  const targetProduct: CanvasNode = {
+    id: 20,
+    kind: "asset",
+    x: 0,
+    y: 420,
+    width: 260,
+    name: "目标产品",
+    role: "作为主图",
+    image: "data:image/png;base64,TARGET_PRODUCT",
+  };
+  const mixNode: CanvasNode = {
+    id: 21,
+    kind: "mix",
+    x: 520,
+    y: 220,
+    width: 360,
+  };
+  const mixEdges = [
+    { from: 20, to: 21 },
+    { from: updatedDna.id, to: 21, dimension: "lighting" as const },
+  ];
+  const candidates = collectMixCandidates([updatedDna, targetProduct, mixNode], mixEdges, 21);
+  assert.ok(
+    candidates.some((c) => c.kind === "dna" && c.edgeDimension === "lighting"),
+    "collectMixCandidates should collect standalone dna node with typed edgeDimension",
+  );
+  const spec = buildMixGenerationSpec(candidates);
+  assert.match(spec.prompt, /明亮全域柔光/);
+});

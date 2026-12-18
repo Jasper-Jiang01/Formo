@@ -3,6 +3,7 @@ import {
   BookmarkPlus,
   Eye,
   GitMerge,
+  Grid2x2,
   Loader2,
   SlidersHorizontal,
   Sparkles,
@@ -14,6 +15,7 @@ import { useShallow } from "zustand/react/shallow";
 import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { sameDirection } from "@core/directions.ts";
+import { directionLabel } from "@core/explorationSettings.ts";
 import { compileBriefPacket } from "@core/briefPacket.ts";
 import { buildGeneRecipe } from "@core/references.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
@@ -24,6 +26,8 @@ import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { DirectionTile } from "./DirectionTile.tsx";
 import { EXPLORE_DIMENSIONS } from "./exploreOptions.ts";
+import { VariationMatrixPanel } from "@/components/nodes/VariationMatrixPanel.tsx";
+import { createDefaultMatrix } from "@core/variationMatrix.ts";
 
 const ExploreConfig = lazy(() => import("./ExploreConfig.tsx"));
 const DirectionDetail = lazy(() => import("./DirectionDetail.tsx"));
@@ -40,6 +44,10 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const runExplore = useCanvasStore((s) => s.runExplore);
   const cancelExplore = useCanvasStore((s) => s.cancelExplore);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
+  const adoptMatrixCellToEdit = useCanvasStore((s) => s.adoptMatrixCellToEdit);
+  const runMatrixCells = useCanvasStore((s) => s.runMatrixCells);
+  const retryMatrixCell = useCanvasStore((s) => s.retryMatrixCell);
+  const updateNode = useCanvasStore((s) => s.updateNode);
   const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
   const selectDirectionTarget = useCanvasStore((s) => s.selectDirectionTarget);
   const clearSubSelection = useCanvasStore((s) => s.clearSubSelection);
@@ -150,15 +158,17 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         type="button"
         disabled={isBusy}
         onClick={startExplore}
-        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-50"
       >
         {isBusy ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
         ) : (
-          <Sparkles className="h-3 w-3" />
+          <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
         )}
         {isRunning ? "探索中…" : starting ? "准备中…" : "重新探索"}
       </button>
+
+      {hasDirections && <span className="mx-0.5 h-3.5 w-px bg-white/15" />}
 
       {hasDirections && (
         <button
@@ -167,24 +177,53 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             setFocusedIdx(null);
             setConfigOpen((v) => !v);
           })}
-          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
             configOpen
-              ? "bg-primary text-primary-foreground"
-              : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+              ? "bg-white/12 font-medium text-ink"
+              : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
           }`}
         >
-          <SlidersHorizontal className="h-3 w-3" />
+          <SlidersHorizontal className="h-3.5 w-3.5" />
           调整探索
         </button>
       )}
+
+      <button
+        type="button"
+        onClick={() => {
+          const nextView = node.exploreView === "matrix" ? "normal" : "matrix";
+          updateNode(
+            node.id,
+            {
+              exploreView: nextView,
+              ...(nextView === "matrix" && !node.matrix
+                ? {
+                    matrix: createDefaultMatrix(
+                      node.mode === "poster" ? "poster_layout" : "product_scene",
+                    ),
+                  }
+                : {}),
+            },
+            nextView === "matrix" ? "已切换为「变量矩阵」视图（本机预览零付费）" : "已切回普通探索视图",
+          );
+        }}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
+          node.exploreView === "matrix"
+            ? "bg-jade/18 font-medium text-jade"
+            : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
+        }`}
+      >
+        <Grid2x2 className="h-3.5 w-3.5" />
+        {node.exploreView === "matrix" ? "变量矩阵" : "矩阵"}
+      </button>
 
       {hasDirections && (
         <button
           type="button"
           onClick={() => saveCurrentAsTechnique(node.id)}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
         >
-          <BookmarkPlus className="h-3 w-3" />
+          <BookmarkPlus className="h-3.5 w-3.5" />
           存为技法卡
         </button>
       )}
@@ -247,9 +286,29 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         setConfigOpen(false);
         setFocusedIdx(null);
       }}>
-        {isRunning ? (
+        {node.exploreView === "matrix" ? (
+          <div className="p-3.5">
+            <VariationMatrixPanel
+              node={node}
+              upstreamNodes={upstreamNodes}
+              isRunning={isRunning}
+              onUpdateMatrix={(nextMatrix, toast) =>
+                updateNode(node.id, { matrix: nextMatrix }, toast)
+              }
+              onAdoptCell={(cellId) => {
+                adoptMatrixCellToEdit(node.id, cellId);
+              }}
+              onRunSelectedCloud={(cellIds) => {
+                void runMatrixCells(node.id, cellIds);
+              }}
+              onRetryCell={(cellId) => {
+                void retryMatrixCell(node.id, cellId);
+              }}
+              onCancelRun={() => cancelExplore(node.id)}
+            />
+          </div>
+        ) : isRunning ? (
           (() => {
-            const labels = "ABCDEFGHIJKL";
             const readyCount = streamingImages ? Object.keys(streamingImages).length : 0;
             const pct = readyCount > 0 ? Math.min(96, Math.max(12, Math.round((readyCount / Math.max(1, count)) * 100))) : 0;
             return (
@@ -285,7 +344,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   }`}
                 >
                   {Array.from({ length: count }).map((_, i) => {
-                    const label = labels[i] ?? `${i + 1}`;
+                    const label = directionLabel(i);
                     const arrivedUrl = streamingImages?.[i];
                     if (arrivedUrl) {
                       return (

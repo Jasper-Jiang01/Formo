@@ -69,7 +69,7 @@ test("styleTransferJob forwards explicit paletteOverride and paletteAccent from 
   assert.deepEqual(job.styleContext.paletteColors, AURORA_COLORS);
 });
 
-test("appendToBoard enables texture dimension by default for moodboard items", async () => {
+test("appendToBoard enables texture and disables composition by default for moodboard items", async () => {
   const { appendToBoard, defaultDimensions } = await import("../src/core/references.ts");
   const board: CanvasNode = {
     id: 10,
@@ -84,18 +84,27 @@ test("appendToBoard enables texture dimension by default for moodboard items", a
     { image: "data:image/png;base64,MOOD1", dimensions: [...defaultDimensions] },
   ]);
   assert.ok(patch.imageSettings[0]?.dimensions?.includes("texture"));
+  assert.equal(patch.imageSettings[0]?.dimensions?.includes("composition"), false);
 });
 
-test("imageInstruction unlocks texture & material re-rendering when user asks for moodboard texture/style match", () => {
+test("imageInstruction unlocks texture & material re-rendering and enforces anti-leak rules", () => {
   const prompt = imageInstruction("改变主题物的质感，风格保持和情绪版一致", "both", true, 0, {
     styleRefCount: 1,
-    styleRefScopes: ["配色、构图、情绪"],
+    styleRefScopes: ["配色、情绪"],
     multiImageSupported: true,
   });
 
   assert.match(prompt, /\[TEXTURE & MATERIAL from Image 2\]/);
   assert.match(prompt, /Do NOT keep Image 1's original photographic material/);
+  assert.match(prompt, /NEVER copy concrete objects, props, characters, mascots, stickers, UI windows, color swatch cards/);
   assert.doesNotMatch(prompt, /keep Image 1's own.*rendering medium and surface texture/);
+});
+
+test("visualRequest provides 6 distinct direction focus variations for 6-way exploration", () => {
+  const prompts = Array.from({ length: 6 }, (_, i) =>
+    visualRequest("极简商业风格探索", i, undefined, 1, { scope: "background", paletteLocked: true }),
+  );
+  assert.equal(new Set(prompts).size, 6, "all 6 background directions should have distinct prompts");
 });
 
 test("computeAutoAdjustmentsFromPixels dehazes flat images and locks temperature when palette is locked", async () => {
@@ -130,4 +139,95 @@ test("computeAutoAdjustmentsFromPixels dehazes flat images and locks temperature
   });
   assert.ok(sample[0]! > 100, "midtone should be lifted");
   assert.ok(sample[4]! <= 255 && sample[4]! >= 248, "highlight should roll off smoothly");
+});
+
+test("directionLabel produces unique sequential labels beyond D (E, F, ..., Z, AA, AB)", async () => {
+  const { directionLabel } = await import("../src/core/explorationSettings.ts");
+  assert.deepEqual(
+    Array.from({ length: 8 }, (_, i) => directionLabel(i)),
+    ["A", "B", "C", "D", "E", "F", "G", "H"],
+  );
+  assert.equal(directionLabel(25), "Z");
+  assert.equal(directionLabel(26), "AA");
+  assert.equal(directionLabel(27), "AB");
+});
+
+test("normalizeDirectionLabels repairs legacy duplicate labels (A,B,C,D,A,A -> A..F) idempotently", async () => {
+  const { normalizeDirectionLabels } = await import("../src/core/explorationSettings.ts");
+  const makeDir = (id: string, label: string) => ({
+    id,
+    label,
+    concept: id,
+    rationale: "",
+    version: 1,
+    artwork: {
+      mode: "visual" as const,
+      layout: "hero" as const,
+      ratio: "3:4",
+      bg: "#000",
+      fg: "#fff",
+      accent: "#00f",
+      colors: ["#000"],
+      title: "",
+      sub: "",
+      badge: "",
+      cta: "",
+    },
+  });
+  const corrupted: CanvasNode[] = [
+    {
+      id: 8,
+      kind: "generate",
+      x: 0,
+      y: 0,
+      width: 400,
+      directions: [
+        makeDir("d1", "A"),
+        makeDir("d2", "B"),
+        makeDir("d3", "C"),
+        makeDir("d4", "D"),
+        makeDir("d5", "A"),
+        makeDir("d6", "A"),
+      ],
+    },
+  ];
+  const repaired = normalizeDirectionLabels(corrupted);
+  assert.notEqual(repaired, corrupted);
+  assert.deepEqual(
+    repaired[0]?.directions?.map((d) => d.label),
+    ["A", "B", "C", "D", "E", "F"],
+  );
+  // Idempotent: already-unique list returns exact same array reference
+  assert.equal(normalizeDirectionLabels(repaired), repaired);
+});
+
+test("copySelectedNodes and pasteCopiedNodes clone multi-selected nodes, preserve internal edges, and offset positions", async () => {
+  const { useCanvasStore } = await import("../src/store/canvasStore.ts");
+  const initial = useCanvasStore.getState();
+  try {
+    const n1: CanvasNode = { id: 101, kind: "palette", x: 100, y: 100, width: 280, name: "色板", colors: AURORA_COLORS };
+    const n2: CanvasNode = { id: 102, kind: "generate", x: 460, y: 100, width: 360, mode: "visual" };
+    useCanvasStore.setState({
+      nodes: [n1, n2],
+      edges: [{ from: 101, to: 102 }],
+      selectedIds: [101, 102],
+    });
+
+    assert.equal(useCanvasStore.getState().copySelectedNodes(), true);
+    assert.equal(useCanvasStore.getState().hasCopiedNodes(), true);
+
+    const pastedIds = useCanvasStore.getState().pasteCopiedNodes();
+    assert.equal(pastedIds.length, 2);
+    const st = useCanvasStore.getState();
+    assert.equal(st.nodes.length, 4);
+    assert.equal(st.edges.length, 2);
+    const newPal = st.nodes.find((n) => n.id === pastedIds[0]);
+    const newGen = st.nodes.find((n) => n.id === pastedIds[1]);
+    assert.ok(newPal && newGen);
+    assert.equal(newPal.x, 144);
+    assert.equal(newGen.x, 504);
+    assert.ok(st.edges.some((e) => e.from === newPal.id && e.to === newGen.id));
+  } finally {
+    useCanvasStore.setState(initial, true);
+  }
 });

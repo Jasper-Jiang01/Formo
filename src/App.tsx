@@ -18,6 +18,7 @@ import {
 } from "@core/projects.ts";
 import { settledNodes, type PersistedWorkspace } from "@core/persistence.ts";
 import { buildWorkspaceFromShare } from "@core/forkTrajectory.ts";
+import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 import { buildIsolatedDemoFocusState } from "@core/focusMode.ts";
 import { loadShare } from "@core/shareApi.ts";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
@@ -230,6 +231,12 @@ function WorkspaceShell({
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        const st = useCanvasStore.getState();
+        if (st.selectedIds.length > 0) {
+          e.preventDefault();
+          if (st.copySelectedNodes()) st.pasteCopiedNodes();
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
         e.preventDefault();
         const st = useCanvasStore.getState();
@@ -269,11 +276,34 @@ function WorkspaceShell({
       }
     };
 
+    const onCopy = (e: ClipboardEvent) => {
+      const state = useCanvasStore.getState();
+      if (
+        !state.hydrated ||
+        state.editingNodeId !== null ||
+        state.imageEdit ||
+        state.settingsOpen ||
+        state.approval ||
+        document.querySelector('[role="dialog"]') ||
+        e.defaultPrevented ||
+        (e.target instanceof Element && e.target.closest("input,textarea,[contenteditable='true']"))
+      )
+        return;
+      if (window.getSelection()?.toString().trim()) return;
+      if (state.selectedIds.length > 0 && state.copySelectedNodes()) {
+        e.preventDefault();
+        e.clipboardData?.setData("application/x-altera-nodes", "1");
+        e.clipboardData?.setData("text/plain", "");
+      }
+    };
+
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("copy", onCopy);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("copy", onCopy);
     };
   }, [undo, redo, deleteSelected, handleFit, setToolMode, focusPromptBar]);
 
@@ -284,7 +314,7 @@ function WorkspaceShell({
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (isReady && projectName) {
-      document.title = `${projectName} · Formo`;
+      document.title = "FORMO - AI探索工作台";
     }
   }, [isReady, projectName]);
 
@@ -528,6 +558,15 @@ export function App() {
     [navigate],
   );
 
+  const handleCreateFromGraph = useCallback(
+    async (name: string, nodes: CanvasNode[], edges: CanvasEdge[], accent?: string) => {
+      const { meta, projects: next } = await createProjectFromGraph(name, nodes, edges, accent);
+      setProjects(next);
+      navigate({ view: "canvas", projectId: meta.id });
+    },
+    [navigate],
+  );
+
   const handleRenameProject = useCallback((id: string, name: string) => {
     const clean = name.trim();
     if (!clean) return;
@@ -651,6 +690,7 @@ export function App() {
                     onOpenProject={handleOpenProject}
                     onOpenFocusMode={handleOpenFocusMode}
                     onCreateProject={handleCreateProject}
+                    onCreateFromGraph={handleCreateFromGraph}
                     onRenameProject={handleRenameProject}
                     onDuplicateProject={handleDuplicateProject}
                     onDeleteProject={handleDeleteProject}

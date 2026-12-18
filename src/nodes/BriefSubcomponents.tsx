@@ -65,12 +65,12 @@ export function BriefToolbar({
   onDelete: () => void;
 }) {
   return (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
+    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
       <button
         type="button"
         disabled={isBusy || !hasContent}
         onClick={onOrganize}
-        className="inline-flex h-7 items-center gap-1.5 rounded-xl border border-line bg-fill-selected px-2.5 text-ink transition hover:bg-floating-control-hover disabled:opacity-45"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-45"
       >
         {isBusy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
@@ -85,7 +85,7 @@ export function BriefToolbar({
           <button
             type="button"
             disabled={isBusy || !hasText}
-            className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-45"
+            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink disabled:opacity-45"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             润色
@@ -122,12 +122,12 @@ export function BriefToolbar({
         </Popover.Portal>
       </Popover.Root>
 
-      <span className="mx-1 h-4 w-px bg-line" />
+      <span className="mx-1 h-3.5 w-px bg-white/15" />
 
       <button
         type="button"
         onClick={onLockCurrent}
-        className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Lock className="h-3.5 w-3.5" />
         锁定
@@ -136,24 +136,24 @@ export function BriefToolbar({
       <button
         type="button"
         onClick={onHistory}
-        className={`inline-flex h-7 items-center gap-1 rounded-xl px-2.5 transition ${
+        className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 transition ${
           hasOriginalText
-            ? "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            : "text-muted hover:bg-fill-hover"
+            ? "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
+            : "text-muted hover:bg-white/[0.08]"
         }`}
       >
         <History className="h-3.5 w-3.5" />
         历史
       </button>
 
-      <span className="mx-1 h-4 w-px bg-line" />
+      <span className="mx-1 h-3.5 w-px bg-white/15" />
 
       <button
         type="button"
         onClick={onDuplicate}
         title="复制节点"
         aria-label="复制节点"
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Copy className="h-3.5 w-3.5" />
       </button>
@@ -163,7 +163,7 @@ export function BriefToolbar({
         onClick={onSave}
         title="保存需求"
         aria-label="保存需求"
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Bookmark className="h-3.5 w-3.5" />
       </button>
@@ -175,7 +175,7 @@ export function BriefToolbar({
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             aria-label="更多操作"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

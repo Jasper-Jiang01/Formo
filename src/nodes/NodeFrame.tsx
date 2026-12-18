@@ -104,7 +104,7 @@ export function NodeFrame({
 
   const meta = NODE_META[node.kind];
   const isGene = GENE_KINDS.has(node.kind);
-  const hasInput = inputs[node.kind].length > 0;
+  const hasInput = inputs[node.kind].length > 0 || (node.kind === "asset" && Boolean(node.image));
   const hasOutput = node.kind !== "export";
 
   return (
@@ -138,11 +138,11 @@ export function NodeFrame({
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onDoubleClick={(e) => {
+        e.stopPropagation();
         if (disableEditDialog) return;
         if ((e.target as HTMLElement).closest("input, textarea, button, [contenteditable='true']")) {
           return;
         }
-        e.stopPropagation();
         openEditor(node.id);
       }}
       style={{
@@ -168,6 +168,7 @@ export function NodeFrame({
               key="node-toolbar"
               onMouseEnter={handleEnter}
               onMouseLeave={handleLeave}
+              onDoubleClick={(e) => e.stopPropagation()}
               initial={{ opacity: 0, y: 6, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.95 }}
@@ -176,31 +177,31 @@ export function NodeFrame({
           {customToolbar ? (
             customToolbar
           ) : (
-            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-xl border border-line-strong p-1 text-[11.5px] font-medium text-ink">
+            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-medium text-ink shadow-xl">
               {toolbarActions}
 
               {isGene && (
                 <button
                   type="button"
                   onClick={() => toggleGene(node.id)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
                     node.disabled
-                      ? "text-muted hover:bg-surface-2 hover:text-ink"
-                      : "bg-primary font-medium text-primary-foreground hover:opacity-90"
+                      ? "text-muted hover:bg-white/[0.08] hover:text-ink"
+                      : "text-ink hover:bg-white/[0.08]"
                   }`}
                 >
-                  <Check className="h-3 w-3" />
+                  <Check className={`h-3.5 w-3.5 ${node.disabled ? "text-muted" : "text-emerald-400"}`} />
                   {node.disabled ? "已暂停" : "参与探索"}
                 </button>
               )}
 
-              {(toolbarActions || isGene) && <span className="mx-0.5 h-3.5 w-px bg-line-strong" />}
+              {(toolbarActions || isGene) && <span className="mx-1 h-3.5 w-px bg-white/15" />}
 
               {!disableEditDialog && node.kind !== "export" && !node.branchBase && <button
                 type="button"
                 onClick={() => openEditor(node.id)}
                 aria-label={`编辑「${meta.label}」节点`}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
               >
                 编辑
               </button>}
@@ -210,9 +211,9 @@ export function NodeFrame({
                 onClick={() => duplicateNode(node.id)}
                 title="复制节点"
                 aria-label="复制节点"
-                className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
+                className="grid h-7 w-7 place-items-center rounded-full text-muted transition hover:bg-white/[0.08] hover:text-ink"
               >
-                <Copy className="h-3 w-3" />
+                <Copy className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -220,9 +221,9 @@ export function NodeFrame({
                 onClick={deleteSelected}
                 title="删除节点 (Delete / Backspace)"
                 aria-label="删除节点"
-                className="grid h-6 w-6 place-items-center rounded-lg text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
+                className="grid h-7 w-7 place-items-center rounded-full text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
               >
-                <Trash2 className="h-3 w-3" />
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
           )}

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Formo · 商品视觉工作流原型</title>
+<style>
+/* 离线文档复用 src/styles/tokens.css 的 Warm Sand 基础值 */
+:root{color-scheme:dark;--al-canvas:#090908;--al-surface:#191918;--al-surface-2:#222221;--al-well:#141413;--al-ink:#eeeeec;--al-ink-2:#b5b3ad;--al-line:rgba(250,250,242,.12);--al-jade:#1fd8a4;--al-primary-fg:#111110;--warn:#efc68b}
+*{box-sizing:border-box}body{margin:0;background:var(--al-canvas);color:var(--al-ink);font:14px/1.55 system-ui,"PingFang SC",sans-serif}main{max-width:1240px;margin:auto;padding:20px 3vw 35px}
+h1,h2,p{margin:0}h1{font-size:21px;letter-spacing:-.4px}h2{font-size:16px}p,small,.muted{color:var(--al-ink-2)}small{font-size:12px}header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{padding-bottom:20px;border-bottom:1px solid var(--al-line)}strong{font-weight:600}header b{font-size:21px;letter-spacing:-.7px}header b:before{content:"✥";padding-right:9px}.head{margin:24px 0 17px}.head p{font-size:13px;margin-top:4px}
+button,select{border:1px solid var(--al-line);border-radius:9px;background:var(--al-surface-2);color:inherit;font:inherit;cursor:pointer;padding:8px 12px}button:hover,select:hover{border-color:var(--al-ink-2)}button:disabled{opacity:.48;cursor:default}button:focus-visible,select:focus-visible{outline:3px solid var(--al-jade);outline-offset:2px}.primary{background:var(--al-ink);color:var(--al-primary-fg);font-weight:600}.green{color:var(--al-jade)}
+.work{display:grid;grid-template-columns:292px minmax(0,1fr);gap:24px}aside{background:var(--al-surface);border:1px solid var(--al-line);border-radius:16px;align-self:start;overflow:hidden}aside section{padding:17px}aside section+section{border-top:1px solid var(--al-line)}aside h2{margin-bottom:12px}aside h2 span{font:12px monospace;color:var(--al-ink-2);padding-right:10px}aside p{font-size:12px;margin-top:8px}aside select{width:100%;margin-top:5px}aside label{display:block;font-size:13px;margin-top:11px}aside input{vertical-align:middle;accent-color:var(--al-jade)}.swatch{display:flex;height:12px;gap:3px;margin-top:8px}.swatch i{flex:1;border-radius:3px}.chip{color:var(--al-jade);font-size:12px}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tile{min-width:0;background:var(--al-surface);border-radius:13px;overflow:hidden;border:1px solid var(--al-line)}.chosen{border-color:var(--al-jade);box-shadow:0 0 0 1px var(--al-jade)}.picture{display:block;width:100%;padding:0;position:relative;border:0;background:none;border-radius:0}.picture:focus-visible{outline-offset:-4px}svg{width:100%;display:block}figcaption{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:10px;font-size:13px}figcaption button{min-width:44px;padding:4px 8px;font-size:12px}figcaption b{font:600 13px monospace;margin-right:7px}.flag{position:absolute;top:9px;left:9px;background:rgba(15,15,15,.8);border-radius:5px;font-size:11px;padding:3px 7px}.old{color:var(--warn)}.picture:hover:after{content:"放大";position:absolute;right:10px;bottom:10px;background:var(--al-well);border-radius:4px;padding:2px 7px;font-size:12px}
+footer{margin-top:14px;border-radius:14px;background:var(--al-surface);padding:14px}footer small{display:block}#notice{font-size:13px;min-height:24px;margin:12px 0;color:var(--al-ink-2)}.actions{display:flex;gap:8px;flex-wrap:wrap}
+dialog{background:var(--al-surface);color:var(--al-ink);border:1px solid var(--al-line);border-radius:18px;padding:22px;width:min(92vw,600px);max-height:90vh}dialog::backdrop{background:rgba(0,0,0,.72)}dialog p{margin:12px 0}dialog .actions{justify-content:flex-end;margin-top:18px}.previews{display:flex;gap:12px;margin-top:12px}.previews>div{flex:1;min-width:0}.previews svg{border-radius:10px;width:100%;max-height:48vh}.previews small{display:block;margin-top:8px}.note{font-size:12px;color:var(--al-ink-2);margin-top:18px}
+@media(min-width:1050px){#grid{max-width:calc(99vh + 64px);margin:auto}.picture svg{aspect-ratio:1.16}}
+@media(max-width:995px){.work{grid-template-columns:236px minmax(0,1fr);gap:14px}#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:730px){.work{display:block}aside{margin-bottom:18px}aside section{padding:14px}aside select{font-size:16px}figcaption{flex-wrap:wrap}button,select,figcaption button{min-height:44px}.head{margin-top:14px}footer{position:sticky;bottom:4px;border:1px solid var(--al-line);padding:10px;gap:7px}footer button{font-size:13px}#grid{gap:9px}.previews{flex-direction:column}.previews svg{max-height:28vh}.actions{gap:6px}}
+@media(max-width:374px){#grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="row"><b>Formo</b><span class="muted">/　精华液上新　/　交互原型</span></div><small>本机演示 · 无网络请求 · 不扣积分</small></header>
+<div class="row head"><div><h1>同一件商品，六种布景</h1><p>点图放大，勾选两格并排对比。调整来源后，留意哪些结果需要更新。</p></div><button id="reset">恢复示例</button></div>
+<div class="work">
+<aside>
+<section>
+<h2><span>01</span>商品保护</h2>
+<div class="row"><strong>琥珀滴管瓶</strong><small>主图 · v2</small></div>
+<label>执行方式<select id="mode"><option value="keep">保留原图</option><option value="ai">AI 尽量保留</option><option value="change">创意改款</option></select></label>
+<p id="modeHelp"></p>
+<label><input type="checkbox" id="mask"> 查看保护区域</label>
+</section>
+<section>
+<h2><span>02</span>设计基因</h2>
+<label>A 行 · 配色来源<select id="pal"><option value="0">北海 · 冰蓝</option><option value="1">森林 · 青苔</option><option value="2">演出 · 蓝紫</option></select></label>
+<div class="swatch" id="colors"></div>
+<label>B 行 · 配色来源</label><div>海岸 · 杏橙　<small>固定版本 v1</small></div>
+<div class="swatch" id="warm"></div>
+<label>光影 · 两行共用<select id="light"><option value="0">棚拍 B · 左侧柔光</option><option value="1">棚拍 C · 右侧硬光</option></select></label>
+<p id="scope"></p>
+</section>
+<section><h2><span>03</span>变量矩阵</h2><div>环境配色 × 布景</div><p>固定正面机位与商品位置。选中后可模拟报价及生成，最多并排比较两张。</p></section>
+</aside>
+<div>
+<div id="grid"></div>
+<footer><div><strong id="summary"></strong><small id="quote"></small></div><div class="actions"><button id="compare">对比</button><button class="primary" id="run">模拟生成</button></div></footer>
+<p id="notice" role="status" aria-live="polite"></p>
+</div></div>
+<p class="note">此页用程序绘制的商品和布景说明操作逻辑。遮罩示意已确认，模拟结果只代表状态变化，不反映真实模型画质、商品校验或实际价格。刷新后重置。</p>
+</main>
+<dialog id="modal" aria-labelledby="heading"><div class="row"><h2 id="heading"></h2><button id="close">关闭</button></div><div id="body"></div><div class="actions" id="buttons"></div></dialog>
+<script>
+const el=id=>document.getElementById(id)
+const colors=[['#243950','#86b3ce','#e6fafd'],['#143c36','#8eaa81','#f1efc2'],['#241450','#8568cc','#ffb5de'],['#794331','#e1986e','#ffedc4']]
+const ids=['A1','A2','A3','B1','B2','B3'], scenes=['柔光台','日落','几何灯箱']
+const picked=new Set(), done=new Map()
+const config=id=>({id,p:id[0]==='A'?Number(el('pal').value):3,scene:Number(id[1])-1,light:el('light').value,mode:el('mode').value})
+const stale=id=>done.has(id)&&JSON.stringify(done.get(id))!==JSON.stringify(config(id))
+const pending=()=>[...picked].filter(id=>!done.has(id)||stale(id))
+const status=id=>stale(id)?'旧结果 · 待更新':done.has(id)?'模拟成片':'本机示意'
+let uid=0
+function picture(s,mask=false){
+ const n='pic'+(++uid),[deep,mid,pale]=colors[s.p],flip=s.light==='1',glow=flip?82:14
+ const bottle=s.mode==='change'?[deep,mid,pale]:['#281411','#924622','#f3ae64']
+ const scene=[
+ `<path d="M0 0H170L65 255H0Z" fill="${pale}" opacity=".22"/><path d="M207 -8l27 0-105 260h-27z" fill="${pale}" opacity=".38"/>`,
+ `<circle cx="150" cy="119" r="100" fill="${pale}" opacity=".92"/><path d="M0 166Q62 155 157 185T300 165V250H0Z" fill="${deep}" opacity=".45"/>`,
+ `<g fill="${pale}" stroke="${pale}" stroke-width="2"><path d="M10 64L211 35V188L10 218Z" fill-opacity=".22"/><path d="M89 94L280 122V229L89 204Z" fill-opacity=".36"/><path d="M213 5L297 29V174L213 151Z" fill-opacity=".13"/></g>`][s.scene]
+ const outline='M138 74V47Q138 27 150 27Q162 27 162 47V74H173V109H167V118C168 127 189 127 190 147V231Q190 242 180 242H120Q110 242 110 231V147C111 127 132 127 133 118V109H127V74Z'
+ return `<svg viewBox="0 0 300 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+ <defs>
+ <radialGradient id="${n}sky" cx="${glow}%" cy="31%" r="100%"><stop stop-color="${pale}"/><stop offset=".5" stop-color="${mid}"/><stop offset="1" stop-color="${deep}"/></radialGradient>
+ <linearGradient id="${n}floor" x2="0" y2="1"><stop stop-color="${mid}"/><stop offset="1" stop-color="${pale}"/></linearGradient>
+ <linearGradient id="${n}glass"><stop stop-color="${bottle[0]}"/><stop offset=".12" stop-color="${bottle[1]}"/><stop offset=".19" stop-color="${bottle[2]}"/><stop offset=".3" stop-color="${bottle[1]}"/><stop offset=".68" stop-color="${bottle[0]}"/><stop offset=".88" stop-color="${bottle[1]}"/><stop offset="1" stop-color="${bottle[0]}"/></linearGradient>
+ <linearGradient id="${n}metal"><stop stop-color="#352822"/><stop offset=".17" stop-color="#eccba6"/><stop offset=".45" stop-color="#a77755"/><stop offset=".8" stop-color="#41241f"/><stop offset=".95" stop-color="#d3b896"/></linearGradient>
+ </defs>
+ <rect width="300" height="270" fill="url(#${n}sky)"/>
+ <g transform="${flip?'translate(300 0) scale(-1 1)':''}">${scene}
+ <rect y="202" width="300" height="68" fill="url(#${n}floor)"/>
+ <ellipse cx="228" cy="235" rx="107" ry="12" fill="${deep}" opacity="${flip?.62:.32}"/></g>
+ <ellipse cx="150" cy="241" rx="46" ry="5" opacity=".44" fill="${deep}"/>
+ <path d="${outline}" fill="url(#${n}glass)"/>
+ <rect x="138" y="27" width="24" height="63" rx="12" fill="#221f20"/><rect x="142" y="33" width="5" height="37" rx="3" fill="#fff" opacity=".18"/>
+ <rect x="127" y="74" width="46" height="35" rx="3" fill="url(#${n}metal)"/>
+ <path d="M114 146 Q150 149 186 146M114 230 Q150 235 186 230" stroke="#fff" opacity=".23" stroke-width="2" fill="none"/>
+ <rect x="114" y="152" width="3" height="65" rx="2" fill="#fff" opacity=".33"/>
+ ${mask?`<path d="${outline}" fill="#1fd8a4" fill-opacity=".55" stroke="#eafff9" stroke-width="2" stroke-dasharray="4 3"/>`:''}
+ </svg>`
+}
+
+function draw(message=''){
+ const mode=el('mode').value
+ el('modeHelp').textContent={keep:'已确认遮罩 · 保留瓶身与包装，只换背景和投影。',ai:'AI 参考原图重绘，包装和颜色需复核。',change:'允许改变瓶身材质与颜色，结果仅作概念图。'}[mode]
+ el('mask').disabled=mode!=='keep'
+ if(mode!=='keep')el('mask').checked=false
+ el('scope').textContent=mode==='change'?'配色作用于布景与瓶身。':'配色和光影指令仅作用于环境。'
+ const swatch=p=>colors[p].map(c=>`<i style="background:${c}"></i>`).join('')
+ el('colors').innerHTML=swatch(el('pal').value)
+ el('warm').innerHTML=swatch(3)
+ el('grid').innerHTML=ids.map(id=>{
+  const item=done.get(id)||config(id)
+  return `<div class="tile ${picked.has(id)?'chosen':''}">
+  <button class="picture" data-show="${id}" aria-label="查看 ${id} ${status(id)}">${picture(item,el('mask').checked&&item.mode==='keep')}<span class="flag ${stale(id)?'old':''}">${status(id)}</span></button>
+  <figcaption><span><b>${id}</b>${scenes[item.scene]}</span><button data-pick="${id}" aria-label="选择 ${id}" aria-pressed="${picked.has(id)}">${picked.has(id)?'✓ 已选':'选择'}</button></figcaption></div>`
+ }).join('')
+ const total=pending().length
+ el('summary').textContent=`选中 ${picked.size} / 6 · 可复用 ${picked.size-total} 张`
+ el('quote').textContent=`模拟上限 ${total*2} 积分 · 示例单价 2 积分 / 张`
+ el('compare').disabled=picked.size!==2
+ el('run').disabled=!total
+ el('run').textContent=total?`${pending().some(stale)?'模拟更新':'模拟生成'} ${total} 张`:'模拟生成'
+ el('notice').textContent=message||'每格左上角显示状态。点开已模拟生成的单格可采用该稿。'
+}
+function popup(title,html,actions){
+ el('heading').textContent=title;el('body').innerHTML=html;el('buttons').replaceChildren()
+ for(const [label,callback] of actions){
+  const btn=document.createElement('button')
+  btn.textContent=label;btn.className='primary';btn.onclick=callback
+  el('buttons').append(btn)
+ }
+ if(!el('modal').open)el('modal').showModal()
+}
+function summary(c){
+ const source=c.p===3?'海岸 · 杏橙':el('pal').options[c.p].text
+ return `${c.id} · ${source} · ${scenes[c.scene]} · ${c.light==='1'?'右侧硬光':'左侧柔光'} · ${{keep:'保留原图',ai:'AI 尽量保留',change:'创意改款'}[c.mode]}`
+}
+function preview(list){
+ let cards=list.map(id=>[done.get(id)||config(id),status(id)])
+ if(list.length===1&&stale(list[0]))cards.push([config(list[0]),'新配置示意'])
+ const html='<div class="previews">'+cards.map(([item,label])=>`<div>${picture(item)}<small>${label}<br>${summary(item)}</small></div>`).join('')+'</div>'
+ const actions=list.filter(id=>done.has(id)&&!stale(id)).map(id=>['采用 '+id,()=>{
+ const c=done.get(id)
+ popup('已选定独立底稿 · '+id,`<p>${summary(c)}</p><p>${c.mode==='keep'?'交付前检查瓶身边界和各尺寸裁切。':c.mode==='ai'?'AI 重绘结果需人工核对包装和商品颜色。':'概念图允许改变商品颜色，不能作为保真商品图。'}</p><p>实际产品会创建编辑副本，再选择是否延展。演示不会写入项目。</p>`,[['完成',()=>{el('modal').close();draw('已模拟采用 '+id+'，来源信息已固定。')}]])
+ }])
+ popup(list.length===1?'查看单格':'并排对比',html+(actions.length?'':'<p>请先选择并模拟生成，更新后的成片才能采用。</p>'),actions)
+}
+el('grid').onclick=e=>{
+ const btn=e.target.closest('button')
+ if(!btn)return
+ if(btn.dataset.show)return preview([btn.dataset.show])
+ const id=btn.dataset.pick
+ if(picked.has(id))picked.delete(id);else picked.add(id)
+ draw()
+ el('grid').querySelector('[data-pick="'+id+'"]').focus({preventScroll:true})
+}
+el('compare').onclick=()=>preview([...picked])
+el('run').onclick=()=>{
+ const list=pending()
+ popup('确认本次模拟',`<p>${list.join('、')}，共 ${list.length} 张。已完成且未更改的格子不重复生成。</p><p>模拟单价 2 积分 × ${list.length}，上限 ${list.length*2} 积分。真实产品会在这里列出模型、余额和外发素材。</p><p class="green">演示不上传图片，不扣积分。</p>`,[['确认模拟',()=>{
+ for(const id of list)done.set(id,config(id))
+ el('modal').close();draw('模拟完成。点击成片可采用，或更改 A 行配色查看受影响的格子。')
+ }]])
+}
+el('close').onclick=()=>el('modal').close()
+el('mask').onchange=()=>draw()
+for(const key of ['mode','light','pal'])el(key).onchange=()=>draw('已更新示意。现有结果中有 '+ids.filter(stale).length+' 张需要更新，未自动生成。')
+el('reset').onclick=()=>{
+ for(const key of ['mode','light','pal'])el(key).selectedIndex=0
+ el('mask').checked=false;picked.clear();done.clear();draw()
+}
+draw()
+</script>
+</body>
+</html>

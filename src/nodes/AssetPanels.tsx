@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -482,11 +483,28 @@ export function AssetAnalyzePanel({
   const paletteChecked = activeDims.includes("palette");
   const layoutChecked = activeDims.includes("composition");
   const textureChecked = activeDims.includes("texture") || activeDims.includes("mood");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [openLeft, setOpenLeft] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    const host = el?.parentElement;
+    if (!host || typeof window === "undefined") return;
+    const rect = host.getBoundingClientRect();
+    const panelWidth = 328;
+    const gap = 20;
+    const rightSpace = window.innerWidth - rect.right;
+    const leftSpace = rect.left;
+    setOpenLeft(rightSpace < panelWidth + gap + 16 && leftSpace > rightSpace);
+  }, [node.x, node.width]);
 
   return (
     <div
+      ref={panelRef}
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
+      className={`altera-toolbar-enter nodrag nopan absolute top-0 ${
+        openLeft ? "right-[calc(100%+20px)]" : "left-[calc(100%+20px)]"
+      } z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]`}
     >
       <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex items-center gap-1.5">

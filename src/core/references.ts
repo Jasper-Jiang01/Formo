@@ -10,7 +10,6 @@ import {
 export const defaultDimensions: BorrowDimension[] = ["palette", "composition", "mood"];
 export const defaultStyleBoardDimensions: BorrowDimension[] = [
   "palette",
-  "composition",
   "texture",
   "mood",
 ];

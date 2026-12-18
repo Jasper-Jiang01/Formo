@@ -119,16 +119,16 @@ export function AssetToolbar({
   onDelete: () => void;
 }) {
   return (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-2xl border border-line px-1.5 py-1 text-[12px] font-normal text-ink">
+    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
       {hasImage && (
         <>
           <button
             type="button"
             onClick={() => onTogglePanel("analyze")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
               panel === "analyze"
-                ? "bg-primary font-medium text-primary-foreground"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                ? "bg-white/12 font-medium text-ink"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
@@ -138,10 +138,10 @@ export function AssetToolbar({
           <button
             type="button"
             onClick={() => onTogglePanel("adjust")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
               panel === "adjust"
-                ? "bg-primary font-medium text-primary-foreground"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                ? "bg-white/12 font-medium text-ink"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -151,10 +151,10 @@ export function AssetToolbar({
           <button
             type="button"
             onClick={() => onTogglePanel("crop")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
               panel === "crop"
-                ? "bg-primary font-medium text-primary-foreground"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                ? "bg-white/12 font-medium text-ink"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
             <Crop className="h-3.5 w-3.5" />
@@ -164,10 +164,10 @@ export function AssetToolbar({
           <button
             type="button"
             onClick={() => onTogglePanel("color")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 transition ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
               panel === "color"
-                ? "bg-primary font-medium text-primary-foreground"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                ? "bg-white/12 font-medium text-ink"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
             <Pipette className="h-3.5 w-3.5" />
@@ -178,7 +178,7 @@ export function AssetToolbar({
             <button
               type="button"
               onClick={onStartExplore}
-              className="inline-flex h-7 items-center gap-1 rounded-xl px-2.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
               单独连接
@@ -189,11 +189,11 @@ export function AssetToolbar({
 
       {isIsolatedMember && (
         <>
-          <span className="mx-0.5 h-4 w-px bg-line" />
+          <span className="mx-1 h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={onReturnToGroup}
-            className="inline-flex h-7 items-center gap-1.5 rounded-xl bg-fill-selected px-2.5 font-medium text-ink transition hover:bg-fill-hover"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
             返回整组
@@ -203,17 +203,17 @@ export function AssetToolbar({
 
       {hasImage && !isIsolatedMember && (
         <>
-          <span className="mx-1 h-4 w-px bg-line" />
+          <span className="mx-1 h-3.5 w-px bg-white/15" />
 
           <button
             type="button"
             title="收藏到本机"
             aria-label="收藏到本机"
             onClick={onStar}
-            className={`grid h-7 w-7 place-items-center rounded-xl transition ${
+            className={`grid h-7 w-7 place-items-center rounded-full transition ${
               starred
-                ? "text-amber-400 hover:bg-fill-hover"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                ? "text-amber-400 hover:bg-white/[0.08]"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
             <Star className={`h-3.5 w-3.5 ${starred ? "fill-amber-400" : ""}`} />
@@ -226,7 +226,7 @@ export function AssetToolbar({
         title={hasImage ? "替换图片" : "上传图片"}
         aria-label={hasImage ? "替换图片" : "上传图片"}
         onClick={onTriggerFilePicker}
-        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+        className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <ImagePlus className="h-3.5 w-3.5" />
       </button>
@@ -236,7 +236,7 @@ export function AssetToolbar({
           <button
             type="button"
             aria-label="更多操作"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

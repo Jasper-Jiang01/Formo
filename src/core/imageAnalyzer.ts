@@ -1,3 +1,6 @@
+import { analyzeImageCompositionFromRgba, type QuietZone } from "./smartLayout.ts";
+import type { ImageCropStrategy } from "./posterSvg.ts";
+
 export interface AnalyzedImage {
   dataUrl: string;
   name: string;
@@ -9,6 +12,8 @@ export interface AnalyzedImage {
   ratio: string;
   layouts: string[];
   moodTags: string[];
+  smartCrop?: ImageCropStrategy;
+  quietZone?: QuietZone;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -149,14 +154,23 @@ export async function analyzeImageSource(
           : "霓虹冷调"
         : "柔和克制";
 
+  const smart = analyzeImageCompositionFromRgba(rgba, 88, 88);
   const ar = w / h;
   const ratio = ar > 1.25 ? "16:9" : ar > 0.88 ? "1:1" : ar < 0.65 ? "9:16" : "3:4";
-  const layouts =
+  const layoutNameMap = {
+    hero: "大图沉浸",
+    split: "杂志分栏",
+    ticket: "票面分区",
+    grid: "模块网格",
+  } as const;
+  const smartFirst = layoutNameMap[smart.recommendedLayout];
+  const baseLayouts =
     ar > 1.2
       ? ["杂志分栏", "大图沉浸"]
       : contrast > 0.48
         ? ["大图沉浸", "票面分区"]
         : ["票面分区", "模块网格"];
+  const layouts = [smartFirst, ...baseLayouts.filter((l) => l !== smartFirst)];
 
   const moodTags = [
     avgLum < 0.38 ? "暗调氛围" : avgLum > 0.68 ? "明亮通透" : "中性平衡",
@@ -175,5 +189,7 @@ export async function analyzeImageSource(
     ratio,
     layouts,
     moodTags,
+    smartCrop: smart.recommendedCrop,
+    quietZone: smart.quietZone,
   };
 }

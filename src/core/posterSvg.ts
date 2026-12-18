@@ -40,6 +40,8 @@ export interface ArtworkSpec {
   originalImage?: boolean;
   nativeSize?: [number, number];
   quality?: import("./imageQuality.ts").QualityReport;
+  /** Hard pixel-level product preservation verification report (Formo P0.3+) */
+  productVerification?: import("./productComposite.ts").ProductVerificationReport;
   /** Applied directly to the icon/image pixels via SVG filter (never alters background) */
   iconColorMode?: IconColorMode;
   iconTint?: string;
@@ -51,6 +53,8 @@ export interface ArtworkSpec {
   fontPersonality?: FontPersonality;
   /** Image crop / framing strategy for poster photo slots */
   imageCrop?: ImageCropStrategy;
+  /** Content-aware quiet zone where poster typography should sit to avoid covering the subject */
+  textZone?: "top" | "bottom" | "left" | "right";
   /** True when remix quality gatekeeper locked the layout's image atmosphere */
   atmosphereLocked?: boolean;
   /** Semantic procedural vector motif rendered when poster mode has no uploaded/AI bitmap */
@@ -524,21 +528,24 @@ function renderSvg(
   const isTicket = spec.layout === "ticket";
   const isSplit = spec.layout === "split";
   const isGrid = spec.layout === "grid";
+  const heroTopZone = spec.layout === "hero" && spec.textZone === "top";
+  const effectiveTitleY = heroTopZone ? Math.round(H * 0.24) : titleY;
+  const effectiveTop = heroTopZone ? 116 : top;
 
   const detail = detailLines(
     spec.sub,
     textWidth,
     compact ? 20 : display ? 23 : 26,
-    ctaY - titleY,
+    heroTopZone ? Math.round(H * 0.28) : ctaY - effectiveTitleY,
   );
-  const subY = titleY + (detail.lines.length > 1 ? 36 : 52);
+  const subY = effectiveTitleY + (detail.lines.length > 1 ? 36 : 52);
   const lastSubY = subY + (detail.lines.length - 1) * detail.step;
   const fit = fitLine;
   const heading = titleLines(
     spec.title || "",
     textWidth,
     (isSplit ? 54 : 68) * (display ? 1.32 : compact ? 0.76 : 1.02),
-    titleY - top,
+    effectiveTitleY - effectiveTop,
   );
   const titleSize = heading.size;
   const subSize = detail.size;
@@ -551,10 +558,10 @@ function renderSvg(
       : heading.lines
           .map(
             (row, i) =>
-              `<tspan x="${titleX}" y="${titleY - (1 - i) * heading.step}">${escXml(row)}</tspan>`,
+              `<tspan x="${titleX}" y="${effectiveTitleY - (1 - i) * heading.step}">${escXml(row)}</tspan>`,
           )
           .join("");
-  const backingTop = titleY - heading.step - Math.ceil(titleSize) - 12;
+  const backingTop = effectiveTitleY - heading.step - Math.ceil(titleSize) - 12;
 
   // Differentiate badge & CTA structural geometry by layout family, clamped strictly inside safe margins.
   const badgeW = Math.min(isGrid || isTicket ? 172 : 158, W - 72);
@@ -589,14 +596,14 @@ function renderSvg(
            <rect x="${tileX}" y="${152 + Math.round((gridH - 16) / 2)}" width="${tileW}" height="${Math.round((gridH - 16) / 2)}" rx="20" fill="${ctaColor}" fill-opacity="0.18"/>`
         : "";
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-font="${spec.fontPersonality ?? defaultPersonality}" data-crop="${spec.imageCrop ?? "cover"}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-font="${spec.fontPersonality ?? defaultPersonality}" data-crop="${spec.imageCrop ?? "cover"}"${spec.textZone ? ` data-text-zone="${spec.textZone}"` : ""}>
   <defs>
-    <linearGradient id="heroGrad" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="heroGrad" x1="0" y1="${heroTopZone ? "1" : "0"}" x2="0" y2="${heroTopZone ? "0" : "1"}">
       <stop offset="0%" stop-color="${bg}" stop-opacity="${spec.atmosphereLocked ? "0.12" : "0.18"}"/>
       <stop offset="55%" stop-color="${bg}" stop-opacity="${spec.atmosphereLocked ? "0.42" : "0.52"}"/>
       <stop offset="100%" stop-color="${bg}" stop-opacity="0.95"/>
     </linearGradient>
-    <linearGradient id="heroTextScrim" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="heroTextScrim" x1="0" y1="${heroTopZone ? "1" : "0"}" x2="0" y2="${heroTopZone ? "0" : "1"}">
       <stop offset="0%" stop-color="${bg}" stop-opacity="0"/>
       <stop offset="28%" stop-color="${bg}" stop-opacity="0.72"/>
       <stop offset="100%" stop-color="${bg}" stop-opacity="0.92"/>
@@ -609,7 +616,7 @@ function renderSvg(
   ${compact && !isSplit && safeCtaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${safeCtaY + 34}" y2="${safeCtaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
     spec.layout === "hero" && (safeTitle || safeSub)
-      ? `<rect x="0" y="${Math.max(0, backingTop - 36)}" width="${W}" height="${Math.min(H - Math.max(0, backingTop - 36), (safeSub ? lastSubY + 48 : titleY + 56) - Math.max(0, backingTop - 36))}" fill="url(#heroTextScrim)" pointer-events="none"/>`
+      ? `<rect x="0" y="${Math.max(0, backingTop - 36)}" width="${W}" height="${Math.min(H - Math.max(0, backingTop - 36), (safeSub ? lastSubY + 48 : effectiveTitleY + 56) - Math.max(0, backingTop - 36))}" fill="url(#heroTextScrim)" pointer-events="none"/>`
       : ""
   }
   ${structureDecor}
@@ -629,7 +636,7 @@ function renderSvg(
   }
   ${
     safeTitle
-      ? `<text data-layer="title" text-anchor="${anchor}" x="${titleX}" y="${titleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="${typeVoice.titleWeight}" letter-spacing="${typeVoice.titleTracking}" xml:space="preserve" font-family="${typeVoice.titleFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
+      ? `<text data-layer="title" text-anchor="${anchor}" x="${titleX}" y="${effectiveTitleY}" fill="${titleColor}" font-size="${titleSize}" font-weight="${typeVoice.titleWeight}" letter-spacing="${typeVoice.titleTracking}" xml:space="preserve" font-family="${typeVoice.titleFamily}"${ring("title")} style="cursor:pointer">${textMarkup}</text>`
       : ""
   }
   ${

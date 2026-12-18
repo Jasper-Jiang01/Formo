@@ -1,6 +1,6 @@
 import { selectNodes } from "@/store/graphIndex.ts";
 import { ArrowUpRight, Check, ImagePlus, Palette, Upload } from "lucide-react";
-import { lazy, memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
+import { lazy, memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import {
   buildCssFilter,
@@ -13,7 +13,10 @@ import {
   type ImageAdjustments,
   type ImageCropState,
 } from "@core/assetTransforms.ts";
-import { BORROW_DIMENSION_META, type BorrowDimension } from "@core/types.ts";
+import { type DnaDimension } from "@core/types.ts";
+import { resolveProductPolicy, toLegacySubjectProtection } from "@core/productProtection.ts";
+import { ProductMaskDrawer } from "@/components/nodes/ProductMaskDrawer.tsx";
+import { AssetDnaStrip } from "./AssetDnaStrip.tsx";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
@@ -37,7 +40,22 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const applyDeconstructIntent = useCanvasStore((s) => s.applyDeconstructIntent);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
   const toggleAssetDimension = useCanvasStore((s) => s.toggleAssetDimension);
+  const updateAssetDnaTrait = useCanvasStore((s) => s.updateAssetDnaTrait);
+  const connectedDnaKey = useCanvasStore((s) =>
+    s.edges
+      .filter((e) => e.from === node.id && e.dimension)
+      .map((e) => e.dimension)
+      .join(","),
+  );
+  const connectedDnaDims = useMemo(
+    () =>
+      new Set<DnaDimension>(
+        connectedDnaKey ? (connectedDnaKey.split(",") as DnaDimension[]) : [],
+      ),
+    [connectedDnaKey],
+  );
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
+  const extractDnaFromAsset = useCanvasStore((s) => s.extractDnaFromAsset);
   const updateAssetPalette = useCanvasStore((s) => s.updateAssetPalette);
   const applyAssetImageTransform = useCanvasStore((s) => s.applyAssetImageTransform);
   const startExploreFromAsset = useCanvasStore((s) => s.startExploreFromAsset);
@@ -51,6 +69,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [panel, setPanel] = useState<AssetPanelMode>(null);
+  const [maskDrawerOpen, setMaskDrawerOpen] = useState(false);
   const [roleOpen, setRoleOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -117,7 +136,15 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     const board = selectNodes(s.nodes).byId.get(node.groupId);
     return board?.kind === "style" && !board.collapsed;
   });
-  const shortImageName = (node.name || "当前参考图").replace(/\.[^.]+$/, "");
+  const rawShortName = (node.name || "当前参考图").replace(/\.[^.]+$/, "");
+  const shortImageName = /^[0-9a-f_-]{20,}$/i.test(rawShortName)
+    ? node.decomposition?.palette.name || "参考图"
+    : rawShortName;
+  const showDnaStrip =
+    !isIsolatedMember &&
+    node.role !== "作为主图" &&
+    node.role !== "已有原稿" &&
+    node.role !== "Logo";
   const imageSize: [number, number] | undefined =
     node.analyzedSize && node.analyzedSize[0] > 0 && node.analyzedSize[1] > 0
       ? node.analyzedSize
@@ -284,7 +311,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       <NodeFrame
         node={node}
         selected={Boolean(selected)}
-        subtitle={node.image ? node.name : undefined}
+        subtitle={node.image ? shortImageName : undefined}
         headerRight={headerRight}
         customToolbar={customToolbar}
         disableEditDialog
@@ -383,45 +410,47 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 )}
               </div>
 
-              {/* Bottom Swatch Bar + Extract Palette Pill (04.02.03) */}
-              <div className="nodrag nopan flex items-center gap-2 border-t border-line bg-surface p-2.5">
-                <button
-                  type="button"
-                  onClick={() => togglePanel("color")}
-                  title="点击调整提取色彩与锁定主色"
-                  className="flex h-7 flex-1 overflow-hidden rounded-lg border border-line bg-well transition hover:border-line-strong"
-                >
-                  {hasRealColors ? (
-                    colors.slice(0, 5).map((c, idx) => (
-                      <span
-                        key={`${c}-${idx}`}
-                        className="flex-1"
-                        style={{ background: c }}
-                      />
-                    ))
-                  ) : (
-                    <span className="flex flex-1 items-center justify-center text-[10.5px] text-muted">
-                      {extractingColors ? "正在分析图片色彩…" : "等待提取色板"}
-                    </span>
-                  )}
-                </button>
+              {/* Bottom Swatch Bar + Extract Palette Pill (only when DNA strip is not shown, avoiding duplicate palette bars) */}
+              {!showDnaStrip && (
+                <div className="nodrag nopan flex items-center gap-2 border-t border-line bg-surface p-2.5">
+                  <button
+                    type="button"
+                    onClick={() => togglePanel("color")}
+                    title="点击调整提取色彩与锁定主色"
+                    className="flex h-7 flex-1 overflow-hidden rounded-lg border border-line bg-well transition hover:border-line-strong"
+                  >
+                    {hasRealColors ? (
+                      colors.slice(0, 5).map((c, idx) => (
+                        <span
+                          key={`${c}-${idx}`}
+                          className="flex-1"
+                          style={{ background: c }}
+                        />
+                      ))
+                    ) : (
+                      <span className="flex flex-1 items-center justify-center text-[10.5px] text-muted">
+                        {extractingColors ? "正在分析图片色彩…" : "等待提取色板"}
+                      </span>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={!hasRealColors}
-                  onClick={() =>
-                    extractPaletteFromAsset(node.id, colors, node.analyzedLock)
-                  }
-                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <Palette className="h-3 w-3 shrink-0" />
-                  <span>{extractingColors ? "提取中…" : "提取色板"}</span>
-                  <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={!hasRealColors}
+                    onClick={() =>
+                      extractPaletteFromAsset(node.id, colors, node.analyzedLock)
+                    }
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Palette className="h-3 w-3 shrink-0" />
+                    <span>{extractingColors ? "提取中…" : "提取色板"}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
+                  </button>
+                </div>
+              )}
 
-              {/* Always-visible Borrow Dimension Gene Capsules */}
-              {node.role !== "Logo" && (
+              {/* Primary Subject Bar: shown only when card is Main Subject / Original Draft */}
+              {(node.role === "作为主图" || node.role === "已有原稿") && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
                   onMouseDown={(e) => e.stopPropagation()}
@@ -432,69 +461,92 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      const nextRole =
-                        node.role === "作为主图" || node.role === "已有原稿"
-                          ? "只作参考"
-                          : "作为主图";
-                      const nextLabel = nextRole === "只作参考" ? "参考风格" : "作为主图";
-                      updateNode(node.id, { role: nextRole }, `已切换为「${nextLabel}」`);
+                      updateNode(node.id, { role: "只作参考" }, "已切换为「参考风格」");
                     }}
-                    title={
-                      node.role === "作为主图" || node.role === "已有原稿"
-                        ? "当前图片将作为主体底图直接进入生成，点击切回「参考风格」"
-                        : "当前仅借用已点亮的风格维度，不将原图主体画进成稿；点击切为「主图」"
-                    }
-                    className={`nodrag nopan mr-0.5 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-md border px-1.5 text-[10px] font-medium transition ${
-                      node.role === "作为主图" || node.role === "已有原稿"
-                        ? "border-line-strong bg-surface-2 text-ink hover:bg-fill-hover"
-                        : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
+                    title="当前图片将作为主体底图直接进入生成，点击切回「参考风格」"
+                    className="nodrag nopan mr-0.5 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-md border border-line-strong bg-surface-2 px-1.5 text-[10px] font-medium text-ink transition hover:bg-fill-hover"
                   >
-                    {node.role === "已有原稿"
-                      ? "主图 · 原稿"
-                      : node.role === "作为主图"
-                        ? "主图"
-                        : "参考"}
+                    {node.role === "已有原稿" ? "主图 · 原稿" : "主图"}
                   </button>
-                  {node.role === "作为主图" || node.role === "已有原稿" ? (
-                    <span className="text-[10.5px] text-ink-2">
-                      作为主体底图直接进入生成（点击左侧可切回参考）
-                    </span>
-                  ) : (
-                    (Object.keys(BORROW_DIMENSION_META) as BorrowDimension[]).map((dim) => {
-                      const active = activeDims.includes(dim);
-                      return (
+                  {(() => {
+                    const policy = resolveProductPolicy({
+                      mainAsset: node,
+                      task: "asset_badge",
+                    });
+                    const isProtecting = policy.effectiveMode !== "creative_redesign";
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
-                          key={dim}
                           type="button"
-                          aria-pressed={active}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            toggleAssetDimension(node.id, dim);
+                            const nextMode = isProtecting ? "creative_redesign" : "ai_preserve";
+                            updateNode(
+                              node.id,
+                              {
+                                productProtectionMode: nextMode,
+                                subjectProtection: toLegacySubjectProtection(nextMode),
+                              },
+                              nextMode === "ai_preserve"
+                                ? "已设为「AI 尽量保留」：换背景时尽量保持商品造型与包装（出图需人工复核）"
+                                : "已设为「创意改款」：允许 AI 重绘材质、造型与配色（仅作概念图）",
+                            );
                           }}
-                          title={
-                            active
-                              ? `已启用借鉴「${BORROW_DIMENSION_META[dim].label}」，点击关闭`
-                              : `点击启用借鉴「${BORROW_DIMENSION_META[dim].label}」`
-                          }
-                          className={`nodrag nopan inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-medium transition active:scale-95 ${
-                            active
-                              ? "border-primary/60 bg-fill-selected text-ink hover:bg-fill-hover"
-                              : "border-line bg-surface/60 text-muted hover:border-line-strong hover:text-ink-2"
+                          title={`${policy.badgeLabel}（点击切换 AI 尽量保留 / 创意改款）`}
+                          className={`nodrag nopan inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium transition ${
+                            isProtecting
+                              ? "border-jade/40 bg-jade/12 text-jade"
+                              : "border-line bg-surface text-muted hover:text-ink"
                           }`}
                         >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              active ? "bg-primary" : "bg-muted/40"
-                            }`}
-                          />
-                          {BORROW_DIMENSION_META[dim].short}
+                          <span>
+                            {isProtecting ? `● ${policy.shortLabel}` : `○ ${policy.shortLabel}`}
+                          </span>
                         </button>
-                      );
-                    })
-                  )}
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMaskDrawerOpen(true);
+                          }}
+                          title="打开商品保护抽屉：本机抠图、修边并确认商品范围"
+                          className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-line bg-surface-2 px-1.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                        >
+                          {node.productMask?.confirmed ? "检查范围" : "保护商品"}
+                        </button>
+                        <span className="text-[10.5px] text-ink-2">
+                          作为主体底图进入生成
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
+              )}
+
+              {/* 6-Dimension Design DNA Strip (extract, preview, lock, and drag-to-transplant) */}
+              {showDnaStrip && (
+                <AssetDnaStrip
+                  node={node}
+                  selected={selected}
+                  deconstructing={deconstructing || node.status === "running"}
+                  connectedDims={connectedDnaDims}
+                  hasRealColors={hasRealColors}
+                  extractingColors={extractingColors}
+                  onOpenColorPanel={() => togglePanel("color")}
+                  onExtractPalette={() =>
+                    extractPaletteFromAsset(node.id, colors, node.analyzedLock)
+                  }
+                  onExtractDna={() => extractDnaFromAsset(node.id)}
+                  onRunDeepDeconstruct={() => {
+                    setDeconstructing(true);
+                    void decomposeAsset(node.id, { spawnNodes: false }).finally(() =>
+                      setDeconstructing(false),
+                    );
+                  }}
+                  onUpdateTrait={(dim, patch) => updateAssetDnaTrait(node.id, dim, patch)}
+                />
               )}
             </div>
           ) : (
@@ -528,7 +580,15 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
             </div>
           )}
         </div>
-      </NodeFrame>
+        {maskDrawerOpen && (
+        <ProductMaskDrawer
+          node={node}
+          open={maskDrawerOpen}
+          onClose={() => setMaskDrawerOpen(false)}
+          onApply={(patch, toast) => updateNode(node.id, patch, toast)}
+        />
+      )}
+    </NodeFrame>
 
       {/* 4 Attached Floating Side Panels */}
       {node.image && panel && (

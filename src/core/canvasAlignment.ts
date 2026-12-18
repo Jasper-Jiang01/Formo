@@ -1,5 +1,6 @@
 import type { CanvasEdge, CanvasNode } from "./types.ts";
-import { estimatedHeight } from "../store/graphHelpers.ts";
+import { computeGroupBounds, getGroupMembers } from "./moodboard.ts";
+import { estimatedHeight, estimatedWidth } from "../store/graphHelpers.ts";
 
 export interface NodeBox {
   id: number;
@@ -158,28 +159,54 @@ export function computeAutoLayout(
     incoming.set(n.id, []);
     outgoing.set(n.id, []);
   }
+  // Build effective edges including non-detached lineage (sourceRef / origins)
+  const edgeKeys = new Set<string>();
+  const addLink = (from: number, to: number) => {
+    if (from === to || !byId.has(from) || !byId.has(to)) return;
+    const key = `${from}->${to}`;
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    incoming.get(to)!.push(from);
+    outgoing.get(from)!.push(to);
+  };
   for (const e of edges) {
-    if (!byId.has(e.from) || !byId.has(e.to)) continue;
-    incoming.get(e.to)!.push(e.from);
-    outgoing.get(e.from)!.push(e.to);
+    addLink(e.from, e.to);
+  }
+  for (const n of freeNodes) {
+    if (n.sourceRef && !n.sourceRef.detached) {
+      addLink(n.sourceRef.nodeId, n.id);
+    }
+    if (n.origins) {
+      for (const src of Object.values(n.origins)) {
+        if (!src.detached) addLink(src.nodeId, n.id);
+      }
+    }
   }
 
   // Assign column depth via longest-path BFS with cycle protection
   const col = new Map<number, number>();
   const kindBaseCol = (kind: CanvasNode["kind"]) =>
-    kind === "edit" || kind === "export" || kind === "mix" ? 2 : kind === "generate" ? 1 : 0;
+    kind === "series"
+      ? 3
+      : kind === "edit" || kind === "export" || kind === "mix"
+        ? 2
+        : kind === "generate"
+          ? 1
+          : 0;
 
   for (const n of freeNodes) {
     col.set(n.id, incoming.get(n.id)!.length === 0 ? kindBaseCol(n.kind) : 0);
   }
   for (let pass = 0; pass < freeNodes.length; pass++) {
     let changed = false;
-    for (const e of edges) {
-      if (!byId.has(e.from) || !byId.has(e.to)) continue;
-      const nextCol = Math.max(col.get(e.from)! + 1, kindBaseCol(byId.get(e.to)!.kind));
-      if (nextCol > (col.get(e.to) ?? 0)) {
-        col.set(e.to, nextCol);
-        changed = true;
+    for (const [to, sources] of incoming) {
+      const targetNode = byId.get(to)!;
+      for (const from of sources) {
+        const nextCol = Math.max((col.get(from) ?? 0) + 1, kindBaseCol(targetNode.kind));
+        if (nextCol > (col.get(to) ?? 0)) {
+          col.set(to, nextCol);
+          changed = true;
+        }
       }
     }
     if (!changed) break;
@@ -197,20 +224,33 @@ export function computeAutoLayout(
     columns.set(c, list);
   }
 
-  const COL_GAP = 108;
-  const ROW_GAP = 48;
+  const COL_GAP = 120;
+  const ROW_GAP = 64;
   const START_X = 72;
   const START_Y = 84;
 
   const sizeOf = (n: CanvasNode) => {
     const m = measuredSizes?.get(n.id);
-    return {
-      width: Math.max(220, Math.round(m?.width || n.width || 320)),
-      height: Math.max(120, Math.round(m?.height || estimatedHeight(n))),
-    };
+    let estW = estimatedWidth(n);
+    let estH = estimatedHeight(n);
+    // Expanded moodboard frame must reserve enough room for all its member cards
+    if (n.kind === "style" && !n.collapsed) {
+      const members = getGroupMembers(nodes, n.id);
+      if (members.length > 0) {
+        const bounds = computeGroupBounds(members);
+        estW = Math.max(estW, bounds.width);
+        estH = Math.max(estH, bounds.height);
+      }
+    }
+    const width = Math.max(220, Math.round(Math.max(m?.width ?? 0, estW)));
+    const height =
+      m?.height && m.height >= 120
+        ? Math.max(140, Math.round(m.height))
+        : Math.max(140, Math.round(estH));
+    return { width, height };
   };
 
-  const results: Array<{ id: number; x: number; y: number }> = [];
+  const placed: Array<{ id: number; x: number; y: number; width: number; height: number }> = [];
   let cursorX = START_X;
 
   for (let c = 0; c < uniqueCols.length; c++) {
@@ -220,17 +260,23 @@ export function computeAutoLayout(
     for (const n of list) {
       const { width, height } = sizeOf(n);
       maxColW = Math.max(maxColW, width);
-      results.push({
-        id: n.id,
-        x: snapToGridValue(cursorX, DEFAULT_GRID_SIZE),
-        y: snapToGridValue(cursorY, DEFAULT_GRID_SIZE),
-      });
-      cursorY += height + ROW_GAP;
+      const x = snapToGridValue(cursorX, DEFAULT_GRID_SIZE);
+      let y = snapToGridValue(cursorY, DEFAULT_GRID_SIZE);
+      // Defensive 2D non-overlap check against all already-placed cards
+      for (let guard = 0; guard < 32; guard++) {
+        const blocker = placed.find((other) =>
+          rectsOverlap({ x, y, width, height }, other, 32),
+        );
+        if (!blocker) break;
+        y = snapToGridValue(blocker.y + blocker.height + ROW_GAP, DEFAULT_GRID_SIZE);
+      }
+      placed.push({ id: n.id, x, y, width, height });
+      cursorY = y + height + ROW_GAP;
     }
-    cursorX += maxColW + COL_GAP;
+    cursorX = snapToGridValue(cursorX + maxColW + COL_GAP, DEFAULT_GRID_SIZE);
   }
 
-  return results;
+  return placed.map(({ id, x, y }) => ({ id, x, y }));
 }
 
 interface BoxRect {

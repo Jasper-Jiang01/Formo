@@ -77,7 +77,7 @@ export function CanvasViewport() {
   const setHoveredEdge = useCanvasStore((s) => s.setHoveredEdge);
   const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
 
-  const { screenToFlowPosition, flowToScreenPosition, getNodes, getViewport, setCenter } =
+  const { screenToFlowPosition, flowToScreenPosition, getNodes, getInternalNode, getViewport, setCenter } =
     useReactFlow();
   const [highlightedNodeId, setHighlightedNodeId] = useState<number | null>(null);
 
@@ -91,9 +91,10 @@ export function CanvasViewport() {
     }, 1500);
     const vp = getViewport();
     if (typeof window !== "undefined") {
+      const internalNode = getInternalNode(String(node.id));
       const rfNode = getNodes().find((n) => n.id === String(node.id));
-      const w = rfNode?.measured?.width || node.width;
-      const h = rfNode?.measured?.height || estimatedHeight(node);
+      const w = internalNode?.measured?.width || rfNode?.measured?.width || node.width;
+      const h = internalNode?.measured?.height || rfNode?.measured?.height || estimatedHeight(node);
       const sx1 = node.x * vp.zoom + vp.x;
       const sy1 = node.y * vp.zoom + vp.y;
       const sx2 = (node.x + w) * vp.zoom + vp.x;
@@ -114,7 +115,7 @@ export function CanvasViewport() {
       }
     }
     return () => window.clearTimeout(clearTimer);
-  }, [lastAddedNode, getNodes, getViewport, setCenter]);
+  }, [lastAddedNode, getNodes, getInternalNode, getViewport, setCenter]);
   const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {
@@ -128,9 +129,16 @@ export function CanvasViewport() {
       const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
         f.type.startsWith("image/"),
       );
-      if (!files.length) return;
+      const store = useCanvasStore.getState();
+      if (!files.length) {
+        if (store.hasCopiedNodes()) {
+          e.preventDefault();
+          store.pasteCopiedNodes();
+        }
+        return;
+      }
       e.preventDefault();
-      const { nodes, selectedIds } = useCanvasStore.getState();
+      const { nodes, selectedIds } = store;
       const board =
         selectedIds.length === 1
           ? nodes.find((n) => n.id === selectedIds[0] && n.kind === "style")
@@ -356,24 +364,27 @@ export function CanvasViewport() {
               : fromNode?.kind === "asset" && fromNode.groupId && toNode?.kind === "palette"
                 ? "只借这一张"
                 : undefined;
-          const id = `${e.from}->${e.to}`;
+          const id = e.dimension ? `${e.from}->${e.to}:${e.dimension}` : `${e.from}->${e.to}`;
+          const sourceHandle = e.dimension ? `dna:${e.dimension}` : undefined;
           visible.add(id);
           const selected = !originLabel && selectedEdgeIds.has(id);
           const cached = edgeCache.get(id);
           const old = cached?.data;
           if (cached && old && old.paused === paused && old.active === active &&
               old.flowing === flowing && old.originLabel === originLabel &&
-              old.groupLabel === groupLabel && cached.selected === selected)
+              old.groupLabel === groupLabel && old.dimension === e.dimension &&
+              cached.sourceHandle === sourceHandle && cached.selected === selected)
             return cached;
           const edge: AlteraFlowEdge = {
             id,
             source: String(e.from),
+            sourceHandle,
             target: String(e.to),
             type: "altera",
             selected,
             deletable: !originLabel,
             selectable: !originLabel,
-            data: { from: e.from, to: e.to, paused, active, flowing, originLabel, groupLabel },
+            data: { from: e.from, to: e.to, paused, active, flowing, originLabel, groupLabel, dimension: e.dimension },
           };
           edgeCache.set(id, edge);
           return edge;
@@ -434,11 +445,12 @@ export function CanvasViewport() {
       ) {
         e.preventDefault();
         for (const edgeId of selectedEdgeIds) {
-          const [fromStr, toStr] = edgeId.split("->");
+          const [pair, dimStr] = edgeId.split(":");
+          const [fromStr, toStr] = (pair || "").split("->");
           const from = Number(fromStr);
           const to = Number(toStr);
           if (!Number.isNaN(from) && !Number.isNaN(to)) {
-            removeEdge(from, to);
+            removeEdge(from, to, dimStr as import("@core/types.ts").DnaDimension | undefined);
           }
         }
         setSelectedEdgeIds(new Set());
@@ -471,13 +483,16 @@ export function CanvasViewport() {
           const storeNodes = useCanvasStore.getState().nodes;
           const rfList = getNodes();
           const measuredMap = new Map(
-            rfList.map((rn) => [
-              Number(rn.id),
-              {
-                width: rn.measured?.width,
-                height: rn.measured?.height,
-              },
-            ]),
+            rfList.map((rn) => {
+              const internal = getInternalNode(rn.id);
+              return [
+                Number(rn.id),
+                {
+                  width: internal?.measured?.width || rn.measured?.width,
+                  height: internal?.measured?.height || rn.measured?.height,
+                },
+              ];
+            }),
           );
           const toBox = (n: (typeof storeNodes)[number], override?: { x: number; y: number }): NodeBox => {
             const m = measuredMap.get(n.id);
@@ -534,17 +549,18 @@ export function CanvasViewport() {
         }
       }
     },
-    [getNodes, moveCanvasGroup, moveNodesBatch, selectGroup, setSelectedIds],
+    [getNodes, getInternalNode, moveCanvasGroup, moveNodesBatch, selectGroup, setSelectedIds],
   );
 
   const handleEdgesChange = useCallback<OnEdgesChange<AlteraFlowEdge>>(
     (changes) => {
       for (const ch of changes.getByType("remove")) {
-        const [fromStr, toStr] = ch.id.split("->");
+        const [pair, dimStr] = ch.id.split(":");
+        const [fromStr, toStr] = (pair || "").split("->");
         const from = Number(fromStr);
         const to = Number(toStr);
         if (!Number.isNaN(from) && !Number.isNaN(to)) {
-          removeEdge(from, to);
+          removeEdge(from, to, dimStr as import("@core/types.ts").DnaDimension | undefined);
         }
       }
 
@@ -568,7 +584,19 @@ export function CanvasViewport() {
       connectingFromRef.current = null;
       setDropMenu(null);
       if (!conn.source || !conn.target) return;
-      connectNodes(Number(conn.source), Number(conn.target));
+      const fromId = Number(conn.source);
+      const toId = Number(conn.target);
+      const dim = conn.sourceHandle?.startsWith("dna:")
+        ? (conn.sourceHandle.slice(4) as import("@core/types.ts").DnaDimension)
+        : undefined;
+      if (dim) {
+        const targetNode = useCanvasStore.getState().nodes.find((n) => n.id === toId);
+        if (targetNode?.kind === "asset") {
+          useCanvasStore.getState().transplantDnaToAsset(fromId, toId, dim);
+          return;
+        }
+      }
+      connectNodes(fromId, toId, dim);
     },
     [connectNodes],
   );
@@ -620,8 +648,17 @@ export function CanvasViewport() {
   const isValidConnection = useCallback<IsValidConnection<AlteraFlowEdge>>(
     (conn) => {
       if (!conn.source || !conn.target) return false;
+      const fromId = Number(conn.source);
+      const toId = Number(conn.target);
       const { nodes, edges } = useCanvasStore.getState();
-      const result = connection(nodes, edges, Number(conn.source), Number(conn.target));
+      const dim = conn.sourceHandle?.startsWith("dna:")
+        ? (conn.sourceHandle.slice(4) as import("@core/types.ts").DnaDimension)
+        : undefined;
+      if (dim && fromId !== toId) {
+        const target = nodes.find((n) => n.id === toId);
+        if (target?.kind === "asset") return true;
+      }
+      const result = connection(nodes, edges, fromId, toId, dim);
       return !("error" in result && result.error);
     },
     [],
@@ -662,8 +699,16 @@ export function CanvasViewport() {
 
   const handleDoubleClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement;
+      // Only create a node when double-clicking the actual empty canvas pane,
+      // never when rapidly clicking toolbars, buttons, controls, popovers, or nodes.
+      if (!target.closest(".react-flow__pane")) {
+        return;
+      }
       if (
-        (e.target as HTMLElement).closest("[data-node-card], .react-flow__node, .react-flow__edge")
+        target.closest(
+          "[data-node-card], .react-flow__node, .react-flow__node-toolbar, .react-flow__edge, .react-flow__controls, .react-flow__panel, .nodrag, button, input, textarea, [role='menu'], [role='dialog']",
+        )
       ) {
         return;
       }

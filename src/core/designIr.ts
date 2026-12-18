@@ -1,5 +1,11 @@
 import type { CanvasNode } from "./types.ts";
 import { describeHexColor, describePalette } from "./paletteSwatch.ts";
+import {
+  resolveGeneBindings,
+  type GeneBinding,
+  type GeneScope,
+  type ResolvedGeneState,
+} from "./geneBindings.ts";
 
 export interface DesignOverrideRecord {
   dimension: "palette" | "composition" | "style" | "copy";
@@ -19,6 +25,18 @@ export interface DesignIR {
     accentName?: string;
     /** True when an explicit dedicated palette node overrides reference auto-extracted colors. */
     explicitOverride: boolean;
+    scope?: GeneScope;
+  };
+  composition?: {
+    sourceLabel: string;
+    skeleton?: string;
+    focalPoint?: string;
+    whitespace?: string;
+  };
+  lighting?: {
+    sourceLabel: string;
+    description: string;
+    scope: GeneScope;
   };
   style: {
     sources: string[];
@@ -31,12 +49,15 @@ export interface DesignIR {
     forbidText: boolean;
   };
   overrides: DesignOverrideRecord[];
+  geneState: ResolvedGeneState;
 }
 
 export interface CompileDesignIROptions {
   isVisual: boolean;
   brief?: CanvasNode;
   styleDnaSummary?: string;
+  geneBindings?: GeneBinding[];
+  protectProduct?: boolean;
 }
 
 /**
@@ -55,8 +76,11 @@ export function compileDesignIR(
 ): DesignIR {
   const active = upstream.filter((n) => !n.disabled);
   const overrides: DesignOverrideRecord[] = [];
+  const geneState = resolveGeneBindings(options.geneBindings, active, {
+    protectProduct: options.protectProduct,
+  });
 
-  // 1. Palette arbitration: palette node > mix node > asset with palette dimension
+  // 1. Palette arbitration: explicit geneBinding > palette node > mix node > asset with palette dimension
   const palNode = active.find((n) => n.kind === "palette" && n.colors?.length);
   const mixPalNode = active.find((n) => n.kind === "mix" && n.artwork?.colors?.length);
   const assetPalNodes = active.filter(
@@ -67,7 +91,41 @@ export function compileDesignIR(
   );
 
   let palette: DesignIR["palette"];
-  if (palNode && palNode.colors?.length) {
+  const explicitPalGene = geneState.entries.palette;
+  if (
+    explicitPalGene?.explicit &&
+    explicitPalGene.status !== "source_missing" &&
+    explicitPalGene.binding.key === "palette" &&
+    explicitPalGene.binding.value.colors.length > 0
+  ) {
+    const val = explicitPalGene.binding.value;
+    const colors = val.colors;
+    const accent = val.accent || colors[2] || colors[0];
+    const srcNode = active.find((n) => n.id === explicitPalGene.binding.source.nodeId);
+    const sourceKind: "palette" | "mix" | "asset" =
+      srcNode?.kind === "palette" ? "palette" : srcNode?.kind === "mix" ? "mix" : "asset";
+    palette = {
+      sourceLabel: explicitPalGene.binding.source.label || `节点 #${explicitPalGene.binding.source.nodeId}`,
+      sourceKind,
+      name: val.name,
+      colors,
+      accent,
+      colorNames: describePalette(colors),
+      accentName: accent ? describeHexColor(accent) : undefined,
+      explicitOverride: true,
+      scope: explicitPalGene.binding.scope,
+    };
+    for (const conflict of geneState.conflicts) {
+      if (conflict.key === "palette") {
+        overrides.push({
+          dimension: "palette",
+          winner: conflict.pinnedSourceLabel,
+          overridden: [conflict.incomingSourceLabel],
+          reason: conflict.message,
+        });
+      }
+    }
+  } else if (palNode && palNode.colors?.length) {
     const colors = palNode.colors;
     const accent = palNode.lockColor || colors[2] || colors[0];
     const winner = `配色 · ${palNode.name || "自定色板"}`;
@@ -139,13 +197,37 @@ export function compileDesignIR(
     }
   }
 
-  // 3. Copy & mode isolation
+  // 3. Composition & lighting from resolved geneBindings (lighting strictly separated from material)
+  const compEntry = geneState.entries.composition;
+  const composition: DesignIR["composition"] =
+    compEntry && compEntry.status !== "source_missing" && compEntry.binding.key === "composition"
+      ? {
+          sourceLabel: compEntry.binding.source.label || `节点 #${compEntry.binding.source.nodeId}`,
+          skeleton: compEntry.binding.value.skeleton,
+          focalPoint: compEntry.binding.value.focalPoint,
+          whitespace: compEntry.binding.value.whitespace,
+        }
+      : undefined;
+
+  const lightEntry = geneState.entries.lighting;
+  const lighting: DesignIR["lighting"] =
+    lightEntry && lightEntry.status !== "source_missing" && lightEntry.binding.key === "lighting"
+      ? {
+          sourceLabel: lightEntry.binding.source.label || `节点 #${lightEntry.binding.source.nodeId}`,
+          description: lightEntry.binding.value.description,
+          scope: lightEntry.binding.scope,
+        }
+      : undefined;
+
+  // 4. Copy & mode isolation
   const copy: DesignIR["copy"] = options.isVisual
     ? { lockedFacts: undefined, forbidText: true }
     : { lockedFacts: options.brief?.lockedFacts, forbidText: false };
 
   return {
     palette,
+    composition,
+    lighting,
     style: {
       sources: styleSources,
       moodTags: [...moodSet].slice(0, 6),
@@ -154,5 +236,6 @@ export function compileDesignIR(
     },
     copy,
     overrides,
+    geneState,
   };
 }

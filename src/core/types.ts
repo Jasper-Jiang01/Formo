@@ -1,7 +1,7 @@
-import type { Kind } from "../features/exploration/graph.ts";
+import type { DnaDimension, Kind } from "../features/exploration/graph.ts";
 import type { ArtworkSpec, ExploreMode, VisualTarget } from "./posterSvg.ts";
 
-export type { Kind, ArtworkSpec, ExploreMode, VisualTarget };
+export type { Kind, DnaDimension, ArtworkSpec, ExploreMode, VisualTarget };
 
 export type BorrowDimension = "palette" | "composition" | "texture" | "mood";
 
@@ -11,6 +11,65 @@ export const BORROW_DIMENSION_META: Record<BorrowDimension, { label: string; sho
   texture: { label: "材质质感", short: "质感" },
   mood: { label: "情绪氛围", short: "情绪" },
 };
+
+/** 6 first-class Design DNA dimensions that can be extracted, previewed, locked, and transplanted independently. */
+export const DNA_DIMENSION_ORDER: DnaDimension[] = [
+  "palette",
+  "composition",
+  "lighting",
+  "material",
+  "typography",
+  "mood",
+];
+
+export const DNA_DIMENSION_META: Record<
+  DnaDimension,
+  { label: string; short: string; color: string; hint: string }
+> = {
+  palette: {
+    label: "配色",
+    short: "配色",
+    color: "#EC4899",
+    hint: "提取 OKLab 主辅色与强调色，不带入原图物体",
+  },
+  composition: {
+    label: "构图",
+    short: "构图",
+    color: "#38BDF8",
+    hint: "提取骨架结构、视觉重心与留白节奏",
+  },
+  lighting: {
+    label: "光影",
+    short: "光影",
+    color: "#F59E0B",
+    hint: "提取光源方向、色温与明暗氛围，隔离原图主体",
+  },
+  material: {
+    label: "材质",
+    short: "材质",
+    color: "#A78BFA",
+    hint: "提取表面肌理、反光与触感介质",
+  },
+  typography: {
+    label: "字体",
+    short: "字体",
+    color: "#34D399",
+    hint: "提取字体气质与信息层级（仅海报模式生效）",
+  },
+  mood: {
+    label: "氛围",
+    short: "氛围",
+    color: "#FB7185",
+    hint: "提取整体情绪调性与视觉张力",
+  },
+};
+
+export interface DnaTraitOverride {
+  /** Optional user-edited short summary shown on the DNA row (e.g. "侧逆光 / 霓虹") */
+  summary?: string;
+  /** Lock this dimension so downstream synthesis treats it as a hard constraint */
+  locked?: boolean;
+}
 
 export interface TechniqueStyleRef {
   image: string;
@@ -157,6 +216,8 @@ export interface DesignDecomposition {
     material: string;
     moodTags: string[];
   };
+  /** Per-dimension user edits and lock states for the 6 Design DNA slots */
+  dnaTraits?: Partial<Record<DnaDimension, DnaTraitOverride>>;
 }
 
 export interface CanvasNode {
@@ -165,6 +226,7 @@ export interface CanvasNode {
   frameMode?: import("./imageFrame.ts").FrameMode;
   styleDna?: StyleDna;
   seriesItems?: import("./seriesEngine.ts").SeriesItem[];
+  model3d?: import("./model3d.ts").Model3dState;
   id: number;
   kind: Kind;
   x: number;
@@ -188,6 +250,20 @@ export interface CanvasNode {
   analyzedSize?: [number, number];
   analyzedLayouts?: string[];
   analyzedMoodTags?: string[];
+  analyzedCrop?: import("./posterSvg.ts").ImageCropStrategy;
+  analyzedQuietZone?: "top" | "bottom" | "left" | "right";
+  /** Legacy boolean toggle: true -> ai_preserve, false -> creative_redesign, undefined -> auto */
+  subjectProtection?: boolean;
+  /** Unified product protection mode (Formo P0.1+) */
+  productProtectionMode?: import("./productProtection.ts").ProductProtectionMode;
+  /** Version tag of user-confirmed local foreground mask (required for preserve_original) */
+  productMaskVersion?: string;
+  /** User-confirmed local foreground cutout metadata (stored locally, never exported in recipes) */
+  productMask?: import("./productComposite.ts").ProductMaskData;
+  /** Structured per-dimension design gene bindings (Formo P0.2+) */
+  geneBindings?: import("./geneBindings.ts").GeneBinding[];
+  /** Active populated dimensions on a standalone `dna` node (empty = blank waiting for connection) */
+  dnaActiveDims?: DnaDimension[];
   decomposition?: DesignDecomposition;
   // Brief
   title?: string;
@@ -227,6 +303,10 @@ export interface CanvasNode {
   strength?: string;
   // Explore (generate)
   mode?: ExploreMode;
+  /** Ordinary exploration gallery vs variable comparison matrix (Formo P0.4+) */
+  exploreView?: "normal" | "matrix";
+  /** Variable comparison matrix configuration & cell result refs */
+  matrix?: import("./variationMatrix.ts").VariationMatrixConfig;
   imageTask?: "style" | "visual" | "poster";
   /** When wired directly from an upstream generate node, picks which direction ("A" | "B" | "C"...) is used as source. */
   upstreamDirectionLabel?: string;
@@ -270,6 +350,8 @@ export interface CanvasNode {
 export interface CanvasEdge {
   from: number;
   to: number;
+  /** Optional Design DNA dimension transplanted along this edge (e.g. "lighting", "palette") */
+  dimension?: DnaDimension;
 }
 
 export interface CanvasGroup {

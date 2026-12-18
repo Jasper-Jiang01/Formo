@@ -1,4 +1,14 @@
-import type { BorrowDimension, CanvasNode, DesignDecomposition, TechniqueItem } from "./types.ts";
+import {
+  DNA_DIMENSION_META,
+  DNA_DIMENSION_ORDER,
+  type BorrowDimension,
+  type CanvasEdge,
+  type CanvasNode,
+  type DesignDecomposition,
+  type DnaDimension,
+  type DnaTraitOverride,
+  type TechniqueItem,
+} from "./types.ts";
 
 export type DeconstructIntent =
   | "borrow_layout"
@@ -258,6 +268,7 @@ export function mergeVlmDecomposition(
       material: vlm.material?.trim() || base.texture.material,
       moodTags: nextMoodTags,
     },
+    ...(base.dnaTraits ? { dnaTraits: base.dnaTraits } : {}),
   };
 }
 
@@ -279,8 +290,9 @@ export function buildDecompositionPromptDirectives(
     );
   }
   if (dims.has("texture") || dims.has("mood")) {
+    const moodList = (decomp.texture.moodTags ?? []).join(", ");
     directives.push(
-      `Lighting & surface texture: ${decomp.texture.lighting}, ${decomp.texture.material} (${decomp.texture.moodTags.join(", ")}).`,
+      `Lighting & surface texture: ${decomp.texture.lighting}, ${decomp.texture.material}${moodList ? ` (${moodList})` : ""}.`,
     );
   }
   if (!options?.isVisual && dims.has("composition")) {
@@ -341,6 +353,150 @@ export function buildBrandTechniqueFromDecomposition(
   };
 }
 
+export interface DnaDimensionEntry {
+  id: DnaDimension;
+  label: string;
+  color: string;
+  summary: string;
+  detail: string;
+  locked: boolean;
+  swatches?: string[];
+  source: "local" | "vlm" | "user";
+}
+
+/**
+ * Extracts the 6 first-class Design DNA rows (配色 / 构图 / 光影 / 材质 / 字体 / 氛围)
+ * from a reference asset node, merging local analysis, VLM decomposition, and user overrides.
+ */
+export function extractSixDimensionDna(
+  node: Pick<
+    CanvasNode,
+    | "name"
+    | "analyzedColors"
+    | "analyzedLock"
+    | "analyzedPaletteName"
+    | "analyzedRatio"
+    | "analyzedLayouts"
+    | "analyzedMoodTags"
+    | "decomposition"
+  >,
+): DnaDimensionEntry[] {
+  const decomp = node.decomposition ?? buildLocalDecomposition(node);
+  const traits = decomp.dnaTraits ?? {};
+
+  const rawMap: Record<DnaDimension, { summary: string; detail: string; swatches?: string[] }> = {
+    palette: {
+      summary: decomp.palette.name || "自然谐调色系",
+      detail: decomp.palette.colors.slice(0, 5).join(" · "),
+      swatches: decomp.palette.colors.slice(0, 4),
+    },
+    composition: {
+      summary: `${decomp.layout.focalPoint} / ${decomp.layout.skeleton}`,
+      detail: `${decomp.layout.ratio} · ${decomp.layout.whitespace}`,
+    },
+    lighting: {
+      summary: decomp.texture.lighting,
+      detail: "仅提取布光方向、明暗层次与色温，隔离原图物体",
+    },
+    material: {
+      summary: decomp.texture.material,
+      detail: "仅提取表面肌理、反光与触感介质",
+    },
+    typography: {
+      summary: decomp.typography.style,
+      detail: decomp.typography.hierarchy,
+    },
+    mood: {
+      summary: decomp.texture.moodTags.slice(0, 2).join(" / ") || decomp.palette.mood || "克制氛围",
+      detail: decomp.texture.moodTags.join(" · ") || decomp.typography.tone,
+    },
+  };
+
+  return DNA_DIMENSION_ORDER.map((id) => {
+    const meta = DNA_DIMENSION_META[id];
+    const base = rawMap[id];
+    const override = traits[id];
+    const customSummary = override?.summary?.trim();
+    return {
+      id,
+      label: meta.label,
+      color: meta.color,
+      summary: customSummary || base.summary,
+      detail: base.detail,
+      locked: Boolean(override?.locked),
+      swatches: base.swatches,
+      source: customSummary ? "user" : decomp.source,
+    };
+  });
+}
+
+/**
+ * Updates a single Design DNA dimension's summary or lock state immutably.
+ */
+export function updateDnaTrait(
+  decomp: DesignDecomposition,
+  dim: DnaDimension,
+  patch: Partial<DnaTraitOverride>,
+): DesignDecomposition {
+  const prev = decomp.dnaTraits?.[dim] ?? {};
+  const nextTrait: DnaTraitOverride = {
+    ...prev,
+    ...patch,
+  };
+  return {
+    ...decomp,
+    updatedAt: Date.now(),
+    dnaTraits: {
+      ...decomp.dnaTraits,
+      [dim]: nextTrait,
+    },
+  };
+}
+
+/**
+ * Formats a single transplanted Design DNA dimension into a strict anti-contamination
+ * prompt directive for multi-source synthesis.
+ */
+export function buildDnaDimensionDirective(
+  decomp: DesignDecomposition,
+  dim: DnaDimension,
+  options?: { isVisual?: boolean; sourceLabel?: string },
+): string | null {
+  if (dim === "typography" && options?.isVisual) return null;
+  const trait = decomp.dnaTraits?.[dim];
+  const lockPrefix = trait?.locked ? "[LOCKED HARD CONSTRAINT] " : "";
+  const fromTag = options?.sourceLabel ? ` (from "${options.sourceLabel}")` : "";
+  const custom = trait?.summary?.trim();
+
+  switch (dim) {
+    case "palette": {
+      const name = custom || decomp.palette.name;
+      const hexList = decomp.palette.colors.slice(0, 5).join(", ");
+      return `${lockPrefix}Palette DNA${fromTag}: ${name} (${hexList}). Transfer ONLY these exact color relationships and accents; discard all original objects and scene geometry from the palette reference.`;
+    }
+    case "composition": {
+      const comp = custom || `${decomp.layout.skeleton}, focal point ${decomp.layout.focalPoint}, whitespace ${decomp.layout.whitespace}`;
+      return `${lockPrefix}Composition DNA${fromTag}: ${comp} (${decomp.layout.ratio}). Transfer ONLY framing, symmetry, and negative space rhythm; do not copy original subject or colors.`;
+    }
+    case "lighting": {
+      const lighting = custom || decomp.texture.lighting;
+      return `${lockPrefix}Lighting DNA${fromTag}: ${lighting}. Transfer ONLY light direction, key/rim contrast, shadow softness, and color temperature onto the target subject/scene; strictly discard original objects and architecture.`;
+    }
+    case "material": {
+      const material = custom || decomp.texture.material;
+      return `${lockPrefix}Material DNA${fromTag}: ${material}. Transfer ONLY surface finish, micro-texture, specular reflectance, and tactile medium; strictly preserve the target subject silhouette.`;
+    }
+    case "typography": {
+      const typo = custom || `${decomp.typography.style} (${decomp.typography.hierarchy})`;
+      return `${lockPrefix}Typography DNA${fromTag}: ${typo}, tone ${decomp.typography.tone}. Follow this typographic personality and hierarchy without copying original words.`;
+    }
+    case "mood": {
+      const mood = custom || decomp.texture.moodTags.join(", ") || decomp.palette.mood || "cohesive editorial mood";
+      return `${lockPrefix}Atmosphere & Mood DNA${fromTag}: ${mood}. Transfer ONLY emotional tone and visual tension without importing unrelated subjects.`;
+    }
+  }
+}
+
 /**
  * Builds the natural-language direction note for a deconstruct intent.
  */
@@ -349,10 +505,214 @@ export function buildIntentNote(intent: DeconstructIntent, decomp: DesignDecompo
     case "borrow_layout":
       return `严格沿用参考海报的排版结构：${decomp.layout.skeleton}（${decomp.layout.focalPoint}，${decomp.layout.whitespace}），字体采用${decomp.typography.style}（${decomp.typography.hierarchy}），不要照搬原图主体或文案。`;
     case "swap_subject":
-      return `保留参考图的构图骨架（${decomp.layout.skeleton}）、${decomp.texture.lighting}与${decomp.subject.background}，将画面中的「${decomp.subject.label}」无缝替换为用户上传的新产品主体，保持自然投影与光影融洽。`;
+      return `保留参考图的构图骨架（${decomp.layout.skeleton}）、${decomp.texture.lighting}与${decomp.subject.background}，将画面中的「${decomp.subject.label}」无缝替换为用户上传的新产品主体；严格保护原产品颜色、包装与无标/原标外观，严禁虚构品牌标签，仅重绘背景与接触阴影。`;
     case "keep_lighting_swap_bg":
       return `完整保留当前前景主体「${decomp.subject.label}」以及原图的${decomp.texture.lighting}与${decomp.texture.material}质感，替换原有「${decomp.subject.background}」为全新干净高级的场景背景。`;
     case "apply_to_brand":
       return `将整套视觉语言（${decomp.palette.name}、${decomp.layout.skeleton}、${decomp.typography.style}、${decomp.texture.lighting}与${decomp.texture.material}）完整应用到当前品牌内容中。`;
   }
+}
+
+function decompositionForSource(src: CanvasNode): DesignDecomposition | null {
+  if (src.disabled) return null;
+  if (src.kind === "asset") {
+    if (!src.image && !src.decomposition && !src.analyzedColors?.length) return null;
+    return src.decomposition ?? buildLocalDecomposition(src);
+  }
+  if (src.kind === "edit" && src.artwork) {
+    const colors = src.artwork.colors?.length ? src.artwork.colors : [src.artwork.bg, src.artwork.accent, src.artwork.fg];
+    return buildLocalDecomposition({
+      name: src.name,
+      analyzedColors: colors,
+      analyzedLock: src.artwork.accent,
+      analyzedRatio: src.artwork.ratio,
+      analyzedLayouts: [src.artwork.layout],
+    });
+  }
+  if (src.kind === "style") {
+    if (!src.tags?.length && !src.images?.length && !src.analyzedColors?.length) return null;
+    return buildLocalDecomposition({
+      name: src.name,
+      analyzedColors: src.analyzedColors,
+      analyzedMoodTags: src.tags,
+    });
+  }
+  return null;
+}
+
+function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Reactively synchronizes standalone `dna` (Design DNA) nodes from their incoming edges:
+ * - No incoming edges -> stays blank (NEVER fabricates default config).
+ * - Single-dimension wire(s) (e.g. `palette` only) -> populates ONLY the wired dimension(s).
+ * - Whole-card wire (`asset` / `edit` / `style`) -> populates all 6 real extracted dimensions.
+ */
+export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNode[] {
+  if (!nodes.some((n) => n.kind === "dna")) return nodes;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  let changed = false;
+
+  const next = nodes.map((n) => {
+    if (n.kind !== "dna") return n;
+    const incoming = edges
+      .filter((e) => e.to === n.id)
+      .map((e) => ({ edge: e, src: byId.get(e.from) }))
+      .filter((item): item is { edge: CanvasEdge; src: CanvasNode } =>
+        Boolean(item.src && !item.src.disabled),
+      );
+
+    if (incoming.length === 0) {
+      // Preserve explicitly detached snapshots (with sourceRef), otherwise keep completely empty
+      if (n.sourceRef) return n;
+      if (
+        !n.decomposition &&
+        !n.dnaActiveDims?.length &&
+        !n.colors?.length &&
+        !n.analyzedColors?.length &&
+        n.status === "idle"
+      ) {
+        return n;
+      }
+      changed = true;
+      return {
+        ...n,
+        status: "idle" as const,
+        decomposition: undefined,
+        dnaActiveDims: undefined,
+        colors: undefined,
+        lockColor: undefined,
+        analyzedColors: undefined,
+        analyzedLock: undefined,
+        analyzedPaletteName: undefined,
+        analyzedMoodTags: undefined,
+        tags: undefined,
+      };
+    }
+
+    const wholeSource = incoming.find((item) => !item.edge.dimension);
+    const activeDimsSet = new Set<DnaDimension>();
+    const dimSourceMap = new Map<DnaDimension, { src: CanvasNode; decomp: DesignDecomposition }>();
+
+    if (wholeSource) {
+      const decomp = decompositionForSource(wholeSource.src);
+      if (decomp) {
+        for (const dim of DNA_DIMENSION_ORDER) {
+          activeDimsSet.add(dim);
+          dimSourceMap.set(dim, { src: wholeSource.src, decomp });
+        }
+      }
+    }
+
+    // Specific single-dimension wires take precedence for their exact dimension
+    for (const item of incoming) {
+      if (!item.edge.dimension) continue;
+      const decomp = decompositionForSource(item.src);
+      if (!decomp) continue;
+      activeDimsSet.add(item.edge.dimension);
+      dimSourceMap.set(item.edge.dimension, { src: item.src, decomp });
+    }
+
+    const activeDims = DNA_DIMENSION_ORDER.filter((d) => activeDimsSet.has(d));
+    if (activeDims.length === 0) {
+      if (!n.decomposition && !n.dnaActiveDims?.length && n.status === "idle") return n;
+      changed = true;
+      return {
+        ...n,
+        status: "idle" as const,
+        decomposition: undefined,
+        dnaActiveDims: undefined,
+        colors: undefined,
+        lockColor: undefined,
+        analyzedColors: undefined,
+        analyzedLock: undefined,
+        analyzedPaletteName: undefined,
+        analyzedMoodTags: undefined,
+        tags: undefined,
+      };
+    }
+
+    const fallbackDecomp = dimSourceMap.values().next().value!.decomp;
+    const palSrc = dimSourceMap.get("palette");
+    const compSrc = dimSourceMap.get("composition");
+    const lightSrc = dimSourceMap.get("lighting");
+    const matSrc = dimSourceMap.get("material");
+    const typoSrc = dimSourceMap.get("typography");
+    const moodSrc = dimSourceMap.get("mood");
+
+    const preservedTraits: Partial<Record<DnaDimension, DnaTraitOverride>> = {};
+    for (const dim of activeDims) {
+      const existingTrait = n.decomposition?.dnaTraits?.[dim];
+      const upstreamTrait = dimSourceMap.get(dim)?.decomp.dnaTraits?.[dim];
+      if (existingTrait) preservedTraits[dim] = existingTrait;
+      else if (upstreamTrait) preservedTraits[dim] = upstreamTrait;
+    }
+
+    const mergedDecomp: DesignDecomposition = {
+      palette: palSrc
+        ? palSrc.decomp.palette
+        : { name: "", colors: [], lockColor: undefined, mood: undefined },
+      layout: compSrc ? compSrc.decomp.layout : fallbackDecomp.layout,
+      subject: fallbackDecomp.subject,
+      typography: typoSrc ? typoSrc.decomp.typography : fallbackDecomp.typography,
+      texture: {
+        lighting: lightSrc ? lightSrc.decomp.texture.lighting : fallbackDecomp.texture.lighting,
+        material: matSrc ? matSrc.decomp.texture.material : fallbackDecomp.texture.material,
+        moodTags: moodSrc ? [...moodSrc.decomp.texture.moodTags] : [],
+      },
+      dnaTraits: Object.keys(preservedTraits).length ? preservedTraits : undefined,
+      source: [...dimSourceMap.values()].some((v) => v.decomp.source === "vlm") ? "vlm" : "local",
+      updatedAt: n.decomposition?.updatedAt ?? Date.now(),
+    };
+
+    const nextColors = palSrc?.decomp.palette.colors?.length
+      ? [...palSrc.decomp.palette.colors]
+      : undefined;
+    const nextLock = palSrc?.decomp.palette.lockColor || palSrc?.src.analyzedLock;
+    const nextMoodTags = moodSrc?.decomp.texture.moodTags?.length
+      ? [...moodSrc.decomp.texture.moodTags]
+      : undefined;
+
+    const unchanged =
+      n.status === "ready" &&
+      sameStringArray(n.dnaActiveDims, activeDims) &&
+      sameStringArray(n.colors, nextColors) &&
+      n.lockColor === nextLock &&
+      sameStringArray(n.analyzedMoodTags, nextMoodTags) &&
+      n.decomposition?.palette.name === mergedDecomp.palette.name &&
+      n.decomposition?.layout.skeleton === mergedDecomp.layout.skeleton &&
+      n.decomposition?.layout.focalPoint === mergedDecomp.layout.focalPoint &&
+      n.decomposition?.texture.lighting === mergedDecomp.texture.lighting &&
+      n.decomposition?.texture.material === mergedDecomp.texture.material &&
+      n.decomposition?.typography.style === mergedDecomp.typography.style &&
+      n.decomposition?.source === mergedDecomp.source;
+
+    if (unchanged) return n;
+
+    changed = true;
+    return {
+      ...n,
+      status: "ready" as const,
+      dnaActiveDims: activeDims,
+      colors: nextColors,
+      lockColor: nextLock,
+      analyzedColors: nextColors,
+      analyzedLock: nextLock,
+      analyzedPaletteName: palSrc?.decomp.palette.name,
+      analyzedRatio: compSrc?.decomp.layout.ratio,
+      analyzedLayouts: compSrc ? [compSrc.decomp.layout.skeleton] : undefined,
+      analyzedMoodTags: nextMoodTags,
+      tags: nextMoodTags,
+      decomposition: mergedDecomp,
+    };
+  });
+
+  return changed ? next : nodes;
 }

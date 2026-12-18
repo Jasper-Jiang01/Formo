@@ -25,13 +25,17 @@ export const ASSET_KEY_PREFIX = "asset:";
 const prefix = ASSET_KEY_PREFIX;
 let lastImages = new Map<string, string>();
 
-// Only transform actual image fields, never user copy or notes. Includes direction
-// snapshots, moodboards and private collections. The original document stays immutable.
+// Only transform actual image fields, never user copy, notes, or node source selectors
+// (e.g. `mixPicks.image = "asset:3"`). Includes direction snapshots, moodboards and private
+// collections. The original document stays immutable.
 // Clone only the paths whose URLs actually change. A version can share an
 // artwork with the current direction and several snapshots in the same save.
+const NON_MEDIA_CONTAINERS = new Set(["mixPicks"]);
+
 function mapImages<T>(value: T, convert: (src: string) => string): T {
   const seen = new WeakMap<object, unknown>();
   function visit(item: unknown, field: string): unknown {
+    if (NON_MEDIA_CONTAINERS.has(field)) return item;
     if (typeof item === "string" && (field === "image" || field === "images" || field === "thumbnail"))
       return convert(item);
     if (!item || typeof item !== "object") return item;

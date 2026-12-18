@@ -246,7 +246,7 @@ function buildHtmlReport(rows, meta) {
             ? `<div class="err">Spec issues: ${escHtml(d.issues.join("; "))}</div>`
             : `<div class="ok">✔ Spec &amp; locks verified</div>`;
           const qaHtml = d.qa
-            ? `<div class="${shouldRetryImageQa(d.qa) ? "err" : "ok"}">QA: ${countHardPasses(d.qa)}/4 硬指标 · 美学 ${d.qa.aestheticFloor}/5${d.retried ? " (已重抽择优)" : ""}${d.qa.failReason ? ` · ${escHtml(d.qa.failReason)}` : ""}</div>`
+            ? `<div class="${shouldRetryImageQa(d.qa) ? "err" : "ok"}">QA: ${d.qa.paletteMatch !== undefined ? `${countHardPasses(d.qa)}/5` : `${countHardPasses(d.qa) - 1}/4`} 硬指标 · 美学 ${d.qa.aestheticFloor}/5${d.retried ? " (已重抽择优)" : ""}${d.qa.failReason ? ` · ${escHtml(d.qa.failReason)}` : ""}</div>`
             : "";
           return `<div class="dir-card">
             ${media}
@@ -383,7 +383,12 @@ async function main() {
             retried = true;
             const retryCompiled = {
               ...compiled,
-              prompt: buildRetryPromptAdjustment(compiled.prompt, qa, spec.locks.domain),
+              prompt: buildRetryPromptAdjustment(
+                compiled.prompt,
+                qa,
+                spec.locks.domain,
+                spec.locks.paletteHexes,
+              ),
             };
             const retryRes = await generateOneImage(liveCandidate, retryCompiled, spec.locks.aspectRatio);
             latencyMs += retryRes.latencyMs;

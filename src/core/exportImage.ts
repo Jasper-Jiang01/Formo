@@ -50,6 +50,7 @@ function triggerDownload(blob: Blob, filename: string): void {
  */
 async function ensureInlineImage(spec: ArtworkSpec): Promise<ArtworkSpec> {
   if (!spec.image || spec.image.startsWith("data:")) return spec;
+  if (typeof window === "undefined" && spec.image.startsWith("/")) return spec;
   try {
     const res = await fetch(spec.image);
     if (!res.ok) throw new Error(`图片读取失败（HTTP ${res.status}）`);

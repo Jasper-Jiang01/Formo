@@ -63,7 +63,7 @@ export async function analyzeImageWithVlm(
           {
             model: cfg.model,
             temperature: 0.35,
-            max_tokens: 420,
+            max_tokens: 600,
             messages: [
               {
                 role: "system",

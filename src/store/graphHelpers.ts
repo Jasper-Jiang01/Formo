@@ -1,5 +1,6 @@
 import { contentNodes } from "./positions.ts";
 import { indexNodes, indexEdges, selectNodes, selectEdges } from "./graphIndex.ts";
+import { computeAssetCardWidth } from "../core/assetTransforms.ts";
 import { resolvePacketMode } from "@core/briefPacket.ts";
 import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { computeCollisionFreePositions } from "../features/exploration/placement.ts";
@@ -82,6 +83,7 @@ export function inferExploreMode(brief?: CanvasNode, gen?: CanvasNode): ExploreM
 
 export function sourceImage(upstream: CanvasNode[], preferredDirectionLabel?: string) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image);
+  const model3d = upstream.find((n) => n.kind === "model3d" && n.image);
   const edit = upstream.find((n) => n.kind === "edit" && (n.artwork?.image || n.image));
   const upstreamGen = upstream.find((n) => n.kind === "generate" && n.directions?.length);
   const genImg = upstreamGen
@@ -90,6 +92,7 @@ export function sourceImage(upstream: CanvasNode[], preferredDirectionLabel?: st
   return (
     assets.find((n) => n.role === "已有原稿")?.image ??
     assets.find((n) => n.role === "作为主图")?.image ??
+    model3d?.image ??
     edit?.artwork?.image ??
     edit?.image ??
     genImg
@@ -107,16 +110,64 @@ export function chooseNode(
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
+// Rendered on-canvas card width matching NodeFrame / GenerateNode / SeriesNode overrides.
+export function estimatedWidth(
+  n: Pick<CanvasNode, "kind" | "width" | "analyzedSize" | "directions" | "collapsed">,
+): number {
+  const base = Math.max(220, Math.round(n.width || 320));
+  if (n.kind === "brief") return Math.max(base, 380);
+  if (n.kind === "palette") return Math.max(base, 428);
+  if (n.kind === "asset") return computeAssetCardWidth(n.analyzedSize, n.width);
+  if (n.kind === "series") return Math.max(base, 660);
+  if (n.kind === "style") return n.collapsed ? Math.max(base, 360) : Math.max(base, 380);
+  if (n.kind === "generate") {
+    const dirs = n.directions ?? [];
+    if (dirs.length > 0) {
+      const hasWide = dirs.some((d) => d.artwork?.ratio === "16:9" || d.artwork?.ratio === "4:3");
+      if (dirs.length >= 4) return Math.max(base, hasWide ? 920 : 820);
+      if (hasWide) return Math.max(base, 780);
+    }
+    return Math.max(base, 660);
+  }
+  return base;
+}
+
 // Rough on-canvas height. Image cards grow with their ratio; text cards stay compact.
 export function estimatedHeight(
-  n: Pick<CanvasNode, "kind" | "height" | "artwork" | "analyzedRatio" | "analyzedSize" | "width">,
+  n: Pick<
+    CanvasNode,
+    "kind" | "height" | "artwork" | "analyzedRatio" | "analyzedSize" | "width" | "directions" | "seriesItems" | "collapsed"
+  >,
 ) {
-  if (n.kind === "generate") return 580;
-  if (n.kind === "mix") return 480;
-  if (n.kind === "style" && n.height) return n.height;
-  if (n.kind === "brief") return 440;
-  if (n.kind === "palette") return 300;
-  const w = n.width || 320;
+  if (n.kind === "generate") {
+    const dirs = n.directions ?? [];
+    if (dirs.length > 0) {
+      const hasPortrait = dirs.some(
+        (d) => d.artwork?.ratio === "9:16" || d.artwork?.ratio === "3:4" || d.artwork?.ratio === "4:5",
+      );
+      return hasPortrait ? 740 : 660;
+    }
+    return 540;
+  }
+  if (n.kind === "series") {
+    return (n.seriesItems?.length ?? 0) > 0 ? 720 : 340;
+  }
+  if (n.kind === "mix") {
+    const w = estimatedWidth(n);
+    const ratio = n.artwork?.ratio || "";
+    const [rw, rh] = ratio.split(":").map(Number);
+    const media = rw && rh ? Math.round((w * rh) / rw) : 340;
+    return Math.max(540, media + 220);
+  }
+  if (n.kind === "model3d") return 420;
+  if (n.kind === "style") {
+    if (n.collapsed) return 260;
+    if (n.height) return Math.max(n.height, 260);
+    return 320;
+  }
+  if (n.kind === "brief") return 520;
+  if (n.kind === "palette") return 340;
+  const w = estimatedWidth(n);
   let media = 0;
   if (n.analyzedSize && n.analyzedSize[0] > 0 && n.analyzedSize[1] > 0) {
     media = Math.round((w * n.analyzedSize[1]) / n.analyzedSize[0]);
@@ -125,7 +176,7 @@ export function estimatedHeight(
     const [rw, rh] = ratio.split(":").map(Number);
     media = rw && rh ? Math.round((w * rh) / rw) : 0;
   }
-  return Math.max(n.kind === "edit" || n.kind === "asset" ? 320 : 280, media + 140);
+  return Math.max(n.kind === "edit" || n.kind === "asset" ? 340 : 300, media + 160);
 }
 
 // Use the same rectangle search as the original branch engine, with card heights
@@ -265,12 +316,12 @@ export function isNodeOutsideViewport(
   const marginLeft = 80;
   const marginRight = 32;
   const marginTop = 68;
-  const marginBottom = 104;
+  const clippedBottom = Math.max(0, bottom - (viewportH - 32));
   return (
     left < marginLeft ||
     right > viewportW - marginRight ||
     top < marginTop ||
-    bottom > viewportH - marginBottom
+    clippedBottom > h * 0.12
   );
 }
 

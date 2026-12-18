@@ -24,8 +24,10 @@ import {
   buildIntentNote,
   buildLocalDecomposition,
   mergeVlmDecomposition,
+  updateDnaTrait,
   type VlmDeconstructFields,
 } from "@core/designDeconstruct.ts";
+import { DNA_DIMENSION_META } from "@core/types.ts";
 import { runNeuralCutout } from "@core/smartCutout.ts";
 
 type Actions = Pick<CanvasState,
@@ -42,8 +44,10 @@ type Actions = Pick<CanvasState,
   | "ungroupMoodboard"
   | "connectMoodboardToExplore"
   | "toggleAssetDimension"
+  | "updateAssetDnaTrait"
   | "updateAssetPalette"
   | "extractPaletteFromAsset"
+  | "extractDnaFromAsset"
   | "applyAssetImageTransform"
   | "startExploreFromAsset"
   | "updatePaletteColors"
@@ -430,16 +434,24 @@ export function createReferenceActions(context: ActionContext): Actions {
 
     extractPaletteFromAsset: (assetId, overrideColors, overrideLock) => {
       const { nodes } = get();
-      const target = nodes.find((n) => n.id === assetId && n.kind === "asset");
+      const target = nodes.find(
+        (n) => n.id === assetId && (n.kind === "asset" || n.kind === "dna"),
+      );
       if (!target) return;
       const colors =
         overrideColors && overrideColors.length > 0
           ? overrideColors
-          : target.analyzedColors?.length
-            ? target.analyzedColors
-            : ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
+          : target.colors?.length
+            ? target.colors
+            : target.analyzedColors?.length
+              ? target.analyzedColors
+              : ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
       const lockColor =
-        overrideLock ?? target.analyzedLock ?? colors[Math.min(2, colors.length - 1)] ?? colors[0];
+        overrideLock ??
+        target.lockColor ??
+        target.analyzedLock ??
+        colors[Math.min(2, colors.length - 1)] ??
+        colors[0];
       const palId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const parentGroup = target.groupId
         ? nodes.find((n) => n.id === target.groupId && n.kind === "style")
@@ -467,6 +479,70 @@ export function createReferenceActions(context: ActionContext): Actions {
         selectedIds: [palId],
       }));
       notify("已提取独立配色节点，可继续连接到探索");
+    },
+
+    extractDnaFromAsset: (assetId) => {
+      const { nodes } = get();
+      const target = nodes.find(
+        (n) => n.id === assetId && (n.kind === "asset" || n.kind === "edit" || n.kind === "style"),
+      );
+      if (!target) return;
+      const decomp = target.decomposition
+        ? structuredClone(target.decomposition)
+        : buildLocalDecomposition(target);
+      const colors = target.analyzedColors?.length
+        ? [...target.analyzedColors]
+        : target.colors?.length
+          ? [...target.colors]
+          : [...decomp.palette.colors];
+      const lockColor =
+        target.analyzedLock ??
+        target.lockColor ??
+        decomp.palette.lockColor ??
+        colors[Math.min(2, colors.length - 1)] ??
+        colors[0];
+      const dnaId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const parentGroup = target.groupId
+        ? nodes.find((n) => n.id === target.groupId && n.kind === "style")
+        : undefined;
+      const rawX = parentGroup
+        ? Math.round(target.x + 24)
+        : target.x + Math.max(target.width, 320) + 72;
+      const rawY = parentGroup
+        ? Math.round(parentGroup.y + (parentGroup.height ?? 320) + 48)
+        : target.y;
+      const dnaY = freeSlot(nodes, rawX, rawY, 320, 340);
+      const rawBaseName = (target.name || "").replace(/\.[^.]+$/, "");
+      const friendlyName =
+        /^[0-9a-f_-]{20,}$/i.test(rawBaseName) || !rawBaseName
+          ? decomp.palette.name || "Design DNA"
+          : `${rawBaseName} · DNA`;
+      const dnaNode: CanvasNode = {
+        id: dnaId,
+        kind: "dna",
+        x: rawX,
+        y: dnaY,
+        width: 320,
+        status: "ready",
+        name: friendlyName,
+        colors,
+        lockColor,
+        analyzedColors: colors,
+        analyzedLock: lockColor,
+        analyzedPaletteName: decomp.palette.name,
+        analyzedRatio: target.analyzedRatio ?? decomp.layout.ratio,
+        analyzedLayouts: target.analyzedLayouts ?? [decomp.layout.skeleton],
+        analyzedMoodTags: target.analyzedMoodTags ?? decomp.texture.moodTags,
+        tags: [...decomp.texture.moodTags],
+        decomposition: decomp,
+      };
+      set((s) => ({
+        ...pushHistory(),
+        nodes: [...s.nodes, dnaNode],
+        edges: [...s.edges, { from: assetId, to: dnaId }],
+        selectedIds: [dnaId],
+      }));
+      notify("已拆出独立 Design DNA 节点，可 1 对多连线或单维拖线移植");
     },
 
     applyAssetImageTransform: async (assetId, nextDataUrl, label, ratioLabel) => {
@@ -758,6 +834,12 @@ export function createReferenceActions(context: ActionContext): Actions {
       });
       if (board && result?.added) scheduleDownstreamExplore([board.id]);
       notify(message);
+      // Auto-extract 6-dimension Design DNA in the background for newly uploaded reference images (up to 3 at a time)
+      if (typeof document !== "undefined" && !board && additions.length > 0 && additions.length <= 3) {
+        for (const added of additions) {
+          void get().decomposeAsset(added.id, { spawnNodes: false, auto: true });
+        }
+      }
     },
     uploadAssetImage: async (nodeId, file) => {
       try {
@@ -782,6 +864,7 @@ export function createReferenceActions(context: ActionContext): Actions {
                   analyzedSize,
                   analyzedLayouts: analyzed.layouts,
                   analyzedMoodTags: analyzed.moodTags,
+                  decomposition: undefined,
                 }
               : n,
           );
@@ -792,6 +875,16 @@ export function createReferenceActions(context: ActionContext): Actions {
         });
         notify(`已更新参考图「${analyzed.name}」`);
         scheduleDownstreamExplore([nodeId]);
+        const updated = get().nodes.find((n) => n.id === nodeId);
+        if (
+          typeof document !== "undefined" &&
+          updated &&
+          updated.role !== "作为主图" &&
+          updated.role !== "已有原稿" &&
+          updated.role !== "Logo"
+        ) {
+          void get().decomposeAsset(nodeId, { spawnNodes: false, auto: true });
+        }
       } catch (err) {
         notify(err instanceof Error ? err.message : "图片读取失败");
       }
@@ -819,6 +912,7 @@ export function createReferenceActions(context: ActionContext): Actions {
     },
     decomposeAsset: async (id, options) => {
       const spawnNodes = options?.spawnNodes !== false;
+      const auto = Boolean(options?.auto);
       const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
       if (!asset?.image) return notify("请先上传一张参考图");
 
@@ -880,9 +974,11 @@ export function createReferenceActions(context: ActionContext): Actions {
           }
         } catch (e) {
           jobs.delete(id);
-          return notify((e as Error).message);
+          if (!auto) notify((e as Error).message);
+          return;
         }
         if (
+          !auto &&
           typeof document !== "undefined" &&
           !(await approve(
             [{ image: asset.image, scope: "设计解构参考图", required: true }],
@@ -895,14 +991,21 @@ export function createReferenceActions(context: ActionContext): Actions {
           return;
         }
         if (signal.aborted) return;
-        notify(`正在调用 ${cfg.model} 进行 5 维度设计解构…`);
+        set((s) => ({
+          nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "running" } : n)),
+        }));
+        if (!auto) notify(`正在调用 ${cfg.model} 识别 6 维 Design DNA…`);
         let client;
         try {
           client = loadedModelClient ?? await loadModelClient();
         } catch (error) {
           if (signal.aborted) return;
           jobs.delete(id);
-          return notify((error as Error).message);
+          set((s) => ({
+            nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "idle" } : n)),
+          }));
+          if (!auto) notify((error as Error).message);
+          return;
         }
         if (signal.aborted) return;
         const vlmOutcome = await client.analyzeImageWithVlm(asset.image, cfg, signal);
@@ -917,6 +1020,9 @@ export function createReferenceActions(context: ActionContext): Actions {
         } else if (vlmOutcome.error) {
           vlmError = vlmOutcome.error;
         }
+      } else if (auto) {
+        jobs.delete(id);
+        return;
       }
 
       const finalDecomp = vlmFields ? mergeVlmDecomposition(baseDecomp, vlmFields) : baseDecomp;
@@ -929,6 +1035,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         n.id === id
           ? {
               ...n,
+              status: usedVlm ? ("ready" as const) : ("idle" as const),
               analyzedColors: colors,
               analyzedLock: lockColor,
               analyzedPaletteName: paletteName,
@@ -1295,6 +1402,26 @@ export function createReferenceActions(context: ActionContext): Actions {
         label: "查看技法卡",
         onClick: () => set({ drawerOpen: true, drawerTab: "techniques" }),
       });
+    },
+    updateAssetDnaTrait: (nodeId, dim, patch) => {
+      const { nodes } = get();
+      const target = nodes.find(
+        (n) => n.id === nodeId && (n.kind === "asset" || n.kind === "dna"),
+      );
+      if (!target) return;
+      const baseDecomp = target.decomposition ?? buildLocalDecomposition(target);
+      const nextDecomp = updateDnaTrait(baseDecomp, dim, patch);
+      set({
+        ...pushHistory(),
+        nodes: nodes.map((n) => (n.id === nodeId ? { ...n, decomposition: nextDecomp } : n)),
+      });
+      const label = DNA_DIMENSION_META[dim].label;
+      if (patch.locked !== undefined) {
+        notify(patch.locked ? `已锁定「${label}」设计基因` : `已解锁「${label}」设计基因`);
+      } else if (patch.summary !== undefined) {
+        notify(`已更新「${label}」设计基因`);
+      }
+      scheduleDownstreamExplore([nodeId]);
     },
   };
 }

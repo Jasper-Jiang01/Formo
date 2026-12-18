@@ -284,7 +284,14 @@ export async function checkQuality(
   output: string,
   source: string | undefined,
   signal: AbortSignal,
-  options?: { skipOcr?: boolean; styleImages?: string[]; targetPalette?: string[] },
+  options?: {
+    skipOcr?: boolean;
+    isPage?: boolean;
+    isModel3dSource?: boolean;
+    scope?: string;
+    styleImages?: string[];
+    targetPalette?: string[];
+  },
 ): Promise<QualityReport> {
   const report: QualityReport = { ocr: "unavailable", added: 0, warnings: [] };
   const [image, original] = await Promise.all([
@@ -313,21 +320,35 @@ export async function checkQuality(
     const origDelta = meanPixelDelta(before, after);
     const origSsim = computeStructureSimilarity(before, after, 128, 128);
     report.structureSimilarity = Math.round(origSsim * 100);
-    try {
-      const metrics = changeMetrics(before, after, borderMask(before, 128, 128));
-      Object.assign(report, metrics);
-      if ((metrics.subjectChange ?? 0) > 78) report.warnings.push("主体变化较大");
-      if ((metrics.backgroundChange ?? 0) > 65) report.warnings.push("背景变化较大");
-    } catch {
-      report.warnings.push("无法可靠区分前景与背景");
-    }
-    if (origSsim < 0.35) {
-      report.warnings.push("原页面结构偏移较大，建议检查排版保留度");
-    }
-    if (before.every((v, i) => after[i] === v)) {
-      report.warnings.push("与原图几乎相同");
-    } else if (origSsim > 0.985 && origDelta < 0.015) {
-      report.warnings.push("整体变化极小，风格迁移偏弱");
+    if (options?.isModel3dSource) {
+      if (before.every((v, i) => after[i] === v)) {
+        report.warnings.push("与原白模几乎相同，未完成材质渲染，建议点击重试");
+      } else if (origSsim > 0.9 && origDelta < 0.06) {
+        report.warnings.push("疑似仍保留灰白模外观，未完成材质渲染，建议点击重试");
+      }
+    } else {
+      try {
+        const metrics = changeMetrics(before, after, borderMask(before, 128, 128));
+        Object.assign(report, metrics);
+        if ((metrics.subjectChange ?? 0) > 78 && options?.scope !== "subject")
+          report.warnings.push("主体变化较大");
+        if ((metrics.backgroundChange ?? 0) > 65 && options?.scope !== "background")
+          report.warnings.push("背景变化较大");
+      } catch {
+        report.warnings.push("无法可靠区分前景与背景");
+      }
+      if (origSsim < 0.35 && options?.scope !== "background") {
+        report.warnings.push(
+          options?.isPage
+            ? "原页面结构偏移较大，建议检查排版保留度"
+            : "画面结构与原图差异较大，建议核对主体保留度",
+        );
+      }
+      if (before.every((v, i) => after[i] === v)) {
+        report.warnings.push("与原图几乎相同");
+      } else if (origSsim > 0.985 && origDelta < 0.015) {
+        report.warnings.push("整体变化极小，风格迁移偏弱");
+      }
     }
     if (options?.styleImages?.length) {
       for (const styleSrc of options.styleImages.slice(0, 3)) {
@@ -341,7 +362,11 @@ export async function checkQuality(
             (styleSsim > 0.72 && origSsim < styleSsim - 0.18) ||
             (styleDelta < 0.08 && origDelta > styleDelta * 2)
           ) {
-            report.warnings.push("疑似直接复制了情绪板内容，请检查原页面结构");
+            report.warnings.push(
+              options?.isPage
+                ? "疑似直接复制了情绪板内容，请检查原页面结构"
+                : "疑似带入了情绪板原图元素，建议取消情绪板的「构图」勾选后重试",
+            );
             break;
           }
         } catch {

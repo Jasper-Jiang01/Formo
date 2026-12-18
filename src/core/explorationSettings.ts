@@ -168,6 +168,52 @@ export function assignLayoutVariants(gen: CanvasNode, items: DirectionItem[], re
   });
 }
 
+/**
+ * Converts a 0-based direction index into a unique spreadsheet-style label:
+ * 0 -> "A", 1 -> "B", ..., 25 -> "Z", 26 -> "AA", 27 -> "AB", ...
+ */
+export function directionLabel(index: number): string {
+  let n = Math.max(0, Math.floor(index));
+  let out = "";
+  while (true) {
+    out = String.fromCharCode(65 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+    if (n < 0) break;
+  }
+  return out;
+}
+
+/**
+ * Repairs legacy or corrupted generate nodes whose directions contain duplicate
+ * or missing labels (e.g. A, B, C, D, A, A -> A, B, C, D, E, F).
+ * Returns the original `nodes` array reference when no repairs are needed.
+ */
+export function normalizeDirectionLabels(nodes: CanvasNode[]): CanvasNode[] {
+  let changed = false;
+  const next = nodes.map((n) => {
+    if (n.kind !== "generate" || !n.directions?.length) return n;
+    const seen = new Set<string>();
+    let needsFix = false;
+    for (const dir of n.directions) {
+      if (!dir.label || seen.has(dir.label)) {
+        needsFix = true;
+        break;
+      }
+      seen.add(dir.label);
+    }
+    if (!needsFix) return n;
+    changed = true;
+    return {
+      ...n,
+      directions: n.directions.map((dir, i) => ({
+        ...dir,
+        label: directionLabel(i),
+      })),
+    };
+  });
+  return changed ? next : nodes;
+}
+
 export function branchVariants(gen: CanvasNode, retry?: number): DirectionItem[] {
   const base = gen.branchBase!;
   const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 2));
@@ -177,7 +223,7 @@ export function branchVariants(gen: CanvasNode, retry?: number): DirectionItem[]
     const version = prev ? (prev.version ?? 1) + 1 : 1;
     const dir = constrainDirection(gen, {
       ...base, error: undefined, id: ["branch", gen.id, index, version, Date.now()].join("-"),
-      label: "ABCD"[index]!, version,
+      label: directionLabel(index), version,
     }, base, index, true);
     return applyPosterThemes(gen, dir, index);
   });

@@ -92,6 +92,7 @@ export function FocusWorkspace({
         layoutId?: FocusSlotId;
         directions?: FocusDirectionCard[];
         mixResult?: FocusMixResult | null;
+        seriesItems?: SeriesItem[] | null;
       };
     } catch {
       return null;
@@ -131,7 +132,9 @@ export function FocusWorkspace({
   const [mixResult, setMixResult] = useState<FocusMixResult | null>(
     () => restored?.mixResult ?? null,
   );
-  const [seriesItems, setSeriesItems] = useState<SeriesItem[] | null>(null);
+  const [seriesItems, setSeriesItems] = useState<SeriesItem[] | null>(
+    () => (restored?.seriesItems?.length ? restored.seriesItems : null),
+  );
   const [compareTarget, setCompareTarget] = useState<"color" | "layout">("layout");
   const [sliderPct, setSliderPct] = useState(50);
   const [exportNotice, setExportNotice] = useState("");
@@ -153,12 +156,25 @@ export function FocusWorkspace({
           layoutId,
           directions,
           mixResult,
+          seriesItems,
         }),
       );
     } catch {
       // ignore storage quota
     }
-  }, [storageKey, step, title, sub, aux, stylePresetId, colorId, layoutId, directions, mixResult]);
+  }, [
+    storageKey,
+    step,
+    title,
+    sub,
+    aux,
+    stylePresetId,
+    colorId,
+    layoutId,
+    directions,
+    mixResult,
+    seriesItems,
+  ]);
 
   const currentInput: FocusBriefInput = useMemo(
     () => ({
@@ -219,6 +235,7 @@ export function FocusWorkspace({
     setColorId("A");
     setLayoutId("B");
     setMixResult(null);
+    setSeriesItems(null);
     setStep("pick");
     trackEvent("generate_success", { meta: { mode: "focus", count: generated.length, cloud: false } });
   };
@@ -228,6 +245,7 @@ export function FocusWorkspace({
     trackEvent("mix_start", { meta: { mode: "focus", colorId, layoutId } });
     const composed = composeFocusResult(directions, colorId, layoutId);
     setMixResult(composed);
+    setSeriesItems(null);
     setSeriesItems(null);
     setCompareTarget(colorId === layoutId ? "color" : "layout");
     setSliderPct(50);
@@ -908,7 +926,7 @@ export function FocusWorkspace({
                     }`}
                   >
                     <Check className="h-3.5 w-3.5" />
-                    {sentToDesigner ? "已确认并生成给设计师的决策单（点击再次复制）" : "确认选稿并发送给设计师"}
+                    {sentToDesigner ? "已复制选稿决策单（点击再次复制）" : "复制选稿决策单（发给设计师）"}
                   </button>
 
                   {exportNotice && (

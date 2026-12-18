@@ -95,13 +95,18 @@ export function renderPaletteSwatchImage(colors: string[], accent?: string): str
   const weights = valid.map((c) => (normAccent && c.trim().toUpperCase() === normAccent ? 1.65 : 1));
   const totalWeight = weights.reduce((a, b) => a + b, 0);
 
-  let x = 0;
+  // Render a soft continuous gradient color field instead of hard vertical bars
+  // so multi-image models absorb target hues without leaking stripe/swatch-card geometry.
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  let cursor = 0;
   for (let i = 0; i < valid.length; i++) {
-    const w = i === valid.length - 1 ? size - x : Math.round((weights[i]! / totalWeight) * size);
-    ctx.fillStyle = valid[i]!;
-    ctx.fillRect(x, 0, w, size);
-    x += w;
+    const share = weights[i]! / totalWeight;
+    const mid = Math.min(1, Math.max(0, cursor + share * 0.5));
+    grad.addColorStop(i === 0 ? 0 : i === valid.length - 1 ? 1 : mid, valid[i]!);
+    cursor += share;
   }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
 
   const dataUrl = canvas.toDataURL("image/png");
   return dataUrl.startsWith("data:image/png;base64,") ? dataUrl : undefined;

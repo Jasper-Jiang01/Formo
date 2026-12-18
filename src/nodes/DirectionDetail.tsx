@@ -13,6 +13,7 @@ import {
   Pencil,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Wand2,
@@ -57,15 +58,53 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
 
   const [adj, setAdj] = useState<ImageAdjustments>(DEFAULT_ADJUSTMENTS);
   const [localGray, setLocalGray] = useState(false);
+  const [compareProduct, setCompareProduct] = useState(false);
+  const [compareSplit, setCompareSplit] = useState(50);
   const [applyingAdj, setApplyingAdj] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoKey, setAutoKey] = useState<string | null>(null);
   const [syncedAdjKey, setSyncedAdjKey] = useState(() => JSON.stringify(DEFAULT_ADJUSTMENTS));
+  const inputSelector = useMemo(() => createInputSelector(node.id), [node.id]);
+  const upstreamNodes = useCanvasStore(inputSelector);
+  const primaryProductRef = upstreamNodes.find(
+    (n) => n.kind === "asset" && (n.role === "作为主图" || n.role === "已有原稿") && n.image,
+  );
+  const verification = focusedDir.artwork.productVerification;
+  const canCompareProduct = Boolean(
+    primaryProductRef?.image && focusedDir.artwork.image && focusedDir.artwork.mode === "visual",
+  );
+
+  const handleHumanSignOff = () => {
+    const nextDirs = directions.map((d, idx) =>
+      idx === focusedIdx
+        ? {
+            ...d,
+            artwork: {
+              ...d.artwork,
+              productVerification: {
+                ...(d.artwork.productVerification ?? {
+                  status: "unverifiable" as const,
+                  statusLabel: "无法验证",
+                  corePixelCount: 0,
+                  totalForegroundPixels: 0,
+                  semitransparentRatio: 0,
+                  mismatchedCorePixels: 0,
+                  maxChannelDelta: 0,
+                  outOfBounds: false,
+                  reasons: ["无本机合成基准，仅记录人工目视核对"],
+                }),
+                humanConfirmed: { confirmedAt: Date.now() },
+              },
+            },
+          }
+        : d,
+    );
+    updateNode(node.id, { directions: nextDirs }, "已记录人工目视核对（独立于机器像素校验）");
+  };
+
   const baseImageByDirRef = useRef<Map<string, string>>(new Map());
   const lastSyncedImageRef = useRef<string | undefined>(undefined);
   const syncSeqRef = useRef(0);
-  const inputSelector = useMemo(() => createInputSelector(node.id), [node.id]);
-  const upstreamNodes = useCanvasStore(inputSelector);
   const hasLockedPalette = upstreamNodes.some((u) => u.kind === "palette" && u.colors?.length);
 
   const currentImg = focusedDir.artwork.image;
@@ -139,11 +178,6 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
     }, 220);
     return () => window.clearTimeout(timer);
   }, [adj, commitAdjustments, hasImage, needsSync]);
-
-  const handleApplyAdjustments = async () => {
-    if (!hasImage || !dirtyAdj || applyingAdj) return;
-    await commitAdjustments(adj, `已应用方向 ${focusedDir.label} 的画面调色`);
-  };
 
   const handleResetAdjustments = () => {
     setAdj(DEFAULT_ADJUSTMENTS);
@@ -239,7 +273,92 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                     scope={`gen-focus-${node.id}-${focusedIdx}`}
                     activeLayer={activeLayer}
                   />
+                  {compareProduct && canCompareProduct && primaryProductRef?.image && (
+                    <div className="border-t border-line bg-surface/90 p-2.5">
+                      <div className="mb-1.5 flex items-center justify-between text-[10.5px] text-ink-2">
+                        <span>同机位滑杆对比（左：原商品 / 右：当前成片）</span>
+                        <span>{compareSplit}%</span>
+                      </div>
+                      <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-well">
+                        <img
+                          src={focusedDir.artwork.image}
+                          alt="当前成片"
+                          className="h-full w-full object-contain"
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-0 overflow-hidden"
+                          style={{ clipPath: `inset(0 ${100 - compareSplit}% 0 0)` }}
+                        >
+                          <img
+                            src={primaryProductRef.image}
+                            alt="原商品图"
+                            className="h-full w-full object-contain"
+                          />
+                        </div>
+                        <div
+                          className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-jade shadow"
+                          style={{ left: `${compareSplit}%` }}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="同机位原图与成片滑杆对比"
+                        min={0}
+                        max={100}
+                        value={compareSplit}
+                        onChange={(e) => setCompareSplit(Number(e.target.value))}
+                        className="mt-2 w-full accent-jade"
+                      />
+                    </div>
+                  )}
                 </div>
+                {(verification || canCompareProduct) && (
+                  <div className="nodrag nopan mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/50 px-2.5 py-1.5 text-[10.5px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ShieldCheck
+                        className={`h-3.5 w-3.5 ${
+                          verification?.status === "verified"
+                            ? "text-jade"
+                            : verification?.status === "product_changed"
+                              ? "text-rose-400"
+                              : "text-amber-300"
+                        }`}
+                      />
+                      <span className="font-medium text-ink">
+                        机器核对：{verification ? verification.statusLabel : "未执行原图合成"}
+                      </span>
+                      {verification?.humanConfirmed && (
+                        <span className="rounded bg-jade/12 px-1.5 py-0.5 text-[9.5px] text-jade">
+                          人工已复核
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {canCompareProduct && (
+                        <button
+                          type="button"
+                          onClick={() => setCompareProduct((v) => !v)}
+                          className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
+                            compareProduct
+                              ? "border-jade/50 bg-jade/15 text-jade"
+                              : "border-line bg-surface text-ink-2 hover:text-ink"
+                          }`}
+                        >
+                          {compareProduct ? "收起对比" : "核对商品"}
+                        </button>
+                      )}
+                      {!verification?.humanConfirmed && (
+                        <button
+                          type="button"
+                          onClick={handleHumanSignOff}
+                          className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] text-ink-2 hover:text-ink"
+                        >
+                          标记人工复核
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {canPickLayer && (
                   <div className="nodrag nopan mt-2 flex flex-wrap items-center justify-center gap-1">
                     {(["cta", "title", "sub", "badge", "bg"] as LayerKey[]).map((key) => {
@@ -423,7 +542,10 @@ export default function DirectionDetail({ node, focusedDir, focusedIdx, grayscal
                       return (
                         <div
                           key={key}
-                          onDoubleClick={() => setAdj((prev) => ({ ...prev, [key]: 0 }))}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setAdj((prev) => ({ ...prev, [key]: 0 }));
+                          }}
                           className="group grid grid-cols-[30px_1fr_28px] items-center gap-2.5 text-[11px]"
                         >
                           <span className={val !== 0 ? "text-ink" : "text-muted"}>{label}</span>

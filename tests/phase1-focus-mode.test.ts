@@ -108,3 +108,33 @@ test("1.4-1.5 composeFocusResult inherits A palette + B layout and materializes 
   assert.equal(mix?.kind, "mix");
   assert.equal(mix?.artwork?.title, input.title);
 });
+
+test("P0 regression: title-only input never fabricates fake promo copy and series cta+badge sync together", async () => {
+  const { generateFocusDirections } = await import("../src/core/focusMode.ts");
+  const { generateSeriesFromArtwork, syncSeriesItems } = await import("../src/core/seriesEngine.ts");
+
+  const dirs = generateFocusDirections({
+    title: "山海摄影展",
+    sub: "",
+    aux: "",
+    stylePresetId: "auto",
+  });
+  for (const dir of dirs) {
+    assert.equal(dir.artwork.title, "山海摄影展");
+    assert.equal(dir.artwork.sub, "");
+    assert.equal(dir.artwork.badge, "");
+    assert.equal(dir.artwork.cta, "");
+    assert.doesNotMatch(
+      `${dir.artwork.sub} ${dir.artwork.badge} ${dir.artwork.cta}`,
+      /限时|买一送一|立即抢购/,
+    );
+  }
+
+  const series = generateSeriesFromArtwork(dirs[0]!.artwork);
+  assert.equal(series.length, 4);
+  const synced = syncSeriesItems(series, { cta: "免费观展", badge: "免费观展" });
+  for (const item of synced) {
+    assert.equal(item.artwork.cta, "免费观展");
+    assert.equal(item.artwork.badge, "免费观展");
+  }
+});

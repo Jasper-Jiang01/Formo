@@ -111,7 +111,7 @@ function CanvasMinimap({
 }
 
 export function CanvasControls({ onFit }: BottomDockProps) {
-  const { zoomIn, zoomOut, getNodes } = useReactFlow();
+  const { zoomIn, zoomOut, getNodes, getInternalNode } = useReactFlow();
   const scale = useCanvasStore((s) => s.scale);
   const pan = useCanvasStore((s) => s.pan);
   const nodes = useCanvasStore((s) => s.nodes);
@@ -124,9 +124,28 @@ export function CanvasControls({ onFit }: BottomDockProps) {
   const handleAutoTidy = () => {
     if (!nodes.length) return;
     const measured = new Map<number, { width: number; height: number }>();
+    // 1. Read live ResizeObserver dimensions from React Flow internal nodeLookup
+    for (const n of nodes) {
+      if (n.groupId != null) continue;
+      const internal = getInternalNode(String(n.id));
+      let w = internal?.measured?.width ?? 0;
+      let h = internal?.measured?.height ?? 0;
+      // 2. Fallback to mounted DOM card offsetWidth/offsetHeight (unscaled flow pixels)
+      if ((!w || !h) && typeof document !== "undefined") {
+        const el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${n.id}"]`);
+        if (el) {
+          w = Math.max(w, el.offsetWidth);
+          h = Math.max(h, el.offsetHeight);
+        }
+      }
+      if (w > 40 && h > 40) {
+        measured.set(n.id, { width: w, height: h });
+      }
+    }
+    // 3. Also accept any explicit measured sizes present on controlled rfNodes
     for (const rn of getNodes()) {
       const id = Number(rn.id);
-      if (!Number.isNaN(id) && rn.measured?.width && rn.measured?.height) {
+      if (!Number.isNaN(id) && !measured.has(id) && rn.measured?.width && rn.measured?.height) {
         measured.set(id, { width: rn.measured.width, height: rn.measured.height });
       }
     }

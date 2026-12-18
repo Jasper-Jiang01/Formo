@@ -8,7 +8,6 @@ import {
   Copy,
   FolderClosed,
   FolderOpen,
-  GitMerge,
   HardDrive,
   House,
   LayoutGrid,
@@ -24,30 +23,20 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AuthUser } from "@core/auth.ts";
-import { renderArtworkSvg } from "@core/posterSvg.ts";
-import {
-  buildHeroRemixGraph,
-  type DuplicateProjectResult,
-  type HeroRemixPreset,
-  type ProjectMeta,
-  type ProjectTemplate,
+import type {
+  DuplicateProjectResult,
+  HeroRemixPreset,
+  ProjectMeta,
+  ProjectTemplate,
 } from "@core/projects.ts";
+import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 import { SmoothImage, preloadImages } from "@/components/ui/SmoothImage.tsx";
 import { trackEvent } from "@core/telemetry.ts";
+import { HeroPlayground } from "./HeroPlayground.tsx";
 import { ProjectTile } from "./ProjectTile.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
-
-const HERO_COLOR_PRESETS = [
-  { id: "sunset", label: "A1 · 落日橘海" },
-  { id: "paper", label: "A2 · 森林剪纸" },
-] as const;
-
-const HERO_LAYOUT_PRESETS = [
-  { id: "editorial", label: "B1 · 居中展演" },
-  { id: "ticket", label: "B2 · 票面分栏" },
-] as const;
 
 interface WorkspaceHomeProps {
   projects: ProjectMeta[];
@@ -58,6 +47,12 @@ interface WorkspaceHomeProps {
     name: string,
     template: ProjectTemplate,
     remixPreset?: HeroRemixPreset,
+  ) => Promise<void>;
+  onCreateFromGraph: (
+    name: string,
+    nodes: CanvasNode[],
+    edges: CanvasEdge[],
+    accent?: string,
   ) => Promise<void>;
   onRenameProject: (id: string, name: string) => void;
   onDuplicateProject: (id: string) => Promise<DuplicateProjectResult | null>;
@@ -155,6 +150,7 @@ export function WorkspaceHome({
   onOpenProject,
   onOpenFocusMode,
   onCreateProject,
+  onCreateFromGraph,
   onRenameProject,
   onDuplicateProject,
   onDeleteProject,
@@ -182,9 +178,14 @@ export function WorkspaceHome({
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.title = "Formo · 设计工作台";
+      document.title = "FORMO - AI探索工作台";
     }
     preloadTemplateCovers();
+    preloadImages([
+      "/demos/studio-front-cool.jpg",
+      "/demos/studio-angle-warm.jpg",
+      "/demos/studio-hero-dark.jpg",
+    ]);
     trackEvent("landing_view");
     function keydown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -233,8 +234,33 @@ export function WorkspaceHome({
     setCreating(true);
     try {
       await onCreateProject(name, template, remixPreset);
-    } catch {
-      setError("无法新建项目，请检查本机存储空间后重试。");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? `无法新建项目：${err.message}`
+          : "无法新建项目，请检查本机存储空间后重试。",
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function createFromGraph(
+    name: string,
+    nodes: CanvasNode[],
+    edges: CanvasEdge[],
+    accent?: string,
+  ) {
+    if (creating) return;
+    setCreating(true);
+    try {
+      await onCreateFromGraph(name, nodes, edges, accent);
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? `无法新建项目：${err.message}`
+          : "无法新建项目，请检查本机存储空间后重试。",
+      );
     } finally {
       setCreating(false);
     }
@@ -244,24 +270,6 @@ export function WorkspaceHome({
   const session = user?.name || user?.email || "本机游客";
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
-  const [heroColorIdx, setHeroColorIdx] = useState(0);
-  const [heroLayoutIdx, setHeroLayoutIdx] = useState(0);
-  const heroColor = HERO_COLOR_PRESETS[heroColorIdx]!;
-  const heroLayout = HERO_LAYOUT_PRESETS[heroLayoutIdx]!;
-  const heroPreviewSvgs = useMemo(() => {
-    const { preview } = buildHeroRemixGraph({ colorId: heroColor.id, layoutId: heroLayout.id });
-    return {
-      color: renderArtworkSvg(preview.color, null, `home-a-${heroColor.id}-${heroLayout.id}`),
-      layout: renderArtworkSvg(preview.layout, null, `home-b-${heroColor.id}-${heroLayout.id}`),
-      combined: renderArtworkSvg(preview.combined, null, `home-d-${heroColor.id}-${heroLayout.id}`),
-    };
-  }, [heroColor, heroLayout]);
-  const startRemixDemo = () => {
-    onOpenFocusMode({
-      colorId: heroColor.id,
-      layoutId: heroLayout.id,
-    });
-  };
 
   const commitSidebarRename = (id: string) => {
     const clean = renameDraft.trim();
@@ -588,115 +596,11 @@ export function WorkspaceHome({
             </button>
           )}
           {!keyword && home && (
-            <section className="mb-7 overflow-hidden rounded-2xl border border-line bg-surface p-5 sm:p-6">
-              <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-                <div className="max-w-2xl space-y-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 py-0.5 text-[11px] font-medium text-accent-bright">
-                    <GitMerge className="h-3 w-3" />
-                    无需配置模型 · 60 秒体验跨稿混搭
-                  </span>
-                  <h2 className="text-[20px] font-semibold leading-snug tracking-tight text-ink sm:text-[22px]">
-                    从一张灵感，到一整套设计。
-                  </h2>
-                  <p className="text-[13px] leading-relaxed text-ink-2">
-                    拆解你喜欢的设计，重组自己的创意，一键延展成完整的视觉系列——支持联动改字、单张锁定与可编辑 SVG / PNG 导出。
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11.5px] text-muted">
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">1. 拆解 A 配色 + B 版式</span>
-                    <span>→</span>
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">2. 重组生成组合稿 D</span>
-                    <span>→</span>
-                    <span className="rounded-lg border border-line bg-well/70 px-2 py-1">3. 一键延展整套系列物料</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={creating}
-                      onClick={startRemixDemo}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[13.5px] font-medium text-primary-foreground transition hover:opacity-90"
-                    >
-                      <GitMerge size={15} />
-                      试一次混搭
-                    </button>
-                    <button
-                      type="button"
-                      disabled={creating}
-                      onClick={() => onOpenFocusMode()}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
-                    >
-                      <Plus size={15} />
-                      从我的需求开始
-                    </button>
-                  </div>
-                </div>
-
-                {/* Interactive real-poster A + B -> D remix preview */}
-                <div className="flex shrink-0 flex-col gap-2 rounded-xl border border-line/80 bg-well/75 p-3">
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        trackEvent("demo_interact", { meta: { slot: "A_color" } });
-                        setHeroColorIdx((i) => (i + 1) % HERO_COLOR_PRESETS.length);
-                      }}
-                      title="点击切换借用的配色方案"
-                      className="group flex w-[88px] flex-col gap-1.5 text-left"
-                    >
-                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg border border-white/15 shadow-sm transition group-hover:border-accent/70 [&_svg]:h-full [&_svg]:w-full">
-                        <div
-                          className="h-full w-full"
-                          dangerouslySetInnerHTML={{ __html: heroPreviewSvgs.color }}
-                        />
-                        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-medium text-white/90 backdrop-blur-xs">
-                          换配色
-                        </span>
-                      </div>
-                      <span className="truncate text-[10px] font-medium text-ink-2 group-hover:text-ink">
-                        {heroColor.label}
-                      </span>
-                    </button>
-                    <span className="pb-4 text-xs font-medium text-muted">+</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        trackEvent("demo_interact", { meta: { slot: "B_layout" } });
-                        setHeroLayoutIdx((i) => (i + 1) % HERO_LAYOUT_PRESETS.length);
-                      }}
-                      title="点击切换保留的版式骨架"
-                      className="group flex w-[88px] flex-col gap-1.5 text-left"
-                    >
-                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg border border-line shadow-sm transition group-hover:border-accent/70 [&_svg]:h-full [&_svg]:w-full">
-                        <div
-                          className="h-full w-full"
-                          dangerouslySetInnerHTML={{ __html: heroPreviewSvgs.layout }}
-                        />
-                        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-medium text-white/90 backdrop-blur-xs">
-                          换版式
-                        </span>
-                      </div>
-                      <span className="truncate text-[10px] font-medium text-ink-2 group-hover:text-ink">
-                        {heroLayout.label}
-                      </span>
-                    </button>
-                    <span className="pb-4 text-xs font-medium text-muted">→</span>
-                    <div className="flex w-[98px] flex-col gap-1.5">
-                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg border border-accent/60 shadow-lg ring-1 ring-accent/25 [&_svg]:h-full [&_svg]:w-full">
-                        <div
-                          className="h-full w-full"
-                          dangerouslySetInnerHTML={{ __html: heroPreviewSvgs.combined }}
-                        />
-                        <span className="absolute top-1 right-1 whitespace-nowrap rounded bg-accent/90 px-1.5 py-0.5 text-[8.5px] font-semibold text-white">
-                          D 组合
-                        </span>
-                      </div>
-                      <span className="truncate whitespace-nowrap text-[10px] font-semibold text-accent-bright">
-                        SVG 可编辑
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
+            <HeroPlayground
+              creating={creating}
+              onCreateFromGraph={createFromGraph}
+              onOpenFocusMode={() => onOpenFocusMode()}
+            />
           )}
           {!keyword && (home || page === "画布模板") && (
             <section>

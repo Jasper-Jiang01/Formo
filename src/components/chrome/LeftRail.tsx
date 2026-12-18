@@ -5,6 +5,7 @@ import {
   Bookmark,
   Box,
   Combine,
+  Dna,
   Download,
   FileText,
   FolderHeart,
@@ -30,8 +31,10 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const KIND_ICON: Record<Kind, typeof Image> = {
   asset: Image,
+  model3d: Box,
   brief: FileText,
   palette: Palette,
+  dna: Dna,
   layout: LayoutGrid,
   style: Box,
   generate: Sparkles,

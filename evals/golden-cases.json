@@ -278,7 +278,7 @@
             "rationale": "模型误输出 hero",
             "layout": "hero",
             "editTarget": "full",
-            "palette": ["#111827", "#6366F1"],
+            "palette": ["#111827", "#F8FAFC", "#6366F1"],
             "prompt": "poster",
             "title": "活动海报"
           }

@@ -134,7 +134,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             <button
               type="button"
               onClick={() => saveCollection(node.id)}
-              className="rounded-lg px-2 py-1 text-ink-2 hover:bg-fill-hover"
+              className="inline-flex h-7 items-center rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
             >
               收藏到本机
             </button>
@@ -322,31 +322,33 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         }`}
       >
         <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
-          <div className="altera-glass altera-toolbar-enter nodrag nopan flex h-12 items-center gap-1 rounded-[14px] border border-line-strong px-2 text-xs text-ink shadow-2xl">
+          <div className="altera-glass altera-toolbar-enter nodrag nopan flex items-center gap-0.5 rounded-full border border-white/10 px-2 py-1 text-[12px] text-ink shadow-xl">
             <button
               type="button"
               onClick={() => toggleMoodboardCollapse(node.id)}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] px-3 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
             >
               <ChevronsUpDown className="h-3.5 w-3.5" />
               展开
             </button>
+            <span className="mx-0.5 h-3.5 w-px bg-white/15" />
             <button
               type="button"
               onClick={() => connectMoodboardToExplore(node.id)}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
             >
-              <GitBranch className="h-3.5 w-3.5" />
+              <GitBranch className="h-3.5 w-3.5 text-accent-bright" />
               整组连接
             </button>
+            <span className="mx-0.5 h-3.5 w-px bg-white/15" />
             <Popover.Root open={toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
               <Popover.Trigger asChild>
                 <button
                   type="button"
                   aria-label="情绪板操作"
-                  className="grid h-[34px] w-[34px] place-items-center rounded-[9px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                  className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
                 >
-                  <MoreHorizontal className="h-4 w-4" />
+                  <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>{moodboardMenuContent}</Popover.Portal>
@@ -507,11 +509,11 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       }`}
     >
       <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
-        <div className="altera-glass altera-toolbar-enter nodrag nopan flex h-12 items-center gap-1 rounded-[14px] border border-line-strong px-2 text-xs text-ink shadow-2xl">
+        <div className="altera-glass altera-toolbar-enter nodrag nopan flex items-center gap-0.5 rounded-full border border-white/10 px-2 py-1 text-[12px] text-ink shadow-xl">
           <button
             type="button"
             onClick={() => setRenamingNodeId(node.id)}
-            className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] px-3 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
           >
             <Pencil className="h-3.5 w-3.5" />
             重命名
@@ -519,27 +521,29 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           <button
             type="button"
             onClick={() => toggleMoodboardCollapse(node.id)}
-            className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] px-3 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
           >
             <ChevronsDownUp className="h-3.5 w-3.5" />
             折叠
           </button>
+          <span className="mx-0.5 h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={() => connectMoodboardToExplore(node.id)}
-            className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 font-medium text-primary-foreground transition hover:opacity-90"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
           >
-            <GitBranch className="h-3.5 w-3.5" />
+            <GitBranch className="h-3.5 w-3.5 text-accent-bright" />
             整组连接
           </button>
+          <span className="mx-0.5 h-3.5 w-px bg-white/15" />
           <Popover.Root open={toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
             <Popover.Trigger asChild>
               <button
                 type="button"
                 aria-label="情绪板操作"
-                className="grid h-[34px] w-[34px] place-items-center rounded-[9px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
               >
-                <MoreHorizontal className="h-4 w-4" />
+                <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
             </Popover.Trigger>
             <Popover.Portal>{moodboardMenuContent}</Popover.Portal>
