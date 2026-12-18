@@ -75,8 +75,10 @@ export class Budget implements BudgetRepository {
   }
   releaseExpired(now: number) {
     this.db
-      .prepare("UPDATE jobs SET status='unknown',units=0 WHERE status='running' AND time<?")
-      .run(now - 300000);
+      .prepare(
+        "UPDATE jobs SET status='unknown',units=0 WHERE status='running' AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?))",
+      )
+      .run(now - 660000, now - 300000);
   }
   isUnlimited(user: string): boolean {
     const clean = user.trim().toLowerCase();

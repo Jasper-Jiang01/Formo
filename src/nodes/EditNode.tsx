@@ -1,10 +1,8 @@
 import { selectNodes } from "@/store/graphIndex.ts";
-import { Download, FolderHeart, Pencil } from "lucide-react";
-import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
-import { sourceLabel, sameDirection } from "@core/directions.ts";
+import { AlignLeft, Check, ChevronDown, Download, FolderHeart, Pencil, Type } from "lucide-react";
 import { memo } from "react";
 import { renderArtworkSvg, type LayerKey } from "@core/posterSvg.ts";
-import { VersionList, QualityNote } from "@/components/nodes/VersionList.tsx";
+import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -35,18 +33,11 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
     sourceId === undefined ? undefined : selectNodes(s.nodes).byId.get(sourceId),
   );
   const options = link && source?.kind === "generate" ? source.directions : undefined;
-  const sourceChanged =
-    single && source && !source.directions?.some((d) => sameDirection(single, source.id, d));
-  let subtitle = node.artwork ? "独立稿" : "等待连接";
-  if (origins) subtitle = "独立组合稿";
-  if (single)
-    subtitle =
-      "独立稿 · " +
-      sourceLabel(single) +
-      (single.detached ? " · 来源已删除" : sourceChanged ? " · 来源有变化" : "");
+  let subtitle = node.artwork ? "独立副本" : "等待连接";
+  if (origins) subtitle = "混搭  /  独立副本";
+  if (single) subtitle = `${single.label}  /  独立副本`;
   if (link) {
-    subtitle = link.sourceId === undefined ? "未连接" : "来自 #" + link.sourceId;
-    if (link.label) subtitle = "跟随 " + link.label + (link.version ? " · v" + link.version : "");
+    subtitle = link.sourceId === undefined ? "未连接" : link.label ? `${link.label}  /  同步` : "同步中";
   }
   const toolbarActions = node.artwork && (
     <>
@@ -100,101 +91,107 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       onQuickExtend={() => addNodeConnected(node.id, "generate", node.x + node.width + 72, node.y)}
       quickExtendTitle="基于此稿继续探索"
     >
-      {options?.length ? (
-        <div
-          className="nodrag nopan flex items-center justify-between gap-2 px-2 pb-2 text-[11px] text-ink-2"
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          <span className="truncate" title="切换预览不会重新生成。保存图层修改后保留为独立稿。">
-            跟随探索 #{sourceId}
-          </span>
+      {/* Figma Artwork-First Edit Card (209:13381): Preview + Compact Typography Bar */}
+      {node.artwork ? (
+        <div className="p-[7px]">
           <div
-            role="group"
-            aria-label="编辑卡跟随方向"
-            className="flex flex-wrap justify-end gap-0.5 rounded-lg bg-well p-0.5"
-          >
-            {options.map((d, idx) => (
-              <button
-                type="button"
-                key={d.id || `${d.label}-${idx}`}
-                disabled={!!source?.disabled}
-                aria-label={"跟随方向 " + d.label}
-                aria-pressed={link?.label === d.label}
-                title={d.label + " · v" + (d.version ?? 1) + " · " + d.concept}
-                onClick={(e) => {
+            onClick={(e) => {
+              if (selected && node.artwork?.mode !== "visual") {
+                const el = (e.target as HTMLElement).closest("[data-layer]") as HTMLElement | null;
+                const key = el?.dataset.layer as LayerKey | undefined;
+                if (key) {
                   e.stopPropagation();
-                  selectDirection(node.id, d.label);
-                }}
-                className="h-6 min-w-6 rounded-md border border-transparent px-1.5 font-medium text-muted transition hover:text-ink aria-pressed:border-accent-bright aria-pressed:bg-fill-selected aria-pressed:text-ink"
-              >
-                {d.label}
-              </button>
-            ))}
+                  selectLayerTarget(node.id, undefined, key);
+                  return;
+                }
+              }
+              e.stopPropagation();
+              openEditor(node.id);
+            }}
+            title={selected && node.artwork.mode !== "visual" ? "点击图层锁定局部修改，或点下方工具栏精修" : "点击打开局部编辑"}
+            className="nodrag nopan group/edit relative cursor-pointer overflow-hidden rounded-[9px]"
+          >
+            <div
+              dangerouslySetInnerHTML={{
+                __html: renderArtworkSvg(node.artwork, activeLayer, `edit-${node.id}`).replace(
+                  "<svg ",
+                  '<svg style="width:100%;height:auto;display:block" ',
+                ),
+              }}
+            />
+          </div>
+
+          {/* Figma Compact Bottom Text/Edit Bar (209:13394) */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              openEditor(node.id);
+            }}
+            className="nodrag nopan mt-1.5 flex h-[40px] cursor-pointer items-center gap-2.5 px-1.5 text-[13px] text-ink transition hover:opacity-85"
+          >
+            <Type className="h-4 w-4 shrink-0 text-ink-2" />
+            <span className="truncate">
+              {node.artwork.fontPersonality === "editorial" ? "思源宋体" : "思源黑体"}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <span className="h-4 w-px shrink-0 bg-white/20" />
+            <span className="font-mono text-[13px] font-medium">48</span>
+            <AlignLeft className="h-4 w-4 shrink-0 text-ink-2" />
+            <span
+              className="h-5 w-5 shrink-0 rounded-[5px] border border-white/25"
+              style={{ backgroundColor: node.artwork.fg || "#121328" }}
+            />
+            <div className="flex-1" />
+            <Check className="h-[18px] w-[18px] shrink-0 text-ink-2" />
           </div>
         </div>
-      ) : null}
-      {link && node.stale && node.artwork && (
-        <p className="mb-2 px-2 text-[11px] text-amber-500">{node.reason}</p>
-      )}
-      <VersionList node={node} />
-      <QualityNote report={node.artwork?.quality} />
-      {single ? (
-        <details className="nodrag nopan p-2 text-[11px] text-ink-2">
-          <summary className="cursor-pointer text-accent-bright">
-            回看采用的方向 {single.label} · v{single.version}
-          </summary>
-          <div className="mx-auto mt-2 w-1/2">
-            <PosterPreview art={single.artwork} />
-          </div>
-        </details>
-      ) : (
-        node.origins && (
-          <details className="nodrag nopan p-2 text-[11px] text-ink-2">
-            <summary className="cursor-pointer text-accent-bright">回看来源版本</summary>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <div>
-                <PosterPreview art={node.origins.layout.artwork} />
-                版式 · {sourceLabel(node.origins.layout)}{" "}
-                {node.origins.layout.detached ? "（来源已删除）" : ""}
-              </div>
-              <div>
-                <PosterPreview art={node.origins.color.artwork} />
-                配色 · {sourceLabel(node.origins.color)}{" "}
-                {node.origins.color.detached ? "（来源已删除）" : ""}
-              </div>
-            </div>
-          </details>
-        )
-      )}
-      {node.artwork ? (
-        <div
-          onClick={(e) => {
-            if (selected && node.artwork?.mode !== "visual") {
-              const el = (e.target as HTMLElement).closest("[data-layer]") as HTMLElement | null;
-              const key = el?.dataset.layer as LayerKey | undefined;
-              if (key) {
-                e.stopPropagation();
-                selectLayerTarget(node.id, undefined, key);
-                return;
-              }
-            }
-            e.stopPropagation();
-            openEditor(node.id);
-          }}
-          title={selected && node.artwork.mode !== "visual" ? "点击图层锁定局部修改，或点工具栏「局部编辑」" : "点击打开局部编辑"}
-          className="nodrag nopan cursor-pointer"
-          dangerouslySetInnerHTML={{
-            __html: renderArtworkSvg(node.artwork, activeLayer, `edit-${node.id}`).replace(
-              "<svg ",
-              '<svg style="width:100%;height:auto;display:block" ',
-            ),
-          }}
-        />
       ) : (
         <div className="grid h-44 place-items-center bg-well text-xs text-muted">
-          {link ? node.reason : "请连接探索卡或参考图"}
+          {link ? node.reason : "连入探索或参考图开始精修"}
         </div>
       )}
+
+      {/* Selected-Only Compact Direction Switcher & Version Strip */}
+      {selected && (options?.length || (link && node.stale && node.artwork)) && (
+        <div
+          className="nodrag nopan space-y-1.5 border-t border-line bg-well/50 px-2.5 py-2 text-[11px] text-ink-2"
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          {options?.length ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-muted">切换跟随方向</span>
+              <div
+                role="group"
+                aria-label="编辑卡跟随方向"
+                className="flex flex-wrap justify-end gap-0.5 rounded-lg bg-surface p-0.5"
+              >
+                {options.map((d, idx) => (
+                  <button
+                    type="button"
+                    key={d.id || `${d.label}-${idx}`}
+                    disabled={!!source?.disabled}
+                    aria-label={"跟随方向 " + d.label}
+                    aria-pressed={link?.label === d.label}
+                    title={d.label + " · " + d.concept}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectDirection(node.id, d.label);
+                    }}
+                    className="h-6 min-w-6 rounded-md border border-transparent px-1.5 font-medium text-muted transition hover:text-ink aria-pressed:border-accent-bright aria-pressed:bg-fill-selected aria-pressed:text-ink"
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {link && node.stale && node.artwork && (
+            <p className="text-[10.5px] text-amber-400">{node.reason}</p>
+          )}
+        </div>
+      )}
+      {selected && <VersionList node={node} />}
     </NodeFrame>
   );
 });

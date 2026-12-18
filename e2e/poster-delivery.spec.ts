@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可编辑 SVG 与系列延展", async ({ page }) => {
+test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可编辑 SVG 与系列延展", async ({
+  page,
+}) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/");
+  await page.goto("/#/workspace");
   await page.getByRole("button", { name: "从我的需求开始", exact: true }).first().click();
 
   await expect(page.getByRole("heading", { name: /先给你 3 个差异方向/ })).toBeVisible({
@@ -28,6 +30,15 @@ test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可�
     timeout: 10_000,
   });
 
+  const slider = page.getByRole("slider", { name: "原稿与组合稿对比滑杆" });
+  await expect(slider).toHaveCount(0);
+  await page.getByRole("button", { name: "滑动对比" }).click();
+  await expect(slider).toHaveValue("50");
+  await page.getByRole("button", { name: "看完整 D 稿" }).click();
+  await page.getByRole("button", { name: "并排对比" }).click();
+  await expect(page.getByRole("dialog")).toContainText("组合稿");
+  await page.getByRole("button", { name: "返回结果" }).click();
+
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出可编辑 SVG" }).click();
   const download = await downloadPromise;
@@ -43,12 +54,15 @@ test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可�
   expect(pageErrors).toEqual([]);
 });
 
-test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常，返回首页可见已保存项目", async ({ page }) => {
+test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常，返回首页可见已保存项目", async ({
+  page,
+}) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#/workspace");
+  await page.getByRole("button", { name: "首页", exact: true }).click();
   await page.getByRole("tab", { name: /生成一整套物料/ }).click();
 
   // Initial input and SVG previews must share the same title ("月球漫游")
@@ -60,6 +74,14 @@ test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常�
   const seriesNode = page.locator(".react-flow__node-series").first();
   await expect(seriesNode).toBeVisible({ timeout: 10_000 });
   await expect(seriesNode).toContainText("月球漫游");
+  await seriesNode.getByRole("button", { name: /展开.*设置/ }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail).toContainText("4 种尺寸");
+  await detail.getByLabel("包含竖版快拍").uncheck();
+  await expect(detail).toContainText("3 种尺寸");
+  await detail.getByLabel("包含竖版快拍").check();
+  await detail.getByRole("button", { name: "返回画布" }).click();
+  await expect(detail).toBeHidden();
 
   // Reload to verify IndexedDB persistence & recovery
   await page.reload();
@@ -68,7 +90,10 @@ test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常�
     timeout: 10_000,
   });
 
-  await page.getByRole("button", { name: /工作台/ }).first().click();
+  await page
+    .getByRole("button", { name: /工作台/ })
+    .first()
+    .click();
   await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible({
     timeout: 10_000,
   });

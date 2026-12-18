@@ -111,7 +111,7 @@ export function referenceHint(item: Partial<ImageInput>, enabled: boolean) {
 
 // A standalone reference's explicit choices override an older copy inside a moodboard.
 export function referencePlan(upstream: CanvasNode[], preferredDirectionLabel?: string) {
-  const style = upstream.find((n) => n.kind === "style");
+  const styles = upstream.filter((n) => n.kind === "style");
   const candidates: ImageInput[] = upstream.flatMap((n) => {
     if (n.kind === "asset" && n.image) return [{ ...n, image: n.image }];
     if (n.kind === "edit" && (n.artwork?.image || n.image)) {
@@ -140,7 +140,7 @@ export function referencePlan(upstream: CanvasNode[], preferredDirectionLabel?: 
     }
     return [];
   });
-  if (style) candidates.push(...boardItems(style));
+  for (const style of styles) candidates.push(...boardItems(style));
   // Ensure that an active image-editing source cannot be hidden by a duplicate reference.
   const main =
     candidates.find((r) => r.role === "已有原稿") ?? candidates.find((r) => r.role === "作为主图");
@@ -156,9 +156,16 @@ export function referencePlan(upstream: CanvasNode[], preferredDirectionLabel?: 
   });
   const uses = (r: ImageInput, d: BorrowDimension) =>
     (r.dimensions ?? defaultDimensions).includes(d);
-  const color = refs.find((r) => uses(r, "palette") && r.analyzedColors?.length);
-  const composition = refs.find((r) => uses(r, "composition") && r.analyzedLayouts?.length);
-  const moods = refs.filter((r) => uses(r, "mood")).flatMap((r) => r.analyzedMoodTags || []);
+  const styleOnlyRefs = refs.filter((r) => r !== main);
+  const color =
+    styleOnlyRefs.find((r) => uses(r, "palette") && r.analyzedColors?.length) ??
+    refs.find((r) => uses(r, "palette") && r.analyzedColors?.length);
+  const composition =
+    styleOnlyRefs.find((r) => uses(r, "composition") && r.analyzedLayouts?.length) ??
+    refs.find((r) => uses(r, "composition") && r.analyzedLayouts?.length);
+  const moods = (styleOnlyRefs.length ? styleOnlyRefs : refs)
+    .filter((r) => uses(r, "mood"))
+    .flatMap((r) => r.analyzedMoodTags || []);
   const photos = refs.flatMap((r) => {
     const dims = dimensionKeys.filter((d) => uses(r, d));
     const subject = r.role === "已有原稿" || r.role === "作为主图";

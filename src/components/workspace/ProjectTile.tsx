@@ -1,27 +1,36 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Copy, Ellipsis, Pencil, Star, Trash2 } from "lucide-react";
+import { FolderOpen, Copy, Ellipsis, Pencil, Star, Trash2 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import type { ProjectMeta } from "@core/projects.ts";
-import { NODE_ICON_SRC } from "@/components/chrome/NodePreviewCard.tsx";
+
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { loadWorkspaceFromIndexedDb } from "@core/persistence.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
-import { MoonPosters } from "./WorkspaceShowcase.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog.tsx";
 
 function formatRelativeTime(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "刚刚更新";
+  if (mins < 1) return "刚刚";
   if (mins < 60) return `${mins} 分钟前`;
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours} 小时前`;
   const days = Math.floor(hours / 24);
+  if (days === 1) return "昨天";
   if (days < 7) return `${days} 天前`;
-  return new Date(ts).toLocaleDateString("zh-CN");
+  return new Date(ts).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
 }
 
-const TEMPLATE_COVER: Partial<Record<ProjectMeta["template"], { src: string; cls: string; bg: string }>> = {
+const TEMPLATE_COVER: Partial<
+  Record<ProjectMeta["template"], { src: string; cls: string; bg: string }>
+> = {
   "ecommerce-scene": {
     src: "/templates/ecommerce-hero.jpg",
     cls: "h-full w-full object-cover object-[center_20%]",
@@ -41,7 +50,7 @@ const TEMPLATE_COVER: Partial<Record<ProjectMeta["template"], { src: string; cls
 
 const projectPreviewCache = new Map<string, string>();
 
-function ProjectCover({ project }: { project: ProjectMeta }) {
+function ProjectCover({ project, compact = false }: { project: ProjectMeta; compact?: boolean }) {
   const tile = useRef<HTMLDivElement>(null);
   const cacheKey = `${project.id}:${project.updatedAt}`;
   const [preview, setPreview] = useState<string | undefined>(() =>
@@ -54,31 +63,43 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
       return;
     }
     let cancelled = false;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      observer.disconnect();
-      void loadWorkspaceFromIndexedDb(project.id).then((saved) => {
-        if (!saved || cancelled) return;
-        // Prefer the last edited/mixed result, then the retained direction. Never put raw images in the project index.
-        const result = saved.nodes.slice().reverse().find((n) => n.artwork || n.directions?.length);
-        const art = result?.artwork ?? result?.directions?.[result.keepIdx ?? 0]?.artwork;
-        if (art) {
-          const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
-          projectPreviewCache.set(cacheKey, src);
-          setPreview(src);
-        }
-      }).catch(() => {
-        // A missing preview must not prevent opening or recovering the project.
-      });
-    }, { rootMargin: "160px" });
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        observer.disconnect();
+        void loadWorkspaceFromIndexedDb(project.id)
+          .then((saved) => {
+            if (!saved || cancelled) return;
+            // Prefer the last edited/mixed result, then the retained direction. Never put raw images in the project index.
+            const result = saved.nodes
+              .slice()
+              .reverse()
+              .find((n) => n.artwork || n.directions?.length);
+            const art = result?.artwork ?? result?.directions?.[result.keepIdx ?? 0]?.artwork;
+            if (art) {
+              const src =
+                "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
+              projectPreviewCache.set(cacheKey, src);
+              setPreview(src);
+            }
+          })
+          .catch(() => {
+            // A missing preview must not prevent opening or recovering the project.
+          });
+      },
+      { rootMargin: "160px" },
+    );
     if (tile.current) observer.observe(tile.current);
-    return () => { cancelled = true; observer.disconnect(); };
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
   }, [cacheKey, project.id]);
   const templateCover = TEMPLATE_COVER[project.template];
   return (
     <div
       ref={tile}
-      className={`relative grid h-36 w-full shrink-0 place-items-center overflow-hidden ${
+      className={`relative grid aspect-[374/218] rounded-2xl w-full shrink-0 place-items-center overflow-hidden ${
         templateCover ? templateCover.bg : "bg-well"
       }`}
       style={
@@ -91,11 +112,22 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
       }
     >
       {preview ? (
-        <img src={preview} alt={project.name + " 作品预览"}
-          className="h-32 w-[90%] object-contain transition-transform motion-safe:group-hover:scale-105" />
+        <img
+          src={preview}
+          alt={project.name + " 作品预览"}
+          className="absolute inset-0 h-full w-full object-contain transition-transform motion-safe:group-hover:scale-105"
+        />
       ) : project.template === "poster-demo" && project.id === "default" ? (
-        <div className="w-[74%] @container">
-          <MoonPosters />
+        <div
+          className="absolute inset-0 flex flex-col justify-between bg-cover bg-center p-5 text-white"
+          style={{ backgroundImage: "linear-gradient(transparent 50%, #080a20c9),url(/moon.png)" }}
+        >
+          {!compact && (
+            <>
+              <span className="text-[11px] tracking-[.28em]">LUNAR WALK</span>
+              <strong className="text-2xl font-bold truncate">{project.name}</strong>
+            </>
+          )}
         </div>
       ) : templateCover ? (
         <>
@@ -121,7 +153,10 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
           <div className="relative flex items-end gap-2 transition-transform duration-300 ease-out motion-safe:group-hover:scale-[1.04]">
             <div className="flex h-[74px] w-[54px] -rotate-3 flex-col justify-between rounded-md border border-white/12 bg-[#16171d] p-1.5 shadow-md">
               <div className="flex gap-1">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: project.accent }} />
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: project.accent }}
+                />
                 <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
               </div>
               <div className="space-y-1">
@@ -159,9 +194,6 @@ function ProjectCover({ project }: { project: ProjectMeta }) {
           </div>
         </div>
       )}
-      <span className="absolute bottom-2.5 left-2.5 rounded-md border border-white/10 bg-black/55 px-2 py-0.5 text-[10.5px] text-white/85 backdrop-blur-md">
-        {project.nodeCount} 个节点
-      </span>
     </div>
   );
 }
@@ -196,7 +228,7 @@ export function ProjectTile({
     "ecommerce-scene": "电商主图",
     "ip-style": "IP 角色",
   }[project.template];
-  const action = "flex w-full items-center gap-2 rounded-lg px-3 py-2 hover:bg-fill-hover";
+  const action = "flex w-full items-center gap-3 rounded-xl px-3 py-3 hover:bg-fill-hover";
   const actions = (
     <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-0.5">
       <button
@@ -207,28 +239,54 @@ export function ProjectTile({
           e.stopPropagation();
           onFavorite();
         }}
-        className="grid size-7 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink aria-pressed:text-amber-300"
+        className={`grid size-7 2xl:size-8 place-items-center rounded-lg transition hover:bg-fill-hover ${
+          favorite
+            ? "text-[#ffc478] opacity-100"
+            : "text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
+        }`}
       >
-        <Star size={14} fill={favorite ? "currentColor" : "none"} />
+        <Star size={14} strokeWidth={1.7} />
       </button>
       <Popover.Root open={menu} onOpenChange={setMenu}>
         <Popover.Trigger
           aria-label="项目操作"
           onClick={(e) => e.stopPropagation()}
-          className="grid size-7 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+          className="grid size-7 2xl:size-8 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
         >
-          <Ellipsis size={16} />
+          <Ellipsis size={15} />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
             align="end"
             sideOffset={4}
             onClick={(e) => e.stopPropagation()}
-            className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-[13px] text-ink"
+            className="altera-glass z-50 w-52 rounded-2xl border border-line p-2 text-sm text-ink"
             onCloseAutoFocus={(e) => {
               if (editing) e.preventDefault();
             }}
           >
+            <button
+              type="button"
+              className={action}
+              onClick={() => {
+                setMenu(false);
+                onOpen();
+              }}
+            >
+              <FolderOpen size={14} />
+              打开项目
+            </button>
+            <button
+              type="button"
+              className={action}
+              onClick={() => {
+                setMenu(false);
+                onFavorite();
+              }}
+            >
+              <Star size={14} />
+              {favorite ? "取消收藏" : "收藏项目"}
+            </button>
             <button
               type="button"
               className={action}
@@ -277,39 +335,54 @@ export function ProjectTile({
 
   const metaBlock = (
     <div className="min-w-0 flex-1">
-      {editing ? (
-        <input
-          autoFocus
-          aria-label="项目名称"
-          defaultValue={project.name}
-          onClick={(e) => e.stopPropagation()}
-          onFocus={(e) => e.target.select()}
-          onBlur={(e) => {
-            const name = e.currentTarget.value.trim();
-            if (name && name !== project.name) onRename(name);
-            setEditing(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Escape") e.currentTarget.value = project.name;
-            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-          }}
-          className="w-full rounded bg-well px-1.5 py-0.5 text-[13.5px] ring-1 ring-accent focus:outline-none"
-        />
-      ) : (
-        <button
-          type="button"
-          className="block w-full cursor-pointer truncate text-left text-[13.5px] font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-        >
-          {project.name}
-        </button>
-      )}
-      <div className="mt-0.5 truncate text-[11.5px] text-ink-2">
-        {type} · {formatRelativeTime(project.updatedAt)}
+      <Dialog open={editing} onOpenChange={setEditing}>
+        <DialogContent size="md" aria-describedby={undefined} onClick={(e) => e.stopPropagation()}>
+          <DialogTitle>重命名项目</DialogTitle>
+          <form
+            className="mt-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
+              if (!name) return;
+              if (name !== project.name) onRename(name);
+              setEditing(false);
+            }}
+          >
+            <label className="block text-sm text-ink-2">
+              项目名称
+              <input
+                name="name"
+                required
+                pattern=".*\S.*"
+                defaultValue={project.name}
+                onFocus={(e) => e.target.select()}
+                className="mt-3 h-12 w-full rounded-xl border border-line-strong bg-well px-4 text-base text-ink focus:border-accent"
+              />
+            </label>
+            <DialogFooter>
+              <DialogClose type="button" className="studio-action">
+                取消
+              </DialogClose>
+              <button type="submit" className="studio-action studio-primary">
+                保存名称
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <button
+        type="button"
+        className="block w-full cursor-pointer truncate text-left text-[14.5px] 2xl:text-[15.5px] font-medium leading-[21px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+      >
+        {project.name}
+      </button>
+      <div className={`mt-1 truncate text-[12px] 2xl:text-[12.5px] leading-[18px] text-muted ${list ? "lg:hidden" : ""}`}>
+        {list && type + "  ·  "}
+        {formatRelativeTime(project.updatedAt)}  ·  {project.nodeCount} 个节点
       </div>
     </div>
   );
@@ -320,24 +393,17 @@ export function ProjectTile({
         onClick={() => {
           if (!editing && !menu) onOpen();
         }}
-        className={`group flex min-w-0 items-center gap-3.5 border-b border-line py-3 ${
-          !editing ? "cursor-pointer" : ""
-        }`}
+        className="group project-columns project-entry"
       >
-        <img
-          alt=""
-          src={
-            NODE_ICON_SRC[
-              project.template === "icon-color"
-                ? "palette"
-                : project.template === "blank"
-                  ? "generate"
-                  : "style"
-            ]
-          }
-          className="size-9 shrink-0 rounded-lg"
-        />
-        {metaBlock}
+        <div className="min-w-0 flex items-center gap-4">
+          <div className="project-mini shrink-0 w-16 md:w-[92px] xl:w-[116px] overflow-hidden rounded-md">
+            <ProjectCover key={project.updatedAt} project={project} compact />
+          </div>
+          {metaBlock}
+        </div>
+        <span className="hidden lg:block">{project.nodeCount} 个</span>
+        <span className="hidden lg:block">{formatRelativeTime(project.updatedAt)}</span>
+        <span className="hidden lg:block">本机浏览器</span>
         {actions}
       </article>
     );
@@ -348,12 +414,12 @@ export function ProjectTile({
       onClick={() => {
         if (!editing && !menu) onOpen();
       }}
-      className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface-2 hover:shadow-[0_14px_32px_-18px_rgba(0,0,0,0.75)] ${
+      className={`group flex min-w-0 flex-col rounded-2xl transition duration-200 hover:-translate-y-0.5 ${
         !editing ? "cursor-pointer" : ""
       }`}
     >
       <ProjectCover key={project.updatedAt} project={project} />
-      <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+      <div className="mt-2.5 flex items-start justify-between gap-2 px-0.5">
         {metaBlock}
         {actions}
       </div>

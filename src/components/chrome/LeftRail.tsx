@@ -1,21 +1,24 @@
 import { useState } from "react";
+import { ImportDialog, type ImportSelection } from "./ImportDialog.tsx";
 import { CollectionList } from "./CollectionList.tsx";
-import { NODE_ICON_SRC, NodePreviewCard } from "./NodePreviewCard.tsx";
+import { NodePreviewCard } from "./NodePreviewCard.tsx";
 import {
   Bookmark,
   Box,
   Combine,
   Dna,
   Download,
-  FileText,
-  FolderHeart,
+  Images,
+  Type,
+  SquarePen,
+  SlidersHorizontal,
+  Search,
   Hand,
   Image,
   LayoutGrid,
   Layers,
   MousePointer2,
   Palette,
-  Pencil,
   Play,
   Plus,
   Sparkles,
@@ -32,19 +35,20 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 const KIND_ICON: Record<Kind, typeof Image> = {
   asset: Image,
   model3d: Box,
-  brief: FileText,
+  brief: Type,
   palette: Palette,
   dna: Dna,
   layout: LayoutGrid,
-  style: Box,
+  style: Images,
   generate: Sparkles,
   mix: Combine,
-  edit: Pencil,
+  edit: SquarePen,
   series: Layers,
   export: Layers,
 };
 
-export function LeftRail() {
+export function LeftRail({ starting = false }: { starting?: boolean }) {
+  const [selection, setSelection] = useState<ImportSelection | null>(null);
   const importImages = useCanvasStore((s) => s.importImages);
   const { screenToFlowPosition } = useReactFlow();
   const center = () =>
@@ -64,362 +68,404 @@ export function LeftRail() {
   const setToolMode = useCanvasStore((s) => s.setToolMode);
   const [hoveredKind, setHoveredKind] = useState<Kind | null>(null);
 
-  const renderGroup = (title: string, kinds: Kind[]) => (
-    <div className="mt-3.5">
-      <div className="mb-1.5 px-1.5 text-[11px] font-medium tracking-wider text-muted uppercase">
-        {title}
-      </div>
-      <div className="flex flex-col gap-0.5">
-        {kinds.map((k) => {
-          const meta = NODE_META[k];
-          const iconSrc = NODE_ICON_SRC[k];
-          const Icon = KIND_ICON[k];
-          return (
-            <button
-              key={k}
-              onClick={() => {
-                setHoveredKind(null);
-                addNode(k);
-              }}
-              onMouseEnter={() => setHoveredKind(k)}
-              onFocus={() => setHoveredKind(k)}
-              className={`group/item flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition ${
-                hoveredKind === k ? "bg-fill-hover" : "hover:bg-fill-hover"
-              }`}
-            >
-              {iconSrc ? (
-                <img
-                  src={iconSrc}
-                  alt={meta.label}
-                  draggable={false}
-                  className="h-8 w-8 shrink-0 rounded-[9px] object-contain shadow-sm transition-transform duration-200 group-hover/item:scale-105"
-                />
-              ) : (
-                <span
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px]"
-                  style={{
-                    background: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
-                    color: meta.color,
+  const [query, setQuery] = useState("");
+  const matches = (kind: Kind) =>
+    [kind, NODE_META[kind].label, NODE_META[kind].tip]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+  const renderGroup = (title: string, kinds: Kind[]) =>
+    kinds.some(matches) && (
+      <div className="mt-3.5">
+        <div className="mb-1.5 px-1.5 text-[11px] font-medium tracking-wider text-muted uppercase">
+          {title}
+        </div>
+        <div className="flex flex-col gap-0.5">
+          {kinds.filter(matches).map((k) => {
+            const meta = NODE_META[k];
+
+            const Icon = KIND_ICON[k];
+            return (
+              <div key={k} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHoveredKind(null);
+                    setQuery("");
+                    addNode(k);
                   }}
+                  onMouseEnter={() => setHoveredKind(k)}
+                  onFocus={() => setHoveredKind(k)}
+                  className={`group/item flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left transition ${
+                    hoveredKind === k ? "bg-fill-hover" : "hover:bg-fill-hover"
+                  }`}
                 >
-                  <Icon className="h-4 w-4" />
-                </span>
-              )}
-              <span className="min-w-0">
-                <span className="block text-[13px] font-medium text-ink">{meta.label}</span>
-                <span className="block truncate text-[11px] text-muted">{meta.tip}</span>
-              </span>
-            </button>
-          );
-        })}
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-2 group-hover/item:text-ink">
+                    <Icon size={18} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-ink">{meta.label}</span>
+                    <span className="block truncate text-xs text-muted">{meta.tip}</span>
+                  </span>
+                </button>
+                {["asset", "brief", "style", "generate", "palette", "layout"].includes(k) && (
+                  <button
+                    type="button"
+                    aria-label={"添加并设置" + meta.label}
+                    title={"添加并设置" + meta.label}
+                    className="grid size-9 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-hover hover:text-ink"
+                    onClick={() => {
+                      setHoveredKind(null);
+                      setQuery("");
+                      const id = addNode(k);
+                      useCanvasStore.getState().openEditor(id);
+                    }}
+                  >
+                    <SlidersHorizontal size={16} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
-  );
+    );
 
   return (
     <>
-      {/* FLORA-style Vertical Floating Tool Rail */}
-      <nav className="altera-glass fixed top-1/2 left-2.5 z-20 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-[20px] border border-line p-1">
-        <Tooltip label="添加节点" side="right">
-          <button
-            onClick={() =>
-              drawerOpen && drawerTab === "nodes"
-                ? toggleDrawer(false)
-                : toggleDrawer(true, "nodes")
-            }
-            aria-label="添加节点"
-            className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition ${
-              drawerOpen && drawerTab === "nodes"
-                ? "bg-primary text-primary-foreground ring-2 ring-primary/30"
-                : "bg-primary text-primary-foreground hover:opacity-90"
-            }`}
-          >
-            <Plus className="h-5 w-5 stroke-[2.2]" />
-          </button>
-        </Tooltip>
+      {selection && (
+        <ImportDialog
+          selection={selection}
+          onClose={() => setSelection(null)}
+          onImport={(item) => {
+            toggleDrawer(false);
+            if (item.type === "images") void importImages(item.files, center());
+            else void importRecipeFile(item.file);
+          }}
+        />
+      )}
+      {!starting && (
+        <nav className="studio-rail altera-glass fixed top-1/2 left-2.5 lg:left-[26px] z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[20px] border border-line p-1.5">
+          <Tooltip label="添加节点" side="right">
+            <button
+              onClick={() =>
+                drawerOpen && drawerTab === "nodes"
+                  ? toggleDrawer(false)
+                  : toggleDrawer(true, "nodes")
+              }
+              aria-label="添加节点"
+              className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition ${
+                drawerOpen && drawerTab === "nodes"
+                  ? "bg-primary text-primary-foreground ring-2 ring-primary/30"
+                  : "bg-primary text-primary-foreground hover:opacity-90"
+              }`}
+            >
+              <Plus className="h-5 w-5 stroke-[2.2]" />
+            </button>
+          </Tooltip>
 
-        <Tooltip label="新增参考图片" side="right">
-          <button
-            onClick={() => addNode("asset")}
-            aria-label="新增参考图片"
-            className="grid h-10 w-10 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Image className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
+          <Tooltip label="选择模式" side="right">
+            <button
+              onClick={() => setToolMode("select")}
+              aria-label="选择模式"
+              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+                toolMode === "select"
+                  ? "bg-fill-selected text-ink"
+                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+              }`}
+            >
+              <MousePointer2 className="h-[18px] w-[18px]" />
+            </button>
+          </Tooltip>
 
-        <Tooltip label="新增容器情绪板" side="right">
-          <button
-            onClick={() => addNode("style")}
-            aria-label="新增情绪板"
-            className="grid h-10 w-10 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Sparkles className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
+          <Tooltip label="平移画布" side="right">
+            <button
+              onClick={() => setToolMode("pan")}
+              aria-label="平移画布"
+              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+                toolMode === "pan"
+                  ? "bg-fill-selected text-ink"
+                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+              }`}
+            >
+              <Hand className="h-[18px] w-[18px]" />
+            </button>
+          </Tooltip>
 
-        <Tooltip label="资产库 (跨项目沉淀)" side="right">
-          <button
-            onClick={() =>
-              drawerOpen && drawerTab === "assets"
-                ? toggleDrawer(false)
-                : toggleDrawer(true, "assets")
-            }
-            aria-label="资产库"
-            className={`relative grid h-10 w-10 place-items-center rounded-2xl transition ${
-              drawerOpen && drawerTab === "assets"
-                ? "bg-fill-selected text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <FolderHeart className="h-[18px] w-[18px]" />
-            {collectionCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 grid min-w-3.5 place-items-center rounded-full bg-primary px-1 text-[9px] leading-3.5 font-semibold text-primary-foreground">
-                {collectionCount > 99 ? "99+" : collectionCount}
-              </span>
-            )}
-          </button>
-        </Tooltip>
+          <span className="my-0.5 h-px w-5 bg-line" />
 
-        <Tooltip label="我的技法卡 (Techniques)" side="right">
-          <button
-            onClick={() =>
-              drawerOpen && drawerTab === "techniques"
-                ? toggleDrawer(false)
-                : toggleDrawer(true, "techniques")
-            }
-            aria-label="技法卡"
-            className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
-              drawerOpen && drawerTab === "techniques"
-                ? "bg-fill-selected text-accent-bright"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Wand2 className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
+          {(["edit", "asset", "style", "brief", "generate"] as const).map((kind) => {
+            const Icon = KIND_ICON[kind];
+            const label = {
+              edit: "新增编辑副本",
+              asset: "新增参考图片",
+              style: "新增情绪板",
+              brief: "新增需求",
+              generate: "新增探索",
+            }[kind];
+            return (
+              <Tooltip key={kind} label={label} side="right">
+                <button
+                  type="button"
+                  aria-label={label}
+                  onClick={() => addNode(kind)}
+                  className="grid size-10 place-items-center rounded-xl text-ink-2 hover:bg-fill-hover hover:text-ink"
+                >
+                  <Icon size={18} />
+                </button>
+              </Tooltip>
+            );
+          })}
+          <span className="my-1 h-px w-7 bg-line" />
+          <Tooltip label="资产库 (跨项目沉淀)" side="right">
+            <button
+              onClick={() =>
+                drawerOpen && drawerTab === "assets"
+                  ? toggleDrawer(false)
+                  : toggleDrawer(true, "assets")
+              }
+              aria-label="资产库"
+              className={`relative grid h-10 w-10 place-items-center rounded-2xl transition ${
+                drawerOpen && drawerTab === "assets"
+                  ? "bg-fill-selected text-accent-bright"
+                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+              }`}
+            >
+              <LayoutGrid className="h-[18px] w-[18px]" />
+              {collectionCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 grid min-w-3.5 place-items-center rounded-full bg-primary px-1 text-[9px] leading-3.5 font-semibold text-primary-foreground">
+                  {collectionCount > 99 ? "99+" : collectionCount}
+                </span>
+              )}
+            </button>
+          </Tooltip>
 
-        <span className="my-0.5 h-px w-5 bg-line" />
+          <Tooltip label="我的技法卡 (Techniques)" side="right">
+            <button
+              onClick={() =>
+                drawerOpen && drawerTab === "techniques"
+                  ? toggleDrawer(false)
+                  : toggleDrawer(true, "techniques")
+              }
+              aria-label="技法卡"
+              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+                drawerOpen && drawerTab === "techniques"
+                  ? "bg-fill-selected text-accent-bright"
+                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+              }`}
+            >
+              <Wand2 className="h-[18px] w-[18px]" />
+            </button>
+          </Tooltip>
 
-        <Tooltip label="选择模式" side="right">
-          <button
-            onClick={() => setToolMode("select")}
-            aria-label="选择模式"
-            className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
-              toolMode === "select"
-                ? "bg-fill-selected text-ink"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <MousePointer2 className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
+          <span className="my-0.5 h-px w-5 bg-line" />
 
-        <Tooltip label="平移画布" side="right">
-          <button
-            onClick={() => setToolMode("pan")}
-            aria-label="平移画布"
-            className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
-              toolMode === "pan"
-                ? "bg-fill-selected text-ink"
-                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-            }`}
-          >
-            <Hand className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
-
-        <span className="my-0.5 h-px w-5 bg-line" />
-
-        <Tooltip label="导出 .altera.json 配方收藏" side="right">
-          <button
-            onClick={exportRecipe}
-            aria-label="收藏配方"
-            className="grid h-10 w-10 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Bookmark className="h-[18px] w-[18px]" />
-          </button>
-        </Tooltip>
-      </nav>
+          <Tooltip label="导出 .altera.json 配方收藏" side="right">
+            <button
+              onClick={exportRecipe}
+              aria-label="收藏配方"
+              className="grid h-10 w-10 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+            >
+              <Bookmark className="h-[18px] w-[18px]" />
+            </button>
+          </Tooltip>
+        </nav>
+      )}
 
       {/* Floating Node & Techniques Picker Popover */}
       {drawerOpen && (
         <>
           <aside
             onMouseLeave={() => setHoveredKind(null)}
-            className={`altera-glass altera-panel-enter fixed top-1/2 left-[66px] z-30 max-h-[78vh] -translate-y-1/2 overflow-y-auto rounded-2xl border border-line p-3.5 transition-[width] ${
-              drawerTab === "assets" ? "w-[356px]" : "w-[292px]"
+            className={`altera-glass altera-panel-enter fixed top-1/2 left-[74px] lg:left-[98px] z-30 max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] -translate-y-1/2 overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
+              drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
             }`}
           >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-0.5 rounded-xl bg-well p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setDrawerTab("nodes")}
-                className={`rounded-lg px-2 py-1 font-medium transition ${
-                  drawerTab === "nodes"
-                    ? "bg-surface-2 text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                节点
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab("assets")}
-                className={`rounded-lg px-2 py-1 font-medium transition ${
-                  drawerTab === "assets"
-                    ? "bg-surface-2 text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                资产库{collectionCount > 0 ? ` (${collectionCount})` : ""}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab("techniques")}
-                className={`rounded-lg px-2 py-1 font-medium transition ${
-                  drawerTab === "techniques"
-                    ? "bg-surface-2 text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                技法卡 ({techniques.length})
-              </button>
-            </div>
-            <button
-              onClick={() => toggleDrawer(false)}
-              aria-label="关闭面板"
-              className="grid h-7 w-7 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {drawerTab === "nodes" ? (
-            <>
-              <label className="mt-3 block cursor-pointer rounded-lg border border-dashed border-line-strong p-2 text-center text-xs text-ink-2 hover:border-accent-bright">
-                ＋ 批量导入参考图
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    void importImages(Array.from(e.target.files || []), center());
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              {renderGroup("核心节点", CORE_KINDS)}
-              {renderGroup("辅助节点", AUX_KINDS)}
-              <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
-                提示：画幅与排版骨架已内置在「探索」节点内；从任意节点右侧拖线松手可快捷创建兼容下游。
-              </div>
-            </>
-          ) : drawerTab === "assets" ? (
-            <CollectionList center={center} />
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-0.5 rounded-xl bg-well p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => saveCurrentAsTechnique()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+                  onClick={() => setDrawerTab("nodes")}
+                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                    drawerTab === "nodes"
+                      ? "bg-surface-2 text-ink shadow-sm"
+                      : "text-muted hover:text-ink"
+                  }`}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  收藏当前探索
+                  节点
                 </button>
-                <Tooltip label="导入 .altera.json 配方" side="top">
-                  <label className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink">
-                    <Upload className="h-3.5 w-3.5" />
-                    <input
-                      type="file"
-                      accept=".json,.altera.json"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void importRecipeFile(f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                </Tooltip>
-                <Tooltip label="导出脱敏 .altera.json" side="top">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("assets")}
+                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                    drawerTab === "assets"
+                      ? "bg-surface-2 text-ink shadow-sm"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  资产库{collectionCount > 0 ? ` (${collectionCount})` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("techniques")}
+                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                    drawerTab === "techniques"
+                      ? "bg-surface-2 text-ink shadow-sm"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  技法卡 ({techniques.length})
+                </button>
+              </div>
+              <button
+                onClick={() => toggleDrawer(false)}
+                aria-label="关闭面板"
+                className="grid h-7 w-7 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {drawerTab === "nodes" ? (
+              <>
+                <label className="mt-4 flex items-center gap-2 rounded-xl bg-well border border-line px-4 py-3 text-sm">
+                  <Search size={16} className="text-muted" />
+                  <input
+                    type="search"
+                    className="min-w-0 flex-1 outline-none"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    aria-label="搜索节点"
+                    placeholder="搜索节点…"
+                  />
+                </label>
+                <label className="mt-3 block cursor-pointer rounded-lg border border-dashed border-line-strong p-2 text-center text-xs text-ink-2 hover:border-accent-bright">
+                  ＋ 批量导入参考图
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      if (files.length) setSelection({ type: "images", files });
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {![...CORE_KINDS, ...AUX_KINDS].some(matches) && (
+                  <p className="py-6 text-center text-sm text-muted">没有匹配的节点</p>
+                )}
+                {renderGroup("核心节点", CORE_KINDS)}
+                {renderGroup("辅助节点", AUX_KINDS)}
+                <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
+                  提示：画幅与排版骨架已内置在「探索」节点内；从任意节点右侧拖线松手可快捷创建兼容下游。
+                </div>
+              </>
+            ) : drawerTab === "assets" ? (
+              <CollectionList center={center} />
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-1.5">
                   <button
                     type="button"
-                    onClick={exportRecipe}
-                    aria-label="导出配方文件"
-                    className="grid h-8 w-8 place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink"
+                    onClick={() => saveCurrentAsTechnique()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <Plus className="h-3.5 w-3.5" />
+                    收藏当前探索
                   </button>
-                </Tooltip>
-              </div>
-
-              {techniques.map((tech) => (
-                <div
-                  key={tech.id}
-                  className="rounded-xl border border-line bg-well/80 p-2.5 transition hover:border-line-strong"
-                >
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-ink">{tech.name}</span>
-                    <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted">
-                      {tech.badge}
-                    </span>
-                  </div>
-                  <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">
-                    {tech.description}
-                  </p>
-                  {tech.styleRefs && tech.styleRefs.length > 0 && (
-                    <div className="mt-2 flex items-center gap-1.5">
-                      {tech.styleRefs.slice(0, 4).map((ref, idx) => (
-                        <img
-                          key={idx}
-                          src={ref.image}
-                          alt=""
-                          className="h-9 w-9 rounded-lg border border-line object-cover"
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {tech.tags.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {tech.tags.slice(0, 3).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded bg-surface-2/80 px-1.5 py-0.5 text-[10px] text-ink-2"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      {tech.colors.slice(0, 5).map((c) => (
-                        <span
-                          key={c}
-                          className="h-3 w-3 rounded-full border border-white/15"
-                          style={{ background: c }}
-                        />
-                      ))}
-                    </div>
+                  <Tooltip label="导入 .altera.json 配方" side="top">
+                    <label className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink">
+                      <Upload className="h-3.5 w-3.5" />
+                      <input
+                        type="file"
+                        accept=".json,.altera.json"
+                        aria-label="导入配方文件"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) setSelection({ type: "recipe", file: f });
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </Tooltip>
+                  <Tooltip label="导出脱敏 .altera.json" side="top">
                     <button
                       type="button"
-                      onClick={() => applyTechnique(tech.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+                      onClick={exportRecipe}
+                      aria-label="导出配方文件"
+                      className="grid h-8 w-8 place-items-center rounded-xl border border-line bg-well text-ink-2 transition hover:border-line-strong hover:text-ink"
                     >
-                      <Play className="h-2.5 w-2.5 fill-current" />
-                      一键套用
+                      <Download className="h-3.5 w-3.5" />
                     </button>
-                  </div>
+                  </Tooltip>
                 </div>
-              ))}
-            </div>
-          )}
-        </aside>
-        {drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
+
+                {techniques.map((tech) => (
+                  <div
+                    key={tech.id}
+                    className="rounded-xl border border-line bg-well/80 p-2.5 transition hover:border-line-strong"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-ink">{tech.name}</span>
+                      <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted">
+                        {tech.badge}
+                      </span>
+                    </div>
+                    <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">
+                      {tech.description}
+                    </p>
+                    {tech.styleRefs && tech.styleRefs.length > 0 && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        {tech.styleRefs.slice(0, 4).map((ref, idx) => (
+                          <img
+                            key={idx}
+                            src={ref.image}
+                            alt=""
+                            className="h-9 w-9 rounded-lg border border-line object-cover"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {tech.tags.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {tech.tags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded bg-surface-2/80 px-1.5 py-0.5 text-[10px] text-ink-2"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        {tech.colors.slice(0, 5).map((c) => (
+                          <span
+                            key={c}
+                            className="h-3 w-3 rounded-full border border-white/15"
+                            style={{ background: c }}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => applyTechnique(tech.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+                      >
+                        <Play className="h-2.5 w-2.5 fill-current" />
+                        一键套用
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
+          {drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
         </>
       )}
     </>

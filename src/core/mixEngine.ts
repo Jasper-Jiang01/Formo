@@ -34,6 +34,7 @@ import {
   type GeneBinding,
   type ResolvedGeneState,
 } from "./geneBindings.ts";
+import { boardItems } from "./references.ts";
 export { describeHexColor } from "./paletteSwatch.ts";
 
 export type MixStrategy = "product_swap" | "visual_remix";
@@ -233,27 +234,63 @@ export function collectMixCandidates(
           (m): m is CanvasNode =>
             Boolean(m && !m.disabled && (m.kind === "asset" || m.kind === "edit")),
         );
+      const standaloneItems = boardItems(src);
       const seenImages = new Set<string>();
       const collectedImages: string[] = [];
+      const dimSet = new Set<BorrowDimension>();
       const addImage = (img?: string) => {
         if (!img || seenImages.has(img)) return;
         seenImages.add(img);
         collectedImages.push(img);
       };
-      for (const img of src.images ?? []) addImage(img);
-      for (const m of [...memberNodes, ...wiredNodes]) {
-        addImage(m.kind === "edit" ? m.artwork?.image || m.image : m.image);
+      for (const item of standaloneItems) {
+        const dims = item.dimensions ?? [];
+        for (const d of dims) dimSet.add(d);
+        if (dims.some((d) => d !== "palette")) addImage(item.image);
       }
-      const moodTags = [
-        ...new Set(
-          [
-            ...(src.tags ?? []),
-            ...memberNodes.flatMap((m) => m.analyzedMoodTags ?? []),
-            ...wiredNodes.flatMap((m) => m.analyzedMoodTags ?? []),
-          ].filter((t) => t.trim()),
-        ),
-      ].slice(0, 6);
-      if (collectedImages.length || moodTags.length) {
+      for (const m of [...memberNodes, ...wiredNodes]) {
+        const dims = m.dimensions;
+        if (dims) {
+          for (const d of dims) dimSet.add(d);
+        }
+        const allowVisual = !dims || dims.some((d) => d !== "palette");
+        if (allowVisual) addImage(m.kind === "edit" ? m.artwork?.image || m.image : m.image);
+      }
+      const colors =
+        standaloneItems.find(
+          (item) => item.dimensions?.includes("palette") && item.analyzedColors?.length,
+        )?.analyzedColors ??
+        memberNodes.find(
+          (m) => (!m.dimensions || m.dimensions.includes("palette")) && m.analyzedColors?.length,
+        )?.analyzedColors ??
+        (dimSet.has("palette") || dimSet.size === 0 ? src.analyzedColors : undefined);
+      const bg = colors?.[0];
+      const accent =
+        standaloneItems.find((item) => item.dimensions?.includes("palette") && item.analyzedLock)
+          ?.analyzedLock ??
+        (dimSet.has("palette") || dimSet.size === 0 ? src.analyzedLock : undefined) ??
+        colors?.[2];
+      const allowMood = dimSet.size === 0 || dimSet.has("mood");
+      const moodTags = allowMood
+        ? [
+            ...new Set(
+              [
+                ...(src.tags ?? []),
+                ...standaloneItems
+                  .filter((item) => item.dimensions?.includes("mood"))
+                  .flatMap((item) => item.analyzedMoodTags ?? []),
+                ...memberNodes
+                  .filter((m) => !m.dimensions || m.dimensions.includes("mood"))
+                  .flatMap((m) => m.analyzedMoodTags ?? []),
+                ...wiredNodes
+                  .filter((m) => !m.dimensions || m.dimensions.includes("mood"))
+                  .flatMap((m) => m.analyzedMoodTags ?? []),
+              ].filter((t) => t.trim()),
+            ),
+          ].slice(0, 6)
+        : [];
+      const dimensions = [...dimSet];
+      if (collectedImages.length || moodTags.length || colors?.length) {
         result.push({
           key: `style:${src.id}`,
           nodeId: src.id,
@@ -262,7 +299,13 @@ export function collectMixCandidates(
           shortLabel: src.name || "情绪板",
           image: collectedImages[0],
           extraImages: collectedImages.slice(0, 3),
+          bg,
+          fg: bg ? contrastInkFor(bg) : undefined,
+          accent,
+          colors,
           moodTags,
+          dimensions: dimensions.length ? dimensions : undefined,
+          decomposition: src.decomposition,
         });
       }
     } else if (src.kind === "model3d" && src.image) {
@@ -590,6 +633,7 @@ function findPrimaryProductCandidates(candidates: MixCandidate[]): MixCandidate[
   for (const c of candidates) {
     if (
       c.kind === "asset" &&
+      !c.edgeDimension &&
       (c.assetRole === "作为主图" || c.assetRole === "已有原稿") &&
       c.image &&
       !seenNodes.has(c.nodeId)
@@ -717,7 +761,13 @@ export function buildMixGenerationSpec(
 
   // In product_swap mode, ALWAYS anchor Image 1 to the primary product asset being protected.
   const primarySubjectAsset = isProductSwap
-    ? candidates.find((c) => c.kind === "asset" && c.assetRole === "作为主图" && c.image)
+    ? candidates.find(
+        (c) =>
+          c.kind === "asset" &&
+          !c.edgeDimension &&
+          (c.assetRole === "作为主图" || c.assetRole === "已有原稿") &&
+          c.image,
+      )
     : undefined;
   const sourceImage = primarySubjectAsset?.image || imageSrc?.image || layoutSrc?.image;
   const styleImages: { image: string; scope: string; required: boolean }[] = [];

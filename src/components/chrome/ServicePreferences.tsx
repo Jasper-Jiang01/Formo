@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   formatCredits,
   isUnlimitedCredits,
@@ -6,54 +5,53 @@ import {
   qualityNames,
   taskNames,
   type Quality,
-  type CloudTask,
   type ServiceMode,
 } from "@core/platform.ts";
-import {
-  qualityRequiredTierLabel,
-  SUBSCRIPTION_TIERS,
-} from "@core/subscriptions.ts";
-import { useCanvasStore } from "@/store/canvasStore.ts";
+import { SUBSCRIPTION_TIERS } from "@core/subscriptions.ts";
 import {
   Check,
   ChevronDown,
+  CircleCheck,
   Copy,
   ExternalLink,
-  Gem,
-  Infinity as InfinityIcon,
   Lock,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Zap,
 } from "lucide-react";
-import { Badge, Button } from "@/components/ui/index.ts";
-import { cn } from "@/lib/utils.ts";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/index.ts";
+import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const TIER_META: Record<
-  Quality,
-  {
-    hint: string;
-    bars: number;
-    icon: typeof Zap;
-  }
-> = {
-  fast: { hint: "极速响应 · 轻量发散", bars: 1, icon: Zap },
-  balanced: { hint: "日常创作 · 稳定出图", bars: 2, icon: SlidersHorizontal },
-  high: { hint: "细节优先 · 精修终稿", bars: 3, icon: Gem },
-};
+export const TIER_META = {
+  fast: { name: "快速预览", hint: "快速验证想法", label: "草稿", lines: 6 },
+  balanced: { name: "日常创作", hint: "兼顾质量与速度", label: "均衡", lines: 13 },
+  high: { name: "细节优先", hint: "适合定稿精修", label: "精细", lines: 24 },
+} satisfies Record<Quality, { name: string; hint: string; label: string; lines: number }>;
 
-const LOCAL_CAPABILITIES = ["智能排版", "OKLab 取色", "本机抠图", "跨稿混搭", "高清导出"];
-
-const states: Record<string, string> = {
-  ready: "完成",
-  running: "预留中",
-  partial: "部分完成",
-  failed: "未完成",
-  unknown: "已释放",
-  cancelled: "已取消",
-};
+// The same curve gains more contours as the level of detail increases.
+function Contours({ lines }: { lines: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 150 100"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="0.85"
+      className="pointer-events-none absolute right-0 bottom-0 w-[54%] max-w-[142px] text-muted opacity-55 transition group-aria-pressed:text-jade group-aria-pressed:opacity-85 max-sm:w-28 max-sm:translate-y-9 motion-safe:duration-300 motion-safe:group-hover:scale-105 origin-bottom-right mask-l-from-80%"
+    >
+      {Array.from({ length: lines }, (_, i) => {
+        const t = i / (lines - 1);
+        return (
+          <path
+            key={i}
+            d={`M-12 126 C35 ${104 - t * 78} 58 ${101 + t * 10} ${95 + 28 * t} ${48 + t * 32} S145 ${9 + t * 45} 185 ${24 + t * 50}`}
+          />
+        );
+      })}
+    </svg>
+  );
+}
 
 export function ServicePreferences({
   mode,
@@ -64,49 +62,258 @@ export function ServicePreferences({
   quality: Quality;
   onChange: (q: Quality) => void;
 }) {
+  const tier = useCanvasStore((s) => s.service?.tier);
+  const qualities = Object.keys(qualityNames) as Quality[];
+  const hasLockedQuality = tier && qualities.some((q) => !tier.allowedQualities.includes(q));
+
+  if (mode === "local") {
+    return (
+      <section className="relative mt-6 overflow-hidden rounded-[14px] border border-line bg-well p-5 sm:mt-10 sm:min-h-[305px] sm:p-[27px]">
+        <ShieldCheck size={34} strokeWidth={1.5} className="text-jade" />
+        <h3 className="mt-5 text-xl font-medium sm:text-2xl">本机隐私模式</h3>
+        <p className="mt-5 text-sm leading-7 text-ink-2 sm:text-[17px] sm:leading-8">
+          图片、文案和项目保存在当前浏览器。
+          <br />
+          可以继续拆解参考图、提取配色、排版和导出。
+        </p>
+        <p className="mt-6 text-[13px] text-muted sm:mt-9 sm:text-[15px]">
+          AI 生图和云端风格迁移需要切回智能选择。
+        </p>
+        <div className="absolute right-0 bottom-0 hidden opacity-60 sm:block sm:w-[45%] sm:[&>svg]:max-w-none">
+          <Contours lines={18} />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      <CreditSummary quality={quality} />
+      <section className="mt-6 sm:mt-8">
+        <div className="mb-3 flex h-10 items-center justify-between gap-2 sm:mb-4">
+          <h3 className="flex items-center gap-2 font-medium sm:gap-2.5 sm:text-[18px]">
+            <SlidersHorizontal size={18} strokeWidth={1.6} />
+            生成画质
+          </h3>
+          <span className="text-xs text-muted sm:text-[13px]">平台自动调度最优生图效果</span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3 sm:gap-3.5" role="group" aria-label="生成偏好">
+          {qualities.map((q) => {
+            const locked = tier && !tier.allowedQualities.includes(q);
+            const meta = TIER_META[q];
+            return (
+              <button
+                key={q}
+                type="button"
+                disabled={locked}
+                aria-pressed={q === quality}
+                title={locked ? `升级订阅后解锁「${meta.name}」` : undefined}
+                onClick={() => onChange(q)}
+                className="group relative flex flex-col overflow-hidden rounded-[14px] border border-line bg-well px-4 py-3 text-left enabled:hover:border-ink-2 enabled:hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:border-ink aria-pressed:bg-surface-2 sm:min-h-[136px] sm:px-[17px] sm:py-[18px]"
+              >
+                <span className="flex w-full items-center gap-3">
+                  <span className="font-medium sm:text-[19px]">{meta.name}</span>
+                  <span className="text-xs text-muted sm:hidden">{meta.label}</span>
+                  {locked ? (
+                    <Lock size={16} className="ml-auto text-muted" />
+                  ) : (
+                    q === quality && <CircleCheck size={18} className="ml-auto text-jade" />
+                  )}
+                </span>
+                <span className="mt-1 text-[13px] leading-5 text-ink-2 sm:mt-5">{meta.hint}</span>
+                <span className="mt-2.5 hidden text-xs font-medium text-muted sm:block">
+                  {meta.label}
+                </span>
+                <Contours lines={meta.lines} />
+              </button>
+            );
+          })}
+        </div>
+        {hasLockedQuality && <UpgradeInfo />}
+      </section>
+    </>
+  );
+}
+
+const states: Record<string, string> = {
+  ready: "完成",
+  running: "预留中",
+  partial: "部分完成",
+  failed: "未完成",
+  unknown: "已释放",
+  cancelled: "已取消",
+};
+
+function CreditSummary({ quality }: { quality: Quality }) {
   const service = useCanvasStore((s) => s.service);
   const error = useCanvasStore((s) => s.serviceError);
   const refresh = useCanvasStore((s) => s.refreshPlatform);
-  const [showRoutes, setShowRoutes] = useState(false);
-  const [showRecent, setShowRecent] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Workspace settings can open before the canvas has loaded platform capabilities.
+  useEffect(() => {
+    if (!service && !error) void refresh();
+  }, [service, error, refresh]);
+
+  const usage = service?.maxTask ? service.usage : undefined;
+  const unlimited = isUnlimitedCredits(usage?.available);
+  const available =
+    usage && usage.limit > 0
+      ? Math.min(100, Math.max(0, (usage.available / usage.limit) * 100))
+      : 0;
+  const hasRoutes = Object.keys(service?.catalog[quality] ?? {}).length > 0;
+  const status =
+    error ??
+    (!service
+      ? "正在读取积分余额…"
+      : needsCloudAuth(service)
+        ? "登录后即可使用积分进行高清 AI 生成。"
+        : !hasRoutes
+          ? "当前画布基础排版、取色与导出免费使用，AI 生成服务即将就绪。"
+          : "基础排版、取色与导出 0 积分；AI 生成前会先展示消耗，失败自动退还。");
+
+  const upgradeUrl = (
+    import.meta as ImportMeta & { env?: Record<string, string | undefined> }
+  ).env?.VITE_UPGRADE_URL?.trim();
+  const [showTopUp, setShowTopUp] = useState(false);
+  const [copiedTopUp, setCopiedTopUp] = useState(false);
+
+  const handleCopyTopUp = async () => {
+    const text = [
+      "Formo 积分充值申请",
+      `当前方案：${service?.tier?.label ?? "免费体验"}`,
+      usage
+        ? `当前剩余积分：${unlimited ? "无限" : `${usage.available} / ${usage.limit}`}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTopUp(true);
+      setTimeout(() => setCopiedTopUp(false), 2500);
+    } catch {
+      setCopiedTopUp(false);
+    }
+  };
+
+  return (
+    <section className="rounded-[14px] border border-line bg-well px-4 py-4 text-sm sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+        <div className="flex items-center gap-2.5">
+          <h3 className="text-[16px] sm:text-[18px]">我的积分</h3>
+          {usage && (
+            <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs tabular-nums text-ink">
+              {unlimited ? "无限积分" : `剩余 ${usage.available} / ${usage.limit}`}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            disabled={refreshing}
+            aria-label="刷新服务与积分"
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await refresh();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
+          >
+            <RefreshCw size={14} className={refreshing ? "motion-safe:animate-spin" : undefined} />
+          </Button>
+          {upgradeUrl ? (
+            <Button asChild variant="primary" size="xs">
+              <a href={upgradeUrl} target="_blank" rel="noopener noreferrer">
+                充值积分 <ExternalLink size={12} />
+              </a>
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="xs"
+              aria-expanded={showTopUp}
+              onClick={() => setShowTopUp((v) => !v)}
+            >
+              {showTopUp ? "收起" : "充值积分"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {usage && !unlimited && (
+        <div
+          role="meter"
+          aria-label="剩余积分比例"
+          aria-valuenow={Math.round(available)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="my-3.5 h-1.5 overflow-hidden rounded-full bg-line-strong"
+        >
+          <div
+            className="h-full rounded-full bg-ink motion-safe:transition-[width]"
+            style={{ width: `${available}%` }}
+          />
+        </div>
+      )}
+      <p role="status" className="mt-2.5 text-[13px] leading-5 text-ink-2">
+        {status}
+        {usage && usage.held > 0 && ` 已预留 ${formatCredits(usage.held)}。`}
+      </p>
+      {showTopUp && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-surface p-3 text-xs text-ink-2">
+          <p className="min-w-36 flex-1 leading-5">
+            内测期间支持按需充值积分包或开通 Pro 额度，复制申请信息发送给管理员即可到账。
+          </p>
+          <Button size="xs" onClick={() => void handleCopyTopUp()}>
+            {copiedTopUp ? <Check size={12} /> : <Copy size={12} />}
+            {copiedTopUp ? "已复制" : "复制充值信息"}
+          </Button>
+        </div>
+      )}
+      {usage && usage.recent.length > 0 && (
+        <details className="group mt-3 text-xs">
+          <summary className="flex cursor-pointer items-center gap-1 text-ink-2 hover:text-ink">
+            今日最近消耗（{usage.recent.length}）
+            <ChevronDown size={14} className="group-open:rotate-180" />
+          </summary>
+          <ul className="mt-2 divide-y divide-line">
+            {usage.recent.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 py-2">
+                <div className="flex items-center gap-2">
+                  <span>{taskNames[r.task]}</span>
+                  <span className="text-muted">{states[r.status] ?? r.status}</span>
+                </div>
+                <span className="tabular-nums">{formatCredits(r.units)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function UpgradeInfo() {
+  const service = useCanvasStore((s) => s.service);
+  const usage = service?.usage;
   const [showUpgradeInfo, setShowUpgradeInfo] = useState(false);
   const [copiedUpgrade, setCopiedUpgrade] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
-  const routes = service?.catalog[quality] ?? {};
-  const routeKeys = Object.keys(routes) as CloudTask[];
-  const usage = service?.usage;
-  const unlimited = isUnlimitedCredits(usage?.available);
-  const usagePct =
-    usage && usage.limit > 0 && !unlimited
-      ? Math.min(100, Math.max(0, Math.round((usage.available / usage.limit) * 100)))
-      : 100;
-  const hasLockedQuality = Boolean(
-    service?.tier &&
-      (Object.keys(qualityNames) as Quality[]).some(
-        (q) => !service.tier!.allowedQualities.includes(q),
-      ),
-  );
   const upgradeUrl = (
     import.meta as ImportMeta & { env?: Record<string, string | undefined> }
   ).env?.VITE_UPGRADE_URL?.trim();
   const proTier = SUBSCRIPTION_TIERS.pro;
-
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await refresh();
-    } finally {
-      setTimeout(() => setRefreshing(false), 350);
-    }
-  };
-
   const handleCopyUpgradeRequest = async () => {
     const text = [
-      "Altera Pro 专业版开通 / 额度升级申请",
+      "Formo Pro 专业版开通 / 额度升级申请",
       `当前方案：${service?.tier?.label ?? "免费体验"}`,
-      usage ? `当前今日剩余：${formatCredits(usage.available)} / ${formatCredits(usage.limit)}` : "",
-      "期望权益：解锁平衡/高细节模型档位 + 每日 200 积分（1200 积分/月）",
+      usage
+        ? `当前今日剩余：${formatCredits(usage.available)} / ${formatCredits(usage.limit)}`
+        : "",
+      `期望权益：解锁日常创作、细节优先档位，每日 ${formatCredits(proTier.dailyLimit)}（每月 ${formatCredits(proTier.monthlyUnits)}）`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -120,406 +327,37 @@ export function ServicePreferences({
     }
   };
 
-  if (mode === "local") {
-    return (
-      <div className="rounded-2xl border border-line bg-gradient-to-b from-white/[0.03] to-transparent p-4 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-lg border border-line bg-well text-ink-2">
-              <ShieldCheck className="h-3.5 w-3.5 text-jade" />
-            </span>
-            <div>
-              <p className="text-[13px] font-semibold text-ink">本机隐私模式</p>
-              <p className="text-[11px] text-muted">零上传 · 零积分消耗</p>
-            </div>
-          </div>
-          <span className="rounded-full border border-jade/25 bg-jade/[0.08] px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-jade">
-            0 积分
-          </span>
-        </div>
-        <div className="mt-3.5 flex flex-wrap gap-1.5">
-          {LOCAL_CAPABILITIES.map((cap) => (
-            <span
-              key={cap}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-well/90 px-2.5 py-1 text-[11px] text-ink-2"
-            >
-              <span className="h-1 w-1 rounded-full bg-jade/80" />
-              {cap}
-            </span>
-          ))}
-        </div>
-        <p className="mt-3 text-[11px] leading-5 text-muted">
-          需要 AI 换背景、风格迁移或从零生图时，切回上方「智能选择」即可无缝启用云端模型。
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4 text-xs">
-      {/* Section 1: Quality Tier Picker */}
-      <div>
-        <div className="mb-2.5 flex items-center justify-between">
-          <h3 className="text-[11px] font-medium tracking-wider text-muted uppercase">
-            生成档位
-          </h3>
-          {service?.tier && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-line bg-well px-2.5 py-0.5 text-[10.5px] font-medium text-ink-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent-bright" />
-              {service.tier.label}
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2.5">
-          {(Object.keys(qualityNames) as Quality[]).map((q) => {
-            const locked =
-              Boolean(service?.tier) && !service!.tier!.allowedQualities.includes(q);
-            const active = q === quality;
-            const meta = TIER_META[q];
-            const Icon = meta.icon;
-            return (
-              <button
-                key={q}
-                type="button"
-                disabled={locked}
-                aria-pressed={active}
-                title={locked ? `需升级订阅后解锁「${qualityNames[q]}」档位` : undefined}
-                onClick={() => onChange(q)}
-                className={cn(
-                  "group relative flex flex-col justify-between overflow-hidden rounded-2xl border p-3.5 text-left transition-all duration-200",
-                  "disabled:cursor-not-allowed disabled:opacity-45",
-                  active
-                    ? "border-white/28 bg-gradient-to-b from-white/[0.09] to-white/[0.025] text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_-12px_rgba(0,0,0,0.7)]"
-                    : "border-line bg-well/80 text-ink-2 hover:border-line-strong hover:bg-surface-2/60 hover:text-ink",
-                )}
-              >
-                {/* Top row: Icon + Check/Lock */}
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      "grid h-7 w-7 place-items-center rounded-lg border transition-colors",
-                      active
-                        ? "border-white/15 bg-white/[0.08] text-ink"
-                        : "border-line bg-surface/60 text-muted group-hover:text-ink-2",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
-                  {locked ? (
-                    <Lock className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  ) : active ? (
-                    <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
-                      <Check className="h-2.5 w-2.5 stroke-[3]" />
-                    </span>
-                  ) : (
-                    <span className="h-4 w-4 rounded-full border border-line/80 transition-colors group-hover:border-line-strong" />
-                  )}
-                </div>
-
-                {/* Middle: Title + Hint */}
-                <div className="mt-3">
-                  <span className="block text-[13.5px] font-semibold tracking-tight text-ink">
-                    {qualityNames[q]}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-4 text-muted">
-                    {meta.hint}
-                  </span>
-                </div>
-
-                {/* Bottom: Precision signal bars + subtle tier label */}
-                <div className="mt-3 flex items-center justify-between gap-1 border-t border-white/[0.06] pt-2.5">
-                  <span className="flex items-center gap-0.5" aria-hidden="true">
-                    {[1, 2, 3].map((level) => (
-                      <span
-                        key={level}
-                        className={cn(
-                          "h-1.5 rounded-full transition-all",
-                          level === 1 ? "w-2" : level === 2 ? "w-2.5" : "w-3",
-                          level <= meta.bars
-                            ? active
-                              ? "bg-ink"
-                              : "bg-ink-2/55"
-                            : "bg-white/[0.09]",
-                        )}
-                      />
-                    ))}
-                  </span>
-                  <span className="font-mono text-[10px] tracking-tight text-muted">
-                    {qualityRequiredTierLabel(q)}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {hasLockedQuality && (
-          <div className="mt-2.5 rounded-2xl border border-white/15 bg-gradient-to-r from-white/[0.06] to-white/[0.02] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="flex items-center gap-1.5 font-semibold text-ink">
-                  <Sparkles className="h-3.5 w-3.5 text-ink" />
-                  升级 {proTier.label}，解锁全部高阶模型与批量探索
-                </p>
-                <p className="mt-1 text-[11.5px] leading-5 text-ink-2">
-                  每月 {formatCredits(proTier.monthlyUnits)}（每日上限 {formatCredits(proTier.dailyLimit)}），解锁「日常创作 / 细节优先」档位与多方向并发。
-                </p>
-              </div>
-              {upgradeUrl ? (
-                <a
-                  href={upgradeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-primary px-3 py-1.5 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
-                >
-                  立即升级
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="primary"
-                  className="shrink-0"
-                  onClick={() => setShowUpgradeInfo((v) => !v)}
-                >
-                  {showUpgradeInfo ? "收起" : "开通 Pro"}
-                </Button>
-              )}
-            </div>
-            {showUpgradeInfo && !upgradeUrl && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-[11px] text-ink-2">
-                <span>
-                  {copyFeedback ??
-                    "内测期间支持人工秒开 Pro 额度，复制申请信息发送给管理员即可生效。"}
-                </span>
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  className="shrink-0"
-                  onClick={() => void handleCopyUpgradeRequest()}
-                >
-                  {copiedUpgrade ? (
-                    <>
-                      <Check className="h-3 w-3" />
-                      已复制
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      复制申请信息
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-          </div>
+    <div className="mt-3 text-xs">
+      <div className="flex items-center justify-between gap-2 text-ink-2">
+        <span>{service?.tier?.label} · 升级 Pro 解锁日常创作、细节优先与批量探索</span>
+        {upgradeUrl ? (
+          <Button asChild size="xs">
+            <a href={upgradeUrl} target="_blank" rel="noopener noreferrer">
+              立即升级 <ExternalLink size={12} />
+            </a>
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            aria-expanded={showUpgradeInfo}
+            onClick={() => setShowUpgradeInfo((v) => !v)}
+          >
+            {showUpgradeInfo ? "收起" : "开通 Pro"}
+          </Button>
         )}
       </div>
-
-      {/* Section 2: Active Task Routing */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-well/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-        <div className="flex items-center justify-between gap-2 px-3.5 py-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[12.5px] font-semibold text-ink">
-              {routeKeys.length ? "自动模型调度" : "当前使用本机处理"}
-            </h3>
-            {routeKeys.length > 0 && (
-              <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-ink-2 tabular-nums">
-                {routeKeys.length} 项能力
-              </span>
-            )}
-          </div>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="h-6 px-2 text-[11px] text-muted hover:text-ink"
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCw className={cn("h-3 w-3 transition-transform", refreshing && "animate-spin")} />
-            刷新
+      {showUpgradeInfo && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-well p-3 text-ink-2">
+          <p className="min-w-36 flex-1 leading-5" role="status">
+            {copyFeedback ??
+              `每月 ${formatCredits(proTier.monthlyUnits)}，每日上限 ${formatCredits(proTier.dailyLimit)}。将申请信息发给管理员开通。`}
+          </p>
+          <Button size="xs" onClick={() => void handleCopyUpgradeRequest()}>
+            {copiedUpgrade ? <Check size={12} /> : <Copy size={12} />}
+            {copiedUpgrade ? "已复制" : "复制申请信息"}
           </Button>
         </div>
-
-        {routeKeys.length > 0 ? (
-          <>
-            <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
-              {routeKeys.map((task) => (
-                <span
-                  key={task}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-surface/70 px-2.5 py-1 text-[11px] text-ink-2"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-jade/85" />
-                  {taskNames[task]}
-                </span>
-              ))}
-            </div>
-
-            <div className="border-t border-line/70">
-              <button
-                type="button"
-                onClick={() => setShowRoutes((v) => !v)}
-                className="flex w-full items-center justify-between px-3.5 py-2.5 text-[11.5px] text-ink-2 transition hover:bg-white/[0.03] hover:text-ink"
-              >
-                <span>查看模型与计费明细</span>
-                <ChevronDown
-                  className={cn(
-                    "h-3.5 w-3.5 text-muted transition-transform duration-200",
-                    showRoutes && "rotate-180 text-ink",
-                  )}
-                />
-              </button>
-
-              {showRoutes && (
-                <div className="divide-y divide-line/60 border-t border-line/60 bg-canvas/35 px-3.5">
-                  {routeKeys.map((task) => {
-                    const offer = routes[task]!;
-                    return (
-                      <div
-                        key={task}
-                        className="flex items-center justify-between gap-3 py-2.5 text-[11.5px]"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-ink">{taskNames[task]}</span>
-                            <span className="text-[10.5px] text-muted">{offer.provider}</span>
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted" title={offer.model}>
-                            {offer.model}
-                            {offer.backup ? ` · 备用 ${offer.backup}` : ""}
-                          </p>
-                        </div>
-                        <Badge variant="secondary" className="shrink-0 font-mono text-[10.5px] tabular-nums">
-                          {task === "plan" || task === "vision"
-                            ? service?.agentPlan && quality !== "fast"
-                              ? `${offer.units}–${offer.units * 3} 积分/次`
-                              : `最多 ${formatCredits(offer.units)}/次`
-                            : `最多 ${formatCredits(offer.units)}/张`}
-                        </Badge>
-                      </div>
-                    );
-                  })}
-                  <p className="py-2 text-[10.5px] text-muted">
-                    不同档位可能复用同一底层模型；每次云端发送前都会弹窗确认预计积分。
-                  </p>
-                </div>
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="px-3.5 pb-3.5 leading-5 text-ink-2">
-            {error ??
-              (service
-                ? "此偏好下暂未接入云端模型。可继续排版、调色、抠图和导出，接入后按此偏好选模。"
-                : "正在读取平台能力…")}
-          </p>
-        )}
-      </section>
-
-      {needsCloudAuth(service) && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-2.5 text-[11.5px] leading-5 text-amber-200">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span>
-            当前环境开启了云端登录保护：请先点击右上角「登录」后再发起云端生成，本机排版与混搭仍可免登录使用。
-          </span>
-        </div>
-      )}
-
-      {/* Section 3: Credits & Protection Strip */}
-      {usage && service?.maxTask !== 0 && (
-        <section className="overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-well/90 to-surface/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <div className="px-3.5 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <span className="text-[10.5px] font-medium tracking-wider text-muted uppercase">
-                  {unlimited ? "账号权益" : "今日剩余积分"}
-                </span>
-                <div className="mt-0.5 flex items-baseline gap-2">
-                  {unlimited ? (
-                    <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-jade">
-                      <InfinityIcon className="h-4 w-4" />
-                      无限积分
-                    </span>
-                  ) : (
-                    <>
-                      <span className="font-mono text-[17px] font-semibold tracking-tight text-jade tabular-nums">
-                        {usage.available}
-                      </span>
-                      <span className="font-mono text-[11.5px] text-muted tabular-nums">
-                        / {usage.limit} 积分
-                      </span>
-                      {usage.held > 0 && (
-                        <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-ink-2">
-                          已预留 {formatCredits(usage.held)}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1 text-[10.5px] text-muted">
-                <span className="inline-flex items-center gap-1 text-ink-2">
-                  <ShieldCheck className="h-3 w-3 text-jade/85" />
-                  失败自动退回
-                </span>
-                <span>草稿仅存本机</span>
-              </div>
-            </div>
-
-            {!unlimited && (
-              <div className="mt-2.5">
-                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                  <div
-                    className="h-full rounded-full bg-jade/80 transition-all duration-300"
-                    style={{ width: `${usagePct}%` }}
-                  />
-                </div>
-                <p className="mt-1.5 text-[10.5px] text-muted">
-                  单次上限 {formatCredits(service?.maxTask ?? 0)} · 每日北京时间零点重置
-                </p>
-              </div>
-            )}
-          </div>
-
-          {usage.recent.length > 0 && (
-            <div className="border-t border-line/70">
-              <button
-                type="button"
-                onClick={() => setShowRecent((v) => !v)}
-                className="flex w-full items-center justify-between px-3.5 py-2 text-[11.5px] text-ink-2 transition hover:bg-white/[0.03] hover:text-ink"
-              >
-                <span>今日最近消耗（{usage.recent.length}）</span>
-                <ChevronDown
-                  className={cn(
-                    "h-3.5 w-3.5 text-muted transition-transform duration-200",
-                    showRecent && "rotate-180 text-ink",
-                  )}
-                />
-              </button>
-              {showRecent && (
-                <div className="divide-y divide-line/50 border-t border-line/60 bg-canvas/35 px-3.5">
-                  {usage.recent.map((r) => (
-                    <div key={r.id} className="flex items-center gap-2.5 py-2 text-[11px] text-ink-2">
-                      <span className="shrink-0 font-medium text-ink">
-                        {taskNames[r.task]}
-                      </span>
-                      <span className="shrink-0 text-[10.5px] text-muted">
-                        {states[r.status] ?? r.status}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted" title={r.model}>
-                        {r.backup ? "备用 · " : ""}
-                        {r.model}
-                      </span>
-                      <span className="shrink-0 font-mono text-[10.5px] text-ink tabular-nums">
-                        {formatCredits(r.units)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
       )}
     </div>
   );

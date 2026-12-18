@@ -5,7 +5,22 @@ import { resolvePacketMode } from "@core/briefPacket.ts";
 import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { computeCollisionFreePositions } from "../features/exploration/placement.ts";
 import type { ArtworkSpec, ExploreMode } from "@core/posterSvg.ts";
-import type { CanvasEdge, CanvasNode } from "@core/types.ts";
+import type { BorrowDimension, CanvasEdge, CanvasNode, DnaDimension } from "@core/types.ts";
+
+function mapDnaToBorrowDimension(dim: DnaDimension): BorrowDimension {
+  switch (dim) {
+    case "palette":
+      return "palette";
+    case "composition":
+    case "typography":
+      return "composition";
+    case "lighting":
+    case "material":
+      return "texture";
+    case "mood":
+      return "mood";
+  }
+}
 
 /**
  * 仅收集直接输入和情绪板中的素材。历史来源、间接需求和取样图不参与生成。
@@ -21,13 +36,38 @@ export function collectUpstreamNodes(
   const visited = new Set<number>([targetId]);
   const queue: number[] = [targetId];
   const result: CanvasNode[] = [];
+  // Track direct typed DNA edges into targetId so single-dimension wires (e.g. ● 配色 / ● 光影)
+  // strictly narrow the upstream asset to that dimension and never hijack the primary subject slot.
+  const directIncoming = incoming.get(targetId) ?? [];
+  const directTypedDims = new Map<number, DnaDimension[]>();
+  const directHasUntyped = new Set<number>();
+  for (const edge of directIncoming) {
+    if (edge.dimension) {
+      const list = directTypedDims.get(edge.from) ?? [];
+      list.push(edge.dimension);
+      directTypedDims.set(edge.from, list);
+    } else {
+      directHasUntyped.add(edge.from);
+    }
+  }
+
   for (const cur of queue) {
     for (const { from: id } of incoming.get(cur) ?? []) {
       if (visited.has(id)) continue;
       const src = byId.get(id);
       if (!src || src.disabled || (cur !== targetId && src.kind !== "asset" && src.kind !== "edit")) continue;
       visited.add(id);
-      result.push(src);
+      const typedDims = cur === targetId && !directHasUntyped.has(id) ? directTypedDims.get(id) : undefined;
+      if (typedDims?.length && src.kind === "asset") {
+        const mappedDims = [...new Set(typedDims.map(mapDnaToBorrowDimension))];
+        result.push({
+          ...src,
+          role: "只作参考",
+          dimensions: mappedDims,
+        });
+      } else {
+        result.push(src);
+      }
       if (src.kind === "style") {
         queue.push(src.id);
         for (const member of members.get(src.id) ?? []) {

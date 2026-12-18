@@ -5,6 +5,7 @@ import {
   Download,
   Grid2x2,
   Loader2,
+  Lock,
   Orbit,
   RotateCcw,
   Sparkles,
@@ -43,24 +44,23 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
   const viewportHostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<Model3dViewportHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const initialRenderedRef = useRef(false);
   const hasNodeImage = Boolean(node.image);
 
   // Auto-generate initial clay snapshot once for newly created 3D nodes (reuses shared offscreen WebGLRenderer)
   useEffect(() => {
-    if (hasNodeImage || initialRenderedRef.current) return;
-    initialRenderedRef.current = true;
+    if (hasNodeImage) return;
     let unmounted = false;
     setLoading3d(true);
     void import("@core/model3dRenderer.ts")
-      .then((m) => m.renderModel3dSnapshot(modelState))
+      .then((m) => (unmounted ? undefined : m.renderModel3dSnapshot(modelState)))
       .then((snap) => {
-        if (!unmounted) {
+        if (!unmounted && snap) {
+          setLoading3d(false);
           useCanvasStore.getState().updateNode(node.id, { image: snap, role: "作为主图" });
         }
       })
       .catch(() => {
-        initialRenderedRef.current = false;
+        if (!unmounted) showToast("无法渲染白模，请检查浏览器的 WebGL 支持");
       })
       .finally(() => {
         if (!unmounted) setLoading3d(false);
@@ -224,9 +224,10 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
   const activeModelLabel =
     modelState.source === "upload" && modelState.fileName
       ? modelState.fileName
-      : MODEL3D_PRESETS.find((p) => p.id === modelState.presetId)?.label ?? "护肤滴管瓶";
+      : (MODEL3D_PRESETS.find((p) => p.id === modelState.presetId)?.label ?? "护肤滴管瓶");
 
   const handleChangeLighting = async (lighting: Model3dLightingId) => {
+    setSheetResult(null);
     const nextState: Model3dState = { ...modelState, lighting };
     if (editing3d && handleRef.current) {
       handleRef.current.setLighting(lighting);
@@ -238,12 +239,15 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
       const { renderModel3dSnapshot } = await import("@core/model3dRenderer.ts");
       const snap = await renderModel3dSnapshot(nextState, uploadedFile);
       updateNode(node.id, { image: snap, model3d: nextState });
+    } catch {
+      showToast("白模预览更新失败，请重试");
     } finally {
       setLoading3d(false);
     }
   };
 
   const handleToggleBackdrop = async () => {
+    setSheetResult(null);
     const backdrop: Model3dBackdropId = modelState.backdrop === "dark" ? "light" : "dark";
     const nextState: Model3dState = { ...modelState, backdrop };
     if (editing3d && handleRef.current) {
@@ -256,6 +260,8 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
       const { renderModel3dSnapshot } = await import("@core/model3dRenderer.ts");
       const snap = await renderModel3dSnapshot(nextState, uploadedFile);
       updateNode(node.id, { image: snap, model3d: nextState });
+    } catch {
+      showToast("白模预览更新失败，请重试");
     } finally {
       setLoading3d(false);
     }
@@ -314,7 +320,11 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
             : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
         }`}
       >
-        {editing3d ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Orbit className="h-3.5 w-3.5" />}
+        {editing3d ? (
+          <Check className="h-3.5 w-3.5 text-emerald-400" />
+        ) : (
+          <Orbit className="h-3.5 w-3.5" />
+        )}
         {editing3d ? "锁定机位" : "调机位"}
       </button>
       <button
@@ -322,8 +332,7 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
         onClick={() => void handleCaptureSheet()}
         className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
-        <Grid2x2 className="h-3.5 w-3.5" />
-        4 视角
+        <Grid2x2 className="h-3.5 w-3.5" />4 视角
       </button>
       <span className="mx-0.5 h-3.5 w-px bg-white/15" />
       <button
@@ -358,7 +367,9 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
       </button>
       <button
         type="button"
-        onClick={() => addNodeConnected(node.id, "generate", node.x + (node.width || 340) + 72, node.y)}
+        onClick={() =>
+          addNodeConnected(node.id, "generate", node.x + (node.width || 340) + 72, node.y)
+        }
         className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-sky-300 transition hover:bg-sky-400/12 hover:text-sky-200"
       >
         <Sparkles className="h-3.5 w-3.5" />
@@ -371,11 +382,113 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={`3D 白模 · ${activeLightingLabel}`}
+      subtitle={activeModelLabel}
       toolbarActions={toolbarActions}
+      details={
+        !editing3d
+          ? () => (
+              <div className="grid gap-7 md:grid-cols-[4fr_5fr]">
+                <div>
+                  <div className="grid h-80 place-items-center overflow-hidden rounded-xl bg-well">
+                    {node.image ? (
+                      <img
+                        className="h-80 w-full object-contain"
+                        src={node.image}
+                        alt={activeModelLabel}
+                      />
+                    ) : (
+                      <p className="text-muted">
+                        {loading3d ? "白模渲染中…" : "未能渲染预览，请检查 WebGL 支持"}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    className="studio-action mt-4 w-full"
+                    type="button"
+                    disabled={loading3d}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    导入 GLB / GLTF / OBJ
+                  </button>
+                </div>
+                <fieldset disabled={loading3d} className="min-w-0 space-y-5">
+                  <label className="block">
+                    白模
+                    <select
+                      className="mt-2 block w-full rounded-xl border border-line bg-well p-3"
+                      value={modelState.source === "upload" ? "" : modelState.presetId}
+                      onChange={(e) => void handleSelectPreset(e.target.value as Model3dPresetId)}
+                    >
+                      {modelState.source === "upload" && (
+                        <option disabled value="">
+                          {activeModelLabel}
+                        </option>
+                      )}
+                      {MODEL3D_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div>
+                    <h3 className="mb-2">机位</h3>
+                    {sheetResult ? (
+                      <div className="grid grid-cols-4 gap-2">
+                        {sheetResult.views.map((view) => (
+                          <button
+                            key={view.label}
+                            type="button"
+                            className="rounded-xl border border-line bg-well p-2 hover:border-ink"
+                            onClick={() => handlePickSheetView(view)}
+                          >
+                            <img src={view.image} alt="" className="mb-1 w-full rounded-lg" />
+                            {view.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleCaptureSheet()}
+                        className="studio-action w-full"
+                      >
+                        预览正面、45°、侧面与俯拍
+                      </button>
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="mb-2">棚拍布光</h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {MODEL3D_LIGHTING_PRESETS.map((l) => (
+                        <button
+                          key={l.id}
+                          type="button"
+                          className="rounded-xl border border-line bg-well p-3 aria-pressed:border-ink aria-pressed:bg-fill-selected"
+                          aria-pressed={modelState.lighting === l.id}
+                          onClick={() => void handleChangeLighting(l.id)}
+                        >
+                          {l.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="studio-action w-full"
+                    onClick={() => void handleToggleBackdrop()}
+                  >
+                    {modelState.backdrop === "dark" ? "切换到亮底" : "切换到暗底"}
+                  </button>
+                </fieldset>
+              </div>
+            )
+          : undefined
+      }
       disableEditDialog
+      widthOverride={Math.max(node.width || 320, 320)}
       onQuickExtend={() =>
-        addNodeConnected(node.id, "generate", node.x + (node.width || 340) + 72, node.y)
+        addNodeConnected(node.id, "generate", node.x + (node.width || 320) + 72, node.y)
       }
       quickExtendTitle="连入探索节点渲染材质与风格"
     >
@@ -390,20 +503,21 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
         }}
       />
 
-      <div className="space-y-2.5 p-2.5">
-        {/* 3D Viewport (active WebGL) or Lightweight Static Clay Snapshot */}
+      <div className="p-[5px]">
+        {/* 3D Viewport (active WebGL) or Lightweight Static Clay Snapshot (Figma 208:13236) */}
         <div
           onClick={() => {
             if (!editing3d) setEditing3d(true);
           }}
-          className={`relative aspect-square w-full overflow-hidden rounded-xl border bg-[#191918] ${
-            editing3d
-              ? "nodrag nopan border-sky-400/60 ring-1 ring-sky-400/25"
-              : "cursor-pointer border-line"
+          className={`group/m3d relative h-[232px] w-full overflow-hidden rounded-[12px] bg-gradient-to-b from-[#4c4c4c] to-[#262626] ${
+            editing3d ? "nodrag nopan ring-1 ring-ink/60" : "cursor-pointer"
           }`}
         >
           {editing3d ? (
-            <div ref={viewportHostRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+            <div
+              ref={viewportHostRef}
+              className="h-full w-full cursor-grab active:cursor-grabbing"
+            />
           ) : node.image ? (
             <img
               src={node.image}
@@ -424,14 +538,8 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
             </div>
           )}
 
-          {/* Subtle status badge */}
-          <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur-xs">
-            {editing3d ? "拖拽旋转 · 滚轮缩放" : "点击画面调角度"}
-          </span>
-
-          {/* Quick toggle button on image */}
-          <div className="nodrag nopan absolute right-2 bottom-2 flex items-center gap-1.5">
-            {editing3d && (
+          {editing3d && (
+            <div className="nodrag nopan absolute right-2 bottom-2 flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => {
@@ -443,108 +551,139 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (editing3d) commitSnapshotFromViewport();
-                else setEditing3d(true);
-              }}
-              className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium shadow-md backdrop-blur-xs transition ${
-                editing3d
-                  ? "bg-white text-[#111110] hover:opacity-90"
-                  : "bg-black/65 text-white/90 hover:bg-black/85"
-              }`}
-            >
-              {editing3d ? <Check className="h-3 w-3" /> : <Orbit className="h-3 w-3" />}
-              {editing3d ? "锁定机位" : "调机位"}
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Clean curated preset picker + local 3D model upload */}
-        <div className="nodrag nopan relative space-y-2">
-          <div className="flex items-center gap-1.5">
+        {/* Figma Compact Bottom Bar: Angle/Model | Lighting | Lock (208:13240) */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="nodrag nopan mt-1 flex h-[40px] items-center justify-between gap-2 px-2"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setPickerOpen((v) => !v)}
-              className="flex h-7 min-w-0 flex-1 items-center justify-between gap-1.5 rounded-lg border border-line bg-well px-2.5 text-[11px] text-ink transition hover:border-line-strong"
+              title="切换 3D 白模预设"
+              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-ink transition hover:opacity-80"
             >
-              <span className="truncate">{activeModelLabel}</span>
-              <ChevronDown
-                className={`h-3 w-3 shrink-0 text-muted transition-transform ${pickerOpen ? "rotate-180" : ""}`}
-              />
+              <Orbit className="h-4 w-4 shrink-0 text-ink-2" />
+              <span className="max-w-[64px] truncate">{editing3d ? "调角中" : "正面"}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
             </button>
+
+            <span className="h-3.5 w-px shrink-0 bg-white/20" />
+
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title="上传本地 .glb / .gltf / .obj 3D 模型"
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[10.5px] font-medium text-ink transition hover:bg-white/[0.14]"
+              onClick={() => {
+                const idx = MODEL3D_LIGHTING_PRESETS.findIndex((l) => l.id === modelState.lighting);
+                const next = MODEL3D_LIGHTING_PRESETS[(idx + 1) % MODEL3D_LIGHTING_PRESETS.length];
+                if (next) void handleChangeLighting(next.id);
+              }}
+              title="点击切换布光方案"
+              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-ink transition hover:opacity-80"
             >
-              <Upload className="h-3 w-3" />
-              上传白模
+              <Sun className="h-4 w-4 shrink-0 text-ink-2" />
+              <span className="max-w-[74px] truncate">{activeLightingLabel}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
             </button>
           </div>
 
-          {pickerOpen && (
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
-              {MODEL3D_PRESETS.map((preset) => {
-                const active = modelState.source === "preset" && modelState.presetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => void handleSelectPreset(preset.id)}
-                    className={`truncate rounded-lg px-2 py-1 text-left text-[10.5px] transition ${
-                      active
-                        ? "bg-white/[0.14] font-medium text-ink"
-                        : "text-ink-2 hover:bg-white/[0.06] hover:text-ink"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (editing3d) commitSnapshotFromViewport();
+              else setEditing3d(true);
+            }}
+            className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition ${
+              editing3d
+                ? "bg-primary text-primary-foreground hover:opacity-90"
+                : "bg-surface-2 text-ink hover:bg-fill-hover"
+            }`}
+          >
+            {editing3d ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Lock className="h-3.5 w-3.5 text-ink-2" />
+            )}
+            {editing3d ? "完成" : "锁定"}
+          </button>
+        </div>
 
-          {/* 4-Angle Turntable Sheet Strip */}
-          {sheetResult && (
-            <div className="space-y-1.5 rounded-xl border border-line/80 bg-well/70 p-2">
-              <div className="flex items-center justify-between text-[10.5px]">
-                <span className="font-medium text-ink-2">4 视角环拍（点击切换机位）</span>
+        {/* Expanded Preset Picker / Turntable Sheet */}
+        {(pickerOpen || sheetResult) && (
+          <div className="nodrag nopan mt-1.5 space-y-2 px-1.5 pb-1.5">
+            {pickerOpen && (
+              <div className="space-y-1.5 rounded-[12px] border border-line bg-well/80 p-1.5">
+                <div className="grid grid-cols-3 gap-1">
+                  {MODEL3D_PRESETS.map((preset) => {
+                    const active =
+                      modelState.source === "preset" && modelState.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => void handleSelectPreset(preset.id)}
+                        className={`truncate rounded-lg px-2 py-1 text-left text-[11px] transition ${
+                          active
+                            ? "bg-white/[0.14] font-medium text-ink"
+                            : "text-ink-2 hover:bg-white/[0.06] hover:text-ink"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
-                  onClick={handleDownloadSheet}
-                  className="inline-flex items-center gap-1 text-[10px] text-sky-300 hover:underline"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong py-1.5 text-[11px] text-ink-2 transition hover:text-ink"
                 >
-                  <Download className="h-2.5 w-2.5" />
-                  下载拼图
+                  <Upload className="h-3 w-3" />
+                  上传本地 .glb / .obj 白模
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {sheetResult.views.map((view) => (
+            )}
+
+            {sheetResult && (
+              <div className="space-y-1.5 rounded-xl border border-line/80 bg-well/70 p-2">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="font-medium text-ink-2">4 视角环拍</span>
                   <button
-                    key={view.label}
                     type="button"
-                    onClick={() => handlePickSheetView(view)}
-                    className="group flex flex-col items-center gap-1 rounded-lg border border-line bg-surface p-1 transition hover:border-sky-400/60"
+                    onClick={handleDownloadSheet}
+                    className="inline-flex items-center gap-1 text-[10px] text-sky-300 hover:underline"
                   >
-                    <img
-                      src={view.image}
-                      alt={view.label}
-                      className="aspect-square w-full rounded object-cover"
-                    />
-                    <span className="text-[9.5px] text-ink-2 group-hover:text-ink">
-                      {view.label}
-                    </span>
+                    <Download className="h-2.5 w-2.5" />
+                    下载拼图
                   </button>
-                ))}
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {sheetResult.views.map((view) => (
+                    <button
+                      key={view.label}
+                      type="button"
+                      onClick={() => handlePickSheetView(view)}
+                      className="group flex flex-col items-center gap-1 rounded-lg border border-line bg-surface p-1 transition hover:border-sky-400/60"
+                    >
+                      <img
+                        src={view.image}
+                        alt={view.label}
+                        className="aspect-square w-full rounded object-cover"
+                      />
+                      <span className="text-[9.5px] text-ink-2 group-hover:text-ink">
+                        {view.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </NodeFrame>
   );

@@ -38,7 +38,7 @@ import {
 } from "@core/designDeconstruct.ts";
 import type { BorrowDimension, CanvasNode } from "@core/types.ts";
 
-export type AssetPanelMode = "analyze" | "adjust" | "crop" | "color" | null;
+export type AssetPanelMode = "adjust" | "crop" | "color" | null;
 
 const RATIO_OPTIONS: { id: CropRatioOption; label: string }[] = [
   { id: "free", label: "自由" },

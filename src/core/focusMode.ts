@@ -1,3 +1,4 @@
+import { EXPLORATION_CARD_WIDTH } from "./canvasGroups.ts";
 import type { ArtworkSpec, CanvasEdge, CanvasNode, CrossMixSlot, DirectionItem } from "./types.ts";
 import type { SeriesItem } from "./seriesEngine.ts";
 import { planArtworkMix } from "./directions.ts";
@@ -395,7 +396,7 @@ export function materializeFocusGraph(
     kind: "generate",
     x: 472,
     y: 48,
-    width: 668,
+    width: EXPLORATION_CARD_WIDTH,
     mode: "poster",
     ratio: "3:4",
     directionCount: 3,
@@ -409,7 +410,7 @@ export function materializeFocusGraph(
   const mixNode: CanvasNode = {
     id: 3,
     kind: "mix",
-    x: 1212,
+    x: 472 + EXPLORATION_CARD_WIDTH + 72,
     y: 48,
     width: 360,
     status: "ready",
@@ -432,7 +433,7 @@ export function materializeFocusGraph(
     nodes.push({
       id: 4,
       kind: "series",
-      x: 1644,
+      x: mixNode.x + mixNode.width + 72,
       y: 48,
       width: 540,
       status: "ready",

@@ -267,7 +267,9 @@ export function createReferenceActions(context: ActionContext): Actions {
       set({
         ...pushHistory(),
         nodes: [
-          ...nodes.map((n) => (idSet.has(n.id) && n.kind === "asset" ? { ...n, groupId: newId } : n)),
+          ...nodes.map((n) =>
+            idSet.has(n.id) && n.kind === "asset" ? { ...n, groupId: newId, role: "只作参考" } : n,
+          ),
           styleNode,
         ],
         selectedIds: [newId],
@@ -377,7 +379,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         x: targetX,
         y: targetY,
         width: 668,
-        mode: "poster",
+        mode: directBrief ? "poster" : "visual",
         source: "待探索",
         status: "idle",
         directions: [],
@@ -435,7 +437,7 @@ export function createReferenceActions(context: ActionContext): Actions {
     extractPaletteFromAsset: (assetId, overrideColors, overrideLock) => {
       const { nodes } = get();
       const target = nodes.find(
-        (n) => n.id === assetId && (n.kind === "asset" || n.kind === "dna"),
+        (n) => n.id === assetId && (n.kind === "asset" || n.kind === "dna" || n.kind === "style"),
       );
       if (!target) return;
       const colors =
@@ -548,6 +550,8 @@ export function createReferenceActions(context: ActionContext): Actions {
     applyAssetImageTransform: async (assetId, nextDataUrl, label, ratioLabel) => {
       const target = get().nodes.find((n) => n.id === assetId && n.kind === "asset");
       if (!target) return;
+      const signal = begin(assetId);
+      const startProjectId = get().projectId;
       let analyzedColors = target.analyzedColors;
       let analyzedLock = target.analyzedLock;
       let analyzedPaletteName = target.analyzedPaletteName;
@@ -555,6 +559,7 @@ export function createReferenceActions(context: ActionContext): Actions {
       let analyzedSize = target.analyzedSize;
       try {
         const res = await analyzeImageSource(nextDataUrl);
+        if (signal.aborted || get().projectId !== startProjectId) return;
         if (res.colors?.length) {
           analyzedColors = res.colors;
           analyzedLock = res.lockColor || res.colors[2] || res.colors[0];
@@ -565,11 +570,13 @@ export function createReferenceActions(context: ActionContext): Actions {
       } catch {
         // Keep existing colors if re-analysis fails
       }
+      if (signal.aborted || get().projectId !== startProjectId) return;
+      jobs.delete(assetId);
       const nextWidth = computeAssetCardWidth(analyzedSize, target.width);
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>
-          n.id === assetId
+          n.id === assetId && n.kind === "asset"
             ? {
                 ...n,
                 width: nextWidth,
@@ -579,6 +586,9 @@ export function createReferenceActions(context: ActionContext): Actions {
                 analyzedPaletteName,
                 analyzedRatio,
                 analyzedSize,
+                decomposition: undefined,
+                productMask: undefined,
+                productMaskVersion: undefined,
               }
             : n,
         ),
@@ -830,21 +840,18 @@ export function createReferenceActions(context: ActionContext): Actions {
           ...additions,
         ],
         selectedIds: board ? [board.id] : additions.map((n) => n.id),
+        ...(!board && additions[0] && {
+          lastAddedNode: { id: additions[0].id, seq: (get().lastAddedNode?.seq ?? 0) + 1 },
+        }),
         drawerOpen: false,
       });
       if (board && result?.added) scheduleDownstreamExplore([board.id]);
       notify(message);
-      // Auto-extract 6-dimension Design DNA in the background for newly uploaded reference images (up to 3 at a time)
-      if (typeof document !== "undefined" && !board && additions.length > 0 && additions.length <= 3) {
-        for (const added of additions) {
-          void get().decomposeAsset(added.id, { spawnNodes: false, auto: true });
-        }
-      }
     },
     uploadAssetImage: async (nodeId, file) => {
       try {
         const signal = begin(nodeId);
-        notify("正在解析图片色彩与视觉基因…");
+        notify("正在解析主图色彩与尺寸…");
         const analyzed = await analyzeImageSource(file);
         if (signal.aborted) return;
         const analyzedSize: [number, number] = [analyzed.width, analyzed.height];
@@ -865,6 +872,8 @@ export function createReferenceActions(context: ActionContext): Actions {
                   analyzedLayouts: analyzed.layouts,
                   analyzedMoodTags: analyzed.moodTags,
                   decomposition: undefined,
+                  productMask: undefined,
+                  productMaskVersion: undefined,
                 }
               : n,
           );
@@ -873,18 +882,8 @@ export function createReferenceActions(context: ActionContext): Actions {
             nodes: updatedNodes,
           };
         });
-        notify(`已更新参考图「${analyzed.name}」`);
+        notify(`已更新主图「${analyzed.name}」`);
         scheduleDownstreamExplore([nodeId]);
-        const updated = get().nodes.find((n) => n.id === nodeId);
-        if (
-          typeof document !== "undefined" &&
-          updated &&
-          updated.role !== "作为主图" &&
-          updated.role !== "已有原稿" &&
-          updated.role !== "Logo"
-        ) {
-          void get().decomposeAsset(nodeId, { spawnNodes: false, auto: true });
-        }
       } catch (err) {
         notify(err instanceof Error ? err.message : "图片读取失败");
       }
@@ -1178,7 +1177,6 @@ export function createReferenceActions(context: ActionContext): Actions {
             analyzedMoodTags: latest.analyzedMoodTags,
           };
           nextNodes = [...nextNodes, cutoutNode];
-          nextEdges = [...nextEdges, { from: id, to: cutoutId }];
           nextSelectedIds = [cutoutId];
         }
 

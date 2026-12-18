@@ -1,3 +1,4 @@
+import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import type { CSSProperties } from "react";
 
 export interface ShapeFlipLoaderProps {
@@ -56,15 +57,7 @@ function GeometricGlyph({ kind, className }: { kind: number; className: string }
         </svg>
       );
     case 4:
-      // Formo 4-dot emblem
-      return (
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-          <circle cx="12" cy="6.4" r="3.1" fill="currentColor" opacity="0.95" />
-          <circle cx="17.6" cy="12" r="3.1" fill="currentColor" opacity="0.6" />
-          <circle cx="12" cy="17.6" r="3.1" fill="currentColor" opacity="0.95" />
-          <circle cx="6.4" cy="12" r="3.1" fill="currentColor" opacity="0.6" />
-        </svg>
-      );
+      return <FormoLogo decorative variant="small" className={className} />;
     case 5:
       // Layered diagonal cards
       return (

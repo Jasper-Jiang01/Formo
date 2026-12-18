@@ -1,3 +1,4 @@
+import { EXPLORATION_CARD_WIDTH } from "./canvasGroups.ts";
 import type { ArtworkSpec, IconColorMode, VisualTreatment } from "./posterSvg.ts";
 import { syncEditInputs } from "./editInputs.ts";
 import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "./types.ts";
@@ -181,7 +182,7 @@ export function createInitialGraph(): Snapshot {
       kind: "brief",
       x: 40,
       y: 36,
-      width: 380,
+      width: 340,
       title: "月球漫游",
       text: "12 月 19 日 19:30 · 佘山天文台集合，给第一次参加观星的人设计报名卡，按钮写立即报名。",
       lockedCount: 4,
@@ -214,8 +215,8 @@ export function createInitialGraph(): Snapshot {
       id: 3,
       kind: "style",
       x: 40,
-      y: 820,
-      width: 260,
+      y: 802,
+      width: 320,
       name: "星夜票集",
       images: ["/moon.png"],
       tags: ["暗调氛围", "高对比光影", "冷调情绪"],
@@ -224,9 +225,9 @@ export function createInitialGraph(): Snapshot {
     {
       id: 4,
       kind: "palette",
-      x: 468,
-      y: 268,
-      width: 428,
+      x: 976,
+      y: 32,
+      width: 320,
       name: "月夜紫",
       colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"],
       lockColor: "#6247EF",
@@ -235,9 +236,9 @@ export function createInitialGraph(): Snapshot {
     {
       id: 6,
       kind: "generate",
-      x: 988,
-      y: 52,
-      width: 668,
+      x: 544,
+      y: 284,
+      width: EXPLORATION_CARD_WIDTH,
       mode: "poster",
       ratio: "3:4",
       layouts: ["大图沉浸", "票面分区", "杂志分栏"],
@@ -276,9 +277,9 @@ export function createInitialGraph(): Snapshot {
     {
       id: 7,
       kind: "edit",
-      x: 1724,
-      y: 52,
-      width: 280,
+      x: 544 + EXPLORATION_CARD_WIDTH + 128,
+      y: 310,
+      width: 320,
       status: "idle",
     },
   ];

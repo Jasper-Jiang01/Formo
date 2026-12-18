@@ -261,6 +261,10 @@ export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
   };
 }
 import { getAccessToken } from "./auth.ts";
+import type {
+  AssistantAgentRequest,
+  AssistantAgentResponse,
+} from "./assistantAgent.ts";
 import type { CommandContextSnapshot, CommandToolDecision } from "./commandRouter.ts";
 
 async function authHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
@@ -308,9 +312,9 @@ export async function dispatchPlatform(
       body: JSON.stringify({ requestId, task, quality: p.quality, version: offer.version, body }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    const result = await res.json();
-    if (!res.ok || !Array.isArray(result.items))
-      throw new Error(result.error || "平台没有返回有效结果");
+    const result = await res.json().catch(() => null);
+    if (!res.ok || !Array.isArray(result?.items))
+      throw new Error(result?.error || `平台服务返回异常（HTTP ${res.status}）`);
     return result;
   } finally {
     if (typeof window !== "undefined") window.dispatchEvent(new Event("altera-usage"));
@@ -383,9 +387,9 @@ export async function dispatchPlatformAgentPlan(
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok || !data?.result) {
-      throw new Error(data?.error || "规划服务没有返回有效结果");
+      throw new Error(data?.error || `规划服务返回异常（HTTP ${res.status}）`);
     }
     return data as PlatformAgentPlanResult;
   } finally {
@@ -450,6 +454,41 @@ export async function routeCommandWithPlatform(
     return (await res.json()) as CommandRouteResult;
   } catch {
     return { fallback: true };
+  }
+}
+
+export interface PlatformAssistantResult {
+  result?: AssistantAgentResponse;
+  error?: string;
+}
+
+export async function runAssistantWithPlatform(
+  payload: AssistantAgentRequest,
+  signal?: AbortSignal,
+): Promise<PlatformAssistantResult> {
+  const timeout = AbortSignal.timeout(30_000);
+  try {
+    const res = await fetch("/api/v1/assistant", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify(payload),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const json = (await res.json().catch(() => ({}))) as AssistantAgentResponse & {
+      error?: string;
+    };
+    if (res.status === 401) {
+      return { error: json.error || "请先登录后使用云端 AI 创意助手" };
+    }
+    if (!res.ok) {
+      return { error: json.error || `AI 助手服务暂不可用（HTTP ${res.status}）` };
+    }
+    return { result: json };
+  } catch (err) {
+    return {
+      error: err instanceof Error ? `AI 助手请求失败：${err.message}` : "AI 助手网络异常，请稍后重试",
+    };
   }
 }
 

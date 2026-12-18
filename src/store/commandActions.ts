@@ -392,7 +392,7 @@ export function createCommandActions(context: ActionContext): Actions {
         y: 60,
         width: 668,
         mode: detectedMode,
-        imageTask: choice !== "auto" || task === "style" ? task : undefined,
+        imageTask: choice !== "auto" || task === "style" || detectedMode === "poster" ? task : undefined,
         ratio: detectedMode === "visual" ? "1:1" : "3:4",
         frameMode: hasImage && detectedMode === "visual" ? "original" : "crop",
         layouts: ["大图沉浸", "票面分区", "杂志分栏"],

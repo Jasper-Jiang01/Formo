@@ -52,7 +52,18 @@ const TX_TTL_MS = 10 * 60 * 1000;
 
 const listeners = new Set<(user: AuthUser | null) => void>();
 let cachedDiscovery: { issuer: string; doc: OidcDiscovery } | undefined;
-let inflightCallback: Promise<{ user?: AuthUser; error?: string; handled: boolean }> | undefined;
+interface LoginResult {
+  error?: string;
+  errorCode?: string;
+  retryChannel?: OidcLoginChannel;
+}
+
+interface CallbackResult extends LoginResult {
+  user?: AuthUser;
+  handled: boolean;
+}
+
+let inflightCallback: Promise<CallbackResult> | undefined;
 
 function readEnv(key: string): string {
   try {
@@ -262,7 +273,8 @@ export function buildOidcAuthorizeUrl(params: {
 
 export async function startOidcLogin(
   channel: OidcLoginChannel = "unified",
-): Promise<{ error?: string }> {
+  signal?: AbortSignal,
+): Promise<LoginResult> {
   const config = getAuthConfig();
   if (!config) {
     return {
@@ -276,6 +288,8 @@ export async function startOidcLogin(
     const codeVerifier = randomBase64Url(48);
     const codeChallenge = await sha256Base64Url(codeVerifier);
 
+    // The user may have left the login page while discovery was pending.
+    if (signal?.aborted) return {};
     writeTransaction({
       state,
       nonce,
@@ -301,20 +315,24 @@ export async function startOidcLogin(
     window.location.assign(authorizeUrl);
     return {};
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "启动登录失败，请检查网络连接" };
+    return {
+      error: err instanceof Error ? err.message : "启动登录失败，请检查网络连接",
+      retryChannel: channel,
+    };
   }
 }
 
 async function fetchUserInfo(
   userinfoEndpoint: string | undefined,
   accessToken: string,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown> | null> {
   if (!userinfoEndpoint) return null;
   try {
     const res = await fetch(userinfoEndpoint, {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
-      signal: AbortSignal.timeout(8000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as unknown;
@@ -347,12 +365,9 @@ export function hasOidcCallbackParams(): boolean {
   return params.has("code") || params.has("error");
 }
 
-export async function handleOidcCallback(): Promise<{
-  user?: AuthUser;
-  error?: string;
-  handled: boolean;
-}> {
+export async function handleOidcCallback(signal?: AbortSignal): Promise<CallbackResult> {
   if (typeof window === "undefined") return { handled: false };
+  if (inflightCallback) return inflightCallback;
   const params = new URLSearchParams(window.location.search);
   const code = params.get("code");
   const state = params.get("state");
@@ -361,27 +376,26 @@ export async function handleOidcCallback(): Promise<{
 
   if (!code && !oauthError) return { handled: false };
 
-  if (inflightCallback) return inflightCallback;
-
+  const tx = readTransaction();
+  // Consume the single-use callback before the network wait so leaving the
+  // screen cannot replay the code or clear a newer transaction on return.
+  cleanCallbackQueryFromUrl();
+  writeTransaction(null);
   inflightCallback = (async () => {
     try {
       if (oauthError) {
-        cleanCallbackQueryFromUrl();
-        writeTransaction(null);
         return {
           handled: true,
+          errorCode: oauthError,
+          retryChannel: /^(temporarily_unavailable|server_error)$/.test(oauthError) ? tx?.channel : undefined,
           error: oauthErrorDesc || `登录未完成 (${oauthError})`,
         };
       }
       const config = getAuthConfig();
-      const tx = readTransaction();
       if (!config || !tx) {
-        cleanCallbackQueryFromUrl();
         return { handled: true, error: "登录会话已失效，请重新发起登录" };
       }
       if (!state || state !== tx.state) {
-        cleanCallbackQueryFromUrl();
-        writeTransaction(null);
         return { handled: true, error: "登录状态校验超时，请重新点击登录" };
       }
 
@@ -397,7 +411,7 @@ export async function handleOidcCallback(): Promise<{
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: body.toString(),
         cache: "no-store",
-        signal: AbortSignal.timeout(12000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
       });
       const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
         access_token?: string;
@@ -407,12 +421,13 @@ export async function handleOidcCallback(): Promise<{
         error?: string;
         error_description?: string;
       };
-      writeTransaction(null);
-      cleanCallbackQueryFromUrl();
 
+      if (signal?.aborted) return { handled: true };
       if (!tokenRes.ok || !tokenJson.access_token) {
         return {
           handled: true,
+          errorCode: tokenJson.error,
+          retryChannel: tokenRes.status >= 500 ? tx.channel : undefined,
           error:
             tokenJson.error_description ||
             tokenJson.error ||
@@ -421,7 +436,8 @@ export async function handleOidcCallback(): Promise<{
       }
 
       const idClaims = tokenJson.id_token ? decodeJwtPayload(tokenJson.id_token) : null;
-      const infoClaims = await fetchUserInfo(tx.userinfoEndpoint, tokenJson.access_token);
+      const infoClaims = await fetchUserInfo(tx.userinfoEndpoint, tokenJson.access_token, signal);
+      if (signal?.aborted) return { handled: true };
       const mergedClaims = { ...(idClaims || {}), ...(infoClaims || {}) };
       const user = mapClaimsToUser(mergedClaims, tx.channel === "unified" ? "authing" : tx.channel);
       if (!user) {
@@ -443,73 +459,81 @@ export async function handleOidcCallback(): Promise<{
       notifyListeners(user);
       return { handled: true, user };
     } catch (err) {
-      writeTransaction(null);
-      cleanCallbackQueryFromUrl();
+      if (signal?.aborted) return { handled: true };
       return {
         handled: true,
+        retryChannel: tx?.channel,
         error: err instanceof Error ? err.message : "处理登录回调失败",
       };
-    } finally {
-      inflightCallback = undefined;
     }
-  })();
+  })().finally(() => {
+    inflightCallback = undefined;
+  });
 
   return inflightCallback;
 }
+
+let inflightRefresh: Promise<StoredSession | null> | null = null;
 
 async function refreshSessionIfNeeded(session: StoredSession): Promise<StoredSession | null> {
   const skewMs = 60 * 1000;
   if (session.expiresAt > Date.now() + skewMs) {
     return session;
   }
+  if (inflightRefresh) return inflightRefresh;
   const config = getAuthConfig();
   if (!config || !session.refreshToken) {
     writeStoredSession(null);
     notifyListeners(null);
     return null;
   }
-  try {
-    const discovery = await fetchDiscovery(config.issuer);
-    const body = new URLSearchParams({
-      grant_type: "refresh_token",
-      client_id: config.clientId,
-      refresh_token: session.refreshToken,
-    });
-    const res = await fetch(discovery.token_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) {
-      writeStoredSession(null);
-      notifyListeners(null);
-      return null;
+  inflightRefresh = (async () => {
+    try {
+      const discovery = await fetchDiscovery(config.issuer);
+      const body = new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: config.clientId,
+        refresh_token: session.refreshToken!,
+      });
+      const res = await fetch(discovery.token_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        writeStoredSession(null);
+        notifyListeners(null);
+        return null;
+      }
+      const json = (await res.json()) as {
+        access_token?: string;
+        id_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!json.access_token) {
+        writeStoredSession(null);
+        notifyListeners(null);
+        return null;
+      }
+      const next: StoredSession = {
+        accessToken: json.access_token,
+        idToken: json.id_token || session.idToken,
+        refreshToken: json.refresh_token || session.refreshToken,
+        expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
+        user: session.user,
+      };
+      writeStoredSession(next);
+      return next;
+    } catch {
+      return session.expiresAt > Date.now() ? session : null;
+    } finally {
+      inflightRefresh = null;
     }
-    const json = (await res.json()) as {
-      access_token?: string;
-      id_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-    if (!json.access_token) {
-      writeStoredSession(null);
-      notifyListeners(null);
-      return null;
-    }
-    const next: StoredSession = {
-      accessToken: json.access_token,
-      idToken: json.id_token || session.idToken,
-      refreshToken: json.refresh_token || session.refreshToken,
-      expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
-      user: session.user,
-    };
-    writeStoredSession(next);
-    return next;
-  } catch {
-    return session.expiresAt > Date.now() ? session : null;
-  }
+  })();
+  return inflightRefresh;
 }
 
 export async function getAuthSession(): Promise<AuthUser | null> {

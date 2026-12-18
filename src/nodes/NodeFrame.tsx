@@ -1,14 +1,55 @@
-import { selectNodes } from "@/store/graphIndex.ts";
+import { selectEdges, selectNodes } from "@/store/graphIndex.ts";
 import { sourceStatus } from "@core/explorationSettings.ts";
 import { Handle, NodeToolbar, Position } from "@xyflow/react";
-import { Check, Copy, MoreHorizontal, Trash2 } from "lucide-react";
+import {
+  Blend,
+  Box,
+  Check,
+  Copy,
+  Dna,
+  Download,
+  Image,
+  Images,
+  LayoutGrid,
+  Maximize2,
+  MoreHorizontal,
+  Palette,
+  PanelsTopLeft,
+  Sparkles,
+  SquarePen,
+  Trash2,
+  Type,
+  type LucideIcon,
+} from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { GENE_KINDS, inputs, NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "@/components/ui/dialog.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const NODE_KIND_ICON: Record<CanvasNode["kind"], LucideIcon> = {
+  asset: Image,
+  brief: Type,
+  style: Images,
+  model3d: Box,
+  generate: Sparkles,
+  palette: Palette,
+  mix: Blend,
+  dna: Dna,
+  edit: SquarePen,
+  series: PanelsTopLeft,
+  layout: LayoutGrid,
+  export: Download,
+};
 
 interface NodeFrameProps {
   node: CanvasNode;
@@ -32,6 +73,7 @@ interface NodeFrameProps {
   disableEditDialog?: boolean;
   /** Optional explicit card width override (e.g. image-adapted reference card width) */
   widthOverride?: number;
+  details?: () => ReactNode;
   children: ReactNode;
 }
 
@@ -48,10 +90,12 @@ export function NodeFrame({
   hideQuickExtend = false,
   disableEditDialog = false,
   widthOverride,
+  details,
   children,
 }: NodeFrameProps) {
-  const source = useCanvasStore((s) => node.sourceRef
-    ? sourceStatus(node, selectNodes(s.nodes).byId.get(node.sourceRef.nodeId)) : "");
+  const source = useCanvasStore((s) =>
+    node.sourceRef ? sourceStatus(node, selectNodes(s.nodes).byId.get(node.sourceRef.nodeId)) : "",
+  );
   const openEditor = useCanvasStore((s) => s.openEditor);
   const toggleGene = useCanvasStore((s) => s.toggleGene);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
@@ -61,7 +105,10 @@ export function NodeFrame({
   const edgeAwakened = useCanvasStore(
     (s) => s.hoveredEdge?.from === node.id || s.hoveredEdge?.to === node.id,
   );
+  const hasIncomingEdge = useCanvasStore((s) => selectEdges(s.edges).incoming.has(node.id));
+  const hasOutgoingEdge = useCanvasStore((s) => selectEdges(s.edges).outgoing.has(node.id));
 
+  const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState(false);
   const showToolbar = selectedCount === 1 ? selected : selectedCount === 0 && hovered;
   const [toolbarMounted, setToolbarMounted] = useState(showToolbar);
@@ -103,6 +150,7 @@ export function NodeFrame({
   }, []);
 
   const meta = NODE_META[node.kind];
+  const KindIcon = NODE_KIND_ICON[node.kind] || Sparkles;
   const isGene = GENE_KINDS.has(node.kind);
   const hasInput = inputs[node.kind].length > 0 || (node.kind === "asset" && Boolean(node.image));
   const hasOutput = node.kind !== "export";
@@ -139,19 +187,22 @@ export function NodeFrame({
       onMouseLeave={handleLeave}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (disableEditDialog) return;
-        if ((e.target as HTMLElement).closest("input, textarea, button, [contenteditable='true']")) {
+        if (disableEditDialog && !details) return;
+        if (
+          (e.target as HTMLElement).closest("input, textarea, button, [contenteditable='true']")
+        ) {
           return;
         }
-        openEditor(node.id);
+        if (details) setExpanded(true);
+        else openEditor(node.id);
       }}
       style={{
         width:
           widthOverride ??
           (node.kind === "brief"
-            ? Math.max(node.width, 380)
+            ? Math.max(node.width, 320)
             : node.kind === "palette"
-              ? Math.max(node.width, 428)
+              ? Math.max(node.width, 320)
               : node.kind === "asset"
                 ? computeAssetCardWidth(node.analyzedSize, node.width)
                 : node.width),
@@ -161,7 +212,12 @@ export function NodeFrame({
       }`}
     >
       {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with spring enter & exit */}
-      <NodeToolbar isVisible={toolbarMounted} position={Position.Top} offset={12} style={{ zIndex: 40 }}>
+      <NodeToolbar
+        isVisible={toolbarMounted}
+        position={Position.Top}
+        offset={12}
+        style={{ zIndex: 40 }}
+      >
         <AnimatePresence onExitComplete={() => setToolbarMounted(false)}>
           {showToolbar && (
             <m.div
@@ -174,98 +230,142 @@ export function NodeFrame({
               exit={{ opacity: 0, y: 4, scale: 0.95 }}
               transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.65 }}
             >
-          {customToolbar ? (
-            customToolbar
-          ) : (
-            <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-medium text-ink shadow-xl">
-              {toolbarActions}
+              {customToolbar ? (
+                customToolbar
+              ) : (
+                <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-[12px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink shadow-[0_7px_22px_-3px_rgba(0,0,0,0.45)]">
+                  {toolbarActions}
 
-              {isGene && (
-                <button
-                  type="button"
-                  onClick={() => toggleGene(node.id)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
-                    node.disabled
-                      ? "text-muted hover:bg-white/[0.08] hover:text-ink"
-                      : "text-ink hover:bg-white/[0.08]"
-                  }`}
-                >
-                  <Check className={`h-3.5 w-3.5 ${node.disabled ? "text-muted" : "text-emerald-400"}`} />
-                  {node.disabled ? "已暂停" : "参与探索"}
-                </button>
+                  {isGene && (
+                    <button
+                      type="button"
+                      onClick={() => toggleGene(node.id)}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 transition ${
+                        node.disabled
+                          ? "text-muted hover:bg-white/[0.08] hover:text-ink"
+                          : "text-ink hover:bg-white/[0.08]"
+                      }`}
+                    >
+                      <Check
+                        className={`h-3.5 w-3.5 ${node.disabled ? "text-muted" : "text-emerald-400"}`}
+                      />
+                      {node.disabled ? "已暂停" : "已启用"}
+                    </button>
+                  )}
+
+                  {(toolbarActions || isGene) && <span className="mx-1 h-4 w-px bg-white/15" />}
+
+                  {!disableEditDialog && !details && node.kind !== "export" && !node.branchBase && (
+                    <button
+                      type="button"
+                      onClick={() => openEditor(node.id)}
+                      aria-label={`编辑「${meta.label}」节点`}
+                      className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                    >
+                      编辑
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => duplicateNode(node.id)}
+                    title="复制节点"
+                    aria-label="复制节点"
+                    className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={deleteSelected}
+                    title="删除节点 (Delete / Backspace)"
+                    aria-label="删除节点"
+                    className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
               )}
-
-              {(toolbarActions || isGene) && <span className="mx-1 h-3.5 w-px bg-white/15" />}
-
-              {!disableEditDialog && node.kind !== "export" && !node.branchBase && <button
-                type="button"
-                onClick={() => openEditor(node.id)}
-                aria-label={`编辑「${meta.label}」节点`}
-                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-              >
-                编辑
-              </button>}
-
-              <button
-                type="button"
-                onClick={() => duplicateNode(node.id)}
-                title="复制节点"
-                aria-label="复制节点"
-                className="grid h-7 w-7 place-items-center rounded-full text-muted transition hover:bg-white/[0.08] hover:text-ink"
-              >
-                <Copy className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={deleteSelected}
-                title="删除节点 (Delete / Backspace)"
-                aria-label="删除节点"
-                className="grid h-7 w-7 place-items-center rounded-full text-muted transition hover:bg-rose-500/15 hover:text-rose-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
             </m.div>
           )}
         </AnimatePresence>
       </NodeToolbar>
 
-      {/* STATE 1 (Default): Minimal Floating Label above card */}
-      <div className="mb-1.5 flex cursor-grab items-center justify-between px-1 active:cursor-grabbing">
+      {/* STATE 1 (Default): Compact Figma Floating Node Header */}
+      <div className="mb-2 flex h-5 cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              node.status === "running" ? "animate-pulse" : ""
+          <KindIcon
+            className={`h-3.5 w-3.5 shrink-0 transition-colors ${
+              node.status === "running"
+                ? "animate-pulse text-ink"
+                : selected
+                  ? "text-ink"
+                  : "text-ink-2"
             }`}
-            style={{ background: meta.color }}
           />
           <span
-            className={`truncate text-[11.5px] font-medium tracking-[-0.01em] transition-colors ${
-              selected ? "text-ink" : "text-muted group-hover:text-ink-2"
+            className={`truncate text-[12.5px] font-medium leading-[18px] transition-colors ${
+              selected ? "text-ink" : "text-ink-2 group-hover:text-ink"
             }`}
           >
             {meta.label}
-            {subtitle ? ` · ${subtitle}` : ""}
           </span>
           {node.status === "running" && (
             <span className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent-bright">
-              推演中…
+              生成中…
             </span>
           )}
           {source && <span className="shrink-0 text-[11px] text-ink-2">{source}</span>}
-          {node.stale && node.status !== "running" && node.status !== "error" && (
-            <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-              待更新
-            </span>
-          )}
         </div>
 
-        {/* STATE 2 (Hover): subtle ... menu button or custom headerRight */}
-        <div className="flex shrink-0 items-center gap-1">
-          {headerRight}
-          {!disableEditDialog && (
+        {/* Right-aligned 12px muted annotation (or custom headerRight) */}
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+          {node.stale && node.status !== "running" && node.status !== "error" ? (
+            <span className="shrink-0 text-[12px] font-medium text-[#ffc478]">待更新</span>
+          ) : headerRight ? (
+            headerRight
+          ) : subtitle ? (
+            <span className="max-w-[180px] truncate text-[12px] font-medium leading-[18px] text-muted">
+              {subtitle}
+            </span>
+          ) : null}
+          {details && (
+            <button
+              type="button"
+              aria-label={`展开${meta.label}设置`}
+              title="放大设置"
+              className="nodrag nopan grid size-6 shrink-0 place-items-center rounded-lg text-muted hover:bg-fill-hover hover:text-ink"
+              onClick={(event) => {
+                event.stopPropagation();
+                selectNode(node.id);
+                setExpanded(true);
+              }}
+            >
+              <Maximize2 size={14} />
+            </button>
+          )}
+          {details && expanded && (
+            <Dialog open onOpenChange={setExpanded}>
+              <DialogContent
+                size="xl"
+                className="nodrag nopan nowheel overflow-y-auto p-7"
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
+                  <KindIcon size={20} />
+                  {meta.label}设置
+                </DialogTitle>
+                <div className="py-6 text-sm">{details()}</div>
+                <div className="flex items-center justify-between gap-4 border-t border-line pt-5">
+                  <DialogDescription>修改会同步到当前节点，可在画布上撤销。</DialogDescription>
+                  <DialogClose className="studio-action studio-primary">返回画布</DialogClose>
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
+          {!disableEditDialog && !details && (
             <button
               type="button"
               onClick={(e) => {
@@ -283,36 +383,40 @@ export function NodeFrame({
 
       {/* Content-First Minimal Card Body */}
       <div className="relative">
-        {/* Left Target Handle (drag-to-connect input socket) */}
+        {/* Left Target Handle (visible when connected, selected, hovered, or edge-awakened) */}
         {hasInput && (
           <Handle
             type="target"
             position={Position.Left}
             className={`altera-handle !-left-1.5 ${
-              selected || edgeAwakened ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              hasIncomingEdge || selected || edgeAwakened
+                ? "opacity-100"
+                : "opacity-0 group-hover:opacity-100"
             }`}
           />
         )}
 
         <div
-          className={`altera-node-card relative overflow-hidden rounded-2xl border bg-surface ${
+          className={`altera-node-card relative overflow-hidden rounded-[16px] border bg-surface transition-colors ${
             selected
-              ? "altera-node-selected border-accent-bright"
+              ? "altera-node-selected border-[1.5px] border-ink"
               : edgeAwakened
-                ? "border-accent-bright/60"
+                ? "border-ink/60"
                 : "border-line group-hover:border-line-strong"
           } ${node.status === "running" ? "altera-node-running" : ""}`}
         >
           {children}
         </div>
 
-        {/* Right Source Handle (drag-to-connect output socket) */}
+        {/* Right Source Handle (visible when connected, selected, hovered, or edge-awakened) */}
         {hasOutput && (
           <Handle
             type="source"
             position={Position.Right}
             className={`altera-handle !-right-1.5 ${
-              selected || edgeAwakened ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              hasOutgoingEdge || selected || edgeAwakened
+                ? "opacity-100"
+                : "opacity-0 group-hover:opacity-100"
             }`}
           />
         )}
@@ -320,7 +424,7 @@ export function NodeFrame({
         {/* STATE 2 & 3 (Hover/Selected): Interactive magnetic quick-extend (+) button beside right socket */}
         {!hideQuickExtend && (
           <QuickExtendButton
-            visible={selected || edgeAwakened}
+            visible={selected || hovered || edgeAwakened}
             awakened={edgeAwakened}
             title={quickExtendTitle}
             onClick={() => {

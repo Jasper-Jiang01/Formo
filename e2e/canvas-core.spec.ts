@@ -5,7 +5,7 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    await page.goto("/");
+    await page.goto("/#/workspace");
     const createBtn = page.getByRole("button", { name: "新建项目" }).first();
     await expect(createBtn).toBeVisible({ timeout: 15_000 });
     await createBtn.click();
@@ -24,7 +24,7 @@ test.describe("Altera Studio Core Canvas Flows", () => {
       { width: 1440, height: 900 },
     ]) {
       await page.setViewportSize(vp);
-      await page.goto("/");
+      await page.goto("/#/workspace");
       await page.getByRole("button", { name: "新建项目" }).first().click();
       await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
 
@@ -60,7 +60,8 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
+    await page.goto("/#/workspace");
+    await page.getByRole("button", { name: "首页", exact: true }).click();
 
     // Tab 1: 拆解一张设计 -> 带这组基因进画布
     await expect(page.getByRole("tab", { name: /拆解一张设计/ })).toHaveAttribute(
@@ -75,6 +76,7 @@ test.describe("Altera Studio Core Canvas Flows", () => {
 
     // Return home -> Tab 3: 搭建产品摄影棚 -> 滑杆步进不跳值 -> 开棚拍进画布
     await page.getByRole("button", { name: /工作台/ }).first().click();
+    await page.getByRole("button", { name: "首页", exact: true }).click();
     await page.getByRole("tab", { name: /搭建产品摄影棚/ }).click();
     await page.getByRole("button", { name: /平视正拍/ }).click();
     const slider = page.getByLabel("旋转产品白模机位角度");
@@ -96,12 +98,12 @@ test.describe("Altera Studio Core Canvas Flows", () => {
       await dialog.dismiss();
     });
 
-    await page.goto("/");
+    await page.goto("/#/workspace");
     const createBtn = page.getByRole("button", { name: "新建项目" }).first();
     await expect(createBtn).toBeVisible({ timeout: 15_000 });
 
-    // Create a project and trigger "重置示例" from Topbar — must open Radix ConfirmDialog
-    await createBtn.click();
+    // Open existing example project and trigger "重置示例" from Topbar — must open Radix ConfirmDialog
+    await page.getByRole("main").getByRole("button", { name: "月球漫游", exact: true }).click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole("button", { name: "重置示例" }).click();

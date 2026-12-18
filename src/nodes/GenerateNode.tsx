@@ -1,13 +1,28 @@
+import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import {
   AlertTriangle,
+  ArrowUp,
+  Blend,
   BookmarkPlus,
+  Box,
+  CheckCircle2,
+  Dna,
   Eye,
   GitMerge,
   Grid2x2,
+  Image,
+  Images,
+  Layers,
+  LayoutGrid,
   Loader2,
+  Palette,
+  RectangleHorizontal,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Square,
+  SquarePen,
+  Type,
   X,
 } from "lucide-react";
 import { lazy, memo, useEffect, useMemo, useState, useTransition } from "react";
@@ -16,8 +31,6 @@ import { CompareButton } from "@/components/chrome/CanvasPanels.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { sameDirection } from "@core/directions.ts";
 import { directionLabel } from "@core/explorationSettings.ts";
-import { compileBriefPacket } from "@core/briefPacket.ts";
-import { buildGeneRecipe } from "@core/references.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -62,6 +75,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const [galleryView, setGalleryView] = useState<"auto" | "compact" | "full">("auto");
   const [onlySelected, setOnlySelected] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [noteDraft, setNoteDraft] = useState(node.note ?? "");
+  const aiEnabled = useCanvasStore((s) => s.aiConfig.enabled);
+  const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
+
+  useEffect(() => {
+    setNoteDraft(node.note ?? "");
+  }, [node.note]);
 
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
@@ -104,11 +124,6 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const upstreamNodes = useCanvasStore(inputs);
   const briefNode = upstreamNodes.find((n) => n.kind === "brief");
   const briefTitle = briefNode?.title;
-  const briefPacket = useMemo(
-    () => compileBriefPacket(briefNode, node, upstreamNodes),
-    [briefNode, node, upstreamNodes],
-  );
-  const geneRecipe = useMemo(() => buildGeneRecipe(upstreamNodes), [upstreamNodes]);
   const editableDirections = useMemo(
     () =>
       directions
@@ -152,41 +167,46 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           : undefined
       : undefined;
 
+  const cardWidth = adaptedWidth ?? Math.max(node.width, EXPLORATION_CARD_WIDTH);
+
   const toolbarActions = (
     <>
       <button
         type="button"
-        disabled={isBusy}
-        onClick={startExplore}
-        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-50"
+        onClick={() => addNodeConnected(node.id, "mix", node.x + cardWidth + 72, node.y)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
       >
-        {isBusy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
-        ) : (
-          <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
-        )}
-        {isRunning ? "探索中…" : starting ? "准备中…" : "重新探索"}
+        <Blend className="h-4 w-4" />
+        混搭
       </button>
 
-      {hasDirections && <span className="mx-0.5 h-3.5 w-px bg-white/15" />}
+      <span className="mx-0.5 h-4 w-px bg-white/15" />
 
       {hasDirections && (
         <button
           type="button"
-          onClick={() => switchPanel(() => {
-            setFocusedIdx(null);
-            setConfigOpen((v) => !v);
-          })}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
-            configOpen
-              ? "bg-white/12 font-medium text-ink"
-              : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-          }`}
+          onClick={() => adoptToEdit(node.id)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
         >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          调整探索
+          <SquarePen className="h-4 w-4" />
+          编辑副本
         </button>
       )}
+
+      <button
+        type="button"
+        disabled={isBusy}
+        onClick={startExplore}
+        title="重新探索"
+        aria-label="重新探索"
+        className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink disabled:opacity-50"
+      >
+        {isBusy ? (
+          <Loader2 className="h-4 w-4 animate-spin text-ink" />
+        ) : (
+          <RefreshCw className="h-4 w-4" />
+        )}
+      </button>
 
       <button
         type="button"
@@ -204,27 +224,29 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   }
                 : {}),
             },
-            nextView === "matrix" ? "已切换为「变量矩阵」视图（本机预览零付费）" : "已切回普通探索视图",
+            nextView === "matrix" ? "已切换为「变量矩阵」视图" : "已切回普通探索视图",
           );
         }}
-        className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
+        title={node.exploreView === "matrix" ? "切回普通视图" : "变量矩阵"}
+        aria-label="变量矩阵"
+        className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
           node.exploreView === "matrix"
-            ? "bg-jade/18 font-medium text-jade"
+            ? "bg-jade/18 text-jade"
             : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
         }`}
       >
-        <Grid2x2 className="h-3.5 w-3.5" />
-        {node.exploreView === "matrix" ? "变量矩阵" : "矩阵"}
+        <Grid2x2 className="h-4 w-4" />
       </button>
 
       {hasDirections && (
         <button
           type="button"
           onClick={() => saveCurrentAsTechnique(node.id)}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+          title="存为技法卡"
+          aria-label="存为技法卡"
+          className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
         >
-          <BookmarkPlus className="h-3.5 w-3.5" />
-          存为技法卡
+          <BookmarkPlus className="h-4 w-4" />
         </button>
       )}
     </>
@@ -234,14 +256,10 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={
-        briefPacket.rawDirective
-          ? `${briefPacket.intentSummary} · ${count} 方向`
-          : `${currentDimLabel} · ${count} 个方向`
-      }
+      subtitle={`${node.mode === "poster" ? "版式海报" : "纯视觉"}  /  ${count} 个方向`}
       toolbarActions={toolbarActions}
       disableEditDialog
-      widthOverride={adaptedWidth}
+      widthOverride={cardWidth}
       onQuickExtend={() => adoptToEdit(node.id)}
       quickExtendTitle="采用方向进入局部编辑"
     >
@@ -405,159 +423,130 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           <DirectionDetail node={node} focusedDir={focusedDir} focusedIdx={focusedIdx}
             grayscale={grayscale} setFocusedIdx={setFocusedIdx} />
         ) : (
-          /* STATE C: Multi-Direction Comparison Grid (04.05.05) */
-          <div className="p-3.5 text-xs">
-            {/* Compact Top Summary & Controls */}
-            <div className="nodrag nopan mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                  <Sparkles className="h-3.5 w-3.5 text-ink" />
-                  本次方向
-                </span>
-                <span className="truncate text-[11.5px] text-muted">
-                  {briefTitle || node.note?.slice(0, 12) || "当前探索"} / {directions.length} 个方向
-                </span>
-                <button
-                  type="button"
-                  onClick={() => switchPanel(() => setConfigOpen(true))}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-well px-2 text-[11px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  调整探索
-                </button>
+          /* STATE C: Multi-Direction Comparison Grid (Figma 209:13054) */
+          <div className="text-xs">
+            {/* Row 1: Upstream Inputs Attribution Bar (WYSIWYG) */}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="nodrag nopan flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2.5"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="text-[13px] text-muted">输入</span>
+                {upstreamNodes.length > 0 ? (
+                  upstreamNodes.map((up) => {
+                    const UpIcon =
+                      up.kind === "brief"
+                        ? Type
+                        : up.kind === "asset"
+                          ? Image
+                          : up.kind === "style"
+                            ? Images
+                            : up.kind === "palette"
+                              ? Palette
+                              : up.kind === "dna"
+                                ? Dna
+                                : up.kind === "model3d"
+                                  ? Box
+                                  : Sparkles;
+                    const styleMemberCount =
+                      up.kind === "style"
+                        ? up.images?.length ||
+                          upstreamNodes.filter((u) => u.kind === "asset" && u.groupId === up.id).length
+                        : 0;
+                    const upLabel =
+                      up.kind === "brief"
+                        ? up.title || up.text?.slice(0, 8) || "需求"
+                        : up.kind === "style"
+                          ? `${up.name || "情绪板"} · ${styleMemberCount}`
+                          : up.name?.replace(/\.[^.]+$/, "") || up.kind;
+                    return (
+                      <button
+                        key={up.id}
+                        type="button"
+                        onClick={() => selectNode(up.id)}
+                        className="inline-flex h-[28px] max-w-[140px] items-center gap-1.5 rounded-[10px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                      >
+                        <UpIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+                        <span className="truncate">{upLabel}</span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <span className="text-[12px] text-muted">
+                    {briefTitle || "直接探索"}
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {canCrossMix && (
+              <div className="flex shrink-0 items-center gap-2">
+                {selected && (
+                  <div className="flex items-center gap-1">
+                    {canCrossMix && (
+                      <button
+                        type="button"
+                        onClick={toggleMixBar}
+                        aria-pressed={showMixBar}
+                        className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-medium transition ${
+                          showMixBar
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-line bg-surface-2 text-ink-2 hover:text-ink"
+                        }`}
+                      >
+                        <GitMerge className="h-3 w-3" />
+                        混搭
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMultiSelectMode((v) => !v);
+                        if (multiSelectMode) clearSubSelection();
+                      }}
+                      aria-pressed={multiSelectMode}
+                      className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] transition ${
+                        multiSelectMode
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-line bg-surface-2 text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      多选
+                    </button>
+                    <CompareButton items={directions} />
+                    <button
+                      type="button"
+                      onClick={() => setGrayscale((v) => !v)}
+                      className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] transition ${
+                        grayscale
+                          ? "border-primary bg-primary font-medium text-primary-foreground"
+                          : "border-line bg-surface-2 text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      <Eye className="h-3 w-3" />
+                      去色
+                    </button>
+                  </div>
+                )}
+
+                {node.stale && node.status !== "error" ? (
                   <button
                     type="button"
-                    onClick={toggleMixBar}
-                    aria-pressed={showMixBar}
-                    className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] font-medium transition ${
-                      showMixBar
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-line bg-surface-2 text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
+                    onClick={() => void runExplore(node.id)}
+                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[#ffc478] hover:underline"
                   >
-                    <GitMerge className="h-3 w-3" />
-                    跨稿混搭
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    待更新 · 重跑
                   </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    已完成
+                  </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMultiSelectMode((v) => !v);
-                    if (multiSelectMode) clearSubSelection();
-                  }}
-                  aria-pressed={multiSelectMode}
-                  className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] transition ${
-                    multiSelectMode
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-line bg-well text-muted hover:text-ink"
-                  }`}
-                >
-                  多选方向
-                </button>
-                <CompareButton items={directions} />
-                <button
-                  type="button"
-                  onClick={() => setGrayscale((v) => !v)}
-                  className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[10.5px] transition ${
-                    grayscale
-                      ? "border-primary bg-primary font-medium text-primary-foreground"
-                      : "border-line bg-well text-muted hover:text-ink"
-                  }`}
-                >
-                  <Eye className="h-3 w-3" />
-                  去色比较
-                </button>
               </div>
             </div>
 
-            {/* Upstream Gene Recipe Strip (Strict WYSIWYG attribution) */}
-            {geneRecipe.length > 0 && (
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                className="nodrag nopan mb-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-well/55 px-2.5 py-1.5"
-              >
-                <span className="text-[10.5px] font-medium text-muted">基因配方</span>
-                {geneRecipe.map((slot) => (
-                  <button
-                    key={`${slot.dim}-${slot.sourceNodeId ?? slot.sourceName}`}
-                    type="button"
-                    onClick={() => {
-                      if (slot.sourceNodeId !== undefined) selectNode(slot.sourceNodeId);
-                    }}
-                    title={
-                      slot.conflictCount > 1
-                        ? `有 ${slot.conflictCount} 张上游参考同时启用了「${slot.label}」，当前优先取「${slot.sourceName}」；点击上游卡片可调整维度开关`
-                        : `「${slot.label}」来自「${slot.sourceName}」，点击定位该上游节点`
-                    }
-                    className={`inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] transition ${
-                      slot.conflictCount > 1
-                        ? "border-line-strong bg-surface-2 text-ink hover:border-primary/70"
-                        : slot.dim === "subject"
-                          ? "border-white/25 bg-white/12 text-ink hover:border-white/40"
-                          : "border-line bg-surface/90 text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
-                  >
-                    <span className="font-medium text-ink">{slot.label}</span>
-                    <span className="text-muted">←</span>
-                    <span className="max-w-[84px] truncate">{slot.sourceName}</span>
-                    {slot.colors && slot.colors.length > 0 && (
-                      <span className="ml-0.5 inline-flex items-center -space-x-0.5">
-                        {slot.colors.slice(0, 3).map((hex, i) => (
-                          <span
-                            key={`${hex}-${i}`}
-                            className="h-2.5 w-2.5 rounded-full border border-black/40"
-                            style={{ background: hex }}
-                          />
-                        ))}
-                      </span>
-                    )}
-                    {slot.conflictCount > 1 && (
-                      <span className="rounded bg-primary px-1 text-[9.5px] font-medium text-primary-foreground">
-                        等{slot.conflictCount}张
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {node.lastRunMeta?.engine === "local" && !node.branchBase && (
-              <div className="nodrag nopan mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-line bg-well/55 px-3 py-1.5 text-[11px] text-ink-2">
-                <span>
-                  {directions.some((d) => d.artwork.mode === "visual")
-                    ? "本机滤镜预览 · 未调用云端生图模型，仅调整色调与质感"
-                    : "本机版式与配色预览 · 未生成新插画/照片，可上传主图或切换云端生图"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="shrink-0 font-medium text-accent-bright underline-offset-2 hover:underline"
-                >
-                  切换云端模型
-                </button>
-              </div>
-            )}
-
-            {node.stale && node.status !== "error" && (
-              <div className="nodrag nopan mb-2.5 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
-                <span className="inline-flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  输入或设置已变化，当前展示上一轮结果
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void runExplore(node.id)}
-                  className="font-medium underline underline-offset-2 hover:text-white"
-                >
-                  按新输入重跑
-                </button>
-              </div>
-            )}
+            <div className="px-3.5 pb-3">
 
             {isManyDirections && (
               <div className="nodrag nopan mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line/80 bg-well/70 px-2.5 py-1.5 text-[11px]">
@@ -786,6 +775,97 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             )}
 
             <VersionList node={node} />
+            </div>
+
+            {/* Row 3: Figma Inline Prompt + Settings Footer (209:13129 - 209:13161) */}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="nodrag nopan border-t border-line px-4 pt-3 pb-3.5"
+            >
+              <input
+                type="text"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onBlur={() => {
+                  if (noteDraft !== (node.note ?? "")) updateNode(node.id, { note: noteDraft });
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (noteDraft !== (node.note ?? "")) updateNode(node.id, { note: noteDraft });
+                    startExplore();
+                  }
+                }}
+                placeholder="输入补充探索要求（如「保留月亮与山脊，尝试三种不同的海报版式」）…"
+                className="w-full bg-transparent text-[13px] leading-[21px] text-ink placeholder:text-muted/65 focus:outline-none"
+              />
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => switchPanel(() => setConfigOpen(true))}
+                    className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5 text-ink-2" />
+                    {currentDimLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchPanel(() => setConfigOpen(true))}
+                    className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                  >
+                    <RectangleHorizontal className="h-3.5 w-3.5 text-ink-2" />
+                    {node.ratio || "自适应"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchPanel(() => setConfigOpen(true))}
+                    className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                  >
+                    <Layers className="h-3.5 w-3.5 text-ink-2" />
+                    {count} 个方向
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchPanel(() => setConfigOpen(true))}
+                    title="更多探索设置"
+                    aria-label="更多探索设置"
+                    className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+                  >
+                    <SlidersHorizontal className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="text-[12.5px] text-ink-2 transition hover:text-ink"
+                  >
+                    {aiEnabled ? `预计 ${count} 积分` : "本机预览 · 切换云端"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (noteDraft !== (node.note ?? "")) updateNode(node.id, { note: noteDraft });
+                      startExplore();
+                    }}
+                    className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    )}
+                    {isBusy ? "探索中…" : "再次探索"}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </DeferredPanel>

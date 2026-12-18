@@ -5,7 +5,10 @@ import type { DraftProps } from "./draftProps.ts";
 
 interface ImageDraftProps extends DraftProps {
   reading: boolean;
-  handleImageUpload: (event: ChangeEvent<HTMLInputElement>, target: "asset" | "style") => Promise<void>;
+  handleImageUpload: (
+    event: ChangeEvent<HTMLInputElement>,
+    target: "asset" | "style",
+  ) => Promise<void>;
 }
 
 const ROLES = ["只作参考", "作为主图", "Logo", "已有原稿"];
@@ -21,10 +24,16 @@ export function AssetFields({ draft, setDraft, reading, handleImageUpload }: Ima
           className="h-44 w-full rounded-xl border border-line bg-well object-contain"
         />
       )}
-      <div className="flex items-center gap-3">
+      <div
+        className={
+          draft.image
+            ? "flex items-center gap-3"
+            : "flex min-h-48 flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-line-strong bg-well"
+        }
+      >
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 py-2 text-xs font-semibold text-ink-2 transition hover:border-line-strong hover:text-ink">
           <Upload className="h-3.5 w-3.5" />
-          上传 / 替换图片
+          {draft.image ? "上传 / 替换图片" : "上传参考图"}
           <input
             type="file"
             accept="image/*"
@@ -36,9 +45,7 @@ export function AssetFields({ draft, setDraft, reading, handleImageUpload }: Ima
         <span className="text-xs text-muted">自动提取 5 色阶 OKLab 色彩基因</span>
       </div>
       <div>
-        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-          参考图名称
-        </label>
+        <label className="mb-1.5 block text-xs font-semibold text-ink-2">参考图名称</label>
         <input
           value={draft.name || ""}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -73,9 +80,7 @@ export function BoardFields({ draft, setDraft, reading, handleImageUpload }: Ima
   return (
     <>
       <div>
-        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-          情绪板名称
-        </label>
+        <label className="mb-1.5 block text-xs font-semibold text-ink-2">情绪板名称</label>
         <input
           value={draft.name || ""}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -95,17 +100,13 @@ export function BoardFields({ draft, setDraft, reading, handleImageUpload }: Ima
             onChange={(e) => void handleImageUpload(e, "style")}
           />
         </label>
-        <span className="text-xs text-muted">
-          当前 {(draft.images || []).length} / 4 张
-        </span>
+        <span className="text-xs text-muted">当前 {(draft.images || []).length} / 4 张</span>
       </div>
       <fieldset disabled={reading}>
         <BoardImages node={draft} update={(patch) => setDraft({ ...draft, ...patch })} compact />
       </fieldset>
       <div>
-        <label className="mb-1.5 block text-xs font-semibold text-ink-2">
-          氛围与材质标签
-        </label>
+        <label className="mb-1.5 block text-xs font-semibold text-ink-2">氛围与材质标签</label>
         <div className="flex flex-wrap gap-1.5">
           {(draft.tags || []).map((t) => (
             <span

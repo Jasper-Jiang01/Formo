@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1122 1402" preserveAspectRatio="none">
+  <defs>
+    <filter id="soft"><feGaussianBlur stdDeviation="2.4"/></filter>
+  </defs>
+  <path stroke="black" stroke-width="14" stroke-linejoin="round" filter="url(#soft)" d="M 41 938 L 104 938 C 176 844 255 795 365 795 L 581 795 L 581 1050 C 560 1120 465 1194 332 1208 L 42 1222 Z"/>
+</svg>

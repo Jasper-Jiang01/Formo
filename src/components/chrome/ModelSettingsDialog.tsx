@@ -1,8 +1,5 @@
-import { modeNames, needsCloudAuth, type ServiceMode } from "@core/platform.ts";
-import { ServicePreferences } from "./ServicePreferences.tsx";
-import { Cpu, Laptop, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useCanvasStore } from "@/store/canvasStore.ts";
+import { Check, Coins } from "lucide-react";
+import { useState } from "react";
 import {
   Button,
   Dialog,
@@ -12,96 +9,49 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  SegmentedControl,
-  type SegmentedOption,
 } from "@/components/ui/index.ts";
-
-type VisibleMode = Extract<ServiceMode, "smart" | "local">;
-
-const MODE_OPTIONS: SegmentedOption<VisibleMode>[] = [
-  { value: "smart", label: modeNames.smart, icon: <Sparkles className="h-3.5 w-3.5" /> },
-  { value: "local", label: modeNames.local, icon: <Laptop className="h-3.5 w-3.5" /> },
-];
+import { useCanvasStore } from "@/store/canvasStore.ts";
+import { ServicePreferences } from "./ServicePreferences.tsx";
 
 export function ModelSettingsDialog() {
   const settingsOpen = useCanvasStore((s) => s.settingsOpen);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const setService = useCanvasStore((s) => s.setService);
-  const service = useCanvasStore((s) => s.service);
-  const serviceMode = useCanvasStore((s) => s.serviceMode);
   const preference = useCanvasStore((s) => s.quality);
-  const [mode, setMode] = useState<VisibleMode>(
-    serviceMode === "local" ? "local" : "smart",
-  );
-  const [quality, setQuality] = useState(preference);
-
-  useEffect(() => {
-    if (settingsOpen) {
-      setMode(serviceMode === "local" ? "local" : "smart");
-      setQuality(preference);
-    }
-  }, [settingsOpen, serviceMode, preference]);
+  const allowed = useCanvasStore((s) => s.service?.tier?.allowedQualities);
+  const [draft, setDraft] = useState(preference);
+  const quality = allowed && !allowed.includes(draft) ? (allowed[0] ?? draft) : draft;
 
   const handleSave = () => {
-    setService(mode, quality);
+    setService("smart", quality);
     setSettingsOpen(false);
   };
 
-  const hasCloudRoutes = Object.keys(service?.catalog[quality] ?? {}).length > 0;
-  const authBlocked = mode === "smart" && needsCloudAuth(service);
-  const statusPill =
-    mode === "local"
-      ? { dot: "bg-ink-2/60", text: "本机离线", tone: "text-ink-2 border-line bg-well/80" }
-      : authBlocked
-        ? { dot: "bg-amber-400", text: "待登录", tone: "text-amber-200 border-amber-500/30 bg-amber-500/10" }
-        : hasCloudRoutes
-          ? { dot: "bg-jade shadow-[0_0_8px_rgba(31,216,164,0.55)]", text: "云端已就绪", tone: "text-jade border-jade/25 bg-jade/[0.08]" }
-          : { dot: "bg-muted", text: "连接中", tone: "text-muted border-line bg-well/80" };
-
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <DialogContent size="md" className="overflow-hidden">
-        <DialogHeader className="pb-3.5">
-          <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.1] bg-gradient-to-b from-white/[0.08] to-white/[0.02] text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-            <Cpu className="h-[17px] w-[17px]" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2.5">
-              <DialogTitle className="tracking-tight">生成设置</DialogTitle>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusPill.tone}`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${statusPill.dot}`} />
-                {statusPill.text}
-              </span>
-            </div>
-            <DialogDescription className="mt-0.5 text-[12px]">
-              {mode === "local"
-                ? "所有计算均在本机浏览器完成，不上传图片、不消耗云端积分。"
-                : "按任务与档位自动调度最优模型，无需手动管理密钥。"}
-            </DialogDescription>
-          </div>
+      <DialogContent
+        size="lg"
+        overlayClassName="bg-canvas/75"
+        className="sm:min-h-[min(620px,calc(100dvh-24px))] max-h-[calc(100dvh-24px)] w-[min(94vw,760px)] bg-surface! p-0 max-sm:rounded-[18px] sm:[&>button]:top-[19px] sm:[&>button]:right-[25px]"
+      >
+        <DialogHeader className="mb-0 h-[68px] items-center px-4 pb-0 sm:h-[78px] sm:px-[25px]">
+          <Coins size={20} />
+          <DialogTitle>积分与生成设置</DialogTitle>
+          <DialogDescription className="sr-only">
+            查看积分余额、充值积分并选择生成画质档位，平台自动匹配最优生成效果。
+          </DialogDescription>
         </DialogHeader>
 
-        <SegmentedControl
-          ariaLabel="服务模式"
-          className="mb-4 shrink-0"
-          value={mode}
-          onValueChange={setMode}
-          options={MODE_OPTIONS}
-        />
-
-        <div className="min-h-0 overflow-y-auto overscroll-contain pr-0.5">
-          <ServicePreferences mode={mode} quality={quality} onChange={setQuality} />
+        <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain p-4 sm:px-[27px] sm:pt-4">
+          <ServicePreferences mode="smart" quality={quality} onChange={setDraft} />
         </div>
 
-        <DialogFooter className="mt-4 pt-3.5">
+        <DialogFooter className="mt-0 flex-wrap gap-2 border-0 px-4 max-[370px]:px-3 max-[370px]:gap-1 max-[370px]:[&>button]:px-2 max-[370px]:[&>button]:text-xs max-[370px]:[&>button>svg]:hidden pt-2 pb-4 sm:gap-3 sm:px-[27px] sm:pt-4 sm:pb-[31px] [&>button]:h-[46px] [&>button]:rounded-[10px] [&>button]:text-sm [&>button]:font-medium">
           <DialogClose asChild>
-            <Button variant="secondary" size="md">
-              取消
-            </Button>
+            <Button className="sm:w-[98px]">取消</Button>
           </DialogClose>
-          <Button variant="primary" size="md" onClick={handleSave}>
+          <Button variant="primary" className="max-sm:flex-1 sm:w-[174px]" onClick={handleSave}>
+            <Check size={15} />
             保存设置
           </Button>
         </DialogFooter>

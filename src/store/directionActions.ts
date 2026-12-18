@@ -139,9 +139,10 @@ export function createDirectionActions(context: ActionContext): Actions {
       // For visual / AI-generated directions with an actual image, sample real OKLab colors
       // from the pixels instead of keeping placeholder neutral swatches.
       if (dir.artwork.image && typeof document !== "undefined") {
+        const startProjectId = get().projectId;
         void extractColorsFromImage(dir.artwork.image, 5)
           .then((extracted) => {
-            if (!extracted.colors.length) return;
+            if (!extracted.colors.length || get().projectId !== startProjectId) return;
             set((s) => ({
               nodes: s.nodes.map((n) =>
                 n.id === palId && n.kind === "palette"
@@ -150,11 +151,11 @@ export function createDirectionActions(context: ActionContext): Actions {
                       colors: extracted.colors,
                       lockColor: extracted.lockColor,
                     }
-                  : n.id === genNodeId && n.kind === "generate" && n.directions?.[dirIdx]
+                  : n.id === genNodeId && n.kind === "generate" && n.directions?.[dirIdx]?.id === dir.id
                     ? {
                         ...n,
                         directions: n.directions.map((d, idx) =>
-                          idx === dirIdx
+                          idx === dirIdx && d.id === dir.id
                             ? {
                                 ...d,
                                 artwork: {

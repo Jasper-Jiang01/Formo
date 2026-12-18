@@ -191,6 +191,7 @@ export default defineConfig(({ mode }) => {
         input: {
           index: path.resolve(import.meta.dirname, "index.html"),
           share: path.resolve(import.meta.dirname, "share.html"),
+          website: path.resolve(import.meta.dirname, "website.html"),
         },
         output: {
           codeSplitting: {

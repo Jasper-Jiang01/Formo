@@ -228,6 +228,7 @@ export function syncSeriesItems(items: SeriesItem[], patch: SeriesSyncPatch): Se
               fg: nextFg,
               accent: patch.palette.accent,
               colors: [...patch.palette.colors],
+              layerColors: undefined,
             }
           : {}),
       },
@@ -280,6 +281,7 @@ export function syncSeriesFromUpstream(
           fg: ensureContrast(prev.artwork.fg, prev.artwork.bg, 4.5).hex,
           accent: prev.artwork.accent,
           colors: [...prev.artwork.colors],
+          layerColors: prev.artwork.layerColors ? { ...prev.artwork.layerColors } : undefined,
         },
       };
     }

@@ -77,17 +77,18 @@ export function NodeEditDialog() {
   return (
     <Dialog.Root open={Boolean(draft)} onOpenChange={(open) => !open && closeEditor()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <Dialog.Content
-          className={`altera-glass fixed top-1/2 left-1/2 z-50 max-h-[88vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[22px] border border-line p-6 text-ink shadow-[0_24px_64px_rgba(0,0,0,0.65)] focus:outline-none ${
-            isSplitEdit ? "w-[min(860px,94vw)]" : "w-[min(560px,92vw)]"
+          aria-describedby={undefined}
+          className={`altera-glass fixed top-1/2 left-1/2 z-50 max-h-[88vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[24px] border border-line-strong p-6 sm:p-8 text-ink shadow-[0_24px_64px_rgba(0,0,0,0.65)] focus:outline-none ${
+            isSplitEdit ? "w-[min(860px,94vw)]" : "w-[min(600px,92vw)]"
           }`}
         >
           {/* Header */}
           <div className="mb-5 flex items-center justify-between border-b border-line pb-4">
             <div className="flex items-center gap-2.5">
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: meta.color }} />
-              <Dialog.Title className="text-base font-semibold text-ink">
+              <Dialog.Title className="text-lg font-medium text-ink">
                 {isSplitEdit
                   ? `局部编辑 · 当前选中「${LAYER_LABELS[selectedLayer]}」`
                   : `编辑「${meta.label}」节点`}
@@ -96,7 +97,7 @@ export function NodeEditDialog() {
             <Dialog.Close asChild>
               <button
                 aria-label="关闭"
-                className="grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/10 hover:text-white"
+                className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-surface-2 text-ink-2 transition hover:bg-white/10 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -105,14 +106,27 @@ export function NodeEditDialog() {
 
           {/* Body by Node Kind */}
           <div className="space-y-4 text-sm">
-            {draft.kind === "brief" && <BriefFields key={draft.id} draft={draft} setDraft={setDraft} />}
+            {draft.kind === "brief" && (
+              <BriefFields key={draft.id} draft={draft} setDraft={setDraft} />
+            )}
             {draft.kind === "asset" && (
-              <AssetFields draft={draft} setDraft={setDraft} reading={reading} handleImageUpload={handleImageUpload} />
+              <AssetFields
+                draft={draft}
+                setDraft={setDraft}
+                reading={reading}
+                handleImageUpload={handleImageUpload}
+              />
             )}
             {draft.kind === "palette" && <PaletteFields draft={draft} setDraft={setDraft} />}
             {draft.kind === "layout" && <LayoutFields draft={draft} setDraft={setDraft} />}
             {draft.kind === "style" && (
-              <BoardFields key={draft.id} draft={draft} setDraft={setDraft} reading={reading} handleImageUpload={handleImageUpload} />
+              <BoardFields
+                key={draft.id}
+                draft={draft}
+                setDraft={setDraft}
+                reading={reading}
+                handleImageUpload={handleImageUpload}
+              />
             )}
             {draft.kind === "generate" && <GenerateFields draft={draft} setDraft={setDraft} />}
 
@@ -156,7 +170,7 @@ export function NodeEditDialog() {
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  className="rounded-xl border border-line-strong bg-surface-2 px-4 py-2 text-xs font-semibold text-ink-2 transition hover:text-white"
+                  className="rounded-xl border border-line-strong bg-surface-2 px-5 py-3 text-sm font-medium text-ink-2 transition hover:text-white"
                 >
                   取消
                 </button>
@@ -165,7 +179,7 @@ export function NodeEditDialog() {
                 type="button"
                 disabled={reading || sourceChanged}
                 onClick={handleSave}
-                className="rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
+                className="rounded-xl bg-primary px-6 py-3 text-sm font-medium text-primary-foreground transition hover:opacity-90"
               >
                 保存修改
               </button>

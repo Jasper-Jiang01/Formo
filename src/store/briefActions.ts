@@ -371,6 +371,7 @@ export function createBriefActions(context: ActionContext): Actions {
         x: target.x + target.width + 90,
         y: target.y,
         width: 668,
+        mode: "visual",
         source: "待探索",
         status: "idle",
         directions: [],

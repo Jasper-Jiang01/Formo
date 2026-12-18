@@ -31,13 +31,13 @@ export interface NodePluginDefinition {
 export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   asset: {
     kind: "asset",
-    label: "参考",
+    label: "主图",
     color: "#14b8a6",
-    tip: "拖入单图，一键拆解可借鉴的视觉基因",
+    tip: "上传主图素材，支持裁剪、调色、取色与主体保护",
     group: "core",
     inputs: inputs.asset,
     hasExploreContent: (n) => Boolean(n.image),
-    describeUpstream: (n) => (n.image ? `参考:${n.name || "参考图"}` : null),
+    describeUpstream: (n) => (n.image ? `主图:${n.name || "主图"}` : null),
     toPromptContext: (n) => ({
       hasMedia: Boolean(n.image),
       paletteName: n.analyzedPaletteName,

@@ -92,7 +92,13 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
   const inputs = new Map<number, CanvasNode | null>();
   for (const edge of edges) {
     const source = byId.get(edge.from);
-    if (source?.kind !== "generate" && source?.kind !== "asset" && source?.kind !== "mix") continue;
+    if (
+      source?.kind !== "generate" &&
+      source?.kind !== "asset" &&
+      source?.kind !== "model3d" &&
+      source?.kind !== "mix"
+    )
+      continue;
     inputs.set(edge.to, inputs.has(edge.to) ? null : source);
   }
   let changed = false;

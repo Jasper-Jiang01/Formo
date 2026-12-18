@@ -8,6 +8,9 @@ export interface SectionBounds {
   height: number;
 }
 
+// Shared by the card and by starter graphs that position a downstream node.
+export const EXPLORATION_CARD_WIDTH = 752;
+
 export const SECTION_PAD_X = 28;
 export const SECTION_PAD_TOP = 54;
 export const SECTION_PAD_BOTTOM = 28;
@@ -26,7 +29,7 @@ export function estimateNodeSize(node: CanvasNode): { width: number; height: num
     };
   }
   if (node.kind === "generate") {
-    const width = Math.max(node.width || 668, 420);
+    const width = Math.max(node.width || 0, EXPLORATION_CARD_WIDTH);
     const hasDirs = (node.directions?.length ?? 0) > 0;
     return { width, height: hasDirs ? 540 : 420 };
   }

@@ -1,14 +1,14 @@
+import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import {
   ArrowRight,
   Camera,
   Check,
   Layers,
-  LayoutGrid,
   Lock,
   Palette,
-  Plus,
+  Dna,
   RotateCw,
-  Sparkles,
+  PanelsTopLeft,
   Sun,
   Unlock,
   Upload,
@@ -50,11 +50,11 @@ const DECONSTRUCT_SAMPLES: readonly DeconstructSample[] = [
     src: "/moon.png",
     name: "月球漫游主视觉",
     ratio: "3:4",
-    colors: ["#12162E", "#262D59", "#6247EF", "#9CA7DB", "#F5F7FF"],
-    lockColor: "#6247EF",
-    paletteName: "星夜靛蓝",
+    colors: ["#141735", "#303973", "#6567CB", "#ACA1FF", "#E4DFFF"],
+    lockColor: "#ACA1FF",
+    paletteName: "月夜摄影",
     layouts: ["大图沉浸"],
-    moodTags: ["暗调留白", "科技感", "冷调月光"],
+    moodTags: ["中心构图", "冷调逆光", "银盐颗粒"],
     subjectLabel: "月球环形山主体",
   },
   {
@@ -142,20 +142,29 @@ const STUDIO_PRESETS: readonly StudioPreset[] = [
 
 const SERIES_QUICK_TITLES = ["月球漫游", "新品发布会", "独立书展", "夏日音乐节"] as const;
 
+const moonTheme = {
+  id: "moon",
+  label: "月夜",
+  dot: "#b8acff",
+  bg: "#201f3c",
+  fg: "#f7f6ff",
+  accent: "#b8acff",
+  colors: ["#12142c", "#2b2d67", "#7b69ef", "#b8acff", "#f7f6ff"],
+};
+const homeThemes = [moonTheme, ...SERIES_PALETTE_THEMES];
+
 const BASE_SERIES_ARTWORK: ArtworkSpec = {
   mode: "poster",
   layout: "hero",
   ratio: "3:4",
-  bg: "#143125",
-  fg: "#F4F1E8",
-  accent: "#E09F3E",
-  colors: ["#143125", "#2D6A4F", "#E09F3E", "#84C7A5", "#F4F1E8"],
-  visualMotif: "botanical",
-  texture: "linen",
-  image: "/demos/remix-result-hero.jpg",
+  bg: moonTheme.bg,
+  fg: moonTheme.fg,
+  accent: moonTheme.accent,
+  colors: [...moonTheme.colors],
+  image: "/moon.png",
   title: SERIES_QUICK_TITLES[0],
-  sub: "4 月 18 日 10:00 · 杭州良渚艺术中心",
-  badge: "ALTERA LIVE",
+  sub: "12 月 19 日 19:30 · 金山天文台",
+  badge: "FORMO LIVE",
   cta: "立即预约",
   idea: "真实 AI 主视觉 + 一套同步延展四种尺寸",
 };
@@ -176,7 +185,7 @@ const TABS: readonly {
     id: "series",
     title: "生成一整套物料",
     subtitle: "改一次活动名 → 四张不同尺寸同步联动",
-    icon: LayoutGrid,
+    icon: PanelsTopLeft,
   },
   {
     id: "studio",
@@ -194,7 +203,6 @@ export interface HeroPlaygroundProps {
     edges: CanvasEdge[],
     accent?: string,
   ) => Promise<void>;
-  onOpenFocusMode: () => void;
 }
 
 function LayoutSkeletonMini({ skeleton }: { skeleton: string }) {
@@ -232,14 +240,11 @@ function LayoutSkeletonMini({ skeleton }: { skeleton: string }) {
   );
 }
 
-export function HeroPlayground({
-  creating = false,
-  onCreateFromGraph,
-  onOpenFocusMode,
-}: HeroPlaygroundProps) {
+export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlaygroundProps) {
   const [activeTab, setActiveTab] = useState<HeroTabId>("deconstruct");
 
   // --- Tab 1: Deconstruct state ---
+  const [expanded, setExpanded] = useState(false);
   const [sampleIdx, setSampleIdx] = useState(0);
   const [customImage, setCustomImage] = useState<{
     src: string;
@@ -317,7 +322,7 @@ export function HeroPlayground({
 
   const handleSeriesThemeChange = (idx: number) => {
     setSeriesThemeIdx(idx);
-    const theme = SERIES_PALETTE_THEMES[idx];
+    const theme = homeThemes[idx];
     if (!theme) return;
     setSeriesItems((prev) =>
       syncSeriesItems(prev, {
@@ -425,7 +430,7 @@ export function HeroPlayground({
         kind: "generate",
         x: 780,
         y: 120,
-        width: 520,
+        width: EXPLORATION_CARD_WIDTH,
         status: "idle",
         mode: "poster",
         ratio: activeDecomp.layout.ratio === "1:1" ? "1:1" : "3:4",
@@ -446,7 +451,7 @@ export function HeroPlayground({
   const launchSeriesCanvas = async () => {
     trackEvent("demo_interact", { meta: { tab: "series", action: "open_canvas" } });
     const cleanTitle = seriesTitle.trim() || "月球漫游";
-    const theme = SERIES_PALETTE_THEMES[seriesThemeIdx] ?? SERIES_PALETTE_THEMES[0]!;
+    const theme = homeThemes[seriesThemeIdx] ?? moonTheme;
     const primaryArtwork = seriesItems[0]?.artwork ?? BASE_SERIES_ARTWORK;
     const nodes: CanvasNode[] = [
       {
@@ -468,9 +473,9 @@ export function HeroPlayground({
       {
         id: 2,
         kind: "generate",
-        x: 410,
+        x: 452,
         y: 80,
-        width: 360,
+        width: EXPLORATION_CARD_WIDTH,
         status: "ready",
         mode: "poster",
         ratio: "3:4",
@@ -489,7 +494,7 @@ export function HeroPlayground({
       {
         id: 3,
         kind: "series",
-        x: 840,
+        x: 452 + EXPLORATION_CARD_WIDTH + 72,
         y: 60,
         width: 560,
         status: "ready",
@@ -541,7 +546,7 @@ export function HeroPlayground({
         kind: "generate",
         x: 430,
         y: 120,
-        width: 520,
+        width: EXPLORATION_CARD_WIDTH,
         status: "idle",
         mode: "visual",
         ratio: "3:4",
@@ -560,151 +565,143 @@ export function HeroPlayground({
     : activeStudio.image;
 
   return (
-    <section className="mb-8 overflow-hidden rounded-2xl border border-line bg-surface">
-      {/* Top 3-Case Interactive Demo Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-well/55 px-4 py-3 sm:px-6">
-        <div role="tablist" aria-label="核心能力演示" className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={active}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  trackEvent("demo_interact", { meta: { switchTab: tab.id } });
-                }}
-                className={`group flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition ${
-                  active
-                    ? "border-accent/60 bg-fill-selected text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                    : "border-transparent bg-transparent text-ink-2 hover:border-line hover:bg-surface/70 hover:text-ink"
-                }`}
-              >
-                <span
-                  className={`mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border transition ${
-                    active
-                      ? "border-accent/40 bg-accent/18 text-accent-bright"
-                      : "border-line bg-surface-2 text-muted group-hover:text-ink"
-                  }`}
-                >
-                  <Icon size={15} />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[13px] font-semibold leading-tight">{tab.title}</span>
-                  <span className="mt-0.5 block truncate text-[11px] text-muted">
-                    {tab.subtitle}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+    <section className="mb-9 @container">
+      <div role="tablist" aria-label="核心能力演示" className="flex gap-1 sm:gap-3 mb-5">
+        {TABS.map(({ id, title, icon: Icon, subtitle }) => (
+          <button
+            key={id}
+            role="tab"
+            type="button"
+            aria-selected={activeTab === id}
+            title={subtitle}
+            onClick={() => {
+              setActiveTab(id);
+              trackEvent("demo_interact", { meta: { switchTab: id } });
+            }}
+            className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[10px] text-xs text-ink-2 transition hover:bg-fill-hover aria-selected:bg-surface-2 aria-selected:text-ink sm:max-w-[174px] sm:text-sm"
+          >
+            <Icon size={16} className="hidden sm:block" />
+            {title}
+          </button>
+        ))}
       </div>
-
-      {/* Main Split Stage: Left 40% Controls, Right 60% Live Visual Result */}
-      <div className="grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)] lg:items-center">
-        {/* ================= TAB 1: DECONSTRUCT ================= */}
-        {activeTab === "deconstruct" && (
-          <>
-            <div className="space-y-4">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 py-0.5 text-[11px] font-medium text-accent-bright">
-                  <Sparkles className="h-3 w-3" />
-                  本机零等待 · 5 维设计解构
-                </span>
-                <h2 className="mt-2.5 text-[20px] font-semibold leading-snug tracking-tight text-ink">
-                  把喜欢的海报，拆成可复用的设计基因
-                </h2>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">
-                  上传任意参考图，立即分离出锁定色板、排版骨架、主体与光影基因，直接带进画布重组。
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-medium text-muted">选择示例或上传你的海报</span>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-accent/45 bg-accent/12 px-2.5 py-1 text-[11.5px] font-medium text-accent-bright transition hover:bg-accent/20"
-                  >
-                    <Upload size={12} />
-                    {analyzing ? "解析中…" : "上传海报"}
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      void handleUploadPoster(e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {DECONSTRUCT_SAMPLES.map((sample, idx) => {
-                    const selected = !customImage && sampleIdx === idx;
-                    return (
-                      <button
-                        key={sample.id}
-                        type="button"
-                        onClick={() => {
-                          setCustomImage(null);
-                          setSampleIdx(idx);
-                          setUploadError("");
-                          trackEvent("demo_interact", {
-                            meta: { tab: "deconstruct", sample: sample.id },
-                          });
-                        }}
-                        className={`group overflow-hidden rounded-xl border text-left transition ${
-                          selected
-                            ? "border-accent/70 bg-fill-selected ring-1 ring-accent/30"
-                            : "border-line bg-well/60 hover:border-line-strong"
-                        }`}
-                      >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-[#121211]">
-                          <img
-                            src={sample.src}
-                            alt={sample.label}
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                          />
-                        </div>
-                        <span className="block truncate px-2 py-1.5 text-[11px] font-medium text-ink-2 group-hover:text-ink">
-                          {sample.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {uploadError && <p className="text-[11.5px] text-rose-300">{uploadError}</p>}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+      {activeTab === "deconstruct" && (
+        <>
+          <div className="studio-hero">
+            <img alt={activeDecompName} src={activeDecompSrc} className="studio-hero-art" />
+            <div className="relative z-10 flex flex-col items-start">
+              <span className="text-[13px] font-medium text-[#c1b9fa]">01　/　DESIGN DNA</span>
+              <h2 className="mt-5 text-[clamp(22px,2.82cqw,42px)] font-medium tracking-tight">
+                从一张图，读懂它的设计
+              </h2>
+              <p className="mt-4 text-sm text-white/85 @5xl:text-lg">
+                提取配色、构图与光影，带到画布里重新组合。
+              </p>
+              <div className="flex flex-wrap gap-3 pt-9 @4xl:mt-auto">
                 <button
                   type="button"
-                  disabled={creating}
+                  className="studio-action studio-primary"
+                  disabled={creating || analyzing}
                   onClick={() => void launchDeconstructCanvas()}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
                 >
+                  <ArrowRight size={16} />
                   带这组基因进画布
-                  <ArrowRight size={15} />
                 </button>
                 <button
                   type="button"
-                  disabled={creating}
-                  onClick={onOpenFocusMode}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  className="studio-action"
+                  disabled={analyzing}
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  <Plus size={14} />
-                  从我的需求开始
+                  <Upload size={16} />
+                  {analyzing ? "正在拆解…" : "上传图片"}
                 </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleUploadPoster(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
               </div>
             </div>
-
+            <button
+              type="button"
+              className="studio-analysis"
+              aria-expanded={expanded}
+              aria-controls="design-details"
+              title="切换示例或查看配色、排版与光影"
+              onClick={() => setExpanded(!expanded)}
+            >
+              <span className="flex items-center gap-2.5 text-sm">
+                <Dna size={18} className="text-[#c5baff]" />
+                <span className="truncate mr-auto">{activeDecomp.palette.name}</span>
+                <Check size={14} className="text-jade" />
+                <span className="text-xs text-ink-2 whitespace-nowrap">
+                  {expanded ? "收起详情" : "已拆解"}
+                </span>
+              </span>
+              <span className="my-4 flex h-10 overflow-hidden rounded-lg">
+                {activeDecomp.palette.colors.slice(0, 5).map((color, i) => (
+                  <span key={i} className="flex-1" style={{ backgroundColor: color }} />
+                ))}
+              </span>
+              <span className="block truncate text-[13px] text-ink-2">
+                {customImage ? activeDecompName : currentSample.moodTags.join("　·　")}
+              </span>
+            </button>
+          </div>
+          {uploadError && (
+            <p role="alert" className="mt-3 text-sm text-rose-400">
+              {uploadError}
+            </p>
+          )}
+          <div
+            id="design-details"
+            hidden={!expanded}
+            className="mt-4 grid gap-6 rounded-2xl bg-surface p-6 @5xl:grid-cols-[1fr_2fr]"
+          >
+            <div>
+              <h3 className="mb-4 text-sm">切换参考图</h3>
+              <div className="grid grid-cols-3 gap-2">
+                {DECONSTRUCT_SAMPLES.map((sample, idx) => {
+                  const selected = !customImage && sampleIdx === idx;
+                  return (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => {
+                        setCustomImage(null);
+                        setSampleIdx(idx);
+                        setUploadError("");
+                        trackEvent("demo_interact", {
+                          meta: { tab: "deconstruct", sample: sample.id },
+                        });
+                      }}
+                      className={`group overflow-hidden rounded-xl border text-left transition ${
+                        selected
+                          ? "border-accent/70 bg-fill-selected ring-1 ring-accent/30"
+                          : "border-line bg-well/60 hover:border-line-strong"
+                      }`}
+                    >
+                      <div className="aspect-[4/3] w-full overflow-hidden bg-[#121211]">
+                        <img
+                          src={sample.src}
+                          alt={sample.label}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                      <span className="block truncate px-2 py-1.5 text-[11px] font-medium text-ink-2 group-hover:text-ink">
+                        {sample.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             {/* Right Showcase Stage: Source Poster -> 3 Exploded Gene Cards */}
             <div className="rounded-2xl border border-line/80 bg-well/75 p-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-[164px_minmax(0,1fr)] sm:items-center">
@@ -745,9 +742,7 @@ export function HeroPlayground({
                           <div key={hex} className="space-y-1">
                             <div
                               className={`relative h-8 w-full rounded-lg border ${
-                                isLock
-                                  ? "border-white/70 ring-1 ring-accent"
-                                  : "border-white/15"
+                                isLock ? "border-white/70 ring-1 ring-accent" : "border-white/15"
                               }`}
                               style={{ backgroundColor: hex }}
                             >
@@ -780,10 +775,12 @@ export function HeroPlayground({
                         </span>
                       </div>
                       <p className="mt-1 text-[11.5px] text-ink-2">
-                        视觉焦点：{activeDecomp.layout.focalPoint} · {activeDecomp.layout.whitespace}
+                        视觉焦点：{activeDecomp.layout.focalPoint} ·{" "}
+                        {activeDecomp.layout.whitespace}
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-muted">
-                        字体倾向：{activeDecomp.typography.style}（{activeDecomp.typography.hierarchy}）
+                        字体倾向：{activeDecomp.typography.style}（
+                        {activeDecomp.typography.hierarchy}）
                       </p>
                     </div>
                   </div>
@@ -818,305 +815,287 @@ export function HeroPlayground({
                 </div>
               </div>
             </div>
-          </>
-        )}
-
-        {/* ================= TAB 2: SERIES EXTENSION ================= */}
-        {activeTab === "series" && (
-          <>
-            <div className="space-y-4">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 py-0.5 text-[11px] font-medium text-accent-bright">
-                  <LayoutGrid className="h-3 w-3" />
-                  一稿变四稿 · 实时联动 + 单张锁定
-                </span>
-                <h2 className="mt-2.5 text-[20px] font-semibold leading-snug tracking-tight text-ink">
-                  改一次活动名，四张尺寸同步重排
-                </h2>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">
-                  输入任意标题或切换配色，右侧主海报、横幅、方图、手机长图即时同步；点击锁图标可冻结任意单张。
-                </p>
-              </div>
-
-              <div className="space-y-2.5">
-                <label className="block">
-                  <span className="text-[11.5px] font-medium text-muted">修改活动名称（实时生效）</span>
-                  <input
-                    type="text"
-                    value={seriesTitle}
-                    onChange={(e) => handleSeriesTitleChange(e.target.value)}
-                    placeholder="输入你的活动名称…"
-                    maxLength={18}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-line bg-well px-3 text-[13.5px] font-medium text-ink outline-none transition focus:border-accent"
-                  />
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {SERIES_QUICK_TITLES.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => handleSeriesTitleChange(preset)}
-                      className={`rounded-lg border px-2 py-1 text-[11px] transition ${
-                        seriesTitle === preset
-                          ? "border-accent/60 bg-accent/15 text-accent-bright"
-                          : "border-line bg-well/70 text-ink-2 hover:border-line-strong hover:text-ink"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
+          </div>
+        </>
+      )}
+      {activeTab !== "deconstruct" && (
+        <div
+          className="studio-scenario grid gap-6 @3xl:grid-cols-[minmax(305px,37%)_1fr] items-center"
+          data-scene={activeTab}
+        >
+          {/* ================= TAB 2: SERIES EXTENSION ================= */}
+          {activeTab === "series" && (
+            <>
+              <div className="space-y-4">
+                <div>
+                  <span className="text-[13px] text-[#d1ef95]">02　/　SERIES</span>
+                  <h2 className="my-3 text-[clamp(23px,2.82cqw,42px)] tracking-tight">
+                    一张定稿，四种尺寸
+                  </h2>
+                  <p className="text-sm text-white/80">修改活动名称，四种尺寸同步更新。</p>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11.5px] text-muted">联动脉冲配色：</span>
-                  {SERIES_PALETTE_THEMES.map((theme, idx) => (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      onClick={() => handleSeriesThemeChange(idx)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                        seriesThemeIdx === idx
-                          ? "border-accent/60 bg-fill-selected text-ink"
-                          : "border-line bg-well/60 text-ink-2 hover:text-ink"
-                      }`}
-                    >
-                      <span
-                        className="size-2.5 rounded-full"
-                        style={{ backgroundColor: theme.dot }}
-                      />
-                      {theme.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => void launchSeriesCanvas()}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
-                >
-                  带这套 4 尺寸进画布
-                  <ArrowRight size={15} />
-                </button>
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={onOpenFocusMode}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
-                >
-                  <Plus size={14} />
-                  从我的需求开始
-                </button>
-              </div>
-            </div>
-
-            {/* Right Showcase Stage: 4 Live Synchronized Formats */}
-            <div className="rounded-2xl border border-line/80 bg-well/75 p-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:items-end">
-                {seriesItems.map((item) => {
-                  const aspectClass =
-                    item.ratio === "16:9"
-                      ? "aspect-[16/9]"
-                      : item.ratio === "1:1"
-                        ? "aspect-square"
-                        : item.ratio === "9:16"
-                          ? "aspect-[9/16] max-h-[210px] mx-auto"
-                          : "aspect-[3/4]";
-                  return (
-                    <div
-                      key={item.id}
-                      className={`flex flex-col gap-1.5 rounded-xl border p-2 transition ${
-                        item.locked
-                          ? "border-amber-400/50 bg-amber-500/8"
-                          : "border-line bg-surface/80"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[10.5px] font-semibold text-ink">
-                          {item.label}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleLock(item.id)}
-                          title={item.locked ? "已锁定，点击解锁联动" : "点击锁定此尺寸，不随全局改动"}
-                          className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-medium transition ${
-                            item.locked
-                              ? "bg-amber-400/20 text-amber-200"
-                              : "bg-well text-muted hover:text-ink"
-                          }`}
-                        >
-                          {item.locked ? <Lock size={9} /> : <Unlock size={9} />}
-                          {item.locked ? "已锁" : item.ratio}
-                        </button>
-                      </div>
-                      <div
-                        className={`relative w-full overflow-hidden rounded-lg border border-white/10 shadow-md [&_svg]:h-full [&_svg]:w-full ${aspectClass}`}
-                        dangerouslySetInnerHTML={{ __html: seriesSvgs[item.id] ?? "" }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="mt-2.5 text-right text-[11px] text-muted">
-                提示：试着点亮任意一张右上角「锁图标」，再改标题或切配色，观察单张锁定效果
-              </p>
-            </div>
-          </>
-        )}
-
-        {/* ================= TAB 3: PRODUCT STUDIO ================= */}
-        {activeTab === "studio" && (
-          <>
-            <div className="space-y-4">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 py-0.5 text-[11px] font-medium text-accent-bright">
-                  <Camera className="h-3 w-3" />
-                  可控机位与布光 · 告别抽卡
-                </span>
-                <h2 className="mt-2.5 text-[20px] font-semibold leading-snug tracking-tight text-ink">
-                  旋转产品白模，切换机位与商业布光
-                </h2>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">
-                  锁住产品瓶身与比例，拖动机位滑杆或切换棚拍预设，直观预览不同机位与光影氛围。
-                </p>
-              </div>
-
-              {/* Interactive White-Model Rotation Slider */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[11.5px]">
-                  <span className="flex items-center gap-1 font-medium text-muted">
-                    <RotateCw size={12} />
-                    旋转白模机位角度
-                  </span>
-                  <span className="font-mono text-ink-2">
-                    {manualAngle > 0 ? `+${manualAngle}°` : `${manualAngle}°`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-45}
-                  max={45}
-                  step={3}
-                  value={manualAngle}
-                  aria-label="旋转产品白模机位角度"
-                  onChange={(e) => handleAngleSlider(Number(e.target.value))}
-                  className="w-full accent-[var(--color-accent)]"
-                />
-
-                <div className="grid grid-cols-1 gap-1.5 pt-1">
-                  {STUDIO_PRESETS.map((preset, idx) => {
-                    const active = studioIdx === idx;
-                    return (
+                <div className="space-y-2.5">
+                  <label className="block">
+                    <span className="text-[11.5px] font-medium text-muted">
+                      修改活动名称（实时生效）
+                    </span>
+                    <input
+                      type="text"
+                      value={seriesTitle}
+                      onChange={(e) => handleSeriesTitleChange(e.target.value)}
+                      placeholder="输入你的活动名称…"
+                      maxLength={18}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-line bg-well px-3 text-[13.5px] font-medium text-ink outline-none transition focus:border-accent"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SERIES_QUICK_TITLES.map((preset) => (
                       <button
-                        key={preset.id}
+                        key={preset}
                         type="button"
-                        onClick={() => {
-                          setStudioIdx(idx);
-                          setManualAngle(preset.angleDeg);
-                          trackEvent("demo_interact", {
-                            meta: { tab: "studio", preset: preset.id },
-                          });
-                        }}
-                        className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left text-[12px] transition ${
-                          active
-                            ? "border-accent/65 bg-fill-selected text-ink"
-                            : "border-line bg-well/60 text-ink-2 hover:border-line-strong hover:text-ink"
+                        onClick={() => handleSeriesTitleChange(preset)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] transition ${
+                          seriesTitle === preset
+                            ? "border-accent/60 bg-accent/15 text-accent-bright"
+                            : "border-line bg-well/70 text-ink-2 hover:border-line-strong hover:text-ink"
                         }`}
                       >
-                        <span className="flex items-center gap-2 font-medium">
-                          <Sun size={13} className={active ? "text-accent-bright" : "text-muted"} />
-                          {preset.label}
-                        </span>
-                        {active && <Check size={13} className="text-accent-bright" />}
+                        {preset}
                       </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="联动配色">
+                    {homeThemes.map((theme, idx) => (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => handleSeriesThemeChange(idx)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                          seriesThemeIdx === idx
+                            ? "border-accent/60 bg-fill-selected text-ink"
+                            : "border-line bg-well/60 text-ink-2 hover:text-ink"
+                        }`}
+                      >
+                        <span
+                          className="size-2.5 rounded-full"
+                          style={{ backgroundColor: theme.dot }}
+                        />
+                        {theme.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => void launchSeriesCanvas()}
+                    className="studio-action studio-primary"
+                  >
+                    带这套 4 尺寸进画布
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Showcase Stage: 4 Live Synchronized Formats */}
+              <div className="min-w-0">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_1.25fr_0.8fr] sm:items-end sm:gap-5">
+                  {seriesItems.map((item) => {
+                    const aspectClass =
+                      item.ratio === "16:9"
+                        ? "aspect-[16/9]"
+                        : item.ratio === "1:1"
+                          ? "aspect-square"
+                          : item.ratio === "9:16"
+                            ? "aspect-[9/16]"
+                            : "aspect-[3/4]";
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex flex-col-reverse gap-3 rounded-xl border transition ${
+                          item.locked ? "border-amber-400/50 bg-amber-500/8" : "border-transparent"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-medium text-ink">
+                            {item.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleLock(item.id)}
+                            title={
+                              item.locked ? "已锁定，点击解锁联动" : "点击锁定此尺寸，不随全局改动"
+                            }
+                            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                              item.locked
+                                ? "bg-amber-400/20 text-amber-200"
+                                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                            }`}
+                          >
+                            {item.locked ? <Lock size={9} /> : <Unlock size={9} />}
+                            {item.locked ? "已锁" : item.ratio}
+                          </button>
+                        </div>
+                        <div
+                          className={`relative w-full overflow-hidden rounded-lg border border-white/10 shadow-md [&_svg]:h-full [&_svg]:w-full ${aspectClass}`}
+                          dangerouslySetInnerHTML={{ __html: seriesSvgs[item.id] ?? "" }}
+                        />
+                      </div>
                     );
                   })}
                 </div>
+                <p className="mt-3 text-right text-xs text-muted">
+                  锁定单张后，改标题或配色只会同步到其余尺寸。
+                </p>
               </div>
+            </>
+          )}
 
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => void launchStudioCanvas()}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
-                >
-                  用这套机位布光开棚拍
-                  <ArrowRight size={15} />
-                </button>
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={onOpenFocusMode}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-[13px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
-                >
-                  <Plus size={14} />
-                  从我的需求开始
-                </button>
-              </div>
-            </div>
+          {/* ================= TAB 3: PRODUCT STUDIO ================= */}
+          {activeTab === "studio" && (
+            <>
+              <div className="space-y-4">
+                <div>
+                  <span className="text-[13px] text-[#fed6ac]">03　/　STUDIO</span>
+                  <h2 className="my-3 text-[clamp(23px,2.82cqw,42px)] tracking-tight">
+                    先定机位，再选光线
+                  </h2>
+                  <p className="text-sm text-white/80">锁定白模视角，探索不同布光下的产品质感。</p>
+                </div>
 
-            {/* Right Showcase Stage: Rotating White Model + Commercial Studio Shot */}
-            <div className="rounded-2xl border border-line/80 bg-well/75 p-4">
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-[170px_minmax(0,1fr)] sm:items-stretch">
-                <div className="flex flex-col justify-between gap-2.5">
-                  <div className="relative overflow-hidden rounded-xl border border-white/12 bg-[#141413]">
-                    <img
-                      src="/demos/clay-white-model.jpg"
-                      alt="3D 白模结构参考"
-                      style={{
-                        transform: `perspective(640px) rotateY(${Math.round(manualAngle * 0.45)}deg) rotateX(${Math.round(-activeStudio.pitchDeg * 0.2)}deg) scale(1.04)`,
-                      }}
-                      className="aspect-[3/4] w-full object-cover transition-transform duration-300"
-                    />
-                    <span className="absolute top-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-sm">
-                      白模原图 · 机位锁定
+                {/* Interactive White-Model Rotation Slider */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-[11.5px]">
+                    <span className="flex items-center gap-1 font-medium text-muted">
+                      <RotateCw size={12} />
+                      旋转白模机位角度
+                    </span>
+                    <span className="font-mono text-ink-2">
+                      {manualAngle > 0 ? `+${manualAngle}°` : `${manualAngle}°`}
                     </span>
                   </div>
-                  <div className="space-y-1.5 rounded-xl border border-line bg-surface/85 p-2.5 text-[11px]">
-                    <div className="flex items-center justify-between text-ink-2">
-                      <span className="text-muted">机位锁定</span>
-                      <span className="truncate font-medium text-ink">
-                        {activeStudio.cameraLabel.split("·")[0]}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-ink-2">
-                      <span className="text-muted">布光方案</span>
-                      <span className="truncate font-medium text-ink">
-                        {activeStudio.lightingLabel.split("·")[0]}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-ink-2">
-                      <span className="text-muted">产品结构</span>
-                      <span className="font-medium text-emerald-300">100% 锁定</span>
-                    </div>
+                  <input
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={3}
+                    value={manualAngle}
+                    aria-label="旋转产品白模机位角度"
+                    onChange={(e) => handleAngleSlider(Number(e.target.value))}
+                    className="w-full accent-[var(--color-accent)]"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {STUDIO_PRESETS.map((preset, idx) => {
+                      const active = studioIdx === idx;
+                      return (
+                        <button
+                          key={preset.id}
+                          aria-pressed={active}
+                          aria-label={preset.label}
+                          title={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setStudioIdx(idx);
+                            setManualAngle(preset.angleDeg);
+                            trackEvent("demo_interact", {
+                              meta: { tab: "studio", preset: preset.id },
+                            });
+                          }}
+                          className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left text-[12px] transition ${
+                            active
+                              ? "border-accent/65 bg-fill-selected text-ink"
+                              : "border-line bg-well/60 text-ink-2 hover:border-line-strong hover:text-ink"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-medium">
+                            <Sun
+                              size={13}
+                              className={active ? "text-accent-bright" : "text-muted"}
+                            />
+                            {preset.label.split(" · ")[1]}
+                          </span>
+                          {active && <Check size={13} className="text-accent-bright" />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#121211] shadow-xl">
-                  <img
-                    key={studioSrc}
-                    src={studioSrc}
-                    alt={activeStudio.label}
-                    onError={() =>
-                      setStudioImgFailed((prev) => ({ ...prev, [activeStudio.id]: true }))
-                    }
-                    className="aspect-[4/3] h-full w-full object-cover transition duration-500"
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-3">
-                    <p className="text-[12px] font-semibold text-white">{activeStudio.label}</p>
-                    <p className="mt-0.5 text-[11px] text-white/75">
-                      {activeStudio.cameraLabel} · {activeStudio.backdropLabel}
-                    </p>
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => void launchStudioCanvas()}
+                    className="studio-action studio-primary"
+                  >
+                    用这套机位布光开棚拍
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Showcase Stage: Rotating White Model + Commercial Studio Shot */}
+              <div className="min-w-0">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-[4fr_5fr] sm:items-stretch sm:gap-6">
+                  <div className="flex flex-col justify-between gap-2.5">
+                    <div className="relative flex-1 overflow-hidden rounded-xl border border-white/12 bg-[#141413]">
+                      <img
+                        src="/demos/clay-white-model.jpg"
+                        alt="3D 白模结构参考"
+                        style={{
+                          transform: `perspective(640px) rotateY(${Math.round(manualAngle * 0.45)}deg) rotateX(${Math.round(-activeStudio.pitchDeg * 0.2)}deg) scale(1.04)`,
+                        }}
+                        className="aspect-[4/3] h-full w-full object-cover transition-transform duration-300"
+                      />
+                      <span className="absolute top-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-sm">
+                        白模原图 · 机位锁定
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-xs">
+                      <div className="flex items-center justify-between text-ink-2">
+                        <span className="truncate font-medium text-ink">
+                          {activeStudio.cameraLabel.split("·")[0]}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-ink-2">
+                        <span className="truncate font-medium text-ink">
+                          {activeStudio.lightingLabel.split("·")[0]}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-ink-2">
+                        <span className="font-medium text-emerald-300">结构锁定</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#121211] shadow-xl">
+                    <img
+                      key={studioSrc}
+                      src={studioSrc}
+                      alt={activeStudio.label}
+                      onError={() =>
+                        setStudioImgFailed((prev) => ({ ...prev, [activeStudio.id]: true }))
+                      }
+                      className="aspect-[4/3] h-full w-full object-cover transition duration-500 sm:absolute sm:inset-0"
+                    />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-3">
+                      <p className="text-[12px] font-semibold text-white">{activeStudio.label}</p>
+                      <p className="mt-0.5 text-[11px] text-white/75">
+                        {activeStudio.cameraLabel} · {activeStudio.backdropLabel}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </>
-        )}
-      </div>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }

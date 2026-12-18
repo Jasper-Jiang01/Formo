@@ -204,7 +204,7 @@ const recipeNodeSchema = z.object({
   kind: z.string(),
   x: z.number(),
   y: z.number(),
-  count: z.optional(z.int().check(z.gte(0), z.lte(4))),
+  count: z.optional(z.int().check(z.gte(0), z.lte(100))),
   typography: z.optional(z.enum(["balanced", "compact", "display"])),
   mode: z.optional(z.enum(["visual", "poster"])),
   ratio: optionIndex(ratios),
@@ -218,14 +218,25 @@ const recipeFileSchema = z.object({
   name: z.optional(z.string()),
   exportedAt: z.optional(z.string()),
   nodes: z.array(recipeNodeSchema).check(z.maxLength(1000)),
-  edges: z.array(z.object({ from: z.int(), to: z.int() })).check(z.maxLength(4000)),
+  edges: z
+    .array(
+      z.object({
+        from: z.int(),
+        to: z.int(),
+        dimension: z.optional(z.string()),
+      }),
+    )
+    .check(z.maxLength(4000)),
 });
 
 export function parseRecipeJson(rawText: string): AlteraRecipeFile {
   const parsed = JSON.parse(rawText) as unknown;
   const result = recipeFileSchema.safeParse(parsed);
   if (!result.success) throw new Error("无效的 .altera.json 配方文件");
-  const graph = restoreGraph(result.data.nodes as AlteraRecipeFile["nodes"], result.data.edges);
+  const graph = restoreGraph(
+    result.data.nodes as AlteraRecipeFile["nodes"],
+    result.data.edges as AlteraRecipeFile["edges"],
+  );
   if (!graph) throw new Error("无效的 .altera.json 配方文件");
   return {
     schema: "altera.recipe.v1",

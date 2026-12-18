@@ -778,14 +778,17 @@ export function imageInstruction(
   const isStructureChange = !isModel3d && isPageStructureChangeRequest(text);
   const hasStyleRefs = (styleContext?.styleRefCount ?? 0) > 0;
   const perRefScopes = styleContext?.styleRefScopes ?? [];
+  const hasNonSwatchStyleRefs =
+    hasStyleRefs &&
+    (perRefScopes.length === 0 || perRefScopes.some((s) => s !== SWATCH_SCOPE));
   const scopesText = perRefScopes.filter(Boolean).join("; ");
   const allDims = parseRefDimensions(scopesText);
-  const forceTextureTransfer = hasStyleRefs && !isPage && (explicitTextureIntent.test(text) || isModel3d);
-  const wantsTextureTransfer = hasStyleRefs && !isPage && (allDims.texture || forceTextureTransfer);
-  const wantsComposition = !isModel3d && hasStyleRefs && !isPage && allDims.composition;
+  const forceTextureTransfer = hasNonSwatchStyleRefs && !isPage && (explicitTextureIntent.test(text) || isModel3d);
+  const wantsTextureTransfer = hasNonSwatchStyleRefs && !isPage && (allDims.texture || forceTextureTransfer);
+  const wantsComposition = !isModel3d && hasNonSwatchStyleRefs && !isPage && allDims.composition;
   const paletteOnlyFromRef =
     !isModel3d &&
-    !hasStyleRefs &&
+    !hasNonSwatchStyleRefs &&
     hasSource &&
     !isPage &&
     scope !== "background" &&
@@ -868,7 +871,13 @@ export function imageInstruction(
 
   const detectedDomain = isPage ? "ui_page" : detectVisualDomain(text);
   const domainGuardrailLines: string[] = [];
-  if (hasSource && !isPage && !isModel3d && styleContext?.protectProductSubject) {
+  if (
+    hasSource &&
+    !isPage &&
+    !isModel3d &&
+    styleContext?.protectProductSubject &&
+    !wantsTextureTransfer
+  ) {
     domainGuardrailLines.push(
       "[PRODUCT SUBJECT LOCK]: Treat the real product in Image 1 as an immutable physical object. Strictly preserve its exact 3D silhouette, proportions, container/bottle geometry, cap/nozzle shape, material finish, and original printed label or brand mark. NEVER warp, redraw, substitute, or hallucinate altered packaging, logos, or text onto the product — only modify the surrounding environment, props, shadows, and natural contact lighting.",
     );

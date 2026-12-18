@@ -267,3 +267,79 @@ test("transplantDnaToAsset creates mix flow without mutating target asset and re
   assert.ok(recipe.edges.some((e) => e.from === 103 && e.to === mixId && e.dimension === "lighting"));
   assert.equal(JSON.stringify(recipe).includes("ARCH_LIGHTING_PAYLOAD"), false);
 });
+
+test("GenerateNode strictly honors typed DNA edges: palette wire never leaks original photo or hijacks main subject", async () => {
+  const { collectExploreInputs } = await import("../src/store/explorationPipeline.ts");
+  const productMain: CanvasNode = {
+    id: 200,
+    kind: "asset",
+    x: 0,
+    y: -300,
+    width: 260,
+    name: "my-product.png",
+    image: IMG_PRODUCT,
+    role: "作为主图",
+  };
+  const moviePalette: CanvasNode = {
+    id: 201,
+    kind: "asset",
+    x: 0,
+    y: 0,
+    width: 260,
+    name: "电影海报.png",
+    image: IMG_MOVIE,
+    // Even if marked as main elsewhere, a typed palette DNA wire must NOT hijack main subject or trigger dual-main conflict!
+    role: "作为主图",
+    analyzedColors: ["#0E1B4D", "#22347A", "#E11D74", "#F472B6", "#F8FAFC"],
+    analyzedLock: "#E11D74",
+    analyzedPaletteName: "深蓝 / 玫红",
+  };
+  const archLighting: CanvasNode = {
+    id: 202,
+    kind: "asset",
+    x: 0,
+    y: 300,
+    width: 260,
+    name: "建筑摄影.png",
+    image: IMG_ARCH,
+    role: "只作参考",
+    decomposition: updateDnaTrait(
+      buildLocalDecomposition({ name: "建筑摄影.png" }),
+      "lighting",
+      { summary: "侧逆光 / 霓虹", locked: true },
+    ),
+  };
+  const genNode: CanvasNode = {
+    id: 210,
+    kind: "generate",
+    x: 420,
+    y: 100,
+    width: 668,
+    mode: "poster", // No brief & no note -> must still auto-resolve to visual mode!
+  };
+  const edges: CanvasEdge[] = [
+    { from: 200, to: 210 },
+    { from: 201, to: 210, dimension: "palette" },
+    { from: 202, to: 210, dimension: "lighting" },
+  ];
+
+  const collected = collectExploreInputs(
+    [productMain, moviePalette, archLighting, genNode],
+    edges,
+    genNode,
+    new Set(),
+  );
+  assert.equal(collected.ok, true);
+  if (!collected.ok) return;
+
+  assert.equal(collected.data.isVisual, true, "no brief/note must resolve to visual mode (no fake poster text)");
+  assert.equal(collected.data.img, IMG_PRODUCT, "primary subject must remain the untyped main product");
+  assert.equal(
+    collected.data.photos.some((p) => p.image === IMG_MOVIE),
+    false,
+    "palette-only DNA wire to generate must not attach full-color original photo",
+  );
+  assert.deepEqual(collected.data.baseColors, moviePalette.analyzedColors);
+  assert.match(collected.data.instruction, /Palette DNA.*深蓝 \/ 玫红/);
+  assert.match(collected.data.instruction, /\[LOCKED HARD CONSTRAINT\] Lighting DNA.*侧逆光 \/ 霓虹/);
+});

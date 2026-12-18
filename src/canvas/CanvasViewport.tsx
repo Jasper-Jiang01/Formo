@@ -15,7 +15,21 @@ import {
   type OnNodesChange,
   type Viewport,
 } from "@xyflow/react";
-import { Folder, LayoutGrid, X } from "lucide-react";
+import {
+  Blend,
+  Box,
+  Dna,
+  Folder,
+  Image,
+  Images,
+  Layers,
+  LayoutGrid,
+  Palette,
+  Sparkles,
+  SquarePen,
+  Type,
+  X,
+} from "lucide-react";
 import { useEffect, useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
 import {
@@ -41,6 +55,21 @@ const EDGE_TYPES: EdgeTypes = {
   altera: AlteraEdge,
 };
 
+const QUICK_ADD_ICON: Record<Kind, typeof Image> = {
+  asset: Image,
+  model3d: Box,
+  brief: Type,
+  style: Images,
+  generate: Sparkles,
+  palette: Palette,
+  mix: Blend,
+  dna: Dna,
+  edit: SquarePen,
+  series: Layers,
+  layout: LayoutGrid,
+  export: Layers,
+};
+
 const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
   asset: "/node-icons/reference.png",
   brief: "/node-icons/brief.png",
@@ -51,7 +80,7 @@ const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
   edit: "/node-icons/edit.png",
 };
 
-export function CanvasViewport() {
+export function CanvasViewport({ starting = false, children }: React.PropsWithChildren<{ starting?: boolean }>) {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const groups = useCanvasStore((s) => s.groups);
@@ -671,9 +700,17 @@ export function CanvasViewport() {
     [setViewportState],
   );
 
+  const [quickAddMenu, setQuickAddMenu] = useState<{
+    screenX: number;
+    screenY: number;
+    flowX: number;
+    flowY: number;
+  } | null>(null);
+
   const handlePaneClick = useCallback(() => {
     toggleDrawer(false);
     setDropMenu(null);
+    setQuickAddMenu(null);
     selectGroup(null);
     setSelectedEdgeIds(new Set());
   }, [toggleDrawer, selectGroup]);
@@ -700,7 +737,7 @@ export function CanvasViewport() {
   const handleDoubleClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement;
-      // Only create a node when double-clicking the actual empty canvas pane,
+      // Only open the quick-add menu when double-clicking the actual empty canvas pane,
       // never when rapidly clicking toolbars, buttons, controls, popovers, or nodes.
       if (!target.closest(".react-flow__pane")) {
         return;
@@ -713,10 +750,25 @@ export function CanvasViewport() {
         return;
       }
       const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      addNode("asset", Math.round(pos.x - 130), Math.round(pos.y - 80));
+      setDropMenu(null);
+      setQuickAddMenu({
+        screenX: Math.min(window.innerWidth - 248, Math.max(16, e.clientX)),
+        screenY: Math.min(window.innerHeight - 360, Math.max(16, e.clientY)),
+        flowX: Math.round(pos.x - 140),
+        flowY: Math.round(pos.y - 80),
+      });
     },
-    [addNode, screenToFlowPosition],
+    [screenToFlowPosition],
   );
+
+  useEffect(() => {
+    if (!quickAddMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQuickAddMenu(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quickAddMenu]);
 
   return (
     <ContextMenu.Root>
@@ -743,8 +795,8 @@ export function CanvasViewport() {
           }`}
         >
           <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
+            nodes={starting ? [] : rfNodes}
+            edges={starting ? [] : rfEdges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             onNodesChange={handleNodesChange}
@@ -768,7 +820,7 @@ export function CanvasViewport() {
             }}
             onMove={handleMove}
             onPaneClick={handlePaneClick}
-            fitView
+            fitView={!starting}
             fitViewOptions={{ padding: 0.22, maxZoom: 1 }}
             minZoom={0.25}
             maxZoom={2.2}
@@ -783,13 +835,16 @@ export function CanvasViewport() {
             onlyRenderVisibleElements
             proOptions={{ hideAttribution: true }}
           >
-            <Background
-              variant={BackgroundVariant.Dots}
-              gap={24}
-              size={1.25}
-              color="var(--al-dot)"
-            />
+            {!starting && (
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={24}
+                size={1.25}
+                color="var(--al-dot)"
+              />
+            )}
           </ReactFlow>
+          {children}
 
           {/* Multi-select floating toolbar for grouping nodes (⌘G) or creating a Moodboard */}
           {multiSelectBarPos && selectedCanvasNodes.length >= 2 && (
@@ -838,6 +893,47 @@ export function CanvasViewport() {
                 <X className="h-3.5 w-3.5" />
                 取消
               </button>
+            </div>
+          )}
+
+          {/* Double-Click Blank Canvas Quick-Add Node Menu (matches LeftRail '+' picker) */}
+          {quickAddMenu && (
+            <div
+              role="menu"
+              aria-label="添加节点"
+              style={{ left: quickAddMenu.screenX, top: quickAddMenu.screenY }}
+              className="altera-glass fixed z-50 w-[228px] rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5 text-xs text-ink shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted">
+                添加节点
+              </div>
+              <div className="space-y-0.5">
+                {[...CORE_KINDS, ...AUX_KINDS].map((k) => {
+                  const Icon = QUICK_ADD_ICON[k] || Sparkles;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        addNode(k, quickAddMenu.flowX, quickAddMenu.flowY);
+                        setQuickAddMenu(null);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-ink-2" />
+                      <span className="text-[13px] font-medium text-ink">
+                        {NODE_META[k].label}
+                      </span>
+                      <span className="ml-auto truncate text-[10.5px] text-muted">
+                        {NODE_META[k].tip?.slice(0, 8)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

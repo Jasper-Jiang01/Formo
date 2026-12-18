@@ -1,0 +1,197 @@
+.site-hero:has(.demo-pair:hover, .site-demo:is(:hover, :focus-visible)) .demo-pair img:first-child {
+  translate: -9% -9%;
+  rotate: -18deg;
+}
+.site-hero:has(.demo-pair:hover, .site-demo:is(:hover, :focus-visible)) .demo-pair img:last-child {
+  translate: 9% -5%;
+  rotate: 16deg;
+}
+.site-demo:hover svg,
+.remix-try:hover svg {
+  translate: 18% 0;
+}
+.site-demo:hover,
+.detail-back:hover {
+  background: var(--site-lilac);
+}
+.site-swatches > span {
+  transition: translate 0.42s var(--ease-spring);
+}
+.site-swatches > span:nth-child(2) {
+  transition-delay: 0.04s;
+}
+.site-swatches > span:nth-child(3) {
+  transition-delay: 0.08s;
+}
+.site-swatches > span:nth-child(4) {
+  transition-delay: 0.12s;
+}
+.site-swatches > span:nth-child(5) {
+  transition-delay: 0.16s;
+}
+.site-swatches > span:nth-child(6) {
+  transition-delay: 0.2s;
+}
+.work-card:where([data-open], :focus-visible, #works:not([data-touch]) .work-card:hover) {
+  & .work-main {
+    scale: 0.72;
+  }
+  & .work-origins {
+    opacity: 1;
+    transition-delay: 0.08s;
+  }
+  & .origin-card {
+    scale: 1;
+    translate: 0;
+    transition-delay: 0.08s;
+  }
+  & .work-origins svg path {
+    stroke-dashoffset: 0;
+    transition-delay: 0.16s;
+  }
+  & .work-main > * {
+    transform: translateY(-4%) scale(1.035);
+  }
+  & .work-main > .art-bloom {
+    transform: translate(9%, -1%) rotate(3deg);
+  }
+  & .work-main > .bloom-grid {
+    transform: translate(-7%, -6%) rotate(-4deg);
+  }
+  & .work-main > .lunar-live {
+    transform: translate(12%, -6%) rotate(4deg);
+  }
+  & .work-main > .art-moon {
+    transform: translate(-10%, -2%) rotate(-4deg);
+  }
+  & .work-main > .record-disc {
+    transform: translate(12%, -3%);
+  }
+  & .work-main > .art-vinyl {
+    transform: translate(-6%, 4%) rotate(3deg);
+  }
+  & .work-main > .site-swatches {
+    transform: translate(3%, 10%) rotate(6deg);
+  }
+  & .site-swatches > span {
+    translate: 0 -14%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .site-hero h1 > span,
+  .site-hero .site-description,
+  .hero-actions,
+  .work-strip {
+    animation: formo-lift 0.72s var(--ease-ui) backwards;
+  }
+  .site-hero h1 > span:nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .demo-pair img {
+    animation: formo-stack 0.76s var(--ease-spring) 0.19s backwards;
+  }
+  .demo-pair img + img {
+    animation-delay: 0.29s;
+  }
+  .site-hero .site-description {
+    animation-delay: 0.18s;
+  }
+  .hero-actions {
+    animation-delay: 0.24s;
+  }
+  .work-strip {
+    animation-delay: 0.31s;
+  }
+  .has-entered .workflow-copy,
+  .has-entered .remix-stage,
+  .has-entered .example-card {
+    animation: formo-lift 0.8s var(--ease-ui) backwards;
+  }
+  .has-entered .remix-stage,
+  .has-entered .example-card:nth-child(2) {
+    animation-delay: 0.12s;
+  }
+  .has-entered .end-art > * {
+    animation:
+      formo-paper 0.85s var(--ease-ui) backwards,
+      formo-end-float 5.6s ease-in-out 0.9s infinite;
+  }
+  .has-entered .end-art > :nth-child(even) {
+    animation-delay: 0.12s, 1.8s;
+  }
+  .work-card:where([data-open], :focus-visible, #works:not([data-touch]) .work-card:hover) {
+    & .record-disc::before {
+      animation: formo-vinyl-spin 5s linear infinite;
+    }
+    & .work-main > .art-wave {
+      animation: formo-wave-pulse 2.2s ease-in-out infinite;
+    }
+    & .work-main > .art-rabbit {
+      transform: translateY(-4%) rotate(5deg) scale(1.06);
+    }
+  }
+  .site-nav nav[data-open="true"],
+  .bloom-detail[open] {
+    animation: formo-lift 0.4s var(--ease-ui);
+  }
+  .bloom-detail[open]::backdrop {
+    animation: formo-fade 0.32s ease-out;
+  }
+}
+@keyframes formo-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes formo-lift {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+@keyframes formo-stack {
+  from {
+    opacity: 0;
+    transform: translate(0.18em, 0.28em) rotate(16deg) scale(0.6);
+  }
+}
+@keyframes formo-paper {
+  from {
+    opacity: 0;
+    transform: translateY(25%) rotate(14deg) scale(0.86);
+  }
+}
+@keyframes formo-end-float {
+  0%,
+  100% {
+    margin-top: 0;
+  }
+  50% {
+    margin-top: -8px;
+  }
+}
+@keyframes formo-vinyl-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes formo-wave-pulse {
+  0%,
+  100% {
+    transform: translateY(-4%) scale(1.035);
+  }
+  50% {
+    transform: translateY(-7%) scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #root .formo-site {
+    scroll-behavior: auto;
+  }
+  #root .formo-site *,
+  #root .formo-site *::before,
+  #root .formo-site *::after {
+    transition: none;
+    animation: none;
+  }
+}

@@ -273,11 +273,12 @@ export function exportPaletteJson(name: string, colors: string[], lockColor?: st
 }
 
 /**
- * 导出「评审对比长图」：左侧到右侧并排展示多个差异方向 + 概念名 + 设计理由 + 克制的 Explored with Altera 标识
+ * 导出「评审对比长图」：左侧到右侧并排展示多个差异方向 + 概念名 + 设计理由 + 克制的 Formo 标识
  */
 export async function exportReviewPosterPng(
   projectName: string,
   directions: DirectionItem[],
+  { light = false, note = "" }: { light?: boolean; note?: string } = {},
 ): Promise<void> {
   if (!directions.length) throw new Error("暂无可导出的对比方向");
   if (directions.length > 4) throw new Error("每次最多选择 4 份稿件");
@@ -289,7 +290,13 @@ export async function exportReviewPosterPng(
   const padX = 48;
   const headerH = 104;
   const metaH = 108;
-  const footerH = 56;
+  const noteLines: string[] = [];
+  const maxChars = Math.floor((count * cardW + (count - 1) * gap) / 16);
+  for (const line of note.trim().split(/\r?\n/)) {
+    const chars = Array.from(line);
+    while (chars.length) noteLines.push(chars.splice(0, maxChars).join(""));
+  }
+  const footerH = 56 + (noteLines.length ? noteLines.length * 22 + 32 : 0);
   const totalW = padX * 2 + count * cardW + (count - 1) * gap;
   const totalH = headerH + cardH + metaH + footerH;
 
@@ -299,8 +306,8 @@ export async function exportReviewPosterPng(
   const ctx = canvas.getContext("2d")!;
   ctx.scale(2, 2);
 
-  // FLORA Warm Sand Dark backdrop
-  ctx.fillStyle = "#090908";
+  // Match the selected review sheet.
+  ctx.fillStyle = light ? "#f5f4ef" : "#090908";
   ctx.fillRect(0, 0, totalW, totalH);
 
   // Subtle dot grid
@@ -314,11 +321,11 @@ export async function exportReviewPosterPng(
   }
 
   // Header
-  ctx.fillStyle = "#eeeeec";
+  ctx.fillStyle = light ? "#191918" : "#eeeeec";
   ctx.font = '600 22px "Inter", "PingFang SC", sans-serif';
   ctx.fillText(`${projectName} · 设计方向评审对比`, padX, 50, totalW - 2 * padX);
 
-  ctx.fillStyle = "#7c7b74";
+  ctx.fillStyle = light ? "#54534e" : "#7c7b74";
   ctx.font = '400 13px "Inter", "PingFang SC", sans-serif';
   ctx.fillText(`共 ${count} 份选稿 · 设计评审`, padX, 76);
 
@@ -329,7 +336,7 @@ export async function exportReviewPosterPng(
     const y = headerH;
 
     // Card frame
-    ctx.fillStyle = "#191918";
+    ctx.fillStyle = light ? "#ffffff" : "#191918";
     ctx.strokeStyle = "rgba(250, 250, 242, 0.14)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -368,12 +375,12 @@ export async function exportReviewPosterPng(
     }
 
     // Label & concept
-    ctx.fillStyle = "#eeeeec";
+    ctx.fillStyle = light ? "#191918" : "#eeeeec";
     ctx.font = '600 14px "Inter", "PingFang SC", sans-serif';
     ctx.fillText(`${dir.label} · ${dir.concept}`, x + 16, y + cardH + 22, cardW - 32);
 
     // Rationale (wrap 2 lines)
-    ctx.fillStyle = "#b5b3ad";
+    ctx.fillStyle = light ? "#54534e" : "#b5b3ad";
     ctx.font = '400 12px "Inter", "PingFang SC", sans-serif';
     const text = dir.rationale || "";
     const line1 = text.slice(0, 22);
@@ -392,10 +399,26 @@ export async function exportReviewPosterPng(
     });
   }
 
-  // Subtle footer watermark
-  ctx.fillStyle = "#7c7b74";
-  ctx.font = '500 12px "Inter", "PingFang SC", sans-serif';
-  ctx.fillText("Explored with Formo · formo.art", padX, totalH - 22, totalW - 2 * padX);
+  if (noteLines.length) {
+    ctx.fillStyle = light ? "#191918" : "#eeeeec";
+    ctx.font = '600 14px "Inter", "PingFang SC", sans-serif';
+    ctx.fillText("评审备注", padX, totalH - footerH + 16);
+    ctx.font = '400 14px "Inter", "PingFang SC", sans-serif';
+    noteLines.forEach((line, i) => ctx.fillText(line, padX, totalH - footerH + 42 + i * 22, totalW - padX * 2));
+  }
+
+  // Keep the brand on the review sheet only, outside the artwork.
+  const logo = await loadSvgImage(light ? "/brand/Formo-ink.svg" : "/brand/Formo-white.svg")
+    .catch(() => null);
+  if (logo) {
+    ctx.globalAlpha = 0.6;
+    ctx.drawImage(logo, padX, totalH - 36, 76, 20);
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.fillStyle = light ? "#54534e" : "#7c7b74";
+    ctx.font = '500 12px "Inter", "PingFang SC", sans-serif';
+    ctx.fillText("Formo", padX, totalH - 22);
+  }
 
   const pngBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("评审图编码失败"))), "image/png");

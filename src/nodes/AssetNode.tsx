@@ -1,6 +1,6 @@
 import { selectNodes } from "@/store/graphIndex.ts";
-import { ArrowUpRight, Check, ImagePlus, Palette, Upload } from "lucide-react";
-import { lazy, memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
+import { Check, ImagePlus, Maximize2, Pipette, Upload } from "lucide-react";
+import { lazy, memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import {
   buildCssFilter,
@@ -13,10 +13,8 @@ import {
   type ImageAdjustments,
   type ImageCropState,
 } from "@core/assetTransforms.ts";
-import { type DnaDimension } from "@core/types.ts";
 import { resolveProductPolicy, toLegacySubjectProtection } from "@core/productProtection.ts";
 import { ProductMaskDrawer } from "@/components/nodes/ProductMaskDrawer.tsx";
-import { AssetDnaStrip } from "./AssetDnaStrip.tsx";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
@@ -26,7 +24,6 @@ import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const AssetAdjustPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetAdjustPanel })));
-const AssetAnalyzePanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetAnalyzePanel })));
 const AssetColorPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetColorPanel })));
 const AssetCropPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetCropPanel })));
 
@@ -35,27 +32,8 @@ const FALLBACK_COLORS = ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
 export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const openImageEdit = useCanvasStore((s) => s.openImageEdit);
-  const decomposeAsset = useCanvasStore((s) => s.decomposeAsset);
-  const cutoutAssetSubject = useCanvasStore((s) => s.cutoutAssetSubject);
-  const applyDeconstructIntent = useCanvasStore((s) => s.applyDeconstructIntent);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
-  const toggleAssetDimension = useCanvasStore((s) => s.toggleAssetDimension);
-  const updateAssetDnaTrait = useCanvasStore((s) => s.updateAssetDnaTrait);
-  const connectedDnaKey = useCanvasStore((s) =>
-    s.edges
-      .filter((e) => e.from === node.id && e.dimension)
-      .map((e) => e.dimension)
-      .join(","),
-  );
-  const connectedDnaDims = useMemo(
-    () =>
-      new Set<DnaDimension>(
-        connectedDnaKey ? (connectedDnaKey.split(",") as DnaDimension[]) : [],
-      ),
-    [connectedDnaKey],
-  );
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
-  const extractDnaFromAsset = useCanvasStore((s) => s.extractDnaFromAsset);
   const updateAssetPalette = useCanvasStore((s) => s.updateAssetPalette);
   const applyAssetImageTransform = useCanvasStore((s) => s.applyAssetImageTransform);
   const startExploreFromAsset = useCanvasStore((s) => s.startExploreFromAsset);
@@ -83,8 +61,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const [adjustments, setAdjustments] = useState<ImageAdjustments>(DEFAULT_ADJUSTMENTS);
   const [comparingOriginal, setComparingOriginal] = useState(false);
   const [applyingTransform, setApplyingTransform] = useState(false);
-  const [deconstructing, setDeconstructing] = useState(false);
-  const [cuttingOut, setCuttingOut] = useState(false);
 
   // Crop panel state
   const [crop, setCrop] = useState<ImageCropState>(DEFAULT_CROP_STATE);
@@ -97,8 +73,16 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     hex: string;
   } | null>(null);
 
-  const activeDims = node.dimensions ?? ["palette", "composition", "mood"];
   const [extractingColors, setExtractingColors] = useState(false);
+
+  useEffect(() => {
+    setAdjustments(DEFAULT_ADJUSTMENTS);
+    setCrop(DEFAULT_CROP_STATE);
+    setComparingOriginal(false);
+    setEyedropperActive(false);
+    setEyedropperPreview(null);
+    setStarred(false);
+  }, [node.image]);
   const colors = node.analyzedColors?.length ? node.analyzedColors : [];
   const hasRealColors = colors.length > 0;
 
@@ -136,15 +120,10 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     const board = selectNodes(s.nodes).byId.get(node.groupId);
     return board?.kind === "style" && !board.collapsed;
   });
-  const rawShortName = (node.name || "当前参考图").replace(/\.[^.]+$/, "");
+  const rawShortName = (node.name || "当前主图").replace(/\.[^.]+$/, "");
   const shortImageName = /^[0-9a-f_-]{20,}$/i.test(rawShortName)
-    ? node.decomposition?.palette.name || "参考图"
+    ? node.decomposition?.palette.name || "主图"
     : rawShortName;
-  const showDnaStrip =
-    !isIsolatedMember &&
-    node.role !== "作为主图" &&
-    node.role !== "已有原稿" &&
-    node.role !== "Logo";
   const imageSize: [number, number] | undefined =
     node.analyzedSize && node.analyzedSize[0] > 0 && node.analyzedSize[1] > 0
       ? node.analyzedSize
@@ -268,12 +247,95 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   };
 
   const headerRight = node.image ? (
-    <AssetRoleMenu
-      roleValue={node.role}
-      open={roleOpen}
-      onOpenChange={setRoleOpen}
-      onSelectRole={(value, label) => updateNode(node.id, { role: value }, `已切换为「${label}」`)}
-    />
+    selected ? (
+      <AssetRoleMenu
+        roleValue={node.role}
+        open={roleOpen}
+        onOpenChange={setRoleOpen}
+        onSelectRole={(value, label) => updateNode(node.id, { role: value }, `已切换为「${label}」`)}
+      />
+    ) : (
+      <span className="max-w-[160px] truncate text-[12px] font-medium text-muted">
+        {shortImageName}
+      </span>
+    )
+  ) : null;
+
+  /* Figma Selected Floating Palette Footer (208:13167) */
+  const selectedFooter = node.image ? (
+    <div
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="nodrag nopan mt-3 space-y-2"
+    >
+      <div className="flex h-[48px] items-center justify-between gap-2.5 rounded-[12px] border border-line bg-surface px-3">
+        <button
+          type="button"
+          onClick={() => togglePanel("color")}
+          title="点击调整提取色彩与锁定主色"
+          className="flex h-6 w-[150px] shrink-0 overflow-hidden rounded-[5px] bg-well transition hover:ring-1 hover:ring-white/30"
+        >
+          {hasRealColors ? (
+            colors.slice(0, 5).map((c, idx) => (
+              <span key={`${c}-${idx}`} className="flex-1" style={{ background: c }} />
+            ))
+          ) : (
+            <span className="flex flex-1 items-center justify-center text-[10px] text-muted">
+              {extractingColors ? "分析中…" : "等待取色"}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasRealColors}
+          onClick={() => extractPaletteFromAsset(node.id, colors, node.analyzedLock)}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-surface-2 px-3 text-[12px] font-medium text-ink transition hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Pipette className="h-3.5 w-3.5 shrink-0" />
+          <span>{extractingColors ? "提取中…" : "提取色板"}</span>
+        </button>
+      </div>
+
+      {(node.role === "作为主图" || node.role === "已有原稿") && (() => {
+        const policy = resolveProductPolicy({ mainAsset: node, task: "asset_badge" });
+        const isProtecting = policy.effectiveMode !== "creative_redesign";
+        return (
+          <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-surface px-3 py-2">
+            <button
+              type="button"
+              onClick={() => {
+                const nextMode = isProtecting ? "creative_redesign" : "ai_preserve";
+                updateNode(
+                  node.id,
+                  {
+                    productProtectionMode: nextMode,
+                    subjectProtection: toLegacySubjectProtection(nextMode),
+                  },
+                  nextMode === "ai_preserve"
+                    ? "已设为「保留主体」"
+                    : "已设为「允许重绘」",
+                );
+              }}
+              className={`inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition ${
+                isProtecting
+                  ? "bg-jade/15 text-jade"
+                  : "bg-surface-2 text-ink-2 hover:text-ink"
+              }`}
+            >
+              {isProtecting ? "● 保留主体" : "○ 允许重绘"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMaskDrawerOpen(true)}
+              className="inline-flex h-6 items-center rounded-lg bg-surface-2 px-2 text-[11px] text-ink-2 transition hover:text-ink"
+            >
+              {node.productMask?.confirmed ? "检查范围" : "框选商品"}
+            </button>
+          </div>
+        );
+      })()}
+    </div>
   ) : null;
 
   const customToolbar = (
@@ -293,7 +355,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       }}
       onTriggerFilePicker={triggerFilePicker}
       onOpenImageEdit={() => openImageEdit(node.id)}
-      onDecompose={() => void decomposeAsset(node.id)}
       onDuplicate={() => duplicateNode(node.id)}
       onDelete={deleteSelected}
     />
@@ -314,10 +375,11 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
         subtitle={node.image ? shortImageName : undefined}
         headerRight={headerRight}
         customToolbar={customToolbar}
+        footer={selectedFooter}
         disableEditDialog
         widthOverride={node.image ? cardWidth : undefined}
         onQuickExtend={() => startExploreFromAsset(node.id)}
-        quickExtendTitle="基于此参考图连接探索"
+        quickExtendTitle="基于此主图连接探索"
       >
         <input
           ref={fileInputRef}
@@ -350,7 +412,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
               >
                 <SmoothImage
                   src={node.image}
-                  alt={node.name || "参考图"}
+                  alt={node.name || "主图"}
                   draggable={false}
                   onLoad={(e) => {
                     const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -368,6 +430,29 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   style={{ filter: imageFilter, transform: imageTransform }}
                   className="block min-h-[140px] h-auto w-full transition-[filter,transform] duration-150"
                 />
+
+                {/* Hover top-right preview expand button (Figma 02 悬停) */}
+                {!selected && !eyedropperActive && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openImageEdit(node.id);
+                    }}
+                    title="预览与编辑图片"
+                    aria-label="预览与编辑图片"
+                    className="nodrag nopan absolute top-2.5 right-2.5 grid h-7 w-7 place-items-center rounded-lg bg-black/65 text-white/90 opacity-0 backdrop-blur-md transition group-hover:opacity-100 hover:bg-black/85"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                {/* Minimal resting-state role pill when unselected */}
+                {!selected && (node.role === "作为主图" || node.role === "已有原稿" || node.role === "Logo") && (
+                  <div className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
+                    {node.role === "Logo" ? "Logo" : "主图"}
+                  </div>
+                )}
 
                 {/* 04.03.05 Isolated single-image edit indicator when inside a Moodboard */}
                 {isIsolatedMember && selected && (
@@ -409,145 +494,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   </div>
                 )}
               </div>
-
-              {/* Bottom Swatch Bar + Extract Palette Pill (only when DNA strip is not shown, avoiding duplicate palette bars) */}
-              {!showDnaStrip && (
-                <div className="nodrag nopan flex items-center gap-2 border-t border-line bg-surface p-2.5">
-                  <button
-                    type="button"
-                    onClick={() => togglePanel("color")}
-                    title="点击调整提取色彩与锁定主色"
-                    className="flex h-7 flex-1 overflow-hidden rounded-lg border border-line bg-well transition hover:border-line-strong"
-                  >
-                    {hasRealColors ? (
-                      colors.slice(0, 5).map((c, idx) => (
-                        <span
-                          key={`${c}-${idx}`}
-                          className="flex-1"
-                          style={{ background: c }}
-                        />
-                      ))
-                    ) : (
-                      <span className="flex flex-1 items-center justify-center text-[10.5px] text-muted">
-                        {extractingColors ? "正在分析图片色彩…" : "等待提取色板"}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!hasRealColors}
-                    onClick={() =>
-                      extractPaletteFromAsset(node.id, colors, node.analyzedLock)
-                    }
-                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <Palette className="h-3 w-3 shrink-0" />
-                    <span>{extractingColors ? "提取中…" : "提取色板"}</span>
-                    <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
-                  </button>
-                </div>
-              )}
-
-              {/* Primary Subject Bar: shown only when card is Main Subject / Original Draft */}
-              {(node.role === "作为主图" || node.role === "已有原稿") && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="nodrag nopan flex flex-wrap items-center gap-1 border-t border-line/70 bg-well/45 px-2.5 py-2"
-                >
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      updateNode(node.id, { role: "只作参考" }, "已切换为「参考风格」");
-                    }}
-                    title="当前图片将作为主体底图直接进入生成，点击切回「参考风格」"
-                    className="nodrag nopan mr-0.5 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-md border border-line-strong bg-surface-2 px-1.5 text-[10px] font-medium text-ink transition hover:bg-fill-hover"
-                  >
-                    {node.role === "已有原稿" ? "主图 · 原稿" : "主图"}
-                  </button>
-                  {(() => {
-                    const policy = resolveProductPolicy({
-                      mainAsset: node,
-                      task: "asset_badge",
-                    });
-                    const isProtecting = policy.effectiveMode !== "creative_redesign";
-                    return (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const nextMode = isProtecting ? "creative_redesign" : "ai_preserve";
-                            updateNode(
-                              node.id,
-                              {
-                                productProtectionMode: nextMode,
-                                subjectProtection: toLegacySubjectProtection(nextMode),
-                              },
-                              nextMode === "ai_preserve"
-                                ? "已设为「AI 尽量保留」：换背景时尽量保持商品造型与包装（出图需人工复核）"
-                                : "已设为「创意改款」：允许 AI 重绘材质、造型与配色（仅作概念图）",
-                            );
-                          }}
-                          title={`${policy.badgeLabel}（点击切换 AI 尽量保留 / 创意改款）`}
-                          className={`nodrag nopan inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium transition ${
-                            isProtecting
-                              ? "border-jade/40 bg-jade/12 text-jade"
-                              : "border-line bg-surface text-muted hover:text-ink"
-                          }`}
-                        >
-                          <span>
-                            {isProtecting ? `● ${policy.shortLabel}` : `○ ${policy.shortLabel}`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setMaskDrawerOpen(true);
-                          }}
-                          title="打开商品保护抽屉：本机抠图、修边并确认商品范围"
-                          className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-line bg-surface-2 px-1.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-                        >
-                          {node.productMask?.confirmed ? "检查范围" : "保护商品"}
-                        </button>
-                        <span className="text-[10.5px] text-ink-2">
-                          作为主体底图进入生成
-                        </span>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {/* 6-Dimension Design DNA Strip (extract, preview, lock, and drag-to-transplant) */}
-              {showDnaStrip && (
-                <AssetDnaStrip
-                  node={node}
-                  selected={selected}
-                  deconstructing={deconstructing || node.status === "running"}
-                  connectedDims={connectedDnaDims}
-                  hasRealColors={hasRealColors}
-                  extractingColors={extractingColors}
-                  onOpenColorPanel={() => togglePanel("color")}
-                  onExtractPalette={() =>
-                    extractPaletteFromAsset(node.id, colors, node.analyzedLock)
-                  }
-                  onExtractDna={() => extractDnaFromAsset(node.id)}
-                  onRunDeepDeconstruct={() => {
-                    setDeconstructing(true);
-                    void decomposeAsset(node.id, { spawnNodes: false }).finally(() =>
-                      setDeconstructing(false),
-                    );
-                  }}
-                  onUpdateTrait={(dim, patch) => updateAssetDnaTrait(node.id, dim, patch)}
-                />
-              )}
             </div>
           ) : (
             /* 04.02.00 Empty Upload State & 04.02.01 Drag-Over State */
@@ -563,7 +509,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   <ImagePlus className="h-5 w-5" />
                 </span>
                 <div className="text-[14px] font-medium text-ink">
-                  {isDragging ? "松开以添加参考图" : "拖入图片，或按 ⌘V 粘贴"}
+                  {isDragging ? "松开以添加主图" : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
                 <div className="mt-1 text-[11.5px] text-muted">
                   JPG、PNG、WebP · 每张图生成一个节点
@@ -646,41 +592,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 setEyedropperPreview(null);
                 setPanel(null);
               }}
-            />
-          )}
-
-          {panel === "analyze" && (
-            <AssetAnalyzePanel
-              node={node}
-              activeDims={activeDims}
-              colors={colors}
-              deconstructing={deconstructing}
-              cuttingOut={cuttingOut}
-              onToggleDim={(dim) => toggleAssetDimension(node.id, dim)}
-              onRunDeepDeconstruct={() => {
-                setDeconstructing(true);
-                void decomposeAsset(node.id, { spawnNodes: false }).finally(() =>
-                  setDeconstructing(false),
-                );
-              }}
-              onExtractPalette={() => {
-                extractPaletteFromAsset(node.id, colors, node.analyzedLock);
-              }}
-              onCutoutSubject={(spawnNode) => {
-                setCuttingOut(true);
-                void cutoutAssetSubject(node.id, { spawnNode }).finally(() =>
-                  setCuttingOut(false),
-                );
-              }}
-              onApplyIntent={(intent) => {
-                void applyDeconstructIntent(node.id, intent);
-                setPanel(null);
-              }}
-              onConnectExplore={() => {
-                startExploreFromAsset(node.id);
-                setPanel(null);
-              }}
-              onClose={() => setPanel(null)}
             />
           )}
         </DeferredPanel>

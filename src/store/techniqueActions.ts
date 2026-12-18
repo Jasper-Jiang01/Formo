@@ -1,3 +1,4 @@
+import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
 import { boardPatch, referencePlan } from "@core/references.ts";
@@ -75,9 +76,9 @@ export function createTechniqueActions(context: ActionContext): Actions {
       const genNode: CanvasNode = {
         id: genId,
         kind: "generate",
-        x: maxRight + 400,
+        x: maxRight + 472,
         y: 64,
-        width: 668,
+        width: EXPLORATION_CARD_WIDTH,
         ratio: tech.ratio,
         layouts: techMode === "poster" && tech.layouts.length ? [...tech.layouts] : undefined,
         exploreDimension: tech.exploreDimension,
@@ -102,6 +103,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
         nodes: [...nodes, palNode, styleNode, genNode],
         edges: nextEdges,
         selectedIds: [genId],
+        lastAddedNode: { id: genId, seq: (get().lastAddedNode?.seq ?? 0) + 1 },
         drawerOpen: false,
       });
       notify(
@@ -217,7 +219,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
             kind: rn.kind,
             x: maxRight + 100 + rn.x,
             y: rn.y,
-            width: rn.kind === "generate" ? 668 : 260,
+            width: rn.kind === "generate" ? EXPLORATION_CARD_WIDTH : 260,
             ...(rn.kind === "brief" && {
               title: `${recipe.name} · 新需求`,
               text: "请补齐本次项目的文案与必留信息，再触发探索。",
@@ -261,8 +263,10 @@ export function createTechniqueActions(context: ActionContext): Actions {
           })
           .filter((e): e is CanvasEdge => Boolean(e));
 
+        const target = importedNodes.find((n) => n.kind === "generate") ?? importedNodes[0];
         set({
           ...pushHistory(),
+          ...(target && { lastAddedNode: { id: target.id, seq: (get().lastAddedNode?.seq ?? 0) + 1 } }),
           nodes: [...nodes, ...importedNodes],
           edges: [...edges, ...importedEdges],
           selectedIds: importedNodes.map((n) => n.id),

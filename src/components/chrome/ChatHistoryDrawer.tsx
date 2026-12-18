@@ -38,12 +38,12 @@ export function ChatHistoryDrawer({
     <div
       role="region"
       aria-label="对话记录"
-      className="altera-glass altera-panel-enter flex w-full flex-col overflow-hidden rounded-2xl border border-line-strong shadow-2xl"
+      className="altera-glass altera-panel-enter flex w-full flex-col overflow-hidden rounded-[22px] border border-line-strong shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-line/70 px-3.5 py-2">
-        <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
+      <div className="flex items-center justify-between border-b border-line/70 px-5 py-4">
+        <div className="flex items-center gap-3 text-lg font-medium text-ink">
           <Sparkles className="h-3.5 w-3.5 text-[#c4adff]" />
-          <span>设计助手</span>
+          <span>项目对话</span>
           <span className="text-[11px] font-normal text-muted">· {messages.length} 条</span>
         </div>
         <div className="flex items-center gap-1">
@@ -71,11 +71,11 @@ export function ChatHistoryDrawer({
 
       <div
         ref={scrollRef}
-        className="flex max-h-[240px] flex-col gap-2.5 overflow-y-auto px-3.5 py-3 text-[12.5px] leading-relaxed"
+        className="studio-messages flex max-h-[min(46dvh,540px)] flex-col gap-4 overflow-y-auto px-5 py-4 text-sm leading-relaxed"
       >
         {messages.length === 0 ? (
-          <div className="py-4 text-center">
-            <p className="text-[12px] text-ink-2">用嘴起步，用画布精雕</p>
+          <div className="my-auto py-4 text-center">
+            <p className="text-sm text-ink-2">在下方输入想探索的方向</p>
             <p className="mt-1 text-[11px] text-muted">
               贴图 + 一句话自动搭好探索链路 · 选中任意节点或图层可定向快改
             </p>

@@ -1,6 +1,6 @@
-import { AlertTriangle, ArrowUpRight, Bookmark, Check, Maximize2, RotateCcw, Sparkles } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { AlertTriangle, Bookmark, Check, Maximize2, MoreHorizontal, RotateCcw, Sparkles } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
-import { QualityNote } from "@/components/nodes/VersionList.tsx";
 import { auditArtworkPaletteCompliance } from "@core/artworkQuality.ts";
 import { renderArtworkSvg, type ArtworkSpec, type LayerKey } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
@@ -145,6 +145,8 @@ export const DirectionTile = memo(function DirectionTile({
   );
   const isVisualTile = dir.artwork.mode === "visual" || Boolean(dir.artwork.isAiGeneratedImage);
 
+  const [menuOpen, setMenuOpen] = useState(false);
+
   return (
     <div
       onClick={(e) => {
@@ -153,71 +155,9 @@ export const DirectionTile = memo(function DirectionTile({
           onSelectDirection(dir.id, true);
         }
       }}
-      className={`altera-tile-enter group/tile flex min-w-0 flex-col border bg-well/65 hover:-translate-y-1 hover:bg-surface/85 hover:shadow-[0_18px_36px_-14px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.08)] ${
-        compact ? "rounded-xl p-1.5" : "rounded-2xl p-2.5"
-      } ${
-        isSelected
-          ? "border-primary ring-1 ring-primary/40"
-          : "border-line hover:border-line-strong"
-      }`}
+      className="altera-tile-enter group/tile flex min-w-0 flex-col"
     >
-      {/* Card Header: [A] Badge + (Compact Concept) + Expand Arrow */}
-      <div className={`${compact ? "mb-1.5" : "mb-2"} flex items-center justify-between gap-1.5 px-0.5`}>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectDirection(dir.id, multiSelectMode || e.shiftKey || e.metaKey || e.ctrlKey);
-            }}
-            title={isSelected ? "已选中此方向（可多选组合）" : "点击选中此方向，按住 Shift 多选"}
-            className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-[10.5px] font-semibold transition duration-200 ${
-              isSelected
-                ? "bg-primary text-primary-foreground ring-1 ring-primary/50"
-                : "bg-fill-selected text-ink hover:bg-fill-hover group-hover/tile:bg-primary/90 group-hover/tile:text-primary-foreground"
-            }`}
-          >
-            {dir.label}
-          </button>
-          {compact && (
-            <span className="truncate text-[10.5px] font-medium text-ink-2">
-              {dir.concept || `方向 ${dir.label}`}
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void saveDirectionToLibrary(nodeId, idx);
-            }}
-            title={isSavedInLibrary ? "已存入资产库" : "一键存入资产库"}
-            aria-label={isSavedInLibrary ? "已存入资产库" : "一键存入资产库"}
-            className={`nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md transition ${
-              isSavedInLibrary
-                ? "text-amber-400 hover:bg-fill-hover"
-                : "text-muted opacity-75 hover:bg-fill-hover hover:text-ink group-hover/tile:opacity-100"
-            }`}
-          >
-            <Bookmark className={`h-3 w-3 ${isSavedInLibrary ? "fill-amber-400" : ""}`} />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onFocusDetail(idx);
-            }}
-            title="查看方向详情"
-            className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded-md text-muted transition duration-200 hover:bg-fill-hover hover:text-ink group-hover/tile:text-ink-2"
-          >
-            <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-ui)] group-hover/tile:translate-x-0.5 group-hover/tile:-translate-y-0.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Artwork Preview */}
+      {/* Figma Artwork Preview Stage (209:13083 / 209:13097) */}
       <div
         onClick={(e) => {
           e.stopPropagation();
@@ -225,22 +165,169 @@ export const DirectionTile = memo(function DirectionTile({
             onSelectDirection(dir.id, true);
           } else {
             onSelectDirection(dir.id, false);
-            onFocusDetail(idx);
           }
         }}
-        title={multiSelectMode ? "点击勾选/取消此方向" : "点击查看方向详情"}
-        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-xl border border-line transition duration-300 group-hover/tile:border-line-strong hover:border-primary/60 ${
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onFocusDetail(idx);
+        }}
+        title={multiSelectMode ? "点击勾选/取消此方向" : "单击选中方向，双击查看大图"}
+        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-[9px] bg-well transition ${
           grayscale ? "grayscale" : ""
+        } ${
+          isSelected
+            ? "ring-[1.5px] ring-ink ring-offset-2 ring-offset-surface"
+            : "hover:ring-1 hover:ring-line-strong"
         }`}
       >
-        <div className="transition-transform duration-500 ease-[var(--ease-ui)] will-change-transform group-hover/tile:scale-[1.03]">
-          <ArtworkStage
-            artwork={dir.artwork}
-            alt={dir.concept || "探索方向"}
-            scope={`gen-${nodeId}-${idx}`}
-          />
-        </div>
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/18 via-transparent to-white/[0.04] opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100" />
+        <ArtworkStage
+          artwork={dir.artwork}
+          alt={dir.concept || "探索方向"}
+          scope={`gen-${nodeId}-${idx}`}
+        />
+
+        {/* Selected Top-Right Circular Check Badge (Figma 209:13105) */}
+        {isSelected && (
+          <div className="pointer-events-none absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-full bg-ink text-canvas shadow-md">
+            <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+          </div>
+        )}
+
+        {/* Hover Expand Preview Button (when not selected) */}
+        {!isSelected && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFocusDetail(idx);
+            }}
+            title="查看大图"
+            aria-label="查看大图"
+            className="nodrag nopan absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-md bg-black/60 text-white/85 opacity-0 backdrop-blur-md transition group-hover/tile:opacity-100 hover:bg-black/80 hover:text-white"
+          >
+            <Maximize2 className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+
+      {/* Figma Clean Footer Row: [A] [深空漫游] [...] (209:13089) */}
+      <div className="mt-1.5 flex h-[24px] items-center gap-1.5 px-0.5">
+        <span className="shrink-0 font-mono text-[12px] font-medium text-muted">
+          {dir.label}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onFocusDetail(idx);
+          }}
+          className="nodrag nopan min-w-0 flex-1 truncate text-left text-[12.5px] font-medium text-ink transition hover:opacity-80"
+        >
+          {dir.concept || `方向 ${dir.label}`}
+        </button>
+
+        <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              onClick={(e) => e.stopPropagation()}
+              aria-label={`方向 ${dir.label} 更多操作`}
+              className="nodrag nopan grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted transition hover:bg-surface-2 hover:text-ink"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              side="bottom"
+              align="end"
+              sideOffset={6}
+              onClick={(e) => e.stopPropagation()}
+              className="altera-glass nodrag nopan z-50 w-40 rounded-[12px] border border-line bg-surface-2 p-1 text-[12px] text-ink shadow-xl"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onFocusDetail(idx);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-muted" />
+                查看大图
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  branchDirection(nodeId, idx);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-muted" />
+                继续发散
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  adoptToEdit(nodeId, idx);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+              >
+                选进编辑副本
+              </button>
+              {isVisualTile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    promoteDirectionToAsset(nodeId, idx);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+                >
+                  存为参考图
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMixSelection(nodeId, "borrow", idx);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+                  >
+                    <span>借用此版配色</span>
+                    {isBorrow && <Check className="h-3 w-3 text-accent-bright" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMixSelection(nodeId, "keep", idx);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+                  >
+                    <span>保留此版构图</span>
+                    {isKeep && <Check className="h-3 w-3 text-accent-bright" />}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void saveDirectionToLibrary(nodeId, idx);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+              >
+                <Bookmark className={`h-3.5 w-3.5 ${isSavedInLibrary ? "fill-amber-400 text-amber-400" : "text-muted"}`} />
+                {isSavedInLibrary ? "已收藏到资产库" : "收藏到资产库"}
+              </button>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       </div>
 
       {dir.error && (
@@ -248,145 +335,25 @@ export const DirectionTile = memo(function DirectionTile({
           {dir.error}
         </p>
       )}
-      {!compact && dir.artwork.mode !== "visual" && !dir.artwork.image && (
-        <p className="mt-1 rounded-md border border-line bg-well px-1.5 py-0.5 text-[10px] text-muted">
-          当前使用几何占位底图（未调用生图模型 · 可上传主图替换）
-        </p>
-      )}
-      {!compact && paletteAudit.hasLocks && (
-        <div
-          className={`mt-1.5 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10px] ${
-            paletteAudit.compliant
-              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-              : "border-amber-500/35 bg-amber-500/12 text-amber-200"
-          }`}
-        >
+
+      {!compact && paletteAudit.hasLocks && !paletteAudit.compliant && (
+        <div className="mt-1 flex items-center justify-between gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2 py-1 text-[10px] text-amber-200">
           <span className="inline-flex min-w-0 items-center gap-1 truncate">
-            {paletteAudit.compliant ? (
-              <Check className="h-3 w-3 shrink-0" />
-            ) : (
-              <AlertTriangle className="h-3 w-3 shrink-0" />
-            )}
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/30"
-              style={{ background: paletteAudit.lockedAccent || paletteAudit.missingHexes[0] }}
-            />
-            <span className="truncate">
-              {paletteAudit.compliant
-                ? `主色合规 ${paletteAudit.lockedAccent || ""}`
-                : `偏离锁定色 ${paletteAudit.missingHexes[0] || ""}`}
-            </span>
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            <span className="truncate">偏离锁定色</span>
           </span>
-          {!paletteAudit.compliant && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                snapDirectionToLockedPalette(nodeId, idx);
-              }}
-              className="nodrag nopan inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/20 px-1.5 py-0.5 font-medium text-amber-100 transition hover:bg-amber-400/30"
-            >
-              <RotateCcw className="h-2.5 w-2.5" />
-              一键拉回
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              snapDirectionToLockedPalette(nodeId, idx);
+            }}
+            className="nodrag nopan inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/20 px-1.5 py-0.5 font-medium text-amber-100 transition hover:bg-amber-400/30"
+          >
+            <RotateCcw className="h-2.5 w-2.5" />
+            拉回
+          </button>
         </div>
-      )}
-      {!compact && <QualityNote report={dir.artwork.quality} />}
-
-      {!compact && (
-        <>
-          {/* Bottom Action Row: 查看方向 / 继续探索 */}
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="nodrag nopan mt-2.5 flex items-center gap-1.5"
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onFocusDetail(idx);
-              }}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-2 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
-            >
-              <Maximize2 className="h-3 w-3 shrink-0" />
-              查看方向
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                branchDirection(nodeId, idx);
-              }}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-primary px-2 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
-            >
-              <Sparkles className="h-3 w-3 shrink-0" />
-              继续探索
-            </button>
-          </div>
-
-          {/* Secondary Action Row: visual cards get 选进编辑 / 存为参考; poster cards get 借配色 / 留版式 */}
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="nodrag nopan mt-1.5 flex items-center gap-1 opacity-75 transition group-hover/tile:opacity-100"
-          >
-            {isVisualTile ? (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    adoptToEdit(nodeId, idx);
-                  }}
-                  className="flex-1 rounded-lg border border-line bg-surface py-0.5 text-[10.5px] font-medium text-muted transition hover:border-line-strong hover:text-ink"
-                >
-                  选进编辑
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    promoteDirectionToAsset(nodeId, idx);
-                  }}
-                  className="flex-1 rounded-lg border border-line bg-surface py-0.5 text-[10.5px] font-medium text-muted transition hover:border-line-strong hover:text-ink"
-                >
-                  存为参考
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMixSelection(nodeId, "borrow", idx);
-                  }}
-                  className={`flex-1 rounded-lg border py-0.5 text-[10.5px] font-medium transition ${
-                    isBorrow
-                      ? "border-accent-bright/60 bg-accent/20 text-accent-bright"
-                      : "border-line bg-surface text-muted hover:text-ink"
-                  }`}
-                >
-                  {isBorrow ? "✓ " : ""}借配色
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMixSelection(nodeId, "keep", idx);
-                  }}
-                  className={`flex-1 rounded-lg border py-0.5 text-[10.5px] font-medium transition ${
-                    isKeep
-                      ? "border-accent-bright/60 bg-accent/20 text-accent-bright"
-                      : "border-line bg-surface text-muted hover:text-ink"
-                  }`}
-                >
-                  {isKeep ? "✓ " : ""}留版式
-                </button>
-              </>
-            )}
-          </div>
-        </>
       )}
     </div>
   );

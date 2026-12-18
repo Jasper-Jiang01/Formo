@@ -71,7 +71,8 @@ export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) 
   const { photos, model, resolve, estimate, breakdown, fullImage, attachment } = approval;
   const selected = photos.length - excluded.length;
   const unlimited = isUnlimitedCredits(available);
-  const over = !unlimited && estimate !== undefined && available !== undefined && estimate > available;
+  const over =
+    !unlimited && estimate !== undefined && available !== undefined && estimate > available;
   const summaryText = summarizeModelInfo(baseUrl, model);
   const balanceText = formatCreditBalance(available);
 
@@ -84,7 +85,7 @@ export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) 
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line-strong bg-surface p-6 shadow-2xl">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,660px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-3xl border border-line-strong bg-surface p-7 shadow-2xl">
           {/* Header */}
           <div className="flex items-center justify-between gap-3">
             <Dialog.Title className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-ink">
@@ -206,9 +207,7 @@ export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) 
           {/* Image cards grid */}
           {photos.length > 0 && (
             <div
-              className={`mt-4 grid gap-3 ${
-                photos.length === 1 ? "grid-cols-1" : "grid-cols-2"
-              }`}
+              className={`mt-4 grid gap-3 ${photos.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}
             >
               {photos.map((p, i) => {
                 const checked = !excluded.includes(i);
@@ -223,9 +222,7 @@ export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) 
                       if (p.required) return;
                       setOmitted({
                         forApproval: approval.id,
-                        indexes: checked
-                          ? [...excluded, i]
-                          : excluded.filter((n) => n !== i),
+                        indexes: checked ? [...excluded, i] : excluded.filter((n) => n !== i),
                       });
                     }}
                     className={`group flex flex-col overflow-hidden rounded-xl border text-left transition ${
@@ -383,7 +380,11 @@ export function MixPanel() {
           <p className="mt-3 leading-relaxed text-ink-2">
             保留版式稿的文字、位置与主图。已锁定本次来源版本，换版后需重新点选。
           </p>
-          {plan?.blocked && <p role="alert" className="mt-2 text-rose-400">{plan.blocked}</p>}
+          {plan?.blocked && (
+            <p role="alert" className="mt-2 text-rose-400">
+              {plan.blocked}
+            </p>
+          )}
           {plan?.note && <p className="mt-2 text-jade">{plan.note}</p>}
           <button
             disabled={!!plan?.blocked}
@@ -408,6 +409,8 @@ function ReviewSelection({ items }: { items: DirectionItem[] }) {
   const project = useCanvasStore((s) => s.projectName);
   const toast = useCanvasStore((s) => s.showToast);
   const [order, setOrder] = useState<number[]>(items.length <= 4 ? items.map((_, i) => i) : []);
+  const [note, setNote] = useState("");
+  const [light, setLight] = useState(true);
   const [reasons, setReasons] = useState(false);
   const [saving, setSaving] = useState(false);
   const submit = async () => {
@@ -416,6 +419,7 @@ function ReviewSelection({ items }: { items: DirectionItem[] }) {
       await exportReviewPosterPng(
         project,
         order.map((i) => ({ ...items[i]!, rationale: reasons ? items[i]!.rationale : "" })),
+        { light, note },
       );
       close();
       toast("已导出评审图");
@@ -433,54 +437,127 @@ function ReviewSelection({ items }: { items: DirectionItem[] }) {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/70 backdrop-blur-xl" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[min(92vw,760px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line bg-surface p-5 text-ink shadow-2xl">
-          <Dialog.Title className="text-base font-semibold">{project} · 评审选稿</Dialog.Title>
-          <Dialog.Description className="my-2 text-xs text-ink-2">
-            按点选顺序从左到右排列，最多 4 张。再次点击可移除。导出包含项目名、预览、概念名与色板。
-          </Dialog.Description>
-          <fieldset disabled={saving}>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {items.map((item, i) => (
-                <button
-                  key={i}
-                  aria-pressed={order.includes(i)}
-                  className="rounded-xl border border-line bg-well p-2 text-xs aria-pressed:border-accent-bright"
-                  onClick={() => {
-                    if (order.includes(i)) setOrder(order.filter((n) => n !== i));
-                    else if (order.length < 4) setOrder([...order, i]);
-                    else toast("请先移除一份选稿");
-                  }}
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[min(94vw,1180px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-3xl border border-line bg-surface text-ink shadow-2xl">
+          <Dialog.Title className="border-b border-line px-7 py-5 text-xl font-medium">
+            评审对比长图
+          </Dialog.Title>
+          <fieldset disabled={saving} className="grid min-w-0 gap-7 p-6 lg:grid-cols-[1.6fr_1fr]">
+            <section
+              className={`min-w-0 rounded-2xl p-5 lg:p-8 ${light ? "bg-[#f5f4ef] text-[#191918]" : "bg-canvas text-ink"}`}
+            >
+              <h3 className="mb-7 truncate text-xl font-medium">{project} · 设计方向评审对比</h3>
+              {order.length ? (
+                <div
+                  className="grid gap-3"
+                  style={{ gridTemplateColumns: "repeat(" + order.length + ",minmax(0,1fr))" }}
                 >
-                  <PosterPreview art={item.artwork} />
-                  <div className="my-2">
-                    {order.includes(i) ? order.indexOf(i) + 1 + " · " : ""}
-                    {item.label}　{item.concept}
-                  </div>
-                  {reasons && <p className="text-ink-2">{item.rationale}</p>}
-                </button>
-              ))}
-            </div>
-            <p className="my-4 text-xs text-accent-bright">
-              顺序　{order.map((i) => items[i]!.label).join(" → ") || "尚未选稿"}
-            </p>
-            <div className="flex items-center justify-end gap-4 text-sm">
-              <label className="mr-auto">
-                <input
-                  type="checkbox"
-                  checked={reasons}
-                  onChange={(e) => setReasons(e.target.checked)}
-                />{" "}
-                附上设计理由
+                  {order.map((i) => {
+                    const item = items[i]!;
+                    return (
+                      <div key={i} className="min-w-0">
+                        <div className="overflow-hidden rounded-lg">
+                          <PosterPreview art={item.artwork} />
+                        </div>
+                        <p className="my-3 text-sm font-medium break-words">
+                          {item.label}　{item.concept}
+                        </p>
+                        <div className="mb-4 flex h-3 overflow-hidden rounded">
+                          {item.artwork.colors.slice(0, 5).map((color, j) => (
+                            <span key={j} className="flex-1" style={{ backgroundColor: color }} />
+                          ))}
+                        </div>
+                        {reasons && (
+                          <p className="text-xs leading-5 opacity-80">{item.rationale}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="py-16 text-center text-sm text-muted">选择方向后，在这里预览顺序</p>
+              )}
+              {note.trim() && (
+                <div className="mt-5 border-t border-current/15 pt-5 text-sm">
+                  <strong>评审备注</strong>
+                  <p className="mt-2 whitespace-pre-wrap break-all leading-6">{note.trim()}</p>
+                </div>
+              )}
+            </section>
+            <div className="min-w-0">
+              <h3 className="text-lg font-medium">已选方向　{order.length} / 4</h3>
+              <Dialog.Description className="mt-2 mb-5 text-sm leading-6 text-ink-2">
+                按点选顺序从左到右排列，再次点击可移除。
+              </Dialog.Description>
+              <div className="grid max-h-[40dvh] gap-2 overflow-y-auto">
+                {items.map((item, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-pressed={order.includes(i)}
+                    className="flex min-w-0 items-center gap-4 rounded-xl border border-line bg-well px-4 py-2 text-sm hover:bg-fill-hover aria-pressed:border-line-strong"
+                    onClick={() => {
+                      if (order.includes(i)) setOrder(order.filter((n) => n !== i));
+                      else if (order.length < 4) setOrder([...order, i]);
+                      else toast("请先移除一份选稿");
+                    }}
+                  >
+                    <span className="w-9 shrink-0 overflow-hidden rounded">
+                      <PosterPreview art={item.artwork} />
+                    </span>
+                    <span className="mr-auto truncate">
+                      {item.label}　{item.concept}
+                    </span>
+                    <span
+                      className={`grid size-6 shrink-0 place-items-center rounded-md border border-line ${order.includes(i) ? "bg-primary text-primary-foreground" : ""}`}
+                    >
+                      {order.includes(i) ? order.indexOf(i) + 1 : ""}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <label className="mt-5 block text-sm">
+                评审备注（选填）
+                <textarea
+                  rows={3}
+                  maxLength={180}
+                  placeholder="写下希望团队重点评审的内容…"
+                  className="mt-2 block w-full rounded-xl border border-line bg-well p-3 text-sm"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
               </label>
-              <button onClick={close}>取消</button>
-              <button
-                disabled={!order.length}
-                onClick={() => void submit()}
-                className="rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50"
-              >
-                {saving ? "处理中…" : "导出 " + order.length + " 张"}
-              </button>
+              <div className="my-5 flex flex-wrap items-center gap-5 text-sm">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={!light}
+                    onChange={(e) => setLight(!e.target.checked)}
+                  />
+                  深色底图
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={reasons}
+                    onChange={(e) => setReasons(e.target.checked)}
+                  />
+                  附上设计理由
+                </label>
+              </div>
+              <div className="flex justify-end gap-3 border-t border-line pt-5">
+                <button type="button" onClick={close} className="studio-action">
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!order.length}
+                  onClick={() => void submit()}
+                  className="studio-action studio-primary"
+                >
+                  {saving ? "处理中…" : "导出长图 · " + order.length + " 张"}
+                </button>
+              </div>
             </div>
           </fieldset>
         </Dialog.Content>
@@ -511,7 +588,7 @@ export function CompareButton({ items }: { items: DirectionItem[] }) {
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-xl" />
           <Dialog.Content
-            className="nodrag nopan nowheel fixed left-1/2 top-1/2 z-50 max-h-[92dvh] w-[min(94vw,960px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-line bg-surface p-5 text-sm text-ink shadow-2xl"
+            className="nodrag nopan nowheel fixed left-1/2 top-1/2 z-50 max-h-[92dvh] w-[min(94vw,1160px)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-3xl border border-line bg-surface p-7 text-sm text-ink shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-4">

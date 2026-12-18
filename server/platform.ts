@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RequestListener } from "node:http";
+import type { AssistantAgentRequest } from "../src/core/assistantAgent.ts";
 import { qualityNames, type CloudTask, type EditIntent, type Quality } from "../src/core/platform.ts";
+import { runChatAgent } from "./harness/chatAgent.ts";
 import {
   COMMAND_ROUTER_SYSTEM_PROMPT,
   commandContextSnapshotSchema,
@@ -534,6 +536,58 @@ export function createPlatform(
           return send(200, { fallback: true });
         }
       }
+      if (url === "/assistant") {
+        let assistSize = 0;
+        const assistChunks: Buffer[] = [];
+        for await (const b of req) {
+          assistSize += b.length;
+          if (assistSize > 64 * 1024) throw new Rejected(413, "助手请求体过大");
+          assistChunks.push(b);
+        }
+        let body: AssistantAgentRequest;
+        try {
+          body = JSON.parse(Buffer.concat(assistChunks).toString("utf8")) as AssistantAgentRequest;
+        } catch {
+          throw new Rejected(400, "请求格式无效");
+        }
+        valid(isText(body?.message, 1200), "缺少对话内容");
+        valid(
+          Boolean(body?.canvas && Array.isArray(body.canvas.nodes) && Array.isArray(body.canvas.edges)),
+          "缺少有效的画布上下文",
+        );
+        const planOffer = catalog.balanced.plan ?? catalog.fast.plan ?? catalog.high.plan;
+        const planRoute = planOffer ? plans.get(planOffer.version) : undefined;
+        if (!planRoute) throw new Rejected(503, "暂无可用的对话规划模型，请检查服务端模型配置");
+
+        const ctrl = new AbortController();
+        res.once("close", () => ctrl.abort());
+        try {
+          const primaryRes = await runChatAgent({
+            candidate: planRoute.primary,
+            input: body,
+            signal: ctrl.signal,
+            timeoutMs: 25_000,
+          });
+          return send(200, primaryRes);
+        } catch (primaryErr) {
+          if (!ctrl.signal.aborted && planRoute.backup) {
+            try {
+              const backupRes = await runChatAgent({
+                candidate: planRoute.backup,
+                input: body,
+                signal: ctrl.signal,
+                timeoutMs: 25_000,
+              });
+              return send(200, backupRes);
+            } catch (backupErr) {
+              const msg = backupErr instanceof Error ? backupErr.message : "备用模型调用失败";
+              return send(502, { error: `AI 助手暂时不可用：${msg}` });
+            }
+          }
+          const msg = primaryErr instanceof Error ? primaryErr.message : "对话模型调用失败";
+          return send(502, { error: `AI 助手暂时不可用：${msg}` });
+        }
+      }
       if (url === "/agent/plan") {
         let agentSize = 0;
         const agentChunks: Buffer[] = [];
@@ -960,18 +1014,21 @@ export function createPlatform(
             const idx = nextIndex++;
             const payload = work.bodies[idx]!;
             try {
+              let itemUsedBackup = false;
               let answer = await call(routed.primary, payload);
               // Only fall back on definitive pre-execution rejections (zero billing: 429/404/401/402/503).
               // Never re-submit 500s, timeouts, or ambiguous failures.
               if (!ctrl.signal.aborted && answer.classified?.safeToFallback && routed.backup) {
                 usedBackup = true;
+                itemUsedBackup = true;
                 answer = await call(routed.backup, payload);
               }
               let placeholderErr = answer.result
                 ? detectPlaceholderImagePayload(answer.result)
                 : null;
-              if (!ctrl.signal.aborted && placeholderErr && routed.backup && !usedBackup) {
+              if (!ctrl.signal.aborted && placeholderErr && routed.backup && !itemUsedBackup) {
                 usedBackup = true;
+                itemUsedBackup = true;
                 answer = await call(routed.backup, payload);
                 placeholderErr = answer.result
                   ? detectPlaceholderImagePayload(answer.result)

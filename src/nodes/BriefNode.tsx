@@ -51,6 +51,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const [moreOpen, setMoreOpen] = useState(false);
   const [editingFact, setEditingFact] = useState<keyof typeof labels | null>(null);
   const [factDraft, setFactDraft] = useState("");
+  const [factsOpen, setFactsOpen] = useState(false);
 
   const doc = node.document;
   const hasReadyDoc = Boolean(doc && doc.status === "ready");
@@ -77,6 +78,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const unlockedSuggestions = allFactKeys.filter(
     (key) => !node.lockedFacts?.[key] && Boolean(suggestions[key]),
   );
+  const lockedFactKeys = allFactKeys.filter((key) => Boolean(node.lockedFacts?.[key]));
   const beginEditFact = (key: keyof typeof labels) => {
     setEditingFact(key);
     setFactDraft(node.lockedFacts?.[key] || suggestions[key] || "");
@@ -187,9 +189,14 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
     />
   );
 
+  const totalLockedCount = lockedFactKeys.length + lockedSnippets.length;
   const headerRight =
-    hasContent || node.savedAt ? (
-      <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+    totalLockedCount > 0 ? (
+      <span className="text-[12px] font-medium text-muted">
+        {totalLockedCount} 项锁定
+      </span>
+    ) : hasContent || node.savedAt ? (
+      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-muted">
         <Cloud className="h-3 w-3" />
         已保存
       </span>
@@ -209,7 +216,9 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className="relative flex min-h-[212px] flex-col justify-between p-4 text-xs"
+        className={`relative flex flex-col justify-between p-4 text-xs ${
+          selected || !hasContent ? "min-h-[188px]" : "min-h-[112px]"
+        }`}
       >
         <input
           ref={fileInputRef}
@@ -294,28 +303,30 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                   </div>
                 </div>
               ) : (
-                /* Editable Inline Brief Textarea (States 01, 02, 04, 05, 07, 08) */
-                <textarea
-                  ref={textareaRef}
-                  value={node.text || ""}
-                  onChange={(e) => updateBriefText(node.id, e.target.value)}
-                  onSelect={syncSelection}
-                  onKeyUp={syncSelection}
-                  onMouseUp={syncSelection}
-                  onContextMenu={(e) => {
-                    syncSelection();
-                    const el = textareaRef.current;
-                    if (el && el.selectionEnd > el.selectionStart) {
-                      e.preventDefault();
-                      e.stopPropagation();
+                /* Editable Inline Brief Body (no title field needed) */
+                <div className="space-y-1.5">
+                  <textarea
+                    ref={textareaRef}
+                    value={node.text || ""}
+                    onChange={(e) => updateBriefText(node.id, e.target.value)}
+                    onSelect={syncSelection}
+                    onKeyUp={syncSelection}
+                    onMouseUp={syncSelection}
+                    onContextMenu={(e) => {
+                      syncSelection();
+                      const el = textareaRef.current;
+                      if (el && el.selectionEnd > el.selectionStart) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }
+                    }}
+                    rows={doc ? 2 : 3}
+                    placeholder={
+                      doc ? "补充关键词或具体要求（可选）" : "描述你想设计的画面、用途或风格，或拖入文档…"
                     }
-                  }}
-                  rows={doc ? 3 : 4}
-                  placeholder={
-                    doc ? "补充关键词或具体要求（可选）" : "写几个关键词，或把需求文档拖到这里..."
-                  }
-                  className="nodrag nopan w-full resize-none bg-transparent text-[13.5px] leading-[1.65] text-ink placeholder:text-muted/75 focus:outline-none"
-                />
+                    className="nodrag nopan w-full resize-none bg-transparent text-[13.5px] leading-[21px] text-ink placeholder:text-muted/65 focus:outline-none"
+                  />
+                </div>
               )}
 
               {/* STATE 07: Text Selection Action Bar (Lock Original / Polish) */}
@@ -345,22 +356,54 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 </div>
               )}
 
-              {hasContent && !showSuggestionPreview && (
+              {/* Compact Locked Facts Pills (Figma 208:13192: bg-surface-2 rounded-[10px] h-[30px]) */}
+              {hasContent && !showSuggestionPreview && !factsOpen && lockedFactKeys.length > 0 && (
+                <div className="nodrag nopan flex flex-wrap gap-2 pt-1">
+                  {lockedFactKeys.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFactsOpen(true)}
+                      title={`已锁定${labels[key]}，点击展开编辑`}
+                      className="inline-flex h-[30px] max-w-full items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                    >
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      <span className="truncate">{node.lockedFacts?.[key]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Expanded Required Facts Editor (only when user opens "必留信息") */}
+              {hasContent && !showSuggestionPreview && factsOpen && (
                 <div className="nodrag nopan space-y-1.5 rounded-xl border border-line/70 bg-well/40 px-2.5 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] font-medium text-muted">
-                      必留信息确认
+                      必留信息
                     </span>
-                    {unlockedSuggestions.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      {unlockedSuggestions.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={lockAllSuggestions}
+                          className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent-bright transition hover:bg-accent/25"
+                        >
+                          <Lock className="h-2.5 w-2.5" />
+                          全部锁定 ({unlockedSuggestions.length})
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={lockAllSuggestions}
-                        className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent-bright transition hover:bg-accent/25"
+                        onClick={() => {
+                          setFactsOpen(false);
+                          setEditingFact(null);
+                        }}
+                        aria-label="收起必留信息"
+                        className="rounded p-0.5 text-muted transition hover:bg-fill-hover hover:text-ink"
                       >
-                        <Lock className="h-2.5 w-2.5" />
-                        一键锁定 ({unlockedSuggestions.length})
+                        <X className="h-3 w-3" />
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   {fields.length > 0 && (
@@ -512,71 +555,74 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
               )}
             </div>
 
-            {/* Bottom Action Footer */}
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              className="nodrag nopan mt-4 flex items-center justify-between gap-2 border-t border-line pt-3"
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={triggerFilePicker}
-                  title="添加 MD / PDF / TXT 文档"
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] text-muted transition hover:bg-fill-hover hover:text-ink"
-                >
-                  <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                  {!hasReadyDoc && <span>添加文档</span>}
-                </button>
-
-                {hasDocError && !hasText ? (
-                  <span className="shrink-0 whitespace-nowrap text-[11px] text-muted/70">
-                    MD / PDF / TXT
-                  </span>
-                ) : hasContent ? (
+            {/* Bottom Action Footer: clean resting note when unselected and has content */}
+            {(selected || !hasContent || isBusy || factsOpen) && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="nodrag nopan mt-3.5 flex items-center justify-between gap-2 border-t border-line pt-2.5"
+              >
+                <div className="flex min-w-0 items-center gap-1">
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => {
-                      setViewingOriginal(false);
-                      void organizeBrief(node.id);
-                    }}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] text-muted transition hover:bg-fill-hover hover:text-ink disabled:opacity-45"
+                    onClick={triggerFilePicker}
+                    title="添加 MD / PDF / TXT 文档"
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] text-muted transition hover:bg-fill-hover hover:text-ink"
                   >
-                    {isBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-bright" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>AI 整理</span>
+                    <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                    {!hasReadyDoc && <span>附件</span>}
                   </button>
-                ) : null}
-              </div>
 
-              {connectedGenId !== undefined ? (
-                <button
-                  type="button"
-                  onClick={() => selectNode(connectedGenId)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-well px-2.5 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-                >
-                  <span>已连入探索</span>
-                  <ArrowRight className="h-3 w-3 shrink-0" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!hasContent || isBusy}
-                  onClick={() => startExploreFromBrief(node.id)}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[12.5px] font-medium transition ${
-                    hasContent && !isBusy
-                      ? "bg-primary text-primary-foreground hover:opacity-90"
-                      : "cursor-not-allowed bg-surface-2 text-muted/70"
-                  }`}
-                >
-                  <span>开始探索</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                </button>
-              )}
-            </div>
+                  {hasContent && !hasDocError && (
+                    <button
+                      type="button"
+                      onClick={() => setFactsOpen((v) => !v)}
+                      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] transition ${
+                        factsOpen || lockedFactKeys.length > 0
+                          ? "bg-accent/12 text-accent-bright"
+                          : "text-muted hover:bg-fill-hover hover:text-ink"
+                      }`}
+                    >
+                      <Lock className="h-3 w-3 shrink-0" />
+                      <span>
+                        必留信息{lockedFactKeys.length > 0 ? ` (${lockedFactKeys.length})` : ""}
+                      </span>
+                    </button>
+                  )}
+
+                  {isBusy && (
+                    <span className="inline-flex items-center gap-1 px-1.5 text-[11px] text-accent-bright">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      整理中…
+                    </span>
+                  )}
+                </div>
+
+                {connectedGenId !== undefined ? (
+                  <button
+                    type="button"
+                    onClick={() => selectNode(connectedGenId)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-well px-2.5 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  >
+                    <span>查看探索</span>
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!hasContent || isBusy}
+                    onClick={() => startExploreFromBrief(node.id)}
+                    className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[12px] font-medium transition ${
+                      hasContent && !isBusy
+                        ? "bg-primary text-primary-foreground hover:opacity-90"
+                        : "cursor-not-allowed bg-surface-2 text-muted/70"
+                    }`}
+                  >
+                    <span>开始探索</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

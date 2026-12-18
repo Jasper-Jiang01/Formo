@@ -203,7 +203,8 @@ export function createExplorationActions(context: ActionContext): Actions {
       const locked = isVisual ? undefined : retryPacket.lockedFacts;
 
       const { main, scope, visualInstruction: instruction, requiresSource } = retryPacket;
-      const img = main?.image;
+      const model3dNode = upstream.find((n) => n.kind === "model3d" && n.image);
+      const img = main?.image ?? main?.artwork?.image ?? model3dNode?.image;
       if (isVisual && requiresSource && !img) return finishRetry("换版需要主图，请指定唯一的原稿");
       if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图");
       const retryPlan = referencePlan(upstream, gen.upstreamDirectionLabel);
@@ -401,6 +402,8 @@ export function createExplorationActions(context: ActionContext): Actions {
               preservedPrevious: true,
             }).message,
           );
+        if (image.data === img)
+          return finishRetry("模型原样返回主图，已保留原方向");
         if (gen.directions?.some((d) => d.artwork.image === image.data))
           return finishRetry("模型返回了重复图片，已保留原方向");
         replacement = image.data;
@@ -652,7 +655,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
 
       // Stage 3: Direction planning
-      const requestedTarget: VisualTarget = gen.visualTarget || "auto";
+      const requestedTarget: VisualTarget = effectiveGen.visualTarget || "auto";
       let aiDirs = null;
       let aiError: string | undefined;
       const skipVisualPlanner = shouldSkipVisualPlanner(
@@ -667,7 +670,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         const planRes = await planDirectionsStage({
           client: client!,
           aiConfig,
-          gen,
+          gen: effectiveGen,
           inputs,
           approvedPhotos,
           requestedTarget,
@@ -692,7 +695,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         const renderRes = await renderAndInspectImagesStage({
           client: client!,
           aiConfig,
-          gen,
+          gen: effectiveGen,
           inputs,
           approvedPhotos,
           directImage,
@@ -797,13 +800,13 @@ export function createExplorationActions(context: ActionContext): Actions {
         nodes: s.nodes.map((n) =>
           n.id === nodeId
             ? recordVersion(
-                gen,
+                n,
                 {
                   ...n,
                   mode: resolvedMode,
                   ratio: newDirs[0]?.artwork.ratio,
                   directions: newDirs,
-                  directionCount: gen.directionCount ?? count,
+                  directionCount: n.directionCount ?? count,
                   borrowIdx: 0,
                   keepIdx: Math.min(1, newDirs.length - 1),
                   stale: false,
@@ -1015,6 +1018,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       let productVerification: ProductVerificationReport | undefined;
       if (useLocalComposite && confirmedCutout && typeof document !== "undefined") {
         const composited = await compositeProductOnCanvas(imageRes.data, confirmedCutout);
+        if (signal.aborted) return;
         finalImage = composited.dataUrl;
         finalSize = [composited.width, composited.height];
         productVerification = composited.report;

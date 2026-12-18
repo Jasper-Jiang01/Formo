@@ -20,10 +20,10 @@ interface NodeDetailInfo {
 
 const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
   asset: {
-    subtitle: "上传与拆解单张视觉参考",
+    subtitle: "上传与编辑核心主图素材",
     description:
-      "拖入任意参考图或图标，自动提取 OKLab 5 色阶色板与画面基因。可设为「作为主图」直接入稿，或设为「整图参考」只借用配色与构图。",
-    hint: "点击添加「参考」节点 · 可连入 情绪板 / 配色 / 探索",
+      "拖入主图、产品图或已有原稿，支持裁剪、调色、取色与主体保护，连入探索后作为核心画面或底图直接入稿。",
+    hint: "点击添加「主图」节点 · 可连入 探索 / 混搭 / 配色",
   },
   brief: {
     subtitle: "编写需求与锁定必留信息",
@@ -186,10 +186,18 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
           <span className="rounded bg-white/12 px-1.5 py-0.5 text-[9px] text-white">混搭</span>
         </div>
         <div className="grid grid-cols-2 gap-1.5 text-[9.5px] text-ink-2">
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">版式 · B 票面秩序</div>
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">配色 · A 氛围沉浸</div>
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">画面 · 月夜摄影</div>
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">文案 · B 票面秩序</div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
+            版式 · B 票面秩序
+          </div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
+            配色 · A 氛围沉浸
+          </div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
+            画面 · 月夜摄影
+          </div>
+          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
+            文案 · B 票面秩序
+          </div>
         </div>
       </div>
     );
@@ -220,27 +228,15 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
     <div className="w-[244px] rounded-xl border border-line-strong bg-surface p-2.5 shadow-xl">
       <div className="mb-2 flex items-center justify-between text-[9.5px] text-muted">
         <span className="inline-flex items-center gap-1 text-ink-2">
-          <Sparkles className="h-2.5 w-2.5 text-accent-bright" />
-          3 个差异方向
+          <Sparkles className="h-2.5 w-2.5 text-accent-bright" />3 个差异方向
         </span>
         <span>A · B · C</span>
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {[
-          { label: "A", bg: "from-[#172048] to-[#6247EF]" },
-          { label: "B", bg: "from-[#2f1e18] to-[#FF7749]" },
-          { label: "C", bg: "from-[#122b27] to-[#14B8A6]" },
-        ].map((item) => (
-          <div
-            key={item.label}
-            className={`relative h-20 rounded-lg bg-gradient-to-br ${item.bg} p-1.5`}
-          >
-            <span className="inline-grid h-4 w-4 place-items-center rounded bg-black/50 text-[8.5px] font-semibold text-white">
-              {item.label}
-            </span>
-          </div>
-        ))}
-      </div>
+      <img
+        className="w-full rounded-lg"
+        src="/templates/studio-poster.png"
+        alt="月球漫游的三种海报方向示例"
+      />
     </div>
   );
 }
@@ -254,7 +250,7 @@ export function NodePreviewCard({ kind }: { kind: Kind }) {
   return (
     <div
       key={kind}
-      className="altera-glass altera-panel-enter pointer-events-none fixed top-1/2 left-[368px] z-30 hidden w-[328px] -translate-y-1/2 rounded-2xl border border-line p-5 text-ink md:block"
+      className="altera-glass altera-panel-enter pointer-events-none fixed top-1/2 left-[474px] lg:left-[500px] z-30 hidden w-[328px] -translate-y-1/2 rounded-2xl border border-line p-5 text-ink lg:block"
     >
       {/* Header */}
       <div className="flex items-center gap-3">

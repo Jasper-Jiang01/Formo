@@ -1,4 +1,4 @@
-import { Check, Download, Layers, Lock, RefreshCw, Unlock } from "lucide-react";
+import { Download, Layers, Lock, RefreshCw, Unlock } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import {
   SERIES_LAYOUT_PRIORITIES,
@@ -72,7 +72,7 @@ function SeriesArtCard({
             className={`inline-flex h-5 items-center gap-0.5 rounded-md px-1.5 text-[9.5px] font-medium backdrop-blur-md transition ${
               item.locked
                 ? "bg-amber-500/25 text-amber-200"
-                : "bg-black/60 text-white/75 opacity-0 group-hover/tile:opacity-100 hover:text-white"
+                : "bg-black/60 text-white/90 hover:text-white"
             }`}
           >
             {item.locked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
@@ -81,7 +81,7 @@ function SeriesArtCard({
         </div>
 
         {/* Bottom-right quick export on hover */}
-        <div className="nodrag nopan absolute right-2 bottom-2 flex items-center gap-1 opacity-0 transition group-hover/tile:opacity-100">
+        <div className="nodrag nopan absolute right-2 bottom-2 flex items-center gap-1 transition">
           <button
             type="button"
             onClick={(e) => {
@@ -130,7 +130,11 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
 
   const items: SeriesItem[] = useMemo(() => {
     if (node.seriesItems?.length) return node.seriesItems;
-    if (upstreamArtwork) return syncSeriesFromUpstream(undefined, upstreamArtwork);
+    if (upstreamArtwork) {
+      return syncSeriesFromUpstream(undefined, upstreamArtwork, {
+        mode: upstreamArtwork.mode === "visual" ? "visual" : "poster",
+      });
+    }
     return [];
   }, [node.seriesItems, upstreamArtwork]);
 
@@ -152,8 +156,9 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   const storyItem = items.find((i) => i.id === "story");
 
   const lead = items.find((i) => !i.locked) ?? items[0];
-  const lockedCount = items.filter((i) => i.locked || i.lockedPalette).length;
-  const visibleCount = showStory ? items.length : Math.min(3, items.length);
+  const visibleItems = showStory ? items : items.filter((i) => i.id !== "story");
+  const lockedCount = visibleItems.filter((i) => i.locked || i.lockedPalette).length;
+  const visibleCount = visibleItems.length;
 
   // Determine active palette theme pill
   const activeThemeId = useMemo(() => {
@@ -173,7 +178,9 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
       showToast("请先从左侧「混搭 / 编辑 / 探索」节点拖线连入");
       return;
     }
-    const next = syncSeriesFromUpstream(items, upstreamArtwork);
+    const next = syncSeriesFromUpstream(items, upstreamArtwork, {
+      mode: upstreamArtwork.mode === "visual" ? "visual" : "poster",
+    });
     commitItems(
       next,
       lockedCount > 0
@@ -219,17 +226,16 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   const handleToggleBannerPaletteLock = () => {
     const next = toggleSeriesItemPaletteLock(items, "banner");
     const locked = next.find((i) => i.id === "banner")?.lockedPalette;
-    commitItems(
-      next,
-      locked ? "已锁定横幅配色（切换整体配色时横幅保持原色）" : "已解锁横幅配色",
-    );
+    commitItems(next, locked ? "已锁定横幅配色（切换整体配色时横幅保持原色）" : "已解锁横幅配色");
   };
 
   const handleBatchExport = async () => {
-    const targets = showStory ? items : items.filter((i) => i.id !== "story");
+    const targets = visibleItems;
     if (!targets.length || exporting) return;
     setExporting(true);
-    trackEvent("export_click", { meta: { format: "png_batch", mode: "canvas_series", count: targets.length } });
+    trackEvent("export_click", {
+      meta: { format: "png_batch", mode: "canvas_series", count: targets.length },
+    });
     try {
       for (const item of targets) {
         const baseName = `${(item.artwork.title || "formo").replace(/[^\w\u4e00-\u9fa5-]+/g, "-")}-${item.label}`;
@@ -285,12 +291,54 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={
-        items.length
-          ? `${visibleCount} 份联动物料${lockedCount ? ` · 已锁 ${lockedCount} 项` : ""}`
-          : "等待连入定稿"
-      }
+      subtitle={items.length ? `${visibleCount} 种尺寸` : "等待连入"}
       toolbarActions={toolbarActions}
+      widthOverride={Math.max(node.width || 450, 450)}
+      details={
+        items.length
+          ? () => (
+              <>
+                <div className="mb-5 flex flex-wrap items-center gap-3">
+                  <span className="mr-auto">
+                    {visibleCount} 种尺寸　·　已锁定 {lockedCount} 张
+                  </span>
+                  {storyItem && (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={showStory}
+                        onChange={(event) => setShowStory(event.target.checked)}
+                      />
+                      包含竖版快拍
+                    </label>
+                  )}
+                  {bannerItem && (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-line px-3 py-2"
+                      onClick={handleToggleBannerPaletteLock}
+                    >
+                      {bannerItem.lockedPalette ? "解锁横幅配色" : "锁定横幅配色"}
+                    </button>
+                  )}
+                  {toolbarActions}
+                </div>
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  {visibleItems.map((item) => (
+                    <SeriesArtCard
+                      key={item.id}
+                      item={item}
+                      svg={renderArtworkSvg(item.artwork, null, `expanded-${node.id}-${item.id}`)}
+                      heightClass="h-72"
+                      onToggleLock={handleToggleLock}
+                      onExport={handleExportOne}
+                    />
+                  ))}
+                </div>
+              </>
+            )
+          : undefined
+      }
       disableEditDialog
     >
       <div className="space-y-3 p-3.5">
@@ -298,166 +346,147 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-well/60 px-4 py-10 text-center">
             <Layers className="h-5 w-5 text-muted" />
             <p className="text-xs text-ink-2">
-              从左侧「混搭 / 编辑 / 探索」拖线连入，一键延展主海报、方形封面与活动横幅
-            </p>
-            <p className="text-[11px] text-muted">
-              换一套配色或切版式优先级，全套物料同步更新，支持单独锁定某张配色
+              从左侧「混搭 / 编辑 / 探索」拖线连入，一键延展 4 种尺寸物料
             </p>
           </div>
         ) : (
           <>
-            {/* Top Shared Control Bar: Palette Themes + Layout Priority */}
-            <div className="nodrag nopan flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-well/70 px-2.5 py-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {upstreamArtwork && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleApplyTheme({
-                        id: "origin",
-                        label: "原稿",
-                        bg: upstreamArtwork.bg,
-                        fg: upstreamArtwork.fg,
-                        accent: upstreamArtwork.accent,
-                        colors: upstreamArtwork.colors,
-                      })
-                    }
-                    className={`inline-flex h-6 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition ${
-                      activeThemeId === "origin"
-                        ? "border-ink/60 bg-surface text-ink"
-                        : "border-line bg-surface/60 text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full border border-white/20"
-                      style={{ backgroundColor: upstreamArtwork.accent || upstreamArtwork.bg }}
-                    />
-                    原稿
-                  </button>
-                )}
-                {SERIES_PALETTE_THEMES.map((theme) => (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    onClick={() => handleApplyTheme(theme)}
-                    className={`inline-flex h-6 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition ${
-                      activeThemeId === theme.id
-                        ? "border-ink/60 bg-surface text-ink"
-                        : "border-line bg-surface/60 text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: theme.dot }}
-                    />
-                    {theme.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10.5px] text-muted">版式</span>
-                <select
-                  value={layoutPriority}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) =>
-                    handleApplyLayoutPriority(e.target.value as SeriesLayoutPriority)
-                  }
-                  className="h-6 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-line-strong focus:outline-none"
-                >
-                  {SERIES_LAYOUT_PRIORITIES.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
+            {/* Top Shared Control Bar: Palette Themes + Layout Priority (Selected state only) */}
+            {selected && (
+              <div className="nodrag nopan flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-well/70 px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {upstreamArtwork && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleApplyTheme({
+                          id: "origin",
+                          label: "原稿",
+                          bg: upstreamArtwork.bg,
+                          fg: upstreamArtwork.fg,
+                          accent: upstreamArtwork.accent,
+                          colors: upstreamArtwork.colors,
+                        })
+                      }
+                      className={`inline-flex h-6 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition ${
+                        activeThemeId === "origin"
+                          ? "border-ink/60 bg-surface text-ink"
+                          : "border-line bg-surface/60 text-ink-2 hover:border-line-strong hover:text-ink"
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full border border-white/20"
+                        style={{ backgroundColor: upstreamArtwork.accent || upstreamArtwork.bg }}
+                      />
+                      原稿
+                    </button>
+                  )}
+                  {SERIES_PALETTE_THEMES.map((theme) => (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => handleApplyTheme(theme)}
+                      className={`inline-flex h-6 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition ${
+                        activeThemeId === theme.id
+                          ? "border-ink/60 bg-surface text-ink"
+                          : "border-line bg-surface/60 text-ink-2 hover:border-line-strong hover:text-ink"
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: theme.dot }}
+                      />
+                      {theme.label}
+                    </button>
                   ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Bento Multi-Format Showcase: Left Poster (3:4) + Right Square (1:1) & Banner (16:9) */}
-            <div className="grid grid-cols-12 gap-2.5">
-              {posterItem && (
-                <div className="col-span-6">
-                  <SeriesArtCard
-                    item={posterItem}
-                    svg={svgs[posterItem.id] || ""}
-                    heightClass="h-[348px]"
-                    onToggleLock={handleToggleLock}
-                    onExport={(it, fmt) => void handleExportOne(it, fmt)}
-                  />
                 </div>
-              )}
 
-              <div className="col-span-6 flex flex-col gap-2.5">
-                {squareItem && (
-                  <SeriesArtCard
-                    item={squareItem}
-                    svg={svgs[squareItem.id] || ""}
-                    heightClass="h-[196px]"
-                    onToggleLock={handleToggleLock}
-                    onExport={(it, fmt) => void handleExportOne(it, fmt)}
-                  />
-                )}
-                {bannerItem && (
-                  <SeriesArtCard
-                    item={bannerItem}
-                    svg={svgs[bannerItem.id] || ""}
-                    heightClass="h-[142px]"
-                    onToggleLock={handleToggleLock}
-                    onExport={(it, fmt) => void handleExportOne(it, fmt)}
-                  />
-                )}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10.5px] text-muted">版式</span>
+                  <select
+                    value={layoutPriority}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      handleApplyLayoutPriority(e.target.value as SeriesLayoutPriority)
+                    }
+                    className="h-6 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-line-strong focus:outline-none"
+                  >
+                    {SERIES_LAYOUT_PRIORITIES.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
-
-            {/* Optional 4th format: 9:16 Story */}
-            {showStory && storyItem && (
-              <SeriesArtCard
-                item={storyItem}
-                svg={svgs[storyItem.id] || ""}
-                heightClass="h-[220px]"
-                onToggleLock={handleToggleLock}
-                onExport={(it, fmt) => void handleExportOne(it, fmt)}
-              />
             )}
 
-            {/* Footer Bar: Format Legend + Banner Palette Lock */}
-            <div className="nodrag nopan flex items-center justify-between border-t border-line/70 pt-2 text-[11px] text-muted">
-              <div className="flex items-center gap-2">
-                <span>主海报 / 方形封面 / 活动横幅{showStory && storyItem ? " / 竖版快拍" : ""}</span>
-                {storyItem && (
-                  <button
-                    type="button"
-                    onClick={() => setShowStory((v) => !v)}
-                    className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
-                  >
-                    {showStory ? "收起快拍" : "+ 展开快拍 9:16"}
-                  </button>
-                )}
-              </div>
+            {/* Figma Bottom-Aligned 4-Format Row (209:13427): 3:4 | 1:1 | 16:9 | 9:16 */}
+            <div className="nodrag nopan flex items-end justify-between gap-3 pt-1">
+              {[
+                { item: posterItem, boxClass: "w-[94px] h-[125px]" },
+                { item: squareItem, boxClass: "w-[94px] h-[94px]" },
+                { item: bannerItem, boxClass: "w-[115px] h-[65px]" },
+                ...(showStory ? [{ item: storyItem, boxClass: "w-[79px] h-[140px]" }] : []),
+              ]
+                .filter((entry): entry is { item: SeriesItem; boxClass: string } =>
+                  Boolean(entry.item),
+                )
+                .map(({ item, boxClass }) => (
+                  <div key={item.id} className="group/st flex shrink-0 flex-col">
+                    <div
+                      onClick={() => void handleExportOne(item, "png")}
+                      title={`${item.label} (${item.ratio}) · 点击导出 PNG`}
+                      className={`relative cursor-pointer overflow-hidden rounded-[6px] bg-well transition ${boxClass} ${
+                        item.locked
+                          ? "ring-1 ring-amber-400/60"
+                          : "hover:ring-1 hover:ring-white/30"
+                      }`}
+                    >
+                      <div
+                        className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full [&_svg]:object-cover"
+                        dangerouslySetInnerHTML={{ __html: svgs[item.id] || "" }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-1">
+                      <span className="font-mono text-[12px] font-medium leading-[16px] text-ink-2">
+                        {item.ratio}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLock(item.id)}
+                        title={item.locked ? "已锁定（点击解锁）" : "锁定此尺寸"}
+                        className={`grid h-4 w-4 place-items-center rounded transition ${
+                          item.locked
+                            ? "text-ink opacity-100"
+                            : "text-muted opacity-0 group-hover/st:opacity-100 hover:text-ink"
+                        }`}
+                      >
+                        {item.locked ? (
+                          <Lock className="h-3 w-3" />
+                        ) : (
+                          <Unlock className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
 
-              {bannerItem && (
-                <button
-                  type="button"
-                  onClick={handleToggleBannerPaletteLock}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] transition ${
-                    bannerItem.lockedPalette
-                      ? "text-sky-300"
-                      : "text-ink-2 hover:text-ink"
-                  }`}
-                >
-                  <span
-                    className={`grid h-3.5 w-3.5 place-items-center rounded-[4px] border transition ${
-                      bannerItem.lockedPalette
-                        ? "border-sky-400 bg-sky-500/25 text-sky-200"
-                        : "border-line-strong bg-surface"
-                    }`}
-                  >
-                    {bannerItem.lockedPalette && <Check className="h-2.5 w-2.5" />}
-                  </span>
-                  锁定横幅配色
-                </button>
-              )}
+            {/* Figma Delivery Footer Row (209:13452): [3 张联动 · 1 张锁定] ... [全部导出] */}
+            <div className="nodrag nopan flex h-[40px] items-center justify-between gap-2 pt-1">
+              <span className="text-[13px] text-ink-2">
+                {Math.max(0, visibleCount - lockedCount)} 张联动 · {lockedCount} 张锁定
+              </span>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleBatchExport()}
+                className="inline-flex h-[36px] items-center gap-1.5 rounded-[10px] bg-primary px-3.5 text-[14px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {exporting ? "导出中…" : "全部导出"}
+              </button>
             </div>
           </>
         )}

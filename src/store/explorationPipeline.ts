@@ -29,6 +29,7 @@ import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from
 import { referencePlan, type ReferencePhoto } from "../core/references.ts";
 import { planLayouts } from "../core/directions.ts";
 import { applyLockedPaletteToArtwork } from "../core/artworkQuality.ts";
+import { buildDnaDimensionDirective, buildLocalDecomposition } from "../core/designDeconstruct.ts";
 import { resolveProductPolicy } from "../core/productProtection.ts";
 import {
   buildLocalDirectionMeta,
@@ -102,7 +103,7 @@ export function styleTransferJob(input: {
   const ir = compileDesignIR(
     [...(pal ? [pal] : []), ...(style ? [style] : []), ...(mainAssetNode ? [mainAssetNode] : [])],
     {
-      isVisual: gen.mode === "visual",
+      isVisual: true,
       brief: input.brief,
       styleDnaSummary: formatStyleDna(input.styleDna),
       geneBindings: gen.geneBindings,
@@ -450,10 +451,26 @@ export function collectExploreInputs(
     model3dNode && !hasExplicitPosterBrief ? "visual" : briefPacket.mode;
   const isVisual = resolvedMode === "visual";
   const { main, scope, requiresSource } = briefPacket;
+  const typedDnaDirectives: string[] = [];
+  for (const edge of edges) {
+    if (edge.to !== gen.id || !edge.dimension) continue;
+    const src = nodes.find((n) => n.id === edge.from && !n.disabled && n.kind === "asset");
+    if (!src) continue;
+    const decomp = src.decomposition ?? buildLocalDecomposition(src);
+    const directive = buildDnaDimensionDirective(decomp, edge.dimension, {
+      isVisual,
+      sourceLabel: src.name?.replace(/\.[^.]+$/, ""),
+    });
+    if (directive) typedDnaDirectives.push(directive);
+  }
   const baseInstruction = briefPacket.visualInstruction;
-  const instruction = model3dNode
-    ? [buildModel3dRenderDirective(model3dNode.model3d), baseInstruction].filter(Boolean).join("\n")
-    : baseInstruction;
+  const instruction = [
+    model3dNode ? buildModel3dRenderDirective(model3dNode.model3d) : "",
+    ...typedDnaDirectives,
+    baseInstruction,
+  ]
+    .filter(Boolean)
+    .join("\n");
   const img = isVisual
     ? (main?.image ?? main?.artwork?.image ?? model3dNode?.image)
     : sourceImage(upstream, gen.upstreamDirectionLabel);
@@ -639,7 +656,10 @@ export async function renderAndInspectImagesStage(params: {
     const hash = client.computeStyleSourceHash(styleRefs.map((r) => r.image));
     if (activeStyleDna?.sourceHash !== hash) {
       activeStyleDna = undefined;
-      if (!directImage) {
+      const canExtractDna =
+        aiConfig.enabled &&
+        Boolean(aiConfig.platform ? aiConfig.platform.routes.vision : aiConfig.apiKey);
+      if (canExtractDna && (!directImage || !client.supportsMultiImageInput(aiConfig) || styleRefs.length > 0)) {
         setRunStatus("正在提炼情绪板风格 DNA（首次提炼后将自动缓存）…");
         const dnaRes = await client.extractStyleDnaWithVlm(
           styleRefs.map((r) => r.image),

@@ -15,6 +15,60 @@ export interface AlteraLogoLoaderProps {
   overlay?: boolean;
 }
 
+const FORMO_SLICES = [
+  {
+    cls: "formo-silk-d3",
+    d: "M4 100V97C4 81.54 16.54 69 32 69H49V85C49 93.28 42.28 100 34 100Z",
+  },
+  {
+    cls: "formo-silk-d2",
+    d: "M4 78V73C4 51.46 20.12 34 40 34H82V43C82 54.6 72.6 64 61 64H32C20.7 64 10.7 69.55 4 78Z",
+  },
+  {
+    cls: "formo-silk-d1",
+    d: "M4 56V30C4 13.43 17.43 0 34 0H78C87.94 0 96 8.06 96 18V29H40C23.1 29 9.5 40.4 4 56Z",
+  },
+] as const;
+
+export function FormoKineticMark({
+  className = "h-[60px] w-[60px]",
+  paused = false,
+}: {
+  className?: string;
+  paused?: boolean;
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`formo-silk-scene grid place-items-center text-ink ${paused ? "formo-kinetic-paused opacity-55" : ""}`}
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="-4 -4 108 108"
+        className={`formo-silk-svg overflow-visible ${className}`}
+      >
+        {FORMO_SLICES.map((slice) => (
+          <path
+            key={`fill-${slice.cls}`}
+            className={`formo-silk-fill ${slice.cls}`}
+            fill="currentColor"
+            d={slice.d}
+          />
+        ))}
+        {!paused &&
+          FORMO_SLICES.map((slice) => (
+            <path
+              key={`stroke-${slice.cls}`}
+              className={`formo-silk-stroke ${slice.cls}`}
+              pathLength={1}
+              d={slice.d}
+            />
+          ))}
+      </svg>
+    </div>
+  );
+}
+
 export function AlteraLogoLoader({
   title = "Formo",
   subtitle = "正在加载画布",
@@ -42,20 +96,7 @@ export function AlteraLogoLoader({
           {title} — {error || subtitle}
         </span>
 
-        {/* Exact Altera 4-circle brand emblem with smooth quarter-turn pulse */}
-        <svg
-          viewBox="0 0 20 20"
-          fill="none"
-          aria-hidden="true"
-          className={`altera-mark-spin size-12 text-ink ${
-            hasError ? "altera-loader-paused opacity-50" : ""
-          }`}
-        >
-          <circle cx="10" cy="5.5" r="3.05" fill="currentColor" className="altera-dot-primary" />
-          <circle cx="14.5" cy="10" r="3.05" fill="currentColor" className="altera-dot-secondary" />
-          <circle cx="10" cy="14.5" r="3.05" fill="currentColor" className="altera-dot-primary" />
-          <circle cx="5.5" cy="10" r="3.05" fill="currentColor" className="altera-dot-secondary" />
-        </svg>
+        <FormoKineticMark paused={hasError} />
 
         {/* Only show text & recovery action if an error actually occurs */}
         {hasError && (

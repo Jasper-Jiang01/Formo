@@ -45,7 +45,7 @@ export function Comparison({ recipe, artworks, downloadable = false }: {
       gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,190px),1fr))",
     }}>
       {artworks.map((art, i) => (
-        <figure key={i} className="flex flex-col rounded-2xl border border-line bg-surface p-3">
+        <figure key={i} className="flex flex-col rounded-[20px] border border-line bg-surface p-4">
           <div className="grid flex-1 place-items-center overflow-hidden rounded-xl bg-well">
             <img className="max-h-[45vh] w-full object-contain" alt={"方向 " + directionLabel(i) + " · " + art.title}
               src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art))} />

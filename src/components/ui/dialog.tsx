@@ -15,7 +15,7 @@ export function DialogOverlay({
   return (
     <RadixDialog.Overlay
       className={cn(
-        "fixed inset-0 z-40 bg-black/60 backdrop-blur-[5px]",
+        "fixed inset-0 z-40 bg-black/70",
         className,
       )}
       {...props}
@@ -32,7 +32,7 @@ interface DialogContentProps
 
 const sizeClasses: Record<NonNullable<DialogContentProps["size"]>, string> = {
   sm: "w-[min(92vw,400px)] rounded-2xl p-5",
-  md: "w-[min(94vw,560px)] rounded-[22px] p-5",
+  md: "w-[min(94vw,600px)] rounded-[24px] p-6",
   lg: "w-[min(94vw,720px)] rounded-[24px] p-6",
   xl: "w-[min(94vw,960px)] rounded-3xl p-6",
 };
@@ -60,7 +60,7 @@ export function DialogContent({
         {showClose && (
           <RadixDialog.Close
             aria-label="关闭"
-            className="absolute top-4 right-4 grid h-8 w-8 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent-bright/40 focus-visible:outline-none"
+            className="absolute top-4 right-4 grid h-9 w-9 place-items-center rounded-[10px] bg-surface-2 border border-line text-ink-2 transition hover:bg-fill-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent-bright/40 focus-visible:outline-none"
           >
             <X className="h-4 w-4" />
           </RadixDialog.Close>
@@ -106,7 +106,7 @@ export function DialogTitle({
 }: ComponentPropsWithoutRef<typeof RadixDialog.Title>) {
   return (
     <RadixDialog.Title
-      className={cn("text-[15px] font-semibold tracking-[-0.01em] text-ink", className)}
+      className={cn("text-[19px] font-medium tracking-[-0.01em] text-ink", className)}
       {...props}
     />
   );
@@ -118,7 +118,7 @@ export function DialogDescription({
 }: ComponentPropsWithoutRef<typeof RadixDialog.Description>) {
   return (
     <RadixDialog.Description
-      className={cn("mt-0.5 text-xs leading-5 text-muted", className)}
+      className={cn("mt-1 text-[13px] leading-5 text-ink-2", className)}
       {...props}
     />
   );

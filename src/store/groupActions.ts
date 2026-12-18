@@ -188,7 +188,11 @@ export function createGroupActions(context: ActionContext): Actions {
 
       const clonedEdges: CanvasEdge[] = edges
         .filter((e) => idMap.has(e.from) && idMap.has(e.to))
-        .map((e) => ({ from: idMap.get(e.from)!, to: idMap.get(e.to)! }));
+        .map((e) => ({
+          from: idMap.get(e.from)!,
+          to: idMap.get(e.to)!,
+          ...(e.dimension ? { dimension: e.dimension } : {}),
+        }));
 
       const newGroupId = `grp-${safeRandomUUID().slice(0, 8)}`;
       const clonedGroup: CanvasGroup = {

@@ -1,4 +1,4 @@
-import { exploreEdges, selectNodes } from "@/store/graphIndex.ts";
+import { selectNodes } from "@/store/graphIndex.ts";
 import { useShallow } from "zustand/react/shallow";
 import * as Popover from "@radix-ui/react-popover";
 import { Handle, NodeToolbar, Position } from "@xyflow/react";
@@ -10,19 +10,19 @@ import {
   GitBranch,
   ImagePlus,
   LayoutGrid,
-  Link2,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Ungroup,
   Upload,
+  Wand2,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ASSET_CARD_MIN_WIDTH } from "@core/assetTransforms.ts";
-import {
-  COLLAPSED_BOARD_WIDTH,
-  computeCollapsedPreviewLayout,
-} from "@core/moodboard.ts";
+import { memo, useEffect, useRef, useState, type DragEvent } from "react";
+import { buildLocalDecomposition, mergeVlmDecomposition } from "@core/designDeconstruct.ts";
+import { analyzeImageSource } from "@core/imageAnalyzer.ts";
+import { boardItems } from "@core/references.ts";
 import { BoardImages } from "@/components/nodes/BoardImages.tsx";
+import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -31,32 +31,118 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
-  const selectNode = useCanvasStore((s) => s.selectNode);
   const importImages = useCanvasStore((s) => s.importImages);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
   const isRenaming = useCanvasStore((s) => s.renamingNodeId === node.id);
-  const edgeAwakened = useCanvasStore(
-    (s) => s.hoveredEdge?.from === node.id || s.hoveredEdge?.to === node.id,
-  );
   const setRenamingNodeId = useCanvasStore((s) => s.setRenamingNodeId);
   const toggleMoodboardCollapse = useCanvasStore((s) => s.toggleMoodboardCollapse);
   const ungroupMoodboard = useCanvasStore((s) => s.ungroupMoodboard);
   const connectMoodboardToExplore = useCanvasStore((s) => s.connectMoodboardToExplore);
+  const decomposeAsset = useCanvasStore((s) => s.decomposeAsset);
+  const showToast = useCanvasStore((s) => s.showToast);
 
   const members = useCanvasStore(useShallow((s) => selectNodes(s.nodes).members.get(node.id) ?? []));
   const isGrouped = members.length > 0;
-  const connectedExploreId = useCanvasStore((s) => {
-    const targets = exploreEdges(s.nodes, s.edges, node.id);
-    return targets.length === 1 ? targets[0]?.to : undefined;
-  });
 
   const [draftName, setDraftName] = useState(node.name || "情绪板");
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const runInlineAnalyze = async () => {
+    if (analyzing) return;
+    if (isGrouped) {
+      const targets = members.filter((m) => Boolean(m.image));
+      if (!targets.length) return;
+      setAnalyzing(true);
+      try {
+        for (const member of targets) {
+          await decomposeAsset(member.id, { spawnNodes: false });
+        }
+      } finally {
+        setAnalyzing(false);
+      }
+      return;
+    }
+
+    const items = boardItems(node);
+    const primary = items[0];
+    const activeImage = primary?.image || node.images?.[0] || "";
+    if (!activeImage) return;
+
+    setAnalyzing(true);
+    const startProjectId = useCanvasStore.getState().projectId;
+    const ctrl = new AbortController();
+    try {
+      const analyzed = await analyzeImageSource(
+        activeImage,
+        primary?.name || node.name || "情绪板参考图.png",
+      );
+      if (useCanvasStore.getState().projectId !== startProjectId) return;
+      let finalDecomp = buildLocalDecomposition({
+        name: primary?.name || node.name,
+        analyzedColors: analyzed.colors,
+        analyzedLock: analyzed.lockColor,
+        analyzedPaletteName: analyzed.paletteName,
+        analyzedRatio: analyzed.ratio,
+        analyzedLayouts: analyzed.layouts,
+        analyzedMoodTags: analyzed.moodTags,
+      });
+      let nextTags = analyzed.moodTags;
+
+      const aiCfg = useCanvasStore.getState().aiConfig;
+      const canUseCloudVlm =
+        aiCfg.enabled &&
+        Boolean(aiCfg.platform ? aiCfg.platform.routes.vision : aiCfg.apiKey);
+      if (canUseCloudVlm) {
+        const ok = await confirmAction({
+          title: "调用云端视觉模型分析情绪板？",
+          description: "将发送当前参考图用于视觉维度识别（配色、构图、质感与氛围），按视觉读图计费。",
+          confirmLabel: "确认分析",
+        });
+        if (useCanvasStore.getState().projectId !== startProjectId) return;
+        if (ok) {
+          const client = await import("@core/aiClient.ts");
+          const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
+          if (useCanvasStore.getState().projectId !== startProjectId) return;
+          if (outcome.data) {
+            finalDecomp = mergeVlmDecomposition(finalDecomp, outcome.data);
+            if (outcome.data.moodTags?.length) nextTags = outcome.data.moodTags;
+          } else if (outcome.error) {
+            showToast(`视觉分析回退至本机解构：${outcome.error}`);
+          }
+        }
+      }
+
+      if (useCanvasStore.getState().projectId !== startProjectId) return;
+      updateNode(
+        node.id,
+        {
+          analyzedColors: analyzed.colors,
+          analyzedLock: analyzed.lockColor,
+          analyzedPaletteName: finalDecomp.palette.name,
+          analyzedRatio: analyzed.ratio,
+          analyzedLayouts: analyzed.layouts,
+          analyzedMoodTags: nextTags,
+          tags: nextTags,
+          decomposition: finalDecomp,
+        },
+        finalDecomp.source === "vlm"
+          ? "已完成情绪板 AI 维度分析"
+          : "已完成情绪板本机维度分析",
+      );
+    } catch (err) {
+      if (useCanvasStore.getState().projectId === startProjectId) {
+        showToast(err instanceof Error ? err.message : "情绪板维度分析失败");
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  };
 
   useEffect(() => {
     setDraftName(node.name || "情绪板");
@@ -84,11 +170,6 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     setDraftName(node.name || "情绪板");
     setRenamingNodeId(null);
   };
-
-  const previewRects = useMemo(
-    () => (node.collapsed && isGrouped ? computeCollapsedPreviewLayout(members, 330, 112) : []),
-    [node.collapsed, isGrouped, members],
-  );
 
   // Legacy / empty standalone moodboard created before grouping
   if (!isGrouped) {
@@ -128,23 +209,42 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     };
 
     return (
-      <NodeFrame
-        toolbarActions={
-          count ? (
-            <button
-              type="button"
-              onClick={() => saveCollection(node.id)}
-              className="inline-flex h-7 items-center rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-            >
-              收藏到本机
-            </button>
-          ) : null
-        }
-        node={node}
-        selected={Boolean(selected)}
-        subtitle={(node.name || "情绪板") + " · " + count + "/4"}
-        widthOverride={count >= 2 ? 560 : Math.max(node.width, ASSET_CARD_MIN_WIDTH)}
-      >
+      <div className="relative">
+        <NodeFrame
+          toolbarActions={
+            count ? (
+              <>
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => void runInlineAnalyze()}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink transition hover:bg-white/[0.08] disabled:opacity-60"
+                >
+                  {analyzing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5" />
+                  )}
+                  {analyzing ? "分析中…" : "分析维度"}
+                </button>
+                <span className="mx-0.5 h-3.5 w-px bg-white/15" />
+                <button
+                  type="button"
+                  onClick={() => saveCollection(node.id)}
+                  className="inline-flex h-7 items-center rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                >
+                  收藏到本机
+                </button>
+              </>
+            ) : null
+          }
+          node={node}
+          selected={Boolean(selected)}
+          subtitle={`${count} / 4`}
+          widthOverride={Math.max(node.width, 300)}
+          onQuickExtend={() => connectMoodboardToExplore(node.id)}
+          quickExtendTitle="将情绪板连接到探索"
+        >
         <div
           data-board-id={node.id}
           onDragOver={handleDragOver}
@@ -193,30 +293,109 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5 p-2.5">
-              <BoardImages node={node} update={(patch) => updateNode(node.id, patch)} />
-              <button
-                type="button"
-                disabled={isFull}
-                onClick={triggerFilePicker}
-                className={`nodrag nopan flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed p-2 text-[11.5px] transition ${
-                  isFull
-                    ? "cursor-not-allowed border-line text-muted"
-                    : isDragging
-                      ? "border-accent-bright bg-[var(--al-accent-tint)] text-accent-bright"
-                      : "cursor-pointer border-line-strong text-ink-2 hover:border-accent-bright hover:text-ink"
-                }`}
+            <div>
+              {count === 1 ? (
+                /* Full-bleed single image — stays exact same size whether selected or not */
+                <div className="relative w-full overflow-hidden bg-well">
+                  <SmoothImage
+                    src={node.images![0]!}
+                    alt="参考图 1"
+                    draggable={false}
+                    className="block min-h-[180px] max-h-[360px] h-auto w-full object-cover"
+                  />
+                </div>
+              ) : (
+                /* Full-bleed proportional collage — stays exact same size whether selected or not */
+                <div
+                  className={`grid gap-0.5 bg-well ${
+                    count === 2 ? "aspect-[4/3] grid-cols-2" : "aspect-square grid-cols-2 grid-rows-2"
+                  }`}
+                >
+                  {(node.images || []).slice(0, 4).map((src, idx) => (
+                    <div
+                      key={`${idx}-${src.slice(0, 24)}`}
+                      className={`relative h-full w-full overflow-hidden bg-well ${
+                        count === 3 && idx === 0 ? "row-span-2" : ""
+                      }`}
+                    >
+                      <SmoothImage
+                        src={src}
+                        alt={`参考图 ${idx + 1}`}
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="nodrag nopan flex items-center justify-between gap-2 px-3 py-2.5"
               >
-                {isFull ? "已满 · 移除图片后再添加" : "＋ 拖入或选择参考图 · 最多 4 张"}
-              </button>
-              {node.tags?.length ? (
-                <p className="text-[11px] text-ink-2">{node.tags.join(" · ")}</p>
-              ) : null}
-              <p className="text-[10px] text-muted">框选画布上多张参考图也可直接打组创建情绪板</p>
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {node.analyzedColors?.length ? (
+                    <span className="flex h-3.5 w-14 shrink-0 overflow-hidden rounded-full border border-white/15">
+                      {node.analyzedColors.slice(0, 5).map((hex, i) => (
+                        <span
+                          key={`${hex}-${i}`}
+                          className="flex-1"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                  ) : null}
+                  <p className="min-w-0 flex-1 truncate text-[12px] leading-[18px] text-ink-2">
+                    {node.tags?.length ? node.tags.slice(0, 4).join(" · ") : `${count} 张参考图`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => void runInlineAnalyze()}
+                  title="自动分析画面风格与维度"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-surface-2 px-2 text-[11px] font-medium text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-60"
+                >
+                  {analyzing ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>{analyzing ? "分析中…" : "分析"}</span>
+                </button>
+              </div>
+              {selected && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="nodrag nopan space-y-2.5 border-t border-line bg-surface/60 px-3 py-2.5"
+                >
+                  <BoardImages
+                    compact
+                    hideSingleThumbnail
+                    node={node}
+                    update={(patch) => updateNode(node.id, patch)}
+                  />
+                  {!isFull && (
+                    <button
+                      type="button"
+                      onClick={triggerFilePicker}
+                      className={`nodrag nopan flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-dashed text-[11.5px] transition ${
+                        isDragging
+                          ? "border-accent-bright bg-[var(--al-accent-tint)] text-accent-bright"
+                          : "border-line-strong text-ink-2 hover:border-accent-bright hover:text-ink"
+                      }`}
+                    >
+                      ＋ 添加参考图 ({count}/4)
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
       </NodeFrame>
+      </div>
     );
   }
 
@@ -308,188 +487,137 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     </Popover.Content>
   );
 
-  // Collapsed Moodboard Summary Card (`04.03.06` & `04.03.09`)
+  // Collapsed Moodboard Card — matches AssetNode frame & proportions instead of a flat rectangle
   if (node.collapsed) {
-    return (
-      <section
-        data-board-id={node.id}
-        data-node-card
-        style={{ width: COLLAPSED_BOARD_WIDTH }}
-        className={`group relative rounded-[17px] border bg-[#112024]/95 transition-colors duration-200 ${
-          selected
-            ? "border-primary shadow-[0_0_0_1px_rgba(250,250,242,0.22)]"
-            : "border-line-strong hover:border-primary/65"
-        }`}
+    const memberImages = members.filter((m) => m.image).slice(0, 4);
+    const collapsedFooter = (
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="nodrag nopan mt-3"
       >
-        <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
-          <div className="altera-glass altera-toolbar-enter nodrag nopan flex items-center gap-0.5 rounded-full border border-white/10 px-2 py-1 text-[12px] text-ink shadow-xl">
+        <div className="flex h-[48px] items-center justify-between gap-2 rounded-[12px] border border-line bg-surface px-3">
+          <span className="truncate text-[12px] text-ink-2">{members.length} 张参考图</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={analyzing}
+              onClick={() => void runInlineAnalyze()}
+              className="inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover disabled:opacity-60"
+            >
+              {analyzing ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{analyzing ? "分析中…" : "分析维度"}</span>
+            </button>
             <button
               type="button"
               onClick={() => toggleMoodboardCollapse(node.id)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] bg-primary px-2.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
             >
-              <ChevronsUpDown className="h-3.5 w-3.5" />
-              展开
+              <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" />
+              <span>展开</span>
             </button>
-            <span className="mx-0.5 h-3.5 w-px bg-white/15" />
-            <button
-              type="button"
-              onClick={() => connectMoodboardToExplore(node.id)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08]"
-            >
-              <GitBranch className="h-3.5 w-3.5 text-accent-bright" />
-              整组连接
-            </button>
-            <span className="mx-0.5 h-3.5 w-px bg-white/15" />
-            <Popover.Root open={toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  aria-label="情绪板操作"
-                  className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </button>
-              </Popover.Trigger>
-              <Popover.Portal>{moodboardMenuContent}</Popover.Portal>
-            </Popover.Root>
           </div>
-        </NodeToolbar>
+        </div>
+      </div>
+    );
 
-        {/* Header */}
-        <div className="flex cursor-grab items-center justify-between px-4 pt-3 pb-2.5 active:cursor-grabbing">
-          {isRenaming ? (
-            <div
-              className="nodrag nopan flex w-full items-center gap-2"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex flex-1 items-center gap-2 rounded-[9px] border border-primary bg-[#10100f]/90 px-2.5 py-1.5">
-                <LayoutGrid className="h-4 w-4 shrink-0 text-ink-2" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") commitRename();
-                    else if (e.key === "Escape") cancelRename();
-                  }}
-                  className="w-full bg-transparent text-[13.5px] font-medium text-ink outline-none"
-                  placeholder="输入情绪板名称"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={commitRename}
-                className="inline-flex h-[34px] shrink-0 items-center gap-1 rounded-[9px] bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
-              >
-                <Check className="h-3.5 w-3.5" />
-                完成
-              </button>
-            </div>
-          ) : (
+    return (
+      <div className="relative" data-board-id={node.id}>
+        <NodeFrame
+          node={node}
+          selected={Boolean(selected)}
+          subtitle={`${boardTitle} · ${members.length} 张`}
+          widthOverride={300}
+          disableEditDialog
+          footer={collapsedFooter}
+          onQuickExtend={() => connectMoodboardToExplore(node.id)}
+          quickExtendTitle="整组连接到创意探索"
+          toolbarActions={
             <>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRenamingNodeId(node.id);
-                }}
-                title="点击修改情绪板名称"
-                className="nodrag nopan flex min-w-0 items-center gap-2 text-left transition hover:opacity-85"
+                disabled={analyzing}
+                onClick={() => void runInlineAnalyze()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-60"
               >
-                <LayoutGrid className="h-4 w-4 shrink-0 text-ink-2" />
-                <span className="truncate text-[14.5px] font-semibold text-ink">{boardTitle}</span>
+                {analyzing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                {analyzing ? "分析中…" : "分析维度"}
               </button>
+              <span className="mx-0.5 h-3.5 w-px bg-white/15" />
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleMoodboardCollapse(node.id);
-                }}
-                className="nodrag nopan inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-[9px] bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                onClick={() => toggleMoodboardCollapse(node.id)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
               >
                 <ChevronsUpDown className="h-3.5 w-3.5" />
                 展开
               </button>
+              <span className="mx-0.5 h-3.5 w-px bg-white/15" />
+              <Popover.Root open={toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="情绪板操作"
+                    className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>{moodboardMenuContent}</Popover.Portal>
+              </Popover.Root>
             </>
-          )}
-        </div>
-
-        {/* Proportional spatial thumbnail preview (`04.03.06`) */}
-        <div
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            toggleMoodboardCollapse(node.id);
-          }}
-          className="relative mx-3.5 h-[112px] overflow-hidden rounded-[10px] bg-[#0b1518]/70"
+          }
         >
-          {previewRects.map(({ node: m, left, top, width, height }) => (
-            <div
-              key={m.id}
-              style={{ left, top, width, height }}
-              className="absolute overflow-hidden rounded-[7px] border border-[#fafaf2]/15 bg-surface"
-            >
-              {m.image ? (
-                <SmoothImage
-                  src={m.image}
-                  alt={m.name || "参考图"}
-                  className="h-full w-full object-cover"
-                  draggable={false}
-                />
-              ) : (
-                <div className="grid h-full w-full place-items-center text-[10px] text-muted">
-                  空
+          <div
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              toggleMoodboardCollapse(node.id);
+            }}
+            className={`relative grid w-full gap-0.5 overflow-hidden bg-well ${
+              memberImages.length <= 1
+                ? "aspect-[4/3] grid-cols-1"
+                : memberImages.length === 2
+                  ? "aspect-[4/3] grid-cols-2"
+                  : "aspect-square grid-cols-2 grid-rows-2"
+            }`}
+          >
+            {memberImages.length > 0 ? (
+              memberImages.map((m, idx) => (
+                <div
+                  key={m.id}
+                  className={`relative h-full w-full overflow-hidden bg-well ${
+                    memberImages.length === 3 && idx === 0 ? "row-span-2" : ""
+                  }`}
+                >
+                  <SmoothImage
+                    src={m.image!}
+                    alt={m.name || "参考图"}
+                    className="h-full w-full object-cover"
+                    draggable={false}
+                  />
                 </div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3">
-          <span className="text-[12.5px] text-ink-2">{members.length} 张参考</span>
-          {connectedExploreId ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                selectNode(connectedExploreId);
-              }}
-              className="nodrag nopan inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-2.5 text-[12.5px] font-medium text-[#23afd0] transition hover:bg-[#00a2c7]/15"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              已连接探索
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                connectMoodboardToExplore(node.id);
-              }}
-              className="nodrag nopan inline-flex h-[32px] items-center gap-1.5 rounded-[9px] border border-line bg-[#222221] px-3 text-[12.5px] font-medium text-ink transition hover:border-line-strong hover:bg-fill-hover"
-            >
-              <GitBranch className="h-3.5 w-3.5" />
-              整组连接
-            </button>
-          )}
-        </div>
-
-        {/* Source handle & quick-connect button */}
-        <Handle
-          type="source"
-          position={Position.Right}
-          className="altera-handle !-right-1.5 !border-primary/70 !bg-[#191918]"
-        />
-        <QuickExtendButton
-          visible
-          accentRing
-          awakened={edgeAwakened}
-          title="整组连接到创意探索"
-          onClick={() => connectMoodboardToExplore(node.id)}
-        />
-      </section>
+              ))
+            ) : (
+              <div className="grid h-full w-full place-items-center text-[12px] text-muted">
+                {members.length} 张参考图
+              </div>
+            )}
+            {!selected && (
+              <div className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
+                {members.length} 张参考
+              </div>
+            )}
+          </div>
+        </NodeFrame>
+      </div>
     );
   }
 
@@ -510,6 +638,20 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     >
       <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
         <div className="altera-glass altera-toolbar-enter nodrag nopan flex items-center gap-0.5 rounded-full border border-white/10 px-2 py-1 text-[12px] text-ink shadow-xl">
+          <button
+            type="button"
+            disabled={analyzing}
+            onClick={() => void runInlineAnalyze()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-60"
+          >
+            {analyzing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5" />
+            )}
+            {analyzing ? "分析中…" : "分析维度"}
+          </button>
+          <span className="mx-0.5 h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={() => setRenamingNodeId(node.id)}

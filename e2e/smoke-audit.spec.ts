@@ -6,22 +6,21 @@ test.describe("Altera Studio Full-Site Smoke Audit", () => {
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
+    await page.goto("/#/workspace");
 
     // 1. 新建项目进入画布
     await page.getByRole("button", { name: "新建项目" }).first().click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
 
-    // 2. 打开「生成设置」弹窗，测试新 SegmentedControl 切换并保存
-    const settingsBtn = page.getByRole("button", { name: /模型|智能选择|仅本机|生成设置/ }).first();
+    // 2. 打开「积分与生成设置」弹窗，测试充值入口与画质档位保存
+    const settingsBtn = page.getByRole("button", { name: /积分|模型|智能选择|生成设置/ }).first();
     await expect(settingsBtn).toBeVisible({ timeout: 5_000 });
     await settingsBtn.click();
     const settingsDialog = page.getByRole("dialog");
     await expect(settingsDialog).toBeVisible({ timeout: 5_000 });
-    await expect(settingsDialog).toContainText("生成设置");
-    await settingsDialog.getByRole("button", { name: /仅本机/ }).click();
-    await expect(settingsDialog).toContainText("本机隐私模式");
-    await settingsDialog.getByRole("button", { name: /智能选择/ }).click();
+    await expect(settingsDialog).toContainText("积分与生成设置");
+    await expect(settingsDialog).toContainText("我的积分");
+    await settingsDialog.getByRole("button", { name: /快速预览/ }).click();
     await settingsDialog.getByRole("button", { name: "保存设置" }).click();
     await expect(settingsDialog).toBeHidden();
 

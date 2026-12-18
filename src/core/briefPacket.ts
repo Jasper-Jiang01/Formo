@@ -55,6 +55,12 @@ export interface BriefPacket {
 }
 
 const GENERIC_VISUAL_PLACEHOLDER = "保持原图主体，探索无字画面";
+const PLACEHOLDER_BRIEF_TITLE_RE = /^未命?名探索(?:\s*\d+)?$/;
+
+function cleanBriefTitle(title?: string): string {
+  const trimmed = title?.trim() || "";
+  return PLACEHOLDER_BRIEF_TITLE_RE.test(trimmed) ? "" : trimmed;
+}
 
 const SCOPE_LABELS: Record<EditScope, string> = {
   background: "仅换背景",
@@ -70,7 +76,8 @@ export function hasNonEmptyLockedFacts(locked?: LockedFacts): boolean {
 export function resolvePacketMode(brief?: CanvasNode, gen?: CanvasNode): ExploreMode {
   const note = gen?.note ?? "";
   const briefText = brief?.text ?? "";
-  const content = [brief?.title, briefText].join(" ");
+  const briefTitle = cleanBriefTitle(brief?.title);
+  const content = [briefTitle, briefText].join(" ");
   if (gen?.imageTask === "visual" || gen?.imageTask === "style") return "visual";
   if (noText.test(note) || noText.test(content)) return "visual";
   if (gen?.imageTask === "poster" && gen.mode === "poster") return "poster";
@@ -79,9 +86,9 @@ export function resolvePacketMode(brief?: CanvasNode, gen?: CanvasNode): Explore
     return "visual";
   }
   const hasBriefContent = Boolean(
-    brief &&
-      (brief.title?.trim() || briefText.trim() || hasNonEmptyLockedFacts(brief.lockedFacts)),
+    brief && (briefTitle || briefText.trim() || hasNonEmptyLockedFacts(brief.lockedFacts)),
   );
+  if (!hasBriefContent && !note.trim()) return "visual";
   if (!hasBriefContent) return gen?.mode ?? "visual";
   if (gen?.mode) return gen.mode;
   return "poster";
@@ -100,7 +107,7 @@ export function compileBriefPacket(
   const brief = explorationBrief(rawBrief);
   const note = gen.note?.trim() || "";
   const briefText = brief?.text?.trim() || "";
-  const briefTitle = brief?.title?.trim() || "";
+  const briefTitle = cleanBriefTitle(brief?.title);
   const hasLockedFacts = hasNonEmptyLockedFacts(brief?.lockedFacts);
 
   // Lossless raw directive: always preserve what the user actually wrote.

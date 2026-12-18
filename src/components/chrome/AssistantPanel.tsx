@@ -1,0 +1,1662 @@
+import {
+  buildCanvasSnapshot,
+  type AssistantTraceStep,
+  type CanvasActionCommand,
+} from "@core/assistantAgent.ts";
+import {
+  applyTriggerReplacement,
+  ASSISTANT_SKILLS,
+  ASSISTANT_STARTER_CARDS,
+  detectActiveTrigger,
+  filterAssistantSkills,
+  filterMentionableNodes,
+  filterTechniques,
+  formatNodeMentionLabel,
+  type AssistantSkill,
+  type AssistantSkillId,
+  type AssistantStarterCard,
+  type AssistantTriggerKind,
+  type AssistantTriggerMatch,
+} from "@core/assistantSkills.ts";
+import type { TaskChoice } from "@core/imageTask.ts";
+import { NODE_REGISTRY } from "@core/nodeRegistry.ts";
+import { runAssistantWithPlatform } from "@core/platform.ts";
+import type { CanvasNode, TechniqueItem } from "@core/types.ts";
+import * as Popover from "@radix-ui/react-popover";
+import { AnimatePresence, m } from "motion/react";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  AtSign,
+  BookOpen,
+  BookmarkPlus,
+  ChevronDown,
+  Grid2x2,
+  Hash,
+  ImagePlus,
+  Layers,
+  Minus,
+  Palette,
+  PanelRight,
+  PanelRightClose,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  SquarePen,
+  Wand2,
+  X,
+} from "lucide-react";
+import starterVisualImg from "@/assets/assistant/starter-visual.jpg";
+import starterEditImg from "@/assets/assistant/starter-edit.jpg";
+import starterPosterImg from "@/assets/assistant/starter-poster.jpg";
+import starterSeriesImg from "@/assets/assistant/starter-series.jpg";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
+import { Tooltip } from "@/components/ui/Tooltip.tsx";
+import { useCanvasStore } from "@/store/canvasStore.ts";
+import { contentNodes } from "@/store/positions.ts";
+import type { DockChatMessage } from "./ChatHistoryDrawer.tsx";
+import { useCommandDock } from "./useCommandDock.ts";
+
+interface AssistantPanelProps {
+  open: boolean;
+  docked: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDockedChange: (docked: boolean) => void;
+}
+
+const MODE_OPTIONS: Array<{ value: TaskChoice; label: string }> = [
+  { value: "auto", label: "自动" },
+  { value: "visual", label: "视觉生成" },
+  { value: "edit", label: "精准修图" },
+  { value: "poster", label: "海报排版" },
+];
+
+const STARTER_COVER_MAP: Record<string, string> = {
+  "starter-visual": starterVisualImg,
+  "starter-edit": starterEditImg,
+  "starter-poster": starterPosterImg,
+  "starter-series": starterSeriesImg,
+};
+
+const SKILL_COVER_MAP: Partial<Record<AssistantSkillId, string>> = {
+  visual: starterVisualImg,
+  edit: starterEditImg,
+  poster: starterPosterImg,
+  series: starterSeriesImg,
+};
+
+const QUICK_EXTRA_SKILLS: Array<{
+  id: AssistantSkillId;
+  label: string;
+  icon: "palette" | "moodboard" | "matrix" | "save";
+}> = [
+  { id: "palette", label: "提取色板", icon: "palette" },
+  { id: "moodboard", label: "建情绪板", icon: "moodboard" },
+  { id: "matrix", label: "变量矩阵", icon: "matrix" },
+  { id: "save-technique", label: "保存技法", icon: "save" },
+];
+
+function renderSkillGlyph(id: AssistantSkillId) {
+  switch (id) {
+    case "palette":
+      return <Palette className="h-4 w-4 text-ink-2" />;
+    case "moodboard":
+      return <Layers className="h-4 w-4 text-ink-2" />;
+    case "matrix":
+      return <Grid2x2 className="h-4 w-4 text-ink-2" />;
+    case "save-technique":
+      return <BookmarkPlus className="h-4 w-4 text-ink-2" />;
+    default:
+      return <Wand2 className="h-4 w-4 text-ink-2" />;
+  }
+}
+
+type TriggerListItem =
+  | { kind: "node"; id: string; node: CanvasNode; title: string; subtitle: string; badge: string }
+  | { kind: "skill"; id: string; skill: AssistantSkill; title: string; subtitle: string; badge: string }
+  | { kind: "technique"; id: string; technique: TechniqueItem; title: string; subtitle: string; badge: string };
+
+export function AssistantPanel({
+  open,
+  docked,
+  onOpenChange,
+  onDockedChange,
+}: AssistantPanelProps) {
+  const dock = useCommandDock();
+  const {
+    choice,
+    setChoice,
+    phrase,
+    setPhrase,
+    costConfirm,
+    setCostConfirm,
+    ambiguousPrompt,
+    setAmbiguousPrompt,
+    inputRef,
+    aiConfig,
+    running,
+    selectNode,
+    scope,
+    presentation,
+    isStaleLayer,
+    taskLabels,
+    handleSubmit,
+    handleChipClick,
+    clearCommandScope,
+    chatMessages,
+    clearChat,
+    attachedImages,
+    attachImageFiles,
+    removeAttachedImage,
+  } = dock;
+
+  const allNodes = useCanvasStore((s) => s.nodes);
+  const edges = useCanvasStore((s) => s.edges);
+  const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const nodes = useMemo(() => contentNodes(allNodes), [allNodes]);
+  const techniques = useCanvasStore((s) => s.techniques);
+  const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
+  const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
+  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
+  const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
+  const connectNodes = useCanvasStore((s) => s.connectNodes);
+  const openImageEdit = useCanvasStore((s) => s.openImageEdit);
+  const updateBriefText = useCanvasStore((s) => s.updateBriefText);
+  const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
+  const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
+  const extractPaletteFromDirection = useCanvasStore((s) => s.extractPaletteFromDirection);
+  const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
+  const createMatrixFromMix = useCanvasStore((s) => s.createMatrixFromMix);
+  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
+  const applyTechnique = useCanvasStore((s) => s.applyTechnique);
+  const showToast = useCanvasStore((s) => s.showToast);
+
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [mentionedNodeIds, setMentionedNodeIds] = useState<number[]>([]);
+  const [activeTrigger, setActiveTrigger] = useState<AssistantTriggerMatch | null>(null);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [pendingAgentPlan, setPendingAgentPlan] = useState<{
+    messageId: string;
+    actions: CanvasActionCommand[];
+    title: string;
+    description: string;
+  } | null>(null);
+  const [localMessages, setLocalMessages] = useState<
+    Array<DockChatMessage & { trace?: AssistantTraceStep[] }>
+  >([]);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastFocusTickRef = useRef(promptFocusTick);
+
+  // Merge dock chat messages with agent/skill action logs chronologically.
+  const combinedMessages = useMemo<Array<DockChatMessage & { trace?: AssistantTraceStep[] }>>(() => {
+    return [...chatMessages, ...localMessages].sort((a, b) => a.time - b.time);
+  }, [chatMessages, localMessages]);
+
+  // Open panel and focus input on ⌘+/ shortcut.
+  useEffect(() => {
+    if (promptFocusTick <= lastFocusTickRef.current) return;
+    if (!open) {
+      onOpenChange(true);
+      return;
+    }
+    lastFocusTickRef.current = promptFocusTick;
+    inputRef.current?.focus();
+  }, [promptFocusTick, open, onOpenChange, inputRef]);
+
+  // Prune mentioned nodes that were deleted from canvas.
+  useEffect(() => {
+    setMentionedNodeIds((prev) => {
+      const alive = prev.filter((id) => nodes.some((n) => n.id === id));
+      return alive.length === prev.length ? prev : alive;
+    });
+  }, [nodes]);
+
+  // Auto-scroll to latest message.
+  useEffect(() => {
+    if (!open) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [combinedMessages.length, running, open]);
+
+  const mentionedNodes = useMemo(
+    () =>
+      mentionedNodeIds
+        .map((id) => nodes.find((n) => n.id === id))
+        .filter((n): n is CanvasNode => Boolean(n)),
+    [mentionedNodeIds, nodes],
+  );
+
+  const appendLocalTurn = useCallback(
+    (
+      userText: string,
+      assistantText: string,
+      opts?: { targetNodeId?: number; targetLabel?: string },
+    ) => {
+      const now = Date.now();
+      setLocalMessages((prev) => [
+        ...prev.slice(-24),
+        { id: `lu-${now}`, role: "user", text: userText, time: now },
+        {
+          id: `la-${now + 1}`,
+          role: "assistant",
+          text: assistantText,
+          targetNodeId: opts?.targetNodeId,
+          targetLabel: opts?.targetLabel,
+          time: now + 1,
+        },
+      ]);
+    },
+    [],
+  );
+
+  // Resolve target nodes strictly from explicit @ mentions first, then current canvas selection.
+  const resolveTargetNodes = useCallback((): CanvasNode[] => {
+    if (mentionedNodes.length > 0) return mentionedNodes;
+    const state = useCanvasStore.getState();
+    return contentNodes(state.nodes).filter((n) => state.selectedIds.includes(n.id));
+  }, [mentionedNodes]);
+
+  const syncMentionsToSelection = useCallback(() => {
+    if (mentionedNodeIds.length > 0) {
+      setSelectedIds(mentionedNodeIds);
+    }
+  }, [mentionedNodeIds, setSelectedIds]);
+
+  const executeAgentActions = useCallback(
+    (
+      actions: CanvasActionCommand[],
+      onStatusUpdate?: (msg: string) => void,
+    ): { targetNodeId?: number; targetLabel?: string } => {
+      let targetNodeId: number | undefined;
+      let targetLabel: string | undefined;
+
+      for (const action of actions) {
+        const liveNodes = contentNodes(useCanvasStore.getState().nodes);
+        switch (action.type) {
+          case "generate_visual": {
+            if (action.targetNodeIds?.length) {
+              setSelectedIds(action.targetNodeIds);
+            } else {
+              syncMentionsToSelection();
+            }
+            quickExploreFromPrompt(action.prompt, "visual", undefined, onStatusUpdate);
+            const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
+              .reverse()
+              .find((n) => n.kind === "generate");
+            if (latestGen) {
+              targetNodeId = latestGen.id;
+              targetLabel = "定位到探索节点";
+            }
+            break;
+          }
+          case "design_poster": {
+            if (action.targetNodeIds?.length) {
+              setSelectedIds(action.targetNodeIds);
+            } else {
+              syncMentionsToSelection();
+            }
+            quickExploreFromPrompt(action.prompt, "poster", undefined, onStatusUpdate);
+            const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
+              .reverse()
+              .find((n) => n.kind === "generate");
+            if (latestGen) {
+              targetNodeId = latestGen.id;
+              targetLabel = "定位到海报探索节点";
+            }
+            break;
+          }
+          case "edit_image": {
+            const targetId = action.nodeId ?? mentionedNodeIds[0] ?? selectedIds[0];
+            if (targetId != null) {
+              openImageEdit(targetId, action.prompt, undefined, action.scope);
+              targetNodeId = targetId;
+              targetLabel = "定位到精修节点";
+            }
+            break;
+          }
+          case "extract_palette": {
+            const node = liveNodes.find((n) => n.id === action.nodeId);
+            if (node?.kind === "asset") {
+              extractPaletteFromAsset(node.id);
+              targetNodeId = node.id;
+              targetLabel = "定位到参考图";
+            } else if (node?.kind === "generate") {
+              extractPaletteFromDirection(node.id, node.keepIdx ?? 0);
+              targetNodeId = node.id;
+              targetLabel = "定位到探索节点";
+            }
+            break;
+          }
+          case "create_moodboard": {
+            const boardId = createMoodboardFromAssets(action.nodeIds, action.name);
+            if (boardId != null) {
+              targetNodeId = boardId;
+              targetLabel = "定位到情绪板";
+            }
+            break;
+          }
+          case "create_series": {
+            const src = liveNodes.find((n) => n.id === action.sourceNodeId);
+            if (src) {
+              const seriesId = addNodeConnected(
+                src.id,
+                "series",
+                src.x + src.width + 120,
+                src.y,
+              );
+              targetNodeId = seriesId;
+              targetLabel = "定位到系列延展节点";
+            }
+            break;
+          }
+          case "create_matrix": {
+            const matrixId = createMatrixFromMix(action.mixNodeId);
+            if (matrixId != null) {
+              targetNodeId = matrixId;
+              targetLabel = "定位到变量矩阵";
+            }
+            break;
+          }
+          case "update_brief": {
+            updateBriefText(action.nodeId, action.text);
+            targetNodeId = action.nodeId;
+            targetLabel = "定位到需求节点";
+            break;
+          }
+          case "connect_nodes": {
+            connectNodes(action.fromId, action.toId);
+            targetNodeId = action.toId;
+            targetLabel = "定位到目标节点";
+            break;
+          }
+          case "apply_technique": {
+            applyTechnique(action.techniqueId);
+            const addedId = useCanvasStore.getState().lastAddedNode?.id;
+            if (addedId != null) {
+              targetNodeId = addedId;
+              targetLabel = "定位到套用的探索节点";
+            }
+            break;
+          }
+          case "save_technique": {
+            saveCurrentAsTechnique(action.genNodeId);
+            targetNodeId = action.genNodeId;
+            targetLabel = "定位到探索节点";
+            break;
+          }
+          case "focus_node": {
+            selectNode(action.nodeId);
+            targetNodeId = action.nodeId;
+            targetLabel = "定位到画布节点";
+            break;
+          }
+        }
+      }
+      return { targetNodeId, targetLabel };
+    },
+    [
+      addNodeConnected,
+      applyTechnique,
+      connectNodes,
+      createMatrixFromMix,
+      createMoodboardFromAssets,
+      extractPaletteFromAsset,
+      extractPaletteFromDirection,
+      mentionedNodeIds,
+      openImageEdit,
+      quickExploreFromPrompt,
+      saveCurrentAsTechnique,
+      selectNode,
+      selectedIds,
+      setSelectedIds,
+      syncMentionsToSelection,
+      updateBriefText,
+    ],
+  );
+
+  const submitAssistantMessage = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (isStaleLayer || agentBusy) return;
+
+      // Keep local-only fast paths (cost confirm, file import, direct 0-credit layer edit, offline local mode)
+      if (
+        costConfirm ||
+        attachedImages.length > 0 ||
+        scope.kind === "layer" ||
+        !aiConfig.enabled ||
+        !aiConfig.platform
+      ) {
+        syncMentionsToSelection();
+        handleSubmit(e);
+        setActiveTrigger(null);
+        return;
+      }
+
+      const clean = phrase.trim();
+      if (!clean) return;
+
+      const snapshot = buildCanvasSnapshot(
+        nodes,
+        edges,
+        selectedIds,
+        mentionedNodeIds,
+        techniques,
+      );
+      const history = combinedMessages
+        .filter((m) => !m.pending && m.text.trim().length > 0)
+        .slice(-10)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      const now = Date.now();
+      const pendingId = `agent-${now + 1}`;
+      setLocalMessages((prev) => [
+        ...prev.slice(-24),
+        { id: `user-${now}`, role: "user", text: clean, time: now },
+        {
+          id: pendingId,
+          role: "assistant",
+          text: "正在查看画布并规划操作…",
+          pending: true,
+          time: now + 1,
+        },
+      ]);
+      setPhrase("");
+      setActiveTrigger(null);
+      setAgentBusy(true);
+
+      void runAssistantWithPlatform({
+        message: clean,
+        history,
+        canvas: snapshot,
+        modeChoice: choice,
+      })
+        .then((res) => {
+          if (res.error || !res.result) {
+            const errText = res.error || "AI 助手未能返回有效结果，请稍后重试。";
+            setLocalMessages((prev) =>
+              prev.map((m) =>
+                m.id === pendingId ? { ...m, pending: false, text: errText } : m,
+              ),
+            );
+            showToast(errText);
+            return;
+          }
+
+          const { reply, actions, trace } = res.result;
+          const isPaidAction = (a: CanvasActionCommand) =>
+            a.type === "generate_visual" || a.type === "design_poster" || a.type === "edit_image";
+          const freeActions = actions.filter((a) => !isPaidAction(a));
+          const paidActions = actions.filter(isPaidAction);
+
+          const focus =
+            freeActions.length > 0 ? executeAgentActions(freeActions) : {};
+
+          if (paidActions.length > 0) {
+            const labels = paidActions.map((a) =>
+              a.type === "design_poster"
+                ? "海报排版探索"
+                : a.type === "edit_image"
+                  ? "局部精修"
+                  : "视觉探索",
+            );
+            setPendingAgentPlan({
+              messageId: pendingId,
+              actions: paidActions,
+              title: `确认执行「${labels.join("、")}」？`,
+              description: "该操作将调用云端 AI 生成画面并消耗积分，确认后立即在画布开始生成。",
+            });
+          }
+
+          setLocalMessages((prev) =>
+            prev.map((m) =>
+              m.id === pendingId
+                ? {
+                    ...m,
+                    pending: false,
+                    text: reply,
+                    trace: trace.length ? trace : undefined,
+                    targetNodeId: focus.targetNodeId,
+                    targetLabel: focus.targetLabel,
+                  }
+                : m,
+            ),
+          );
+        })
+        .finally(() => {
+          setAgentBusy(false);
+        });
+    },
+    [
+      agentBusy,
+      aiConfig.enabled,
+      aiConfig.platform,
+      attachedImages.length,
+      choice,
+      combinedMessages,
+      costConfirm,
+      edges,
+      executeAgentActions,
+      handleSubmit,
+      isStaleLayer,
+      mentionedNodeIds,
+      nodes,
+      phrase,
+      scope.kind,
+      selectedIds,
+      setPhrase,
+      showToast,
+      syncMentionsToSelection,
+      techniques,
+    ],
+  );
+
+  const executeSkill = useCallback(
+    (skillId: AssistantSkillId, fromSlash = false) => {
+      const skill = ASSISTANT_SKILLS.find((s) => s.id === skillId);
+      if (!skill) return;
+
+      if (skill.execution === "compose") {
+        if (skill.taskChoice) setChoice(skill.taskChoice);
+        setSkillsOpen(false);
+        requestAnimationFrame(() => inputRef.current?.focus());
+        if (!fromSlash) {
+          showToast(`已切换至「${skill.label}」模式，输入需求后发送即可`);
+        }
+        return;
+      }
+
+      const targets = resolveTargetNodes();
+
+      if (skillId === "series") {
+        const source = targets.find(
+          (n) => n.kind === "generate" || n.kind === "edit" || n.kind === "mix",
+        );
+        if (!source) {
+          appendLocalTurn(
+            skill.slash,
+            "请先在画布上选中或用 @ 引用一个「探索 / 混搭 / 局部精修」节点，再运行 /延展尺寸。",
+          );
+          return;
+        }
+        const seriesId = addNodeConnected(
+          source.id,
+          "series",
+          source.x + source.width + 120,
+          source.y,
+        );
+        appendLocalTurn(
+          `${skill.slash} ${formatNodeMentionLabel(source)}`,
+          "已在画布上创建「系列延展」节点并连入该稿件，你可以直接勾选目标尺寸批量延展。",
+          { targetNodeId: seriesId, targetLabel: "定位到系列延展节点" },
+        );
+        setSkillsOpen(false);
+        return;
+      }
+
+      if (skillId === "palette") {
+        const asset = targets.find((n) => n.kind === "asset" && n.image);
+        if (asset) {
+          extractPaletteFromAsset(asset.id);
+          appendLocalTurn(
+            `${skill.slash} ${formatNodeMentionLabel(asset)}`,
+            "已从该参考图提取独立色板并放到画布上。",
+            { targetNodeId: asset.id, targetLabel: "定位到参考图" },
+          );
+          setSkillsOpen(false);
+          return;
+        }
+        const gen = targets.find((n) => n.kind === "generate" && n.directions?.length);
+        if (gen) {
+          extractPaletteFromDirection(gen.id, gen.keepIdx ?? 0);
+          appendLocalTurn(
+            `${skill.slash} ${formatNodeMentionLabel(gen)}`,
+            "已从该探索方向提取独立色板并放到画布上。",
+            { targetNodeId: gen.id, targetLabel: "定位到探索节点" },
+          );
+          setSkillsOpen(false);
+          return;
+        }
+        appendLocalTurn(
+          skill.slash,
+          "请先选中或用 @ 引用一张带图片的「主图」节点（或已生成方向的「探索」节点），再提取色板。",
+        );
+        return;
+      }
+
+      if (skillId === "moodboard") {
+        const assets = targets.filter((n) => n.kind === "asset");
+        if (assets.length < 2) {
+          appendLocalTurn(
+            skill.slash,
+            "请先多选或用 @ 引用至少 2 张「主图」节点，再合并为情绪板。",
+          );
+          return;
+        }
+        const boardId = createMoodboardFromAssets(assets.map((a) => a.id));
+        appendLocalTurn(
+          `${skill.slash} (${assets.length} 张参考图)`,
+          `已将 ${assets.length} 张参考图合并为情绪板，可直接连入探索驱动风格。`,
+          { targetNodeId: boardId ?? undefined, targetLabel: "定位到情绪板" },
+        );
+        setSkillsOpen(false);
+        return;
+      }
+
+      if (skillId === "matrix") {
+        const mix = targets.find((n) => n.kind === "mix");
+        if (!mix) {
+          appendLocalTurn(
+            skill.slash,
+            "请先选中或用 @ 引用一个「混搭」节点，再展开多维变量矩阵。",
+          );
+          return;
+        }
+        const matrixId = createMatrixFromMix(mix.id);
+        appendLocalTurn(
+          `${skill.slash} ${formatNodeMentionLabel(mix)}`,
+          matrixId
+            ? "已基于该混搭节点创建多维变量矩阵，可在画布上按维度批量生成对比。"
+            : "未能创建变量矩阵，请确认该混搭节点已连入可用上游素材。",
+          { targetNodeId: matrixId ?? mix.id, targetLabel: "定位到节点" },
+        );
+        setSkillsOpen(false);
+        return;
+      }
+
+      if (skillId === "save-technique") {
+        const gen = targets.find((n) => n.kind === "generate");
+        if (!gen) {
+          appendLocalTurn(
+            skill.slash,
+            "请先选中或用 @ 引用一个「探索」节点，再将其脱敏保存为技法卡。",
+          );
+          return;
+        }
+        saveCurrentAsTechnique(gen.id);
+        appendLocalTurn(
+          `${skill.slash} ${formatNodeMentionLabel(gen)}`,
+          "已将该探索链路脱敏保存为技法卡，后续可随时输入 # 调用复用。",
+          { targetNodeId: gen.id, targetLabel: "定位到探索节点" },
+        );
+        setSkillsOpen(false);
+      }
+    },
+    [
+      addNodeConnected,
+      appendLocalTurn,
+      createMatrixFromMix,
+      createMoodboardFromAssets,
+      extractPaletteFromAsset,
+      extractPaletteFromDirection,
+      inputRef,
+      resolveTargetNodes,
+      saveCurrentAsTechnique,
+      setChoice,
+      showToast,
+    ],
+  );
+
+  const executeTechnique = useCallback(
+    (tech: TechniqueItem) => {
+      syncMentionsToSelection();
+      applyTechnique(tech.id);
+      const latestAdded = useCanvasStore.getState().lastAddedNode?.id;
+      appendLocalTurn(
+        `#${tech.name}`,
+        `已在画布上套用技法卡「${tech.name}」，连入或确认上游素材后即可开始生成。`,
+        { targetNodeId: latestAdded, targetLabel: "定位到套用的探索节点" },
+      );
+    },
+    [applyTechnique, appendLocalTurn, syncMentionsToSelection],
+  );
+
+  // Build trigger suggestion items for `@`, `/`, `#`.
+  const triggerItems = useMemo<TriggerListItem[]>(() => {
+    if (!activeTrigger) return [];
+    if (activeTrigger.trigger === "@") {
+      return filterMentionableNodes(nodes, activeTrigger.query).map((node) => ({
+        kind: "node",
+        id: `node-${node.id}`,
+        node,
+        title: formatNodeMentionLabel(node),
+        subtitle: NODE_REGISTRY[node.kind]?.tip ?? "",
+        badge: NODE_REGISTRY[node.kind]?.label ?? node.kind,
+      }));
+    }
+    if (activeTrigger.trigger === "/") {
+      return filterAssistantSkills(activeTrigger.query).map((skill) => ({
+        kind: "skill",
+        id: `skill-${skill.id}`,
+        skill,
+        title: skill.label,
+        subtitle: skill.subtitle,
+        badge: skill.badge,
+      }));
+    }
+    return filterTechniques(techniques, activeTrigger.query).map((technique) => ({
+      kind: "technique",
+      id: `tech-${technique.id}`,
+      technique,
+      title: technique.name,
+      subtitle: technique.description || "已保存的可复用技法模板",
+      badge: technique.badge || "技法",
+    }));
+  }, [activeTrigger, nodes, techniques]);
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [activeTrigger?.trigger, activeTrigger?.query]);
+
+  const handleSelectTriggerItem = useCallback(
+    (item: TriggerListItem) => {
+      if (!activeTrigger) return;
+      const { nextText, nextCaret } = applyTriggerReplacement(phrase, activeTrigger, "");
+      setPhrase(nextText);
+      setActiveTrigger(null);
+
+      if (item.kind === "node") {
+        setMentionedNodeIds((prev) =>
+          prev.includes(item.node.id) ? prev : [...prev, item.node.id],
+        );
+        selectNode(item.node.id, mentionedNodeIds.length > 0);
+        requestAnimationFrame(() => {
+          inputRef.current?.focus();
+          inputRef.current?.setSelectionRange(nextCaret, nextCaret);
+        });
+        return;
+      }
+
+      if (item.kind === "skill") {
+        executeSkill(item.skill.id, true);
+        requestAnimationFrame(() => {
+          inputRef.current?.focus();
+          inputRef.current?.setSelectionRange(nextCaret, nextCaret);
+        });
+        return;
+      }
+
+      if (item.kind === "technique") {
+        executeTechnique(item.technique);
+      }
+    },
+    [
+      activeTrigger,
+      executeSkill,
+      executeTechnique,
+      inputRef,
+      mentionedNodeIds.length,
+      phrase,
+      selectNode,
+      setPhrase,
+    ],
+  );
+
+  const insertTriggerChar = useCallback(
+    (char: AssistantTriggerKind) => {
+      setPlusMenuOpen(false);
+      const el = inputRef.current;
+      const caret = el?.selectionStart ?? phrase.length;
+      const before = phrase.slice(0, caret);
+      const after = phrase.slice(caret);
+      const needsSpaceBefore = before.length > 0 && !/\s$/.test(before);
+      const insertion = `${needsSpaceBefore ? " " : ""}${char}`;
+      const nextText = `${before}${insertion}${after}`;
+      const nextCaret = before.length + insertion.length;
+      setPhrase(nextText);
+      setActiveTrigger(detectActiveTrigger(nextText, nextCaret));
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    },
+    [inputRef, phrase, setPhrase],
+  );
+
+  const handleStarterClick = useCallback(
+    (card: AssistantStarterCard) => {
+      if (card.action === "skill" && card.skillId) {
+        executeSkill(card.skillId, false);
+        return;
+      }
+      if (card.taskChoice) setChoice(card.taskChoice);
+      if (card.prompt) {
+        setPhrase(card.prompt);
+        setCostConfirm(null);
+      }
+      requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    },
+    [executeSkill, inputRef, setChoice, setCostConfirm, setPhrase],
+  );
+
+  const handleTextareaChange = (nextValue: string, caret: number) => {
+    setPhrase(nextValue);
+    setCostConfirm(null);
+    setAmbiguousPrompt(null);
+    setActiveTrigger(detectActiveTrigger(nextValue, caret));
+  };
+
+  const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+
+    if (activeTrigger && triggerItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setHighlightIdx((i) => (i + 1) % triggerItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setHighlightIdx((i) => (i - 1 + triggerItems.length) % triggerItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const picked = triggerItems[highlightIdx] ?? triggerItems[0];
+        if (picked) handleSelectTriggerItem(picked);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setActiveTrigger(null);
+        return;
+      }
+    }
+
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!phrase.trim() && attachedImages.length === 0 && !costConfirm) return;
+      submitAssistantMessage(e as unknown as React.FormEvent);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+      f.type.startsWith("image/"),
+    );
+    if (files.length > 0) {
+      e.preventDefault();
+      attachImageFiles(files);
+    }
+  };
+
+  const handleNewChat = () => {
+    clearChat();
+    setLocalMessages([]);
+    setPendingAgentPlan(null);
+    setMentionedNodeIds([]);
+    setCostConfirm(null);
+    setAmbiguousPrompt(null);
+    setActiveTrigger(null);
+    setPhrase("");
+    setChoice("auto");
+  };
+
+  const canSend =
+    !isStaleLayer &&
+    !agentBusy &&
+    (Boolean(costConfirm) || Boolean(phrase.trim()) || attachedImages.length > 0);
+
+  const triggerHeading =
+    activeTrigger?.trigger === "@"
+      ? "引用画布节点"
+      : activeTrigger?.trigger === "/"
+        ? "调用内置技能"
+        : "套用技法模板";
+
+  const panelClassName = docked
+    ? "fixed top-[56px] right-0 bottom-0 z-30 flex w-[min(392px,100vw)] flex-col border-l border-line-strong bg-surface/96 text-ink shadow-2xl backdrop-blur-xl"
+    : "altera-glass fixed right-2.5 bottom-[64px] lg:right-7 lg:bottom-[82px] z-30 flex h-[min(640px,calc(100dvh-146px))] w-[min(410px,calc(100vw-20px))] flex-col overflow-hidden rounded-[22px] border border-line-strong text-ink shadow-2xl";
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <m.aside
+          key={docked ? "assistant-docked" : "assistant-floating"}
+          role="complementary"
+          aria-label="AI 创意助手"
+          initial={{ opacity: 0, y: docked ? 0 : 14, x: docked ? 20 : 0, scale: docked ? 1 : 0.97 }}
+          animate={{ opacity: 1, y: 0, x: 0, scale: 1 }}
+          exit={{ opacity: 0, y: docked ? 0 : 12, x: docked ? 20 : 0, scale: docked ? 1 : 0.97 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className={panelClassName}
+        >
+          {/* Header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
+            <div className="flex items-center gap-2">
+              <span className="grid h-6 w-6 place-items-center rounded-full bg-fill-selected text-ink">
+                <Sparkles className="h-3.5 w-3.5" />
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[13.5px] font-semibold tracking-tight text-ink">
+                  AI 创意助手
+                </span>
+                {(running || agentBusy) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-fill-selected px-2 py-0.5 text-[10.5px] text-ink-2">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-jade" />
+                    {agentBusy ? "思考中" : "生成中"}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSkillsOpen((v) => !v)}
+                aria-label="打开设计技能库"
+                aria-pressed={skillsOpen}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition ${
+                  skillsOpen
+                    ? "bg-fill-selected text-ink"
+                    : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>技能</span>
+              </button>
+
+              {combinedMessages.length > 0 && (
+                <Tooltip label="新建对话" side="bottom">
+                  <button
+                    type="button"
+                    onClick={handleNewChat}
+                    aria-label="新建对话"
+                    className="grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+                  >
+                    <SquarePen className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+
+              <Tooltip label={docked ? "切换为右下角浮窗" : "停靠为右侧边栏"} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => onDockedChange(!docked)}
+                  aria-label={docked ? "切换为浮窗" : "停靠为右侧边栏"}
+                  className="hidden h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink md:grid"
+                >
+                  {docked ? (
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </Tooltip>
+
+              <Tooltip label="收起助手 (⌘/)" side="bottom">
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  aria-label="收起 AI 创意助手"
+                  className="grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+
+          {/* Body: Skills Library OR Chat Thread */}
+          {skillsOpen ? (
+            <div className="flex-1 overflow-y-auto px-4 py-3">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">内置设计技能</h3>
+                  <p className="mt-0.5 text-[11.5px] text-muted">
+                    点击立即执行或切换模式，也可以在输入框输入 <code className="text-ink-2">/</code> 快速调用
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSkillsOpen(false)}
+                  className="rounded-lg px-2 py-1 text-[11.5px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                >
+                  返回对话
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {ASSISTANT_SKILLS.map((skill) => {
+                  const thumb = SKILL_COVER_MAP[skill.id];
+                  return (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      onClick={() => executeSkill(skill.id, false)}
+                      className="group flex items-center gap-3 rounded-2xl border border-line bg-well/75 p-2.5 text-left transition hover:border-line-strong hover:bg-surface-2"
+                    >
+                      {thumb ? (
+                        <div className="h-12 w-16 shrink-0 overflow-hidden rounded-xl border border-line/70 bg-surface">
+                          <img
+                            src={thumb}
+                            alt={skill.label}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-105"
+                          />
+                        </div>
+                      ) : (
+                        <div className="grid h-12 w-16 shrink-0 place-items-center rounded-xl border border-line/70 bg-surface-2/80 transition group-hover:border-line-strong">
+                          {renderSkillGlyph(skill.id)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-[12.5px] font-medium text-ink">
+                              {skill.label}
+                            </span>
+                            <span className="shrink-0 rounded-md bg-fill-hover px-1.5 py-0.5 text-[10px] text-ink-2">
+                              {skill.slash}
+                            </span>
+                          </div>
+                          <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[10px] text-muted transition group-hover:border-line-strong group-hover:text-ink">
+                            {skill.execution === "immediate" ? "执行" : "使用"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted">
+                          {skill.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="studio-messages flex-1 overflow-y-auto px-4 py-3.5">
+              {combinedMessages.length === 0 ? (
+                <div className="flex flex-col gap-3.5">
+                  {/* Contextual actions when a canvas node is currently selected */}
+                  {scope.kind !== "none" && presentation.pillLabel && presentation.chips.length > 0 && (
+                    <div className="rounded-2xl border border-line-strong bg-surface-2/75 p-2.5">
+                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-ink">
+                          针对当前选中 · {presentation.pillLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearCommandScope}
+                          className="text-muted transition hover:text-ink"
+                        >
+                          取消选中
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {presentation.chips.slice(0, 3).map((chip) => (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => handleChipClick(chip.id)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-line bg-well px-2.5 py-1.5 text-[11.5px] font-medium text-ink transition hover:border-line-strong hover:bg-fill-selected"
+                          >
+                            <Sparkles className="h-3 w-3 text-muted" />
+                            <span>{chip.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Visual starter grid (compact gallery cards) */}
+                  <div>
+                    <h3 className="text-[15.5px] font-semibold tracking-tight text-ink">
+                      想一起创作什么？
+                    </h3>
+
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      {ASSISTANT_STARTER_CARDS.map((card) => {
+                        const cover = STARTER_COVER_MAP[card.id];
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            onClick={() => handleStarterClick(card)}
+                            className="group relative aspect-[16/11] w-full overflow-hidden rounded-2xl border border-line bg-surface-2 text-left transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lg"
+                          >
+                            {cover && (
+                              <img
+                                src={cover}
+                                alt={card.title}
+                                className="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-105"
+                              />
+                            )}
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/28 to-black/5" />
+                            <span className="absolute top-2 right-2 grid h-5 w-5 place-items-center rounded-full bg-black/40 text-white/90 opacity-0 backdrop-blur-md transition duration-200 group-hover:opacity-100">
+                              <ArrowUpRight className="h-3 w-3" />
+                            </span>
+                            <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 px-2.5 pb-2">
+                              <span className="text-[12.5px] font-medium leading-tight text-white drop-shadow-sm">
+                                {card.title}
+                              </span>
+                              <span className="line-clamp-1 text-[10.5px] text-white/75">
+                                {card.subtitle}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick canvas skill chips (visible above the fold) */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
+                      <span>更多画布技能</span>
+                      <button
+                        type="button"
+                        onClick={() => setSkillsOpen(true)}
+                        className="text-ink-2 transition hover:text-ink hover:underline"
+                      >
+                        全部 {ASSISTANT_SKILLS.length} 项
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {QUICK_EXTRA_SKILLS.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => executeSkill(item.id, false)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-well/75 px-2.5 py-1.5 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:bg-surface-2 hover:text-ink"
+                        >
+                          {renderSkillGlyph(item.id)}
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3.5 text-[13px] leading-relaxed">
+                  {combinedMessages.map((msg) =>
+                    msg.role === "user" ? (
+                      <div key={msg.id} className="altera-fade-in flex flex-col items-end gap-1">
+                        <div className="max-w-[86%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-fill-selected px-3.5 py-2 text-ink">
+                          {msg.text}
+                        </div>
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <span className="text-[10.5px] text-muted">
+                            附带参考图：{msg.attachments.join("、")}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div key={msg.id} className="altera-fade-in flex items-start gap-2">
+                        <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-fill-hover text-ink-2">
+                          <Sparkles className="h-3 w-3" />
+                        </span>
+                        <div className="max-w-[86%] rounded-2xl rounded-tl-sm border border-line bg-well/80 px-3.5 py-2 text-ink-2">
+                          {msg.trace && msg.trace.length > 0 && (
+                            <div className="mb-1.5 flex flex-wrap gap-1">
+                              {msg.trace.map((step, idx) => (
+                                <span
+                                  key={`${msg.id}-step-${idx}`}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] ${
+                                    step.status === "error"
+                                      ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                                      : "border-line bg-surface-2/80 text-ink-2"
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      step.status === "error" ? "bg-rose-400" : "bg-jade"
+                                    }`}
+                                  />
+                                  <span>{step.label}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div>
+                            <span className="whitespace-pre-wrap">{msg.text}</span>
+                            {msg.pending && (running || agentBusy) && (
+                              <span className="ml-1.5 inline-flex gap-0.5 align-middle">
+                                <span className="h-1 w-1 animate-pulse rounded-full bg-ink-2" />
+                                <span className="h-1 w-1 animate-pulse rounded-full bg-ink-2 [animation-delay:150ms]" />
+                                <span className="h-1 w-1 animate-pulse rounded-full bg-ink-2 [animation-delay:300ms]" />
+                              </span>
+                            )}
+                          </div>
+                          {msg.targetNodeId != null && !msg.pending && (
+                            <button
+                              type="button"
+                              onClick={() => selectNode(msg.targetNodeId!)}
+                              className="mt-1.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-ink transition hover:underline"
+                            >
+                              <span>{msg.targetLabel || "定位到画布节点"}</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ),
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Cost confirmation / Ambiguous scope guardrails */}
+          {pendingAgentPlan && (
+            <div className="mx-3 mb-2 rounded-2xl border border-line-strong bg-surface-2 px-3.5 py-2.5 text-xs">
+              <div className="font-medium text-ink">{pendingAgentPlan.title}</div>
+              <p className="mt-0.5 text-[11.5px] text-ink-2">{pendingAgentPlan.description}</p>
+              <div className="mt-2 flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingAgentPlan(null)}
+                  className="rounded-lg px-2.5 py-1 text-[11.5px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const plan = pendingAgentPlan;
+                    setPendingAgentPlan(null);
+                    const focus = executeAgentActions(plan.actions, (statusMsg) => {
+                      setLocalMessages((prev) =>
+                        prev.map((m) =>
+                          m.id === plan.messageId ? { ...m, text: statusMsg } : m,
+                        ),
+                      );
+                    });
+                    if (focus.targetNodeId != null) {
+                      setLocalMessages((prev) =>
+                        prev.map((m) =>
+                          m.id === plan.messageId
+                            ? {
+                                ...m,
+                                targetNodeId: focus.targetNodeId,
+                                targetLabel: focus.targetLabel,
+                              }
+                            : m,
+                        ),
+                      );
+                    }
+                  }}
+                  className="rounded-lg bg-primary px-3 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  确认执行
+                </button>
+              </div>
+            </div>
+          )}
+
+          {costConfirm && (
+            <div className="mx-3 mb-2 rounded-2xl border border-line-strong bg-surface-2 px-3.5 py-2.5 text-xs">
+              <div className="font-medium text-ink">{costConfirm.title}</div>
+              <p className="mt-0.5 text-[11.5px] text-ink-2">{costConfirm.description}</p>
+              <div className="mt-2 flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCostConfirm(null)}
+                  className="rounded-lg px-2.5 py-1 text-[11.5px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    syncMentionsToSelection();
+                    handleSubmit(e as unknown as React.FormEvent);
+                  }}
+                  className="rounded-lg bg-primary px-3 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  {costConfirm.confirmLabel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {ambiguousPrompt && (
+            <div className="mx-3 mb-2 rounded-2xl border border-line-strong bg-surface-2 px-3.5 py-2.5 text-xs">
+              <div className="font-medium text-ink">{ambiguousPrompt.title}</div>
+              <p className="mt-0.5 text-[11.5px] text-ink-2">{ambiguousPrompt.question}</p>
+              <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    dock.selectLayerTarget(
+                      ambiguousPrompt.nodeId,
+                      ambiguousPrompt.directionId,
+                      ambiguousPrompt.targetLayer,
+                    );
+                    const cur = useCanvasStore.getState().selectedLayer;
+                    if (cur) {
+                      dock.applyLayerCommand(
+                        cur.nodeId,
+                        cur.directionId,
+                        cur.layer,
+                        cur.fingerprint,
+                        ambiguousPrompt.phrase,
+                      );
+                    }
+                    setAmbiguousPrompt(null);
+                    dock.clearSubmitted();
+                  }}
+                  className="rounded-lg border border-line-strong bg-well px-2.5 py-1 text-[11.5px] text-ink transition hover:bg-fill-hover"
+                >
+                  {ambiguousPrompt.layerButtonLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dock.applyDirectionColorCommand(
+                      ambiguousPrompt.nodeId,
+                      ambiguousPrompt.directionId,
+                      ambiguousPrompt.phrase,
+                    );
+                    setAmbiguousPrompt(null);
+                    dock.clearSubmitted();
+                  }}
+                  className="rounded-lg bg-primary px-2.5 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  {ambiguousPrompt.wholeButtonLabel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Composer */}
+          <div className="relative shrink-0 border-t border-line p-3">
+            {/* Inline @ / # trigger popover */}
+            {activeTrigger && (
+              <div
+                role="listbox"
+                aria-label={triggerHeading}
+                className="altera-glass absolute right-3 bottom-full left-3 z-40 mb-2 max-h-[240px] overflow-y-auto rounded-2xl border border-line-strong p-1.5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-medium text-muted">
+                  <span>{triggerHeading}</span>
+                  <span>↑↓ 选择 · Enter 确认</span>
+                </div>
+
+                {triggerItems.length === 0 ? (
+                  <div className="px-2.5 py-3 text-center text-[11.5px] text-muted">
+                    {activeTrigger.trigger === "@"
+                      ? "画布上暂无可引用的节点"
+                      : activeTrigger.trigger === "#"
+                        ? "暂无已保存的技法卡，可先运行 /保存技法"
+                        : "没有匹配的内置技能"}
+                  </div>
+                ) : (
+                  triggerItems.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === highlightIdx}
+                      onMouseEnter={() => setHighlightIdx(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectTriggerItem(item);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                        idx === highlightIdx ? "bg-fill-selected text-ink" : "text-ink-2 hover:bg-fill-hover"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[12px] font-medium text-ink">{item.title}</div>
+                        {item.subtitle && (
+                          <div className="truncate text-[11px] text-muted">{item.subtitle}</div>
+                        )}
+                      </div>
+                      <span className="shrink-0 rounded-md bg-fill-hover px-1.5 py-0.5 text-[10px] text-ink-2">
+                        {item.badge}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Input box with unified attached context strip inside */}
+            <form
+              onSubmit={submitAssistantMessage}
+              className="overflow-hidden rounded-2xl border border-line bg-well transition focus-within:border-line-strong"
+            >
+              {(mentionedNodes.length > 0 ||
+                attachedImages.length > 0 ||
+                (scope.kind !== "none" && presentation.pillLabel)) && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-line/60 px-2.5 py-1.5">
+                  {mentionedNodes.map((node) => (
+                    <span
+                      key={node.id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-fill-selected px-2 py-0.5 text-[11px] text-ink"
+                    >
+                      <AtSign className="h-3 w-3 text-muted" />
+                      <span className="max-w-[140px] truncate">{formatNodeMentionLabel(node)}</span>
+                      <button
+                        type="button"
+                        aria-label={`移除引用 ${formatNodeMentionLabel(node)}`}
+                        onClick={() =>
+                          setMentionedNodeIds((prev) => prev.filter((id) => id !== node.id))
+                        }
+                        className="text-muted hover:text-ink"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {mentionedNodes.length === 0 && scope.kind !== "none" && presentation.pillLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2/80 px-2 py-0.5 text-[11px] text-ink-2">
+                      <span>上下文：{presentation.pillLabel}</span>
+                      <button
+                        type="button"
+                        aria-label="取消当前选中上下文"
+                        onClick={clearCommandScope}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+
+                  {attachedImages.map((img) => (
+                    <span
+                      key={img.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2/80 py-0.5 pr-1.5 pl-1 text-[11px] text-ink-2"
+                    >
+                      <img
+                        src={img.previewUrl}
+                        alt={img.file.name}
+                        className="h-4 w-4 rounded object-cover"
+                      />
+                      <span className="max-w-[96px] truncate">{img.file.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`移除附件 ${img.file.name}`}
+                        onClick={() => removeAttachedImage(img.id)}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <textarea
+                ref={inputRef}
+                rows={2}
+                aria-label="向 AI 创意助手发送指令"
+                placeholder="输入 @ 引用节点，/ 调用技能，# 套用技法…"
+                value={phrase}
+                onChange={(e) =>
+                  handleTextareaChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+                }
+                onClick={(e) => {
+                  const target = e.currentTarget;
+                  setActiveTrigger(
+                    detectActiveTrigger(target.value, target.selectionStart ?? target.value.length),
+                  );
+                }}
+                onKeyDown={handleTextareaKeyDown}
+                onPaste={handlePaste}
+                className="w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-[13px] leading-relaxed text-ink placeholder:text-muted focus:outline-none"
+              />
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    attachImageFiles(e.target.files);
+                    e.target.value = "";
+                  }
+                }}
+              />
+
+              <div className="flex items-center justify-between gap-1.5 px-2 pb-2">
+                <div className="flex items-center gap-1">
+                  {/* "+" quick insert menu */}
+                  <Popover.Root open={plusMenuOpen} onOpenChange={setPlusMenuOpen}>
+                    <Popover.Trigger asChild>
+                      <button
+                        type="button"
+                        aria-label="添加节点、图片、技能或技法"
+                        className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Content
+                        side="top"
+                        align="start"
+                        sideOffset={8}
+                        className="altera-glass z-50 w-48 rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => insertTriggerChar("@")}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                        >
+                          <AtSign className="h-3.5 w-3.5 text-muted" />
+                          <span>引用画布节点 (@)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5 text-muted" />
+                          <span>上传参考图</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertTriggerChar("/")}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                        >
+                          <Wand2 className="h-3.5 w-3.5 text-muted" />
+                          <span>设计技能 (/)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertTriggerChar("#")}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                        >
+                          <Hash className="h-3.5 w-3.5 text-muted" />
+                          <span>技法模板 (#)</span>
+                        </button>
+                      </Popover.Content>
+                    </Popover.Portal>
+                  </Popover.Root>
+
+                  {/* Task mode selector */}
+                  <Popover.Root open={modeMenuOpen} onOpenChange={setModeMenuOpen}>
+                    <Popover.Trigger asChild>
+                      <button
+                        type="button"
+                        className="inline-flex h-7 items-center gap-1 rounded-xl px-2 text-[11.5px] font-medium text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                      >
+                        <span className="text-muted">模式</span>
+                        <span>{taskLabels[choice] ?? "自动"}</span>
+                        <ChevronDown className="h-3 w-3 text-muted" />
+                      </button>
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Content
+                        side="top"
+                        align="start"
+                        sideOffset={8}
+                        className="altera-glass z-50 w-36 rounded-2xl border border-line-strong p-1 text-xs text-ink shadow-2xl"
+                      >
+                        {MODE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setChoice(opt.value);
+                              setModeMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition ${
+                              choice === opt.value
+                                ? "bg-fill-selected font-medium text-ink"
+                                : "text-ink-2 hover:bg-fill-hover"
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                          </button>
+                        ))}
+                      </Popover.Content>
+                    </Popover.Portal>
+                  </Popover.Root>
+
+                  {/* Service / Model settings shortcut */}
+                  <Tooltip label="配置模型与服务模式" side="top">
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="inline-flex h-7 items-center gap-1 rounded-xl px-2 text-[11px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>{aiConfig.enabled ? "云端 AI" : "本地模式"}</span>
+                    </button>
+                  </Tooltip>
+                </div>
+
+                {/* Send button */}
+                <button
+                  type="submit"
+                  disabled={!canSend}
+                  aria-label="发送指令"
+                  className="grid h-7 w-7 place-items-center rounded-full bg-primary text-primary-foreground transition hover:opacity-90 disabled:opacity-35"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </form>
+          </div>
+        </m.aside>
+      )}
+    </AnimatePresence>
+  );
+}

@@ -1,4 +1,13 @@
 import { useState, type DragEvent } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+  DialogFooter,
+  Button,
+} from "@/components/ui/index.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import {
   ExternalLink,
@@ -56,62 +65,92 @@ function hostnameOf(url?: string): string | null {
 function AssetFields({ item, close }: { item: Collection; close: () => void }) {
   const repository = useCanvasStore((s) => s.assets);
   return (
-    <form
-      className="col-span-2 space-y-2 rounded-xl border border-line bg-surface p-2.5 text-xs"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const name = String(data.get("name")).trim();
-        if (!name) return;
-        repository.updateAssetMeta(item.id, {
-          name,
-          tags: String(data.get("tags")).split(/[,，、]/),
-          borrowNote: String(data.get("note")),
-        });
-        close();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
       }}
     >
-      <input
-        className="w-full rounded-lg border border-line bg-well px-2.5 py-1.5 text-ink outline-none focus:border-accent-bright"
-        aria-label="资产名称"
-        name="name"
-        required
-        pattern=".*\S.*"
-        maxLength={80}
-        defaultValue={item.name}
-      />
-      <input
-        className="w-full rounded-lg border border-line bg-well px-2.5 py-1.5 text-ink outline-none focus:border-accent-bright"
-        aria-label="标签"
-        name="tags"
-        maxLength={160}
-        placeholder="标签，用逗号分隔"
-        defaultValue={item.tags?.join("，")}
-      />
-      <input
-        className="w-full rounded-lg border border-line bg-well px-2.5 py-1.5 text-ink outline-none focus:border-accent-bright"
-        aria-label="借用备注"
-        name="note"
-        maxLength={256}
-        placeholder="借用备注（如：只借光影/配色），仅自己可见"
-        defaultValue={item.borrowNote}
-      />
-      <div className="flex items-center justify-end gap-2 pt-0.5">
-        <button
-          className="rounded-lg px-2.5 py-1 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          type="button"
-          onClick={close}
+      <DialogContent className="w-[min(94vw,860px)] overflow-y-auto">
+        <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
+          <Pencil size={18} />
+          编辑资产标注
+        </DialogTitle>
+        <DialogDescription className="sr-only">修改名称、标签和借用备注</DialogDescription>
+        <form
+          className="mt-6 grid gap-5 text-sm sm:grid-cols-[2fr_3fr]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            const name = String(data.get("name")).trim();
+            if (!name) return;
+            repository.updateAssetMeta(item.id, {
+              name,
+              tags: String(data.get("tags")).split(/[,，、]/),
+              borrowNote: String(data.get("note")),
+            });
+            close();
+          }}
         >
-          取消
-        </button>
-        <button
-          className="rounded-lg bg-primary px-3 py-1 font-medium text-primary-foreground transition hover:opacity-90"
-          type="submit"
-        >
-          保存标注
-        </button>
-      </div>
-    </form>
+          <img
+            src={repository.resolveImageUrl(item.id, 0, true)}
+            alt={item.name}
+            className="h-40 w-full rounded-xl bg-well object-contain sm:h-80"
+          />
+          <div className="space-y-5 text-ink-2">
+            <label className="block">
+              资产名称
+              <input
+                className="w-full rounded-lg border border-line bg-well mt-2 px-3 py-3 text-ink outline-none focus:border-accent-bright"
+                aria-label="资产名称"
+                name="name"
+                required
+                pattern=".*\S.*"
+                maxLength={80}
+                defaultValue={item.name}
+              />
+            </label>
+            <label className="block">
+              标签
+              <input
+                className="w-full rounded-lg border border-line bg-well mt-2 px-3 py-3 text-ink outline-none focus:border-accent-bright"
+                aria-label="标签"
+                name="tags"
+                maxLength={160}
+                placeholder="标签，用逗号分隔"
+                defaultValue={item.tags?.join("，")}
+              />
+            </label>
+            <label className="block">
+              借用备注
+              <input
+                className="w-full rounded-lg border border-line bg-well mt-2 px-3 py-3 text-ink outline-none focus:border-accent-bright"
+                aria-label="借用备注"
+                name="note"
+                maxLength={256}
+                placeholder="借用备注（如：只借光影/配色），仅自己可见"
+                defaultValue={item.borrowNote}
+              />
+            </label>
+          </div>
+          <div className="col-span-full flex items-center justify-end gap-3 border-t border-line pt-5">
+            <button
+              className="rounded-xl border border-line px-5 py-3 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              type="button"
+              onClick={close}
+            >
+              取消
+            </button>
+            <button
+              className="rounded-xl bg-primary px-6 py-3 font-medium text-primary-foreground transition hover:opacity-90"
+              type="submit"
+            >
+              保存标注
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -119,6 +158,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
   const [keyword, setKeyword] = useState("");
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
   const [editing, setEditing] = useState("");
+  const [confirmWeb, setConfirmWeb] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -173,7 +213,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
 
   return (
     <section
-      className="mt-3 space-y-2.5 text-xs"
+      className="mt-5 space-y-4 text-sm"
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragActive) setDragActive(true);
@@ -183,20 +223,56 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
       }}
       onDrop={handleDrop}
     >
+      {confirmWeb && (
+        <Dialog open onOpenChange={setConfirmWeb}>
+          <DialogContent>
+            <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
+              <Globe size={18} />
+              从网页采集
+            </DialogTitle>
+            <label className="mt-6 text-sm text-ink-2">
+              图片链接或网页地址
+              <input
+                className="mt-3 block w-full rounded-xl border border-line bg-well p-3 text-ink"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+              />
+            </label>
+            <DialogDescription className="my-5 break-words rounded-xl bg-well p-4 leading-6">
+              {normalizeExternalUrl(urlInput)
+                ? `确认后将读取${hostnameOf(normalizeExternalUrl(urlInput) ?? "") || "图片内容"}，提取图片或网页封面并存入资产库。`
+                : "请输入有效的图片或网页链接。"}
+            </DialogDescription>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="secondary">取消</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={fetchingUrl || !normalizeExternalUrl(urlInput)}
+                onClick={() => {
+                  setConfirmWeb(false);
+                  void handleImportUrl();
+                }}
+              >
+                存入资产库
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {/* External Website URL Capture + Local Upload */}
       <form
-        className={`rounded-xl border p-2 transition ${
-          dragActive
-            ? "border-accent-bright bg-accent/15"
-            : "border-line bg-well/80"
+        className={`rounded-2xl border p-3 transition ${
+          dragActive ? "border-accent-bright bg-accent/15" : "border-line bg-well/80"
         }`}
         onSubmit={(e) => {
           e.preventDefault();
-          void handleImportUrl();
+          setConfirmWeb(true);
         }}
       >
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-2">
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-ink-2">
             <Globe className="h-3 w-3 text-ink-2" />
             从外部网站存入
           </span>
@@ -221,12 +297,12 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="粘贴图片链接或网页地址…"
             aria-label="外部图片或网页链接"
-            className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] text-ink placeholder:text-muted outline-none focus:border-accent-bright"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-3 text-sm text-ink placeholder:text-muted outline-none focus:border-accent-bright"
           />
           <button
             type="submit"
             disabled={fetchingUrl || !urlInput.trim()}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-45"
+            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-45"
           >
             {fetchingUrl ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -252,7 +328,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`flex-1 rounded-lg py-1 font-medium transition ${
+                className={`flex-1 rounded-lg py-2 text-xs font-medium transition ${
                   filterTab === tab.id
                     ? "bg-surface-2 text-ink shadow-sm"
                     : "text-muted hover:text-ink"
@@ -269,7 +345,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜索名称、标签、网站或备注"
-              className="w-full rounded-xl border border-line bg-surface py-1.5 pr-2.5 pl-8 text-[11.5px] text-ink placeholder:text-muted outline-none focus:border-accent-bright"
+              className="w-full rounded-xl border border-line bg-well py-3 pr-3 pl-9 text-sm text-ink placeholder:text-muted outline-none focus:border-accent-bright"
             />
           </div>
         </div>
@@ -277,7 +353,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
 
       {/* Asset Grid or Empty State */}
       {!count ? (
-        <div className="rounded-xl border border-dashed border-line-strong bg-well/50 px-3 py-5 text-center">
+        <div className="rounded-2xl border border-dashed border-line-strong bg-well/50 px-4 py-9 text-center">
           <div className="mx-auto mb-2 grid h-9 w-9 place-items-center rounded-xl bg-surface-2 text-accent-bright">
             <Sparkles className="h-4 w-4" />
           </div>
@@ -335,9 +411,7 @@ export function CollectionList({ center }: { center: () => { x: number; y: numbe
                     <div className="truncate text-[11.5px] font-medium text-ink" title={item.name}>
                       {item.name}
                     </div>
-                    {host && (
-                      <div className="mt-0.5 truncate text-[10px] text-muted">{host}</div>
-                    )}
+                    {host && <div className="mt-0.5 truncate text-[10px] text-muted">{host}</div>}
                   </div>
 
                   <div className="mt-1.5 flex items-center justify-between gap-1">

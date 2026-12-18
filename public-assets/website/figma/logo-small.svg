@@ -1,0 +1,7 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="92" height="100" viewBox="0 0 92 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Group">
+<path id="slice-1" d="M0 51V29C0 13 13 0 29 0H74C84 0 92 8 92 18V27H36C20 27 6 37 0 51Z" fill="#10100F"/>
+<path id="slice-2" d="M0 73C0 52 16 35 36 35H78V43C78 53.5 69.5 62 59 62H28C17 62 7 66 0 73Z" fill="#10100F"/>
+<path id="slice-3" d="M0 100V98C0 82.54 12.54 70 28 70H45V85C45 93.28 38.28 100 30 100H0Z" fill="#10100F"/>
+</g>
+</svg>

@@ -5,9 +5,14 @@ import { useReactFlow } from "@xyflow/react";
 import { LayoutGrid, Minus, Plus } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import { AssistantFab } from "./AssistantFab.tsx";
 
 interface BottomDockProps {
   onFit: () => void;
+  assistantOpen?: boolean;
+  assistantDocked?: boolean;
+  assistantRunning?: boolean;
+  onToggleAssistant?: () => void;
 }
 
 function CanvasMinimap({
@@ -110,7 +115,13 @@ function CanvasMinimap({
   );
 }
 
-export function CanvasControls({ onFit }: BottomDockProps) {
+export function CanvasControls({
+  onFit,
+  assistantOpen = false,
+  assistantDocked = false,
+  assistantRunning = false,
+  onToggleAssistant,
+}: BottomDockProps) {
   const { zoomIn, zoomOut, getNodes, getInternalNode } = useReactFlow();
   const scale = useCanvasStore((s) => s.scale);
   const pan = useCanvasStore((s) => s.pan);
@@ -160,7 +171,7 @@ export function CanvasControls({ onFit }: BottomDockProps) {
   return (
     <>
       {/* FLORA-style Bottom-Left: Live Minimap */}
-      <div className="fixed bottom-2.5 left-2.5 z-20 flex items-end gap-1.5">
+      <div className="fixed bottom-2.5 left-2.5 lg:left-7 lg:bottom-7 z-20 flex items-end gap-1.5">
         <CanvasMinimap
           nodes={nodes}
           selectedIds={selectedIds}
@@ -170,8 +181,14 @@ export function CanvasControls({ onFit }: BottomDockProps) {
         />
       </div>
 
-      {/* Bottom Right: Auto-Tidy + FLORA-style Compact Zoom Pill */}
-      <div className="fixed right-2.5 bottom-2.5 z-20 flex items-center gap-1.5">
+      {/* Bottom Right: Auto-Tidy + FLORA-style Compact Zoom Pill + AI Assistant Toggle */}
+      <div
+        className={`fixed bottom-2.5 lg:bottom-7 z-20 flex items-center gap-1.5 transition-[right] duration-200 ${
+          assistantOpen && assistantDocked
+            ? "right-2.5 md:right-[408px]"
+            : "right-2.5 lg:right-7"
+        }`}
+      >
         <Tooltip label="一键整理对齐所有节点 (⌘Z 可撤销)" side="top">
           <button
             type="button"
@@ -208,6 +225,14 @@ export function CanvasControls({ onFit }: BottomDockProps) {
             <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {onToggleAssistant && (
+          <AssistantFab
+            open={assistantOpen}
+            running={assistantRunning}
+            onToggle={onToggleAssistant}
+          />
+        )}
       </div>
     </>
   );

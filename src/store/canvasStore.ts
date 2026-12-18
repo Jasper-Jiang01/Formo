@@ -30,7 +30,7 @@ import {
 } from "@core/assetLibraryStorage.ts";
 import { dehydrateHistoryImages, rehydrateHistoryImages } from "@core/mediaAssets.ts";
 import { resolveProjectName, updateProjectMeta } from "@core/projects.ts";
-import { DNA_DIMENSION_META, type BorrowDimension, type CanvasEdge, type CanvasNode } from "@core/types.ts";
+import { DNA_DIMENSION_META, type CanvasEdge, type CanvasNode } from "@core/types.ts";
 import { estimatedHeight, findVisibleViewportSlot, focusNodePatch, freeSlot } from "./graphHelpers.ts";
 import {
   createInitialGraph,
@@ -52,7 +52,7 @@ import { createExportActions } from "./exportActions.ts";
 import { createEditorActions } from "./editorActions.ts";
 import { createGroupActions } from "./groupActions.ts";
 import { createTechniqueActions } from "./techniqueActions.ts";
-import { pruneGroupsForNodes } from "@core/canvasGroups.ts";
+import { EXPLORATION_CARD_WIDTH,pruneGroupsForNodes } from "@core/canvasGroups.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 const autoRefreshTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -202,23 +202,34 @@ export const useCanvasStore = create<CanvasState>()(
           const node = byId.get(cid);
           if (node?.groupId) expandedIds.add(node.groupId);
         }
-        // One hop plus moodboard assets/edits. Sampling and provenance never propagate.
+        // One hop plus moodboard/dna assets/edits. Sampling and provenance never propagate.
         for (const { from, to } of edges) {
           const fromKind = byId.get(from)?.kind;
-          if (expandedIds.has(from) && (fromKind === "asset" || fromKind === "edit") && byId.get(to)?.kind === "style")
+          const toKind = byId.get(to)?.kind;
+          if (
+            expandedIds.has(from) &&
+            (fromKind === "asset" || fromKind === "edit") &&
+            (toKind === "style" || toKind === "dna")
+          )
             expandedIds.add(to);
         }
         const targetGenIds = new Set(changedNodeIds.filter((id) => byId.get(id)?.kind === "generate"));
+        const targetSeriesIds = new Set<number>();
         for (const { from, to } of edges) {
-          if (expandedIds.has(from) && byId.get(from)?.kind !== "generate" && byId.get(to)?.kind === "generate")
+          const toKind = byId.get(to)?.kind;
+          if (expandedIds.has(from) && byId.get(from)?.kind !== "generate" && toKind === "generate")
             targetGenIds.add(to);
+          if (expandedIds.has(from) && toKind === "series")
+            targetSeriesIds.add(to);
         }
-        if (!targetGenIds.size) return;
+        if (!targetGenIds.size && !targetSeriesIds.size) return;
 
         for (const id of targetGenIds) cancel(id);
         set((s) => ({
           nodes: s.nodes.map((n) =>
-            targetGenIds.has(n.id) ? { ...n, stale: true, status: "stale", runMessage: undefined } : n,
+            targetGenIds.has(n.id) || targetSeriesIds.has(n.id)
+              ? { ...n, stale: true, status: "stale", runMessage: undefined }
+              : n,
           ),
         }));
         if (aiConfig.enabled || !autoRefresh) return;
@@ -519,7 +530,9 @@ export const useCanvasStore = create<CanvasState>()(
             .map((e) => {
               const from = idMap.get(e.from);
               const to = idMap.get(e.to);
-              return from !== undefined && to !== undefined ? { from, to } : null;
+              return from !== undefined && to !== undefined
+                ? { from, to, ...(e.dimension ? { dimension: e.dimension } : {}) }
+                : null;
             })
             .filter((e): e is CanvasEdge => e !== null);
           const topLevelIds = pastedNodes
@@ -755,7 +768,7 @@ export const useCanvasStore = create<CanvasState>()(
           const id = Math.max(0, ...nodes.map((n) => n.id)) + 1;
           const width =
             kind === "generate"
-              ? 668
+              ? EXPLORATION_CARD_WIDTH
               : kind === "series"
                 ? 640
                 : kind === "model3d"
@@ -805,9 +818,8 @@ export const useCanvasStore = create<CanvasState>()(
               ideas: ["沉浸氛围", "秩序排版", "复古拼贴", "极简留白"],
             }),
             ...(kind === "asset" && {
-              name: "未上传参考",
-              role: "只作参考",
-              dimensions: ["palette", "composition", "mood"] as BorrowDimension[],
+              name: "未上传主图",
+              role: "作为主图",
             }),
             ...(kind === "palette" && {
               name: "新色板",
@@ -831,7 +843,7 @@ export const useCanvasStore = create<CanvasState>()(
             }),
             ...(kind === "mix" && {
               status: "idle",
-              reason: "从左侧「探索 / 配色 / 参考」拖线连入，按维度自由混搭",
+              reason: "从左侧「探索 / 配色 / 主图」拖线连入，按维度自由混搭",
               mixPicks: {},
             }),
             ...(kind === "series" && {
@@ -1044,6 +1056,11 @@ export const useCanvasStore = create<CanvasState>()(
           const affected = new Set(
             edges.filter((e) => del.has(e.from) && !del.has(e.to)).map((e) => e.to),
           );
+          for (const n of nodes) {
+            if (del.has(n.id) && n.groupId && !del.has(n.groupId)) {
+              affected.add(n.groupId);
+            }
+          }
           for (const id of del) {
             fileReads.delete(id);
             cancel(id);
@@ -1076,6 +1093,10 @@ export const useCanvasStore = create<CanvasState>()(
             nodes: nextNodes,
             edges: edges.filter((e) => !del.has(e.from) && !del.has(e.to)),
             groups: pruneGroupsForNodes(groups, nextNodes),
+            editingNodeId: del.has(get().editingNodeId ?? -1) ? null : get().editingNodeId,
+            renamingNodeId: del.has(get().renamingNodeId ?? -1) ? null : get().renamingNodeId,
+            imageEdit:
+              get().imageEdit && del.has(get().imageEdit!.sourceId) ? null : get().imageEdit,
             selectedGroupId: null,
             selectedIds: [],
             selectedDirections: [],
@@ -1095,6 +1116,8 @@ export const useCanvasStore = create<CanvasState>()(
             imageEdit: null,
             pendingEdit: null,
             editingNodeId: null,
+            renamingNodeId: null,
+            selectedGroupId: null,
             crossMix: {},
             nodes: rehydrateHistoryImages(get().nodes),
             edges: get().edges,
@@ -1114,6 +1137,8 @@ export const useCanvasStore = create<CanvasState>()(
             imageEdit: null,
             pendingEdit: null,
             editingNodeId: null,
+            renamingNodeId: null,
+            selectedGroupId: null,
             crossMix: {},
             nodes: rehydrateHistoryImages(get().nodes),
             edges: get().edges,
@@ -1126,13 +1151,13 @@ export const useCanvasStore = create<CanvasState>()(
         resetExample: () => {
           const fresh = createInitialGraph();
           cancelAll();
-          set({
+          set((s) => ({
             ...pushHistory(),
-            projectId: "default",
-        projectName: "月球漫游",
+            projectName: s.projectId === "default" ? "月球漫游" : s.projectName,
             imageEdit: null,
             pendingEdit: null,
             editingNodeId: null,
+            renamingNodeId: null,
             nodes: fresh.nodes,
             edges: fresh.edges,
             groups: [],
@@ -1141,7 +1166,7 @@ export const useCanvasStore = create<CanvasState>()(
             selectedDirections: [],
             selectedLayer: null,
             crossMix: {},
-          });
+          }));
           notify("已重置为「月球漫游 · 3 方向示例」");
         },
       };

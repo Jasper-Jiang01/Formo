@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 import { createAiServer } from "./http.ts";
 import { apiPort } from "./port.ts";
 
@@ -27,6 +28,26 @@ const MIME: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+const COMPRESSIBLE_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg"]);
+const compressedCache = new Map<string, Buffer>();
+const MAX_CACHE_BYTES = 2 * 1024 * 1024;
+
+function getCachedCompressed(target: string, encoding: "br" | "gzip"): Buffer | null {
+  const key = `${encoding}:${target}`;
+  const hit = compressedCache.get(key);
+  if (hit) return hit;
+  const stat = fs.statSync(target);
+  if (stat.size > MAX_CACHE_BYTES) return null;
+  const raw = fs.readFileSync(target);
+  const buf =
+    encoding === "br"
+      ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+      : zlib.gzipSync(raw, { level: 6 });
+  if (compressedCache.size > 200) compressedCache.clear();
+  compressedCache.set(key, buf);
+  return buf;
+}
+
 const apiServer = createAiServer(env);
 const distDir = path.resolve(import.meta.dirname, "../dist");
 
@@ -45,12 +66,17 @@ const server = serveDist
       const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
       const candidate = path.resolve(distDir, rel);
       const safePath = candidate.startsWith(distDir + path.sep) ? candidate : null;
-      const target =
-        safePath && fs.existsSync(safePath) && fs.statSync(safePath).isFile()
-          ? safePath
-          : urlPath.startsWith("/share")
-            ? path.join(distDir, "share.html")
-            : path.join(distDir, "index.html");
+      const existsAsFile = Boolean(safePath && fs.existsSync(safePath) && fs.statSync(safePath).isFile());
+      if (!existsAsFile && urlPath.startsWith("/assets/")) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        res.end("Asset Not Found");
+        return;
+      }
+      const target = existsAsFile && safePath
+        ? safePath
+        : urlPath.startsWith("/share")
+          ? path.join(distDir, "share.html")
+          : path.join(distDir, "index.html");
       if (!fs.existsSync(target)) {
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
         res.end("Not Found (run npm run build first)");
@@ -58,15 +84,43 @@ const server = serveDist
       }
       const ext = path.extname(target).toLowerCase();
       const isHashedAsset = target.includes(`${path.sep}assets${path.sep}`);
-      res.writeHead(200, {
+      const acceptEncoding = String(req.headers["accept-encoding"] || "");
+      const canCompress = COMPRESSIBLE_EXT.has(ext);
+      const encoding = canCompress
+        ? /\bbr\b/i.test(acceptEncoding)
+          ? "br"
+          : /\bgzip\b/i.test(acceptEncoding)
+            ? "gzip"
+            : null
+        : null;
+      const headers: Record<string, string> = {
         "Content-Type": MIME[ext] || "application/octet-stream",
         "Cache-Control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache",
-      });
+      };
+      if (canCompress) headers["Vary"] = "Accept-Encoding";
+      if (encoding) headers["Content-Encoding"] = encoding;
+      res.writeHead(200, headers);
       if (req.method === "HEAD") {
         res.end();
         return;
       }
-      fs.createReadStream(target).pipe(res);
+      if (encoding && isHashedAsset) {
+        const cached = getCachedCompressed(target, encoding);
+        if (cached) {
+          res.end(cached);
+          return;
+        }
+      }
+      const stream = fs.createReadStream(target);
+      if (encoding === "br") {
+        stream
+          .pipe(zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }))
+          .pipe(res);
+      } else if (encoding === "gzip") {
+        stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+      } else {
+        stream.pipe(res);
+      }
     })
   : apiServer;
 

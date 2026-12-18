@@ -31,13 +31,13 @@
   --al-canvas: #090908;
   --al-dot: rgba(253, 248, 236, 0.22);
   --al-surface: #191918;
-  --al-surface-2: #222221;
+  --al-surface-2: #252524;
   --al-glass: rgba(22, 22, 21, 0.94);
   --al-floating-panel: rgba(28, 28, 27, 0.94);
   --al-well: #141413;
   --al-ink: #eeeeec;
   --al-ink-2: #b5b3ad;
-  --al-muted: #7c7b74;
+  --al-muted: #96958f;
   --al-line: rgba(250, 250, 242, 0.12);
   --al-line-strong: rgba(250, 250, 242, 0.18);
 
@@ -67,7 +67,7 @@
   /* FLORA crisp 1px top-edge light on dark surfaces */
   --al-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --al-ring-selected: 0 0 0 2px rgba(250, 250, 242, 0.22);
-  --al-wire-idle: #3e3e3c;
+  --al-wire-idle: #67665f;
   --al-wire-active: #eeeeec;
   --al-minimap-node: rgba(250, 250, 242, 0.08);
   --al-minimap-node-stroke: rgba(250, 250, 242, 0.22);
@@ -566,11 +566,11 @@ select:focus-visible {
 }
 
 .react-flow__handle.altera-handle {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 9999px;
   background: var(--al-surface);
-  border: 1.5px solid var(--al-line-strong);
+  border: 1.5px solid var(--al-muted);
   transition:
     transform 150ms var(--ease-ui),
     border-color 150ms var(--ease-ui),
@@ -592,59 +592,138 @@ select:focus-visible {
   display: none;
 }
 
-/* Altera minimal 4-circle logo loader */
-@keyframes altera-mark-spin {
-  0% {
-    transform: rotate(0deg) scale(1);
-  }
-  45% {
-    transform: rotate(45deg) scale(0.86);
-  }
-  100% {
-    transform: rotate(90deg) scale(1);
-  }
-}
-
-@keyframes altera-dot-primary {
-  0% {
-    opacity: 0.95;
-  }
-  50% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0.72;
+/* Use the supplied vector silhouettes with the active theme's foreground. */
+@layer components {
+  .formo-logo {
+    display: inline-block;
+    flex-shrink: 0;
+    aspect-ratio: 1;
+    background-color: currentColor;
+    -webkit-mask: var(--formo-art) center / contain no-repeat;
+    mask: var(--formo-art) center / contain no-repeat;
   }
 }
 
-@keyframes altera-dot-secondary {
-  0% {
-    opacity: 0.72;
+.formo-lockup {
+  --formo-art: url("/brand/Formo-ink.svg");
+  aspect-ratio: 3.8;
+}
+
+.formo-symbol {
+  --formo-art: url("/brand/Symbol-ink.svg");
+}
+
+.formo-small {
+  --formo-art: url("/brand/Small-ink.svg");
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .formo-loading {
+    animation: formo-pulse 1.4s ease-in-out infinite;
   }
-  50% {
-    opacity: 0.85;
+
+  .formo-silk-scene {
+    perspective: 600px;
   }
-  100% {
-    opacity: 0.95;
+
+  .formo-silk-svg {
+    transform: rotateX(12deg) rotateY(-14deg);
+    animation: formo-silk-tilt 3s ease-in-out infinite;
+    will-change: transform;
   }
-}
 
-.altera-mark-spin {
-  transform-origin: center;
-  animation: altera-mark-spin 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
+  .formo-silk-stroke {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: formo-silk-draw 2.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+    will-change: stroke-dashoffset, opacity;
+  }
 
-.altera-dot-primary {
-  animation: altera-dot-primary 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
+  .formo-silk-fill {
+    animation: formo-silk-materialize 2.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+    will-change: transform, opacity;
+  }
 
-.altera-dot-secondary {
-  animation: altera-dot-secondary 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
+  .formo-silk-d3 {
+    animation-delay: 0ms;
+  }
 
-.altera-loader-paused,
-.altera-loader-paused * {
-  animation-play-state: paused !important;
+  .formo-silk-d2 {
+    animation-delay: 140ms;
+  }
+
+  .formo-silk-d1 {
+    animation-delay: 280ms;
+  }
+
+  .formo-kinetic-paused .formo-silk-svg,
+  .formo-kinetic-paused .formo-silk-stroke,
+  .formo-kinetic-paused .formo-silk-fill {
+    animation: none;
+  }
+
+  @keyframes formo-pulse {
+    50% {
+      opacity: 0.55;
+      transform: scale(0.94);
+    }
+  }
+
+  @keyframes formo-silk-tilt {
+    0%,
+    100% {
+      transform: rotateX(12deg) rotateY(-14deg) translateY(0);
+    }
+    50% {
+      transform: rotateX(16deg) rotateY(-6deg) translateY(-3px);
+    }
+  }
+
+  @keyframes formo-silk-draw {
+    0% {
+      stroke-dashoffset: 1;
+      opacity: 0;
+    }
+    10% {
+      opacity: 0.9;
+    }
+    38% {
+      stroke-dashoffset: 0;
+      opacity: 0.85;
+    }
+    62% {
+      stroke-dashoffset: 0;
+      opacity: 0.14;
+    }
+    86%,
+    100% {
+      stroke-dashoffset: -1;
+      opacity: 0;
+    }
+  }
+
+  @keyframes formo-silk-materialize {
+    0%,
+    18% {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    42%,
+    62% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    84%,
+    100% {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
 }
 
 /* 3D geometric shape-flip loader for direction generation & fusion cards */
@@ -745,4 +824,64 @@ select:focus-visible {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+:root {
+  --petal: #ff571d;
+  --night: #101123;
+}
+
+/* Formo's public page keeps a light surface in both Studio themes. */
+.formo-site {
+  color-scheme: light;
+  --al-surface: #fff;
+  --al-ink: #191918;
+  --al-ink-2: #494844;
+  --al-scrollbar: #19191829;
+  --site-title: #1a181f;
+  --site-card: #f3f3f6;
+  --site-muted: #62616d;
+  --site-line: #d2d1d8;
+  --site-lilac: #ebe5ff;
+  --site-action: #b097fa;
+  --site-mist: #e7eef5;
+  --site-peach: #ffede5;
+  --site-lavender: #f2efff;
+  --site-paper: #faf5e9;
+  --site-card-shadow: 0 0.46cqw 1.16cqw #140d291a, 0 2.31cqw 5.32cqw -0.92cqw #140d2921;
+  --art-bloom-paper: #ffe5b2;
+  --art-bloom-type: #ca2e09;
+  --site-link: #6942cf;
+  --site-hover: #34313c;
+  --site-overlay: #1a181f38;
+  --site-paper-shadow: 0 2px 5px #1a140a0d, 0 2cqw 5.5cqw -1cqw #1a140a24, 0 6.25cqw 8.2cqw -2.54cqw #1a0f214f;
+  --site-float-shadow: 0 4px 12px #1a140a12, 0 12px 30px #1a0f2124;
+  --art-moon: #c0b3ff;
+  --art-orange: #e35938;
+  --art-orchid: #b5a5fc;
+  --art-lime: #cff973;
+  --art-cream: #faf4eb;
+  --art-blue: #3230ea;
+  --art-night: linear-gradient(transparent 45%, #050514 100%);
+  --art-amber: linear-gradient(110deg, #f9dbac, #b86a32);
+  --art-sunset: linear-gradient(#ffda9f, #fc6e35 42%, #932b31 55%, #21203e);
+}
+
+/* Formo · new canvas and its three sample prints */
+[data-canvas-start] {
+  --al-canvas: #101012;
+  --al-surface: #1a1a1e;
+  --al-surface-2: #25252b;
+  --al-fill-selected: #363144;
+  --al-accent: #b8a6ff;
+  --al-accent-bright: #d4c9ff;
+  --al-start-shadow: 0 14px 46px -9px rgba(0, 0, 0, 0.28);
+  --al-reference-preview: #222233;
+  --al-type-preview: #242127;
+  --al-template-preview: #1f2328;
+  --al-print-paper: #f5f0e4;
+  --al-print-ink: #12111c;
+  --al-print-lime: #d7fc64;
+  --al-print-white: #fff;
+  --al-print-shade: linear-gradient(to bottom, #0006, transparent 36%, #0001 55%, #000b);
 }

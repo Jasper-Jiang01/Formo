@@ -5,12 +5,10 @@ import {
   Copy,
   Crop,
   ImagePlus,
-  Layers,
   LayoutGrid,
   MoreHorizontal,
   Pipette,
   SlidersHorizontal,
-  Sparkles,
   Star,
   Trash2,
   Wand2,
@@ -18,10 +16,9 @@ import {
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 
 export const ASSET_ROLE_OPTIONS = [
-  { value: "只作参考", label: "参考风格", tip: "只借用配色、构图、质感等风格，不把原图主体画进成稿" },
   { value: "作为主图", label: "作为主图", tip: "以这张图为主体/底图，在其基础上改风格或重绘" },
-  { value: "Logo", label: "Logo", tip: "保持图形比例与品牌原色" },
   { value: "已有原稿", label: "已有原稿", tip: "在独立副本试色或精修（等同主图）" },
+  { value: "Logo", label: "Logo", tip: "保持图形比例与品牌原色" },
 ] as const;
 
 export function AssetRoleMenu({
@@ -98,7 +95,6 @@ export function AssetToolbar({
   onStar,
   onTriggerFilePicker,
   onOpenImageEdit,
-  onDecompose,
   onDuplicate,
   onDelete,
 }: {
@@ -114,71 +110,70 @@ export function AssetToolbar({
   onStar: () => void;
   onTriggerFilePicker: () => void;
   onOpenImageEdit: () => void;
-  onDecompose: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
   return (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
+    <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-[12px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink shadow-[0_7px_22px_-3px_rgba(0,0,0,0.45)]">
       {hasImage && (
         <>
           <button
             type="button"
-            onClick={() => onTogglePanel("analyze")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
-              panel === "analyze"
-                ? "bg-white/12 font-medium text-ink"
-                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            设计解构
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTogglePanel("adjust")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
-              panel === "adjust"
-                ? "bg-white/12 font-medium text-ink"
-                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {isIsolatedMember ? "调整图片" : "调整"}
-          </button>
-
-          <button
-            type="button"
             onClick={() => onTogglePanel("crop")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
+            title="裁剪与旋转"
+            aria-label="裁剪与旋转"
+            className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
               panel === "crop"
-                ? "bg-white/12 font-medium text-ink"
+                ? "bg-white/12 text-ink"
                 : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
-            <Crop className="h-3.5 w-3.5" />
-            裁剪
+            <Crop className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             onClick={() => onTogglePanel("color")}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 transition ${
+            title="取色与色板"
+            aria-label="取色与色板"
+            className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
               panel === "color"
-                ? "bg-white/12 font-medium text-ink"
+                ? "bg-white/12 text-ink"
                 : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
             }`}
           >
-            <Pipette className="h-3.5 w-3.5" />
-            {isIsolatedMember ? "提取色板" : "取色"}
+            <Pipette className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTogglePanel("adjust")}
+            title="调色与曝光"
+            aria-label="调色与曝光"
+            className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
+              panel === "adjust"
+                ? "bg-white/12 text-ink"
+                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onDuplicate}
+            title="复制节点"
+            aria-label="复制节点"
+            className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+          >
+            <Copy className="h-4 w-4" />
           </button>
 
           {isIsolatedMember && (
             <button
               type="button"
               onClick={onStartExplore}
-              className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+              className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2 text-[12px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
               单独连接
@@ -248,30 +243,17 @@ export function AssetToolbar({
             className="altera-glass z-50 w-40 rounded-xl border border-line p-1 text-xs text-ink"
           >
             {hasImage && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMoreOpenChange(false);
-                    onOpenImageEdit();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-                >
-                  <Wand2 className="h-3.5 w-3.5 text-accent-bright" />
-                  精准修图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMoreOpenChange(false);
-                    onDecompose();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-muted" />
-                  拆解配色与情绪板
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  onMoreOpenChange(false);
+                  onOpenImageEdit();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-accent-bright" />
+                精准修图
+              </button>
             )}
             <button
               type="button"

@@ -87,8 +87,12 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   );
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
+  const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
+  const upstream = useCanvasStore(useShallow((s) => inputs(s)));
+  const briefNode = upstream.find((n) => n.kind === "brief");
+  const effectiveMode = inferExploreMode(explorationBrief(briefNode), node);
   const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
-  const isVisualMode = node.mode === "visual";
+  const isVisualMode = effectiveMode === "visual";
   const perDirUnits = aiConfig.platform
     ? isVisualMode
       ? (aiConfig.platform.routes.edit?.units ?? aiConfig.platform.routes.generate?.units ?? 0)
@@ -149,14 +153,10 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   }, [dimension]);
   const divergence = node.divergence || "balanced";
   const divergenceIdx = DIVERGENCE_STEPS.find((s) => s.id === divergence)?.idx ?? 1;
-  const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
-  const upstream = useCanvasStore(useShallow((s) => inputs(s)));
   const directIncomingEdges = useCanvasStore(useShallow((s) =>
     selectEdges(s.edges).incoming.get(node.id) ?? []));
   const inherited = upstream.find((n) => n.kind === "layout")?.layouts;
   const layouts = node.layouts?.length ? node.layouts : inherited ?? [];
-  const briefNode = upstream.find((n) => n.kind === "brief");
-  const effectiveMode = inferExploreMode(explorationBrief(briefNode), node);
   const upstreamIcon = (kind: CanvasNode["kind"]) => {
     if (kind === "brief") return FileText;
     if (kind === "style") return LayoutGrid;

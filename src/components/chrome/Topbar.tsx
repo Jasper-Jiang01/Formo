@@ -1,12 +1,18 @@
+import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
+import { PosterPreview } from "./CanvasPanels.tsx";
 import { lazy, Suspense, useState } from "react";
-import { qualityNames, modeNames } from "@core/platform.ts";
+import { isUnlimitedCredits } from "@core/platform.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import {
-  ArrowLeft,
+  PanelLeft,
+  CloudOff,
+  MessageCircle,
+  CircleCheck,
+  CircleAlert,
   BookmarkPlus,
   ChevronDown,
-  Cpu,
+  Coins,
   Download,
   FileCode2,
   Image as ImageIcon,
@@ -23,13 +29,13 @@ import {
 import type { AuthUser } from "@core/auth.ts";
 import { estimateExportDimensions } from "@core/exportImage.ts";
 import { chooseNode } from "@/store/graphHelpers.ts";
-import { needsApiKey } from "@core/aiConfig.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 const PublishDialog = lazy(() => import("./PublishDialog.tsx"));
 
 interface TopbarProps {
+  starting?: boolean;
   onFit: () => void;
   onBackToWorkspace?: () => void;
   user?: AuthUser | null;
@@ -37,30 +43,40 @@ interface TopbarProps {
   onSignOut?: () => void;
 }
 
-function BrandEmblem() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-4 w-4 text-ink">
-      <circle cx="10" cy="5.5" r="2.75" fill="currentColor" opacity="0.95" />
-      <circle cx="14.5" cy="10" r="2.75" fill="currentColor" opacity="0.72" />
-      <circle cx="10" cy="14.5" r="2.75" fill="currentColor" opacity="0.95" />
-      <circle cx="5.5" cy="10" r="2.75" fill="currentColor" opacity="0.72" />
-    </svg>
-  );
-}
-
-export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
+export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
+  const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
   const [sharing, setSharing] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const exportOpen = useCanvasStore((s) => s.exportOpen);
   const setExportOpen = useCanvasStore((s) => s.setExportOpen);
+  const saveError = useCanvasStore((s) => s.saveError);
   const projectName = useCanvasStore((s) => s.projectName);
   const setProjectName = useCanvasStore((s) => s.setProjectName);
-
-  const aiConfig = useCanvasStore((s) => s.aiConfig);
-  const mode = useCanvasStore((s) => s.serviceMode);
-  const quality = useCanvasStore((s) => s.quality);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
+
+  const service = useCanvasStore((s) => s.service);
+  const usage = service?.maxTask ? service.usage : undefined;
+  const unlimited = isUnlimitedCredits(usage?.available);
+  const creditLimit = usage?.limit && usage.limit > 0 ? usage.limit : 0;
+  const creditAvailable = usage ? Math.max(0, usage.available) : 0;
+  const creditUsed = creditLimit > 0 ? Math.max(0, creditLimit - creditAvailable) : 0;
+  const creditPercent = unlimited
+    ? 100
+    : creditLimit > 0
+      ? Math.max(0, Math.min(100, Math.round((creditAvailable / creditLimit) * 100)))
+      : 0;
+  const creditBarColor =
+    !unlimited && creditLimit > 0 && creditAvailable === 0
+      ? "bg-rose-400"
+      : !unlimited && creditPercent <= 20
+        ? "bg-amber-400"
+        : "bg-primary";
+  const creditTooltip = usage
+    ? unlimited
+      ? "当前账号享有无限积分额度"
+      : `今日剩余积分 ${creditAvailable} / ${creditLimit}（已用 ${creditUsed}${usage.held ? ` · 进行中 ${usage.held}` : ""}）`
+    : "正在读取积分额度";
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
@@ -84,8 +100,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
     ? chooseNode(useCanvasStore.getState(), (n) => !!(n.artwork || n.directions?.length))
     : undefined;
   const exportArtwork =
-    exportTarget?.artwork ||
-    exportTarget?.directions?.[exportTarget.keepIdx ?? 0]?.artwork;
+    exportTarget?.artwork || exportTarget?.directions?.[exportTarget.keepIdx ?? 0]?.artwork;
   const pngDims = exportArtwork ? estimateExportDimensions(exportArtwork, 2) : null;
   const svgDims = exportArtwork ? estimateExportDimensions(exportArtwork, 1) : null;
 
@@ -101,33 +116,35 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
 
   return (
     <>
-      {/* FLORA-style Top-Left Floating Project Header */}
-      <div className="pointer-events-auto fixed top-2.5 left-2.5 z-30 flex items-start gap-1.5">
+      <div className={starting ? "start-project" : "pointer-events-auto fixed top-3 left-3 lg:top-6 lg:left-7 z-30 flex h-12 max-w-[50vw] items-center gap-3"}>
         {onBackToWorkspace ? (
           <Tooltip label="返回工作台" side="bottom">
             <button
               onClick={onBackToWorkspace}
               aria-label="返回工作台"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface/85 px-2.5 text-xs font-medium text-ink-2 backdrop-blur-md transition hover:border-line-strong hover:text-ink"
+              className="inline-flex h-10 shrink-0 items-center gap-3 rounded-xl px-1 text-ink hover:bg-fill-hover"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <BrandEmblem />
-              <span>工作台</span>
+              {!starting && <PanelLeft size={20} className="hidden text-ink-2 min-[400px]:block" />}
+              <span className={starting ? "flex" : "flex border-line-strong min-[400px]:border-l min-[400px]:pl-3"}>
+                <FormoLogo decorative className="hidden h-6 sm:block" />
+                <FormoLogo decorative variant="small" className="block h-5 sm:hidden" />
+              </span>
             </button>
           </Tooltip>
         ) : (
           <button
             onClick={onFit}
             title="回到画布全景"
-            aria-label="Formo 首页"
+            aria-label="Formo 画布全景"
             className="grid h-8 w-8 shrink-0 place-items-center rounded-xl transition hover:bg-fill-hover"
           >
-            <BrandEmblem />
+            <FormoLogo decorative variant="small" className="block h-5" />
           </button>
         )}
 
-        <div className="flex flex-col">
-          <div className="flex h-8 items-center gap-0.5">
+        {starting ? <span className="start-separator" /> : <span className="text-lg text-muted">/</span>}
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-8 min-w-0 items-center gap-0.5">
             {editingTitle ? (
               <input
                 autoFocus
@@ -160,21 +177,39 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                   setTitleDraft(projectName);
                   setEditingTitle(true);
                 }}
-                className="max-w-[240px] truncate rounded-lg px-1.5 py-0.5 text-sm font-medium text-ink transition hover:bg-fill-hover"
+                className={starting ? "start-title" : "max-w-[min(19vw,240px)] truncate rounded-lg px-1.5 py-0.5 text-sm font-medium text-ink transition hover:bg-fill-hover"}
               >
-                {projectName}
+                <span className="truncate">{projectName}</span>
+                {starting && <ChevronDown size={18} className="shrink-0 text-muted" />}
               </button>
             )}
           </div>
-          <span className="-mt-1 px-1.5 text-[11.5px] text-muted">Formo · 灵感探索工作台</span>
+          <span
+            className={starting ? "start-save" : "hidden xl:flex shrink-0 items-center gap-2 text-xs text-muted"}
+            title={saveError || "项目保存在当前浏览器"}
+          >
+            {starting && !saveError ? (
+              <CloudOff size={21} aria-label="项目保存在当前浏览器" />
+            ) : saveError ? (
+              <>
+                <CircleAlert size={15} />
+                保存失败
+              </>
+            ) : (
+              <>
+                <CircleCheck size={15} />
+                本机自动保存
+              </>
+            )}
+          </span>
         </div>
       </div>
 
-      {/* FLORA-style Top-Right Floating Tools Pill */}
-      <header className="altera-glass fixed top-2.5 right-2.5 z-30 flex items-center gap-0.5 rounded-[20px] border border-line p-1">
+      <header className={starting ? "start-tools" : "studio-tools altera-glass fixed top-3 right-3 lg:top-6 lg:right-7 z-30 flex items-center gap-0.5 rounded-[18px] border border-line p-1.5"}>
         <Tooltip label="撤销 ⌘Z">
           <button
             onClick={undo}
+            data-action="undo"
             aria-label="撤销"
             className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
           >
@@ -185,6 +220,7 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
         <Tooltip label="重做 ⇧⌘Z">
           <button
             onClick={redo}
+            data-action="redo"
             aria-label="重做"
             className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
           >
@@ -192,65 +228,89 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           </button>
         </Tooltip>
 
-        <Tooltip label="适应视野 F">
-          <button
-            onClick={onFit}
-            aria-label="适应视野"
-            className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Maximize2 className="h-[17px] w-[17px]" />
-          </button>
-        </Tooltip>
+        {!starting && (
+          <>
+            <Tooltip label="适应视野 F">
+              <button
+                onClick={onFit}
+                aria-label="适应视野"
+                className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                <Maximize2 className="h-[17px] w-[17px]" />
+              </button>
+            </Tooltip>
 
-        <Tooltip label="重置示例">
-          <button
-            onClick={confirmReset}
-            aria-label="重置示例"
-            className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <RotateCcw className="h-[17px] w-[17px]" />
-          </button>
-        </Tooltip>
+            <Tooltip label="重置示例">
+              <button
+                onClick={confirmReset}
+                aria-label="重置示例"
+                className="grid h-9 w-9 place-items-center rounded-2xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                <RotateCcw className="h-[17px] w-[17px]" />
+              </button>
+            </Tooltip>
 
-        <span className="mx-1 h-5 w-px bg-line" />
+            <span className="mx-1 h-5 w-px bg-line" />
+          </>
+        )}
 
-        <Tooltip
-          label={
-            mode === "smart"
-              ? "智能选择 · " +
-                qualityNames[quality] +
-                (aiConfig.enabled ? "" : " · 当前使用本机处理")
-              : mode === "local"
-                ? "本机处理 · 不调用云端模型"
-                : needsApiKey(aiConfig)
-                  ? "模型已开启但未填写 API Key，点击配置"
-                  : aiConfig.enabled
-                    ? `BYOK 已启用 · ${aiConfig.model}`
-                    : "配置 BYOK / 本地模型"
-          }
-        >
+        <Tooltip label={`${creditTooltip} · 点击设置画质或充值`}>
           <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="模型配置"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl border border-line bg-floating-control px-3 text-[13px] font-normal text-ink transition hover:bg-floating-control-hover"
+            aria-label={`积分与生成设置 · ${creditTooltip}`}
+            className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[12.5px] font-normal text-ink transition hover:bg-fill-hover"
           >
-            <Cpu className="h-3.5 w-3.5 text-ink-2" />
-            <span>{mode === "local" ? modeNames.local : qualityNames[quality]}</span>
-            <ChevronDown className="h-3.5 w-3.5 text-muted" />
+            <Coins className="h-4 w-4 shrink-0 text-ink-2" />
+            <span className="tabular-nums">
+              {usage ? (
+                unlimited ? (
+                  "无限积分"
+                ) : (
+                  <>
+                    <span className="font-medium text-ink">{creditAvailable}</span>
+                    <span className="text-muted"> / {creditLimit}</span>
+                  </>
+                )
+              ) : (
+                <span className="text-muted">积分 --</span>
+              )}
+            </span>
+            {usage && (
+              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-white/[0.12]">
+                <span
+                  className={`block h-full rounded-full transition-[width] duration-300 ${creditBarColor}`}
+                  style={{ width: `${creditPercent}%` }}
+                />
+              </span>
+            )}
           </button>
         </Tooltip>
 
+        {starting && (
+          <Tooltip label="打开 AI 创意助手 ⌘/">
+            <button
+              type="button"
+              data-action="chat"
+              aria-label="打开项目对话"
+              onClick={focusPromptBar}
+            >
+              <MessageCircle />
+            </button>
+          </Tooltip>
+        )}
         <button
           type="button"
           onClick={() => setSharing(true)}
+          data-action="share"
           aria-label="分享只读示例"
           className="inline-flex h-9 items-center gap-1.5 rounded-2xl px-3 text-[13px] text-ink hover:bg-fill-hover"
         >
           <Share2 className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">分享</span>
+          {starting && <span>分享</span>}
         </button>
 
-        {user ? (
+        {!starting && (user ? (
           <Popover.Root>
             <Popover.Trigger asChild>
               <button
@@ -259,7 +319,11 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                 className="inline-flex h-9 items-center gap-1.5 rounded-2xl px-2 text-[12.5px] text-ink-2 hover:bg-fill-hover hover:text-ink"
               >
                 {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.name || ""} className="h-5 w-5 rounded-full object-cover" />
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name || ""}
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
                 ) : (
                   <span className="grid h-5 w-5 place-items-center rounded-full bg-accent/25 text-[10px] font-semibold text-accent-bright">
                     {(user.name || user.email || "U").slice(0, 1).toUpperCase()}
@@ -293,9 +357,10 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
             </Popover.Portal>
           </Popover.Root>
         ) : onOpenAuth ? (
-          <Tooltip label="登录 Supabase 账号">
+          <Tooltip label="登录 / 注册 Formo">
             <button
               type="button"
+              aria-label="登录 / 注册 Formo"
               onClick={onOpenAuth}
               className="inline-flex h-9 items-center gap-1 rounded-2xl px-2.5 text-[12.5px] text-ink-2 hover:bg-fill-hover hover:text-ink"
             >
@@ -303,9 +368,15 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
               <span className="hidden lg:inline">登录</span>
             </button>
           </Tooltip>
-        ) : null}
+        ) : null)}
         {sharing && (
-          <Suspense fallback={<span role="status" className="text-xs">加载中…</span>}>
+          <Suspense
+            fallback={
+              <span role="status" className="text-xs">
+                加载中…
+              </span>
+            }
+          >
             <PublishDialog onClose={() => setSharing(false)} />
           </Suspense>
         )}
@@ -314,26 +385,40 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
           <Popover.Trigger asChild>
             <button
               type="button"
+              data-action="export"
+              aria-label="导出"
               className="ml-0.5 inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
             >
               <Download className="h-3.5 w-3.5" />
-              导出
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              <span>导出</span>
+              {!starting && <ChevronDown className="h-3.5 w-3.5 opacity-70" />}
             </button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
               align="end"
               sideOffset={8}
-              className="altera-glass z-50 w-[238px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl focus:outline-none"
+              className="altera-glass z-50 w-[min(92vw,380px)] max-h-[78dvh] overflow-auto rounded-[18px] border border-line-strong p-3 text-sm text-ink shadow-2xl focus:outline-none"
             >
-              <div className="px-2.5 py-1.5 text-[10.5px] font-medium text-muted">
-                交付与评审导出
+              <div className="mb-2 flex items-center gap-4 border-b border-line px-3 py-4 text-base font-medium text-ink">
+                {exportArtwork && (
+                  <div className="w-14 shrink-0 overflow-hidden rounded-lg">
+                    <PosterPreview art={exportArtwork} />
+                  </div>
+                )}
+                <span className="min-w-0 truncate">
+                  {projectName}　/　导出
+                  {exportArtwork && (
+                    <small className="mt-2 block text-xs text-muted">
+                      {exportArtwork.ratio}　·　{exportTarget?.artwork ? "编辑副本" : "探索方向"}
+                    </small>
+                  )}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => handleExportFormat("png")}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <ImageIcon className="h-3.5 w-3.5 text-ink-2" />
                 <div>
@@ -345,13 +430,13 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                       </span>
                     )}
                   </div>
-                  <div className="text-[10.5px] text-muted">适合直接演示与发图</div>
+                  <div className="text-xs text-muted">适合直接演示与发图</div>
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => handleExportFormat("svg")}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
                 <div>
@@ -363,13 +448,13 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                       </span>
                     )}
                   </div>
-                  <div className="text-[10.5px] text-muted">保留矢量文字与形状，嵌入图片</div>
+                  <div className="text-xs text-muted">保留矢量文字与形状，嵌入图片</div>
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => handleExportFormat("copy")}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
                 复制 SVG
@@ -380,12 +465,12 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                   void exportReviewBoard();
                   setExportOpen(false);
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <LayoutPanelTop className="h-3.5 w-3.5 text-jade" />
                 <div>
                   <div className="font-medium text-ink">评审对比长图</div>
-                  <div className="text-[10.5px] text-muted">选择顺序与公开说明</div>
+                  <div className="text-xs text-muted">选择顺序与公开说明</div>
                 </div>
               </button>
               <button
@@ -394,12 +479,12 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                   exportPalette();
                   setExportOpen(false);
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <Palette className="h-3.5 w-3.5 text-pink-400" />
                 <div>
                   <div className="font-medium text-ink">色板 JSON</div>
-                  <div className="text-[10.5px] text-muted">仅导出选定配色与主色</div>
+                  <div className="text-xs text-muted">仅导出选定配色与主色</div>
                 </div>
               </button>
               <div className="my-1 h-px bg-line" />
@@ -409,12 +494,12 @@ export function Topbar({ onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }
                   saveCurrentAsTechnique();
                   setExportOpen(false);
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-fill-hover"
+                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
               >
                 <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
                 <div>
                   <div className="font-medium text-ink">存为脱敏技法卡</div>
-                  <div className="text-[10.5px] text-muted">剥离原图与文案，下次一键重跑</div>
+                  <div className="text-xs text-muted">剥离原图与文案，下次一键重跑</div>
                 </div>
               </button>
             </Popover.Content>

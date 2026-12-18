@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Formo · 一张 AI 画布，混搭你的灵感</title>
+    <meta
+      name="description"
+      content="把两张参考图放进 Formo，挑出想保留的部分，在同一张画布上组合成新稿。"
+    />
+    <meta property="og:title" content="Formo · 一张 AI 画布，混搭你的灵感" />
+    <meta property="og:image" content="/website/previews/bloom.jpg" />
+    <link rel="preload" href="/website/previews/bloom.jpg" as="image" fetchpriority="high" />
+    <link rel="preload" href="/website/previews/poppy.jpg" as="image" fetchpriority="high" />
+    <link rel="preload" href="/website/previews/alps.jpg" as="image" fetchpriority="high" />
+    <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
+    <style>
+      .formo-boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #ffffff;
+        color: #141413;
+        perspective: 600px;
+      }
+      .formo-boot svg {
+        width: 58px;
+        height: 58px;
+        overflow: visible;
+      }
+      .formo-boot .stroke {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .formo-boot svg {
+          transform: rotateX(12deg) rotateY(-14deg);
+          animation: fb-tilt 3s ease-in-out infinite;
+          will-change: transform;
+        }
+        .formo-boot .stroke {
+          animation: fb-draw 2.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+        }
+        .formo-boot .fill {
+          animation: fb-fill 2.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+        }
+        .formo-boot .d3 { animation-delay: 0ms; }
+        .formo-boot .d2 { animation-delay: 140ms; }
+        .formo-boot .d1 { animation-delay: 280ms; }
+        @keyframes fb-tilt {
+          0%, 100% { transform: rotateX(12deg) rotateY(-14deg) translateY(0); }
+          50% { transform: rotateX(16deg) rotateY(-6deg) translateY(-3px); }
+        }
+        @keyframes fb-draw {
+          0% { stroke-dashoffset: 1; opacity: 0; }
+          10% { opacity: 0.9; }
+          38% { stroke-dashoffset: 0; opacity: 0.85; }
+          62% { stroke-dashoffset: 0; opacity: 0.14; }
+          86%, 100% { stroke-dashoffset: -1; opacity: 0; }
+        }
+        @keyframes fb-fill {
+          0%, 18% { opacity: 0; transform: translateY(4px); }
+          42%, 62% { opacity: 1; transform: translateY(0); }
+          84%, 100% { opacity: 0; transform: translateY(-4px); }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="formo-boot" role="status" aria-label="Formo 正在加载">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 108 108" aria-hidden="true">
+          <path class="fill d3" fill="currentColor" d="M4 100V97C4 81.54 16.54 69 32 69H49V85C49 93.28 42.28 100 34 100Z"/>
+          <path class="fill d2" fill="currentColor" d="M4 78V73C4 51.46 20.12 34 40 34H82V43C82 54.6 72.6 64 61 64H32C20.7 64 10.7 69.55 4 78Z"/>
+          <path class="fill d1" fill="currentColor" d="M4 56V30C4 13.43 17.43 0 34 0H78C87.94 0 96 8.06 96 18V29H40C23.1 29 9.5 40.4 4 56Z"/>
+          <path class="stroke d3" pathLength="1" d="M4 100V97C4 81.54 16.54 69 32 69H49V85C49 93.28 42.28 100 34 100Z"/>
+          <path class="stroke d2" pathLength="1" d="M4 78V73C4 51.46 20.12 34 40 34H82V43C82 54.6 72.6 64 61 64H32C20.7 64 10.7 69.55 4 78Z"/>
+          <path class="stroke d1" pathLength="1" d="M4 56V30C4 13.43 17.43 0 34 0H78C87.94 0 96 8.06 96 18V29H40C23.1 29 9.5 40.4 4 56Z"/>
+        </svg>
+      </div>
+    </div>
+    <script type="module" src="/src/website/main.tsx"></script>
+  </body>
+</html>

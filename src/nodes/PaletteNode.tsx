@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   Copy,
-  Link2,
   Loader2,
   Lock,
   Minus,
@@ -254,18 +253,8 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   };
 
   const headerRight = (
-    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-muted">
-      {linkedFromAsset ? (
-        <>
-          <Link2 className="h-3 w-3" />
-          来自参考图
-        </>
-      ) : (
-        <>
-          <Palette className="h-3 w-3" />
-          独立色板
-        </>
-      )}
+    <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-muted">
+      {node.name || (linkedFromAsset ? "来自参考图" : "色板")}  /  {colors.length} 色
     </span>
   );
 
@@ -431,18 +420,20 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
             </div>
           </div>
         ) : (
-          <div className="p-3.5">
-            {/* Connected Swatch Strip */}
+          <div className={selected || aiMode || sidePanel ? "p-3" : ""}>
+            {/* Connected Swatch Strip: Figma 98px full-bleed color card when unselected (209:13215) */}
             <div
-              className={`nodrag nopan flex overflow-hidden rounded-xl border border-line ${
-                aiMode ? "h-[74px]" : "h-[112px]"
+              className={`nodrag nopan flex overflow-hidden ${
+                selected || aiMode || sidePanel
+                  ? `rounded-[12px] border border-line ${aiMode ? "h-[74px]" : "h-[98px]"}`
+                  : "h-[98px]"
               }`}
             >
               {colors.map((rawHex, idx) => {
                 const hex = rawHex.toUpperCase();
                 const isPrimary = primaryHex === hex;
                 const isLocked = lockedColors.includes(hex);
-                const isActive = idx === safeIdx && !aiMode;
+                const isActive = Boolean(selected || sidePanel) && idx === safeIdx && !aiMode;
                 const light = isLightHex(hex);
                 const fgClass = light ? "text-[#191918]" : "text-white";
                 return (
@@ -460,22 +451,23 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       setSidePanel("menu");
                     }}
                     style={{ background: hex }}
-                    className={`relative flex flex-1 flex-col items-center justify-between px-1 py-2 transition-[flex-grow,box-shadow,filter] duration-300 ease-[var(--ease-ui)] hover:flex-[1.32] active:!scale-100 ${fgClass} ${
+                    className={`group/swatch relative flex flex-1 flex-col items-center justify-center px-1 py-2 transition-[flex-grow,box-shadow,filter] duration-300 ease-[var(--ease-ui)] hover:flex-[1.32] active:!scale-100 ${fgClass} ${
                       isActive ? "ring-2 ring-inset ring-white/90" : ""
                     }`}
                   >
-                    <div className="flex flex-col items-center gap-1">
-                      {isPrimary && (
-                        <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-medium opacity-95">
-                          <Star className="h-2.5 w-2.5" />
-                          主色
-                        </span>
-                      )}
-                      {isLocked && <Lock className="h-3 w-3 opacity-90" />}
-                    </div>
+                    {isLocked && <Lock className="h-4 w-4 opacity-90" />}
+                    {!isLocked && isPrimary && (
+                      <Star className="h-3.5 w-3.5 opacity-85" />
+                    )}
 
                     {!aiMode && (
-                      <span className="font-mono text-[10px] font-medium opacity-90">
+                      <span
+                        className={`absolute bottom-1.5 font-mono text-[10px] font-medium transition-opacity ${
+                          selected || sidePanel
+                            ? "opacity-90"
+                            : "opacity-0 group-hover/swatch:opacity-95"
+                        }`}
+                      >
                         {hex}
                       </span>
                     )}
@@ -557,8 +549,8 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                   </div>
                 </div>
               </div>
-            ) : (
-              /* STATE 04.04.02: Active Swatch Action Bar */
+            ) : selected || sidePanel ? (
+              /* STATE 04.04.02: Active Swatch Action Bar (Selected state only) */
               <>
                 <div className="nodrag nopan mt-3 flex items-center justify-between gap-1.5">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -625,18 +617,18 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                 <div className="mt-2 flex items-center justify-between px-0.5 text-[11px] text-muted">
                   <span>
                     {colors.length} 色
-                    {lockedColors.length > 0 ? ` · 已锁定 ${lockedColors.length} 色` : ""}
+                    {lockedColors.length > 0 ? ` · 已锁 ${lockedColors.length}` : ""}
                   </span>
                   <button
                     type="button"
                     onClick={() => setSidePanel((p) => (p === "menu" ? null : "menu"))}
                     className="nodrag nopan text-[11px] text-muted transition hover:text-ink"
                   >
-                    色块菜单
+                    色块操作
                   </button>
                 </div>
               </>
-            )}
+            ) : null}
           </div>
         )}
       </NodeFrame>

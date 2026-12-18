@@ -117,16 +117,16 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="xl" className="max-h-[90dvh]">
+      <DialogContent size={published ? "lg" : "xl"} className="max-h-[90dvh]">
         <DialogHeader>
           <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <Share2 className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <DialogTitle className="text-base">分享只读示例</DialogTitle>
+            <DialogTitle>{published ? "只读链接管理" : "分享只读示例"}</DialogTitle>
             <DialogDescription className="leading-5 text-ink-2">
-              访客将看到下方示例，可替换文案并下载副本。原图和文案已替换，项目名、备注和模型配置不会公开。
-              任何持有链接的人均可查看，7 天后失效。请在此浏览器撤销链接，清除 Cookie 后将失去管理权限。
+              任何持有链接的人均可查看，7 天后失效。仅创建链接的浏览器可撤销，清除 Cookie
+              后将失去管理权限。
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -139,37 +139,37 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {snapshot.recipe ? (
+          {published ? (
+            <div className="flex items-center gap-2 text-lg">
+              <Check className="text-jade" size={20} />
+              只读链接已生成
+            </div>
+          ) : snapshot.recipe ? (
             <>
-              <div className="mb-3 flex items-start gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-5 text-sky-200">
-                <Badge variant="default" className="mt-0.5 shrink-0 bg-sky-500/20 text-sky-200">
-                  脱敏预览
-                </Badge>
-                <span>
-                  为保护隐私，下方预览中的文案与原图已自动替换为<b>通用示例占位</b>（你的真实文案与图片未被公开，也未丢失）。访客打开链接后看到的就是这份脱敏骨架，并可替换成自己的文案试跑。
-                </span>
+              <div className="mb-5 flex flex-col gap-2 text-[15px] leading-6 text-ink-2">
+                <h3 className="text-lg font-medium text-ink">确认访客看到的内容</h3>
+                <span>原图与文案已替换为示例。项目名、私人备注和模型配置不会公开。</span>
               </div>
-              <TrajectoryReplay recipe={snapshot.recipe} />
               {snapshot.artworks ? (
                 <Comparison recipe={snapshot.recipe} artworks={snapshot.artworks} />
               ) : (
                 <p className="mt-3 rounded-2xl border border-line bg-well/60 px-4 py-3 text-xs leading-5 text-ink-2">
-                  纯视觉探索仅公开脱敏后的「思考轨迹、配色骨架与发散参数」，你的原图和生成位图不会被上传或公开。访客打开链接后可回放思路并一键 Fork 到自己的画布。
+                  纯视觉探索仅公开脱敏后的「思考轨迹、配色骨架与发散参数」，你的原图和生成位图不会被上传或公开。访客打开链接后可回放思路并一键
+                  Fork 到自己的画布。
                 </p>
               )}
-              {!published && (
-                <div className="mt-5">
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    disabled={busy}
-                    onClick={() => void publish()}
-                  >
-                    <Link2 className="h-4 w-4" />
-                    确认生成思维轨迹链接
-                  </Button>
-                </div>
-              )}
+              <details className="mt-4">
+                <summary className="mb-3 cursor-pointer text-sm text-ink-2">
+                  查看访客可回放的设计步骤
+                </summary>
+                <TrajectoryReplay recipe={snapshot.recipe} />
+              </details>
+              <div className="mt-5 flex justify-end">
+                <Button variant="primary" size="lg" disabled={busy} onClick={() => void publish()}>
+                  <Link2 className="h-4 w-4" />
+                  生成只读链接
+                </Button>
+              </div>
             </>
           ) : (
             <p className="rounded-2xl border border-line bg-well p-4 text-sm text-ink-2">
@@ -211,11 +211,7 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
                         查看
                       </a>
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => void copyLink(id)}
-                    >
+                    <Button variant="secondary" size="xs" onClick={() => void copyLink(id)}>
                       {copiedId === id ? (
                         <Check className="h-3.5 w-3.5 text-jade" />
                       ) : (
@@ -238,6 +234,22 @@ export default function PublishDialog({ onClose }: { onClose: () => void }) {
             </section>
           )}
         </div>
+        {published && (
+          <div className="mt-5 flex justify-between gap-3 border-t border-line pt-4">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setPublished("");
+                setMessage("");
+              }}
+            >
+              返回预览
+            </Button>
+            <Button variant="primary" onClick={onClose}>
+              继续编辑画布
+            </Button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
