@@ -1,119 +1,115 @@
 <div align="center">
 
-# Altera Studio
+<br />
 
-### 从一张灵感，到一整套设计
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/formo-logo/Formo-white.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/formo-logo/Formo-ink.svg" />
+  <img alt="Formo" src="docs/assets/formo-logo/Formo-ink.svg" height="44" />
+</picture>
 
-**拆解你喜欢的设计，重组自己的创意，一键延展成完整的视觉系列。**
+<h3>一张 AI 画布，混搭你的灵感</h3>
 
-*From a single spark to a complete visual system — deconstruct any reference into 6-dimension Design DNA, explore in a 2×3/3×3 variation matrix or 3D product studio, extend into a live-synced 4-format series, and fine-tune on a WYSIWYG node canvas with editable SVG/PNG export.*
+<p>
+  <strong>拆解参考图基因，跨稿混搭配色与构图，一键延展成完整的视觉系列。</strong>
+</p>
+
+<p>
+  <em>An AI-native visual design exploration workbench (Formo / Altera Studio) — deconstruct references into 6-dimension Design DNA, remix across directions in 3-step Focus Mode or a strict WYSIWYG node canvas, collaborate with an embedded Canvas AI Assistant, and ship live-synced multi-format series with editable SVG/PNG export.</em>
+</p>
 
 <br />
 
 [![React 19](https://img.shields.io/badge/React-19-111110?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-111110?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite 8](https://img.shields.io/badge/Vite-8-111110?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+[![Tailwind CSS 4](https://img.shields.io/badge/Tailwind-4-111110?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Node >= 22.18](https://img.shields.io/badge/Node-%3E%3D22.18-111110?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-463%20passing-12a57d?style=flat-square)](#测试与质量保障)
 [![Local-First](https://img.shields.io/badge/Storage-Local--First%20IndexedDB-111110?style=flat-square)](docs/06-设计资产库与云端存储架构.md)
 
 <br />
 
-[为什么做 Altera](#为什么做-altera) · [核心能力](#核心能力) · [快速开始](#快速开始) · [一分钟上手](#一分钟上手) · [模型与部署](#模型与部署) · [技术架构](#技术架构) · [文档导航](#文档导航)
+[产品理念](#产品理念) · [核心能力](#核心能力) · [快速开始](#快速开始) · [系统架构](#系统架构) · [模型与生产部署](#模型与生产部署) · [测试与质量保障](#测试与质量保障) · [文档导航](#文档导航)
 
 <br />
 
-![Altera Studio 画布预览：参考图、需求与多方向对比](docs/assets/altera-hero.png)
+![Formo 画布预览：参考图、需求与多方向对比](docs/assets/altera-hero.png)
 
 </div>
 
 ---
 
-## 为什么做 Altera
+## 产品理念
 
-用 AI 做设计时，你很少会整张都满意——更常见的是**喜欢 A 的配色、B 的构图、C 的字体气质**。传统对话框生图只能整张重抽，喜欢的部分一起丢掉；生成的海报文字也容易乱码，最后还得回 Figma 重画一遍。
+用 AI 做视觉设计时，创作者很少对整张图完全满意——更常见的诉求是**保留 A 的配色、借用 B 的构图、沿用 C 的字体气质**。传统对话框生图只能整张重抽，难以定向控制；生成的海报文字也常出现乱码与不可编辑问题。
 
-**Altera Studio** 把「挑选 — 组合 — 继续编辑 — 导出交付」做成核心机制，先用 **3 步聚焦模式**让你 90 秒拿到第一张组合稿 D，需要深度微调时再一键展开**节点画布**：
+**Formo（Altera Studio）** 将「**拆解 — 混搭 — 精修 — 系列延展 — 可编辑交付**」沉淀为确定性的设计工作流：
 
-- **首页三大交互试玩入口**：零门槛直接体验「**拆解一张设计**（参考图一键分离配色/排版/主体/光影基因）」、「**生成一整套物料**（改一次标题四尺寸实时联动 + 单张锁定）」与「**搭建产品摄影棚**（交互式旋转 3D 机位与布光）」，并一键带入画布继续深化。
-- **6 维设计基因与定向移植（Design DNA）**：将参考图拆解为**配色、构图、光影、材质、字体、氛围** 6 个可独立连线的基因维度，精准移植到混搭或探索节点，互不串扰。
-- **变量矩阵与商品主体保护**：支持 2×3 / 3×3 正交变量矩阵并行对比（单行换色只标旧对应行）；商品棚拍与背景替换自动启用主体保护与蒙版精修，严守产品结构不变形。
-- **90 秒聚焦混搭 + 渐进式节点画布（Strict WYSIWYG）**：既可用 3 步聚焦模式快速完成 A + B = D，也可随时展开完整节点画布；每个节点只读取真正连入且启用的上游，画布再大也不会串扰。
-- **双模式严格隔离 & 整套系列延展**：**纯视觉模式**绝不强行叠加海报文字；**版式海报模式**逐字锁定核心事实文案、自动校准 WCAG 4.5:1 对比度，一键延展 3:4 / 16:9 / 1:1 / 9:16 四尺寸并导出**分层可编辑 SVG** 与高清 PNG。
-- **Local-First 与隐私优先**：画布、历史版本与跨项目资产库默认存储在浏览器本地 IndexedDB；导出配方与分享链接自动脱敏，绝不泄露原图、私密文案或 API Key。
+- **零门槛官网与 3 步聚焦混搭**：新用户可直接从官网进入 3 步聚焦模式，90 秒完成 `A + B = D` 跨稿混搭并对比验收，随时一键展开完整节点画布继续深化。
+- **6 维设计基因定向移植（Design DNA）**：将任意参考图拆解为 **配色、构图、光影、材质、字体、氛围** 6 个可独立连线的维度，精准迁移且互不串扰。
+- **画布内置 AI 助手（`@` / `/` / `#`）**：在画布内通过 `@节点` 引用上下文、`/` 调用技能、`#` 套用视觉技法卡，直接驱动构图拆解、情绪板分析与多方向探索。
+- **变量矩阵与 3D 产品棚拍**：支持 `2×3` / `3×3` 正交变量矩阵并行对比（单行换色只标旧对应行）；内置 Three.js 3D 白模机位控制与商品主体保护蒙版。
+- **双模式严格隔离 & 多尺寸系列联动**：**纯视觉模式**绝不强行叠加海报文案；**版式海报模式**逐字锁定核心事实、自动校验 WCAG 4.5:1 对比度，一键同步延展 `3:4` / `16:9` / `1:1` / `9:16` 四尺寸并导出**分层可编辑 SVG** 与高清 PNG。
+- **Local-First 与隐私优先**：画布、版本树与跨项目资产库默认保存在浏览器 IndexedDB；导出 `.altera.json` 配方与只读分享链接经严格白名单脱敏，绝不泄露原图、私密文案或 API Key。
 
 ---
 
 ## 核心能力
 
-### 1. 聚焦模式：3 步完成 A + B = D（新手与高频出稿首选）
+### 1. 渐进式双工作流：聚焦模式 + 节点画布
 
-| 步骤 | 做什么 | 核心体验 |
+| 入口 | 路由 | 定位与适用场景 |
 | --- | --- | --- |
-| **1. 写需求** | 结构化填入主标题、次要信息、辅助信息与风格参考 | 无需写复杂 Prompt，支持 6 组色系预设或上传参考图自动取色，附一键示例 |
-| **2. 选基因** | 对比 A / B / C 三个大卡片方向，点选基因来源 | 每张卡标明人话基因标签（配色 / 版式 / 字体气质），明确点选「借它的配色」与「留它的版式」 |
-| **3. 拿 D 稿** | 对比验收、导出交付或进入画布继续精修 | 同屏提供 Before/After 对比滑杆、诚实的继承说明（保留了什么 / 改了什么 / 注意事项）、PNG/SVG 直出与一键「继续编辑」 |
+| **品牌官网** | `/` | 作品轮播、跨稿混搭交互演示、示例画布入口与 FAQ（入口 JS 拆包至 6.3 KB） |
+| **设计工作台** | `#/workspace` | 项目管理、三大交互试玩入口（拆解设计 / 生成套图 / 3D 棚拍）与模板快速启动 |
+| **聚焦混搭模式** | `#/focus` · `#/demo` | 3 步极速完成「写需求 → 选基因 → 拿 D 稿」，移动端窄屏优先引导 |
+| **完整节点画布** | `#/project/:id` | 10 类专业设计节点、任意打组（`⌘G`）、版本树回看与高精度局部编辑 |
+| **只读分享与 Fork** | `/share` · `#/fork/:id` | 7 天脱敏只读演示页，访客可换字试跑或一键 Fork 探索骨架 |
 
-> 移动端（390px 窄屏）优先引导在聚焦模式完成混搭与导出，复杂节点连线明确引导至桌面端，避免手机端操作拥挤。
+### 2. 10 类专业画布节点（Strict WYSIWYG）
 
-### 2. 完整节点画布（4 核心 + 6 进阶，供深度精修）
-
-| 节点 | 角色定位 | 核心能力 |
+| 节点 | 类型 | 核心能力 |
 | --- | --- | --- |
-| **参考（Asset）** | 视觉灵感源 | 拖入或粘贴图片，指定「参考风格 / 作为主图 / Logo / 已有原稿」；内置基因条快速拆解、自动调色、主体抠图、裁切与 OKLab 取色 |
-| **需求（Brief）** | 创意与事实约束 | 输入文字或附加 TXT / Markdown / PDF 文档，AI 辅助整理润色，一键锁定标题、时间地点、角标与按钮等必留事实 |
-| **情绪板（Style）** | 多图风格容器 | 框选多张参考图归组为情绪板，支持折叠为紧凑缩略卡片、调节风格强度，整组连入探索时自动与单图去重 |
-| **探索（Generate）** | 多方向发散与矩阵引擎 | 一次对比 1–12 个创意方向或展开 2×3 / 3×3 正交变量矩阵；支持单版换稿、跨稿混搭、图层点选微调与继续分支 |
-| **设计基因（DNA）** | 6 维基因拆解节点 | 从参考图或成稿分离配色、构图、光影、材质、字体、氛围 6 维基因，支持按维度独立拖线定向移植到混搭或探索节点 |
-| **3D 白模（Model3D）** | 交互式产品棚拍机位 | 载入 GLB / OBJ 白模或在 Three.js 视口中实时调整机位角度、俯仰与布光，锁定产品结构驱动视觉生成 |
-| **混搭（Mix）** | 多维度收敛节点 | 从多个上游方向、色板、参考图或 6 维基因连线组合出 D 稿（最多 7 路输入），支持本机即时排版预览与云端 AI 像素级融合 |
-| **配色（Palette）** | 独立色板资产 | 从参考图或生成方向提取 OKLab 主色，支持锁色换组、生成配色分支与 WCAG 对比度检查 |
-| **编辑（Edit）** | 独立精修与出稿 | 跟随探索方向实时预览或固化为独立稿，支持局部文字/配色精修、商品主体保护蒙版修图与版本回看 |
-| **系列延展（Series）** | 多尺寸联动交付 | 从主定稿一键同步生成 3:4 主海报、16:9 横幅、1:1 方图与 9:16 竖版快拍，支持单张锁定与文案/色板全局联动 |
+| **参考（Asset）** | 核心输入 | 拖入/粘贴图片，声明「参考风格 / 主图 / Logo / 原稿」；内置基因拆解、抠图、裁切与 OKLab 取色 |
+| **需求（Brief）** | 核心输入 | 输入自然语言或附加 TXT / Markdown / PDF 文档，AI 润色并逐字锁定标题、时间地点、CTA 等必留事实 |
+| **情绪板（Style）** | 风格聚合 | 归组多张参考图并进行风格特征分析（`MoodboardAnalyzePanel`），调节风格权重并自动去重 |
+| **探索（Generate）** | 发散引擎 | 一次对比 1–12 个方向或展开 `2×3` / `3×3` 正交变量矩阵，支持单版重绘、去色比较与继续分支 |
+| **设计基因（DNA）** | 基因拆解 | 分离配色、构图、光影、材质、字体、氛围 6 维基因，支持按维度独立拖线定向移植 |
+| **3D 白模（Model3D）** | 空间控制 | 载入 GLB / OBJ 白模，在 Three.js 视口实时旋转机位与布光，锁定商品结构驱动生图 |
+| **混搭（Mix）** | 多维收敛 | 最多支持 7 路输入融合出新稿 D，提供本机即时排版预览与云端 AI 像素级融合 |
+| **配色（Palette）** | 色板资产 | 提取 OKLab 主色、锁色换组、生成配色分支与 WCAG 对比度审计 |
+| **编辑（Edit）** | 精修交付 | 跟随探索方向或固化独立稿，支持局部文字/配色精修、商品保护蒙版绘制与版本树回看 |
+| **系列延展（Series）** | 套图同步 | 从主定稿同步生成 3:4 / 16:9 / 1:1 / 9:16 四尺寸，支持单张锁定与文案/配色实时联动 |
 
-### 3. 跨项目资产沉淀（资产库）
+### 3. 资产库、导出与协作
 
-- **外部网站采集**：在左侧「资产库」直接粘贴图片直链或任意网页链接（内置 `/api/asset-fetch` 本机代理，自动规避 CORS 并提取网页 `og:image` / `twitter:image` 封面），或直接从其他浏览器标签页拖图入库。
-- **AI 好图一键保存**：探索方向卡片、方向详情页与精修节点均提供一键「存资产库」，纯视觉原图无损直存、版式海报自动光栅化并去重。
-- **跨项目复用**：独立存储于本机 IndexedDB，新建或切换项目随时可用；支持按来源（AI 生成 / 网页采集 / 参考）筛选、关键词/域名搜索、色板预览、标注备注与一键插入画布。
-
-### 4. 大画布空间组织
-
-- **任意节点打组（`⌘G` / `⇧⌘G`）**：框选画布上任意 ≥2 个节点一键打组，划分「方向一 / 第一轮探索 / 定稿区」；支持标题栏双击改名、整组平滑拖动、**折叠/展开**、以及**整组克隆（连带内部连线）**，纯空间组织不改变任何数据流。
-- **高效画布手感**：从任意节点右侧端口拖线松手即可快捷创建兼容下游节点；内置多选对齐、智能吸附与完整 `⌘Z` / `⇧⌘Z` 撤销重做栈。
-
-### 5. 导出、配方复用与只读分享
-
-| 场景 | 输出形式 | 说明 |
-| --- | --- | --- |
-| **交付与评审** | 高清 PNG · 可编辑 SVG · 评审对比长图 | SVG 保留可编辑矢量图层与文字；评审长图自动并排展示多方向与设计理由 |
-| **沉淀方法论** | `.altera.json` 脱敏配方 · 技法卡 · 色板 JSON | 仅保留节点骨架、色板数值与借用维度，**自动剥离原图、客户文案与密钥** |
-| **对外互动演示** | 只读示例链接 + 思维轨迹 Fork | 一键生成 7 天只读分享页，访客可替换自己的文案免费试跑并下载，或一键 Fork 原作者的探索骨架 |
+- **跨项目资产库**：支持粘贴图片直链或网页 URL（内置 `/api/asset-fetch` 自动提取 `og:image`）、浏览器跨标签页拖图、AI 好图一键入库去重，跨项目随时复用。
+- **多格式交付**：高清 PNG、**可编辑矢量图层 SVG**（兼容 Figma / Illustrator）、多方向评审对比长图，以及自动脱敏的 `.altera.json` 可复用配方。
+- **统一账号认证**：内置 Authing OIDC（手机号验证码 / 邮箱 / 微信 / QQ）与纯 JS HTTP-safe PKCE 校验，同时支持免登录离线本机模式。
 
 ---
 
 ## 快速开始
 
-> 环境要求：**Node.js 22.18.0 或更高版本**
+> **环境要求**：Node.js `>= 22.18.0`（使用 Node 内置 `node:sqlite` 与原生 TypeScript 运行能力）
 
-```sh
+```bash
+# 1. 克隆仓库
 git clone https://github.com/Jasper-Jiang01/Altera.git
 cd Altera
+
+# 2. 安装依赖
 npm ci
+
+# 3. 启动本地开发服务（前端 + 内置 API 中间件）
 npm run dev
 ```
 
-打开 [http://127.0.0.1:5179](http://127.0.0.1:5179/) 即可进入工作台。**无需配置任何 API Key**，内置「月球漫游」示例可直接体验多方向对比、OKLab 取色、跨稿混搭、资产沉淀与 SVG/PNG 导出。
-
----
-
-## 一分钟上手
-
-1. **体验首页三大交互入口**：打开首页直接切换 **「拆解一张设计」**、**「生成一整套物料」** 或 **「搭建产品摄影棚」**，实时修改标题、锁定单张尺寸或旋转产品机位，并一键带入画布继续创作。
-2. **体验 3 步聚焦混搭**：点击 **「从我的需求开始」**，填入主标题生成 3 个方向，点选「借它的配色」+「留它的版式」生成组合稿 D，拖动对比滑杆查看差异并直接导出 PNG / SVG，或点击 **「继续编辑」** 展开完整画布。
-3. **体验基因移植、资产沉淀与打组**：从参考图或基因节点按维度连线到混搭节点；在任意方向卡点 **书签图标** 存入资产库；框选任意多个节点按 `⌘G` 打组，拖住标题栏整体移动或折叠。
+启动后访问 [http://127.0.0.1:5179/](http://127.0.0.1:5179/) 即可进入官网，点击 **「进入工作台」** 开始创作。**无需配置任何 API Key**，即可离线体验内置「月球漫游」示例、OKLab 取色、聚焦混搭、资产库与 SVG/PNG 导出。
 
 <details>
-<summary>常用快捷键与手势</summary>
+<summary>常用画布快捷键与手势</summary>
 
 | 操作 | 快捷键 / 手势 |
 | --- | --- |
@@ -122,80 +118,150 @@ npm run dev
 | 撤销 / 重做 | `⌘ Z` / `⇧ ⌘ Z` |
 | 临时平移 / 切换平移工具 | 按住 `Space` / `H` |
 | 选择工具 / 适应画布视野 | `V` / `F` |
-| 快捷创建下游节点 | 从节点右侧端口拖线到空白处松手 |
-| 删除选中节点或解散选中分组 | `Backspace` / `Delete` |
+| 快捷创建兼容下游节点 | 从节点右侧端口拖线到空白处松手 |
+| 删除选中节点或分组 | `Backspace` / `Delete` |
 
 </details>
 
 ---
 
-## 模型与部署
+## 系统架构
 
-打开顶栏 **模型配置**，可随时切换运行模式：
+```mermaid
+flowchart LR
+  User["Browser Client"] --> Landing["/ Official Website<br/>(6.3 KB entry chunk)"]
+  User --> Studio["#/workspace · #/focus · #/project/:id<br/>(Lazy StudioApp + CanvasWorkspace)"]
+  Studio --> Core["Pure TS Domain Engine<br/>src/core + src/features/exploration"]
+  Studio --> IDB["Local-First Storage<br/>IndexedDB + Media Deduplication"]
+  Studio --> API["Node.js Server (server/start.ts)<br/>Brotli/Gzip Cache · /api/v1 · /healthz"]
+  API --> Router["3-Tier AI Router (server/platform.ts)<br/>Budget · OIDC Auth · SQLite Usage"]
+  Router --> Ark["Volcengine Ark<br/>Doubao 2.0 / Seedream 4.0 & 5.0 Pro"]
+  Router --> GW["OpenAI-Compatible Gateway<br/>AiHubMix / OpenRouter / DashScope / Ollama"]
+```
 
-| 模式 | 适用场景 | 说明 |
-| --- | --- | --- |
-| **仅本机** | 排版、取色、局部精修、混搭、导出 | 零 API 费用，完全在浏览器本机运行 |
-| **智能选择** | 平台托管的视觉规划、读图与生图 | 支持主备自动故障转移与意图路由；发送原图前弹窗确认，上游改动仅标「待更新」防误烧 |
-| **开发者（BYOK）** | 自带密钥或本机 Ollama / LM Studio | 兼容 OpenRouter、阿里云百炼、硅基流动、火山方舟、New API / LiteLLM 统一网关及任意 OpenAI 兼容端点 |
+### 核心工程不变量（Engineering Invariants）
+
+所有贡献者与 AI Coding Agent 均须遵守（详见 [AGENTS.md](AGENTS.md)）：
+
+1. **Strict WYSIWYG Graph**：`generate` / `mix` 等节点只能读取显式连线且启用的上游节点（`collectUpstreamNodes()`），严禁隐式回退查找无关画布节点。
+2. **Single Responsibility**：编辑单个节点（如上传参考图）绝不静默篡改其他独立节点（如色板或情绪板）。
+3. **Mode Isolation**：`visual` 纯视觉模式绝不叠加海报文案；`poster` 版式模式必须校验 `lockedFacts` 与 WCAG 4.5:1 对比度。
+4. **Cost Safety & Transparent Errors**：严禁静默吞掉 AI 错误；VLM 读图前自动压缩（`≤768px JPEG`）；开启云端 AI 时，上游编辑仅将下游标记为 `stale`，避免误烧付费额度。
+5. **Privacy & Local-First**：工作区默认持久化于本机 IndexedDB；`.altera.json` 配方与分享快照严格经白名单脱敏。
 
 <details>
-<summary>配置云端模型密钥、独立 API 服务与 Docker 部署</summary>
+<summary>核心目录结构</summary>
 
-默认开发与预览服务已内嵌 `/api/v1` 与 `/api/asset-fetch`。如需启用平台模型路由，在项目根目录创建 `.env.local` 并填写至少一个供应商密钥（不要使用 `VITE_` 前缀，也不要提交到 Git）：
+| 目录 | 职责 |
+| --- | --- |
+| `src/website/` | 品牌官网落地页、作品轮播与混搭交互演示 |
+| `src/canvas/` · `src/nodes/` | React Flow 画布视口（懒加载 `WorkspaceShell`）、10 类节点与空间分组 |
+| `src/components/` · `src/share/` | 工作台首页、聚焦模式、AI 助手面板、精修编辑器、登录页与只读分享页 |
+| `src/store/` | Zustand 5 + Zundo 画布状态、撤销重做与自动保存 |
+| `src/core/` · `src/features/exploration/` | 纯 TypeScript 排版/配色/混搭/系列引擎、设计基因与 IndexedDB 持久化 |
+| `server/` | 生产静态托管（内存 Brotli/Gzip 缓存）、多档 AI 路由、OIDC 鉴权、SQLite 额度账本与对话代理 |
+| `tests/` · `e2e/` · `evals/` | 463 项单元测试、8 套 Playwright E2E 回归与 Golden Eval 评测集 |
+
+</details>
+
+---
+
+## 模型与生产部署
+
+### 1. 运行模式
+
+在工作台右上角 **模型配置** 中可随时切换：
+
+- **仅本机**：排版、OKLab 取色、局部精修、混搭预览与 SVG/PNG 导出，零 API 费用。
+- **平台云端（3 档路由）**：支持 `fast` / `balanced` / `high` 三档自动路由与主备故障转移，含每日积分预算保护与无限额度白名单。
+- **开发者（BYOK / 本机模型）**：支持填写自有密钥或连接本机 Ollama / LM Studio，兼容任意 OpenAI 协议端点。
+
+### 2. 环境变量参考
+
+在本地开发时创建 `.env.local`（生产部署使用 `--env-file .env.production`，**切勿提交到 Git**）：
 
 ```dotenv
+# 基础服务
 ALTERA_PLATFORM_ENABLED=1
-OPENROUTER_API_KEY=
-SILICONFLOW_API_KEY=
-DASHSCOPE_API_KEY=
+ALTERA_SERVE_DIST=1
+ALTERA_USAGE_DB=/data/altera-usage.sqlite
+
+# 额度与权限
+ALTERA_AUTH_REQUIRED=0
+ALTERA_DAILY_GUEST_UNITS=60
+ALTERA_DAILY_PLATFORM_UNITS=600
+ALTERA_MAX_TASK_UNITS=120
+ALTERA_UNLIMITED_USERS=            # 逗号分隔的用户 ID 或手机号
+
+# 火山方舟（国内直连推荐）
 ARK_API_KEY=
+ALTERA_ARK_PLAN=doubao-seed-2-0-lite-260428
+ALTERA_ARK_VISION=doubao-seed-2-0-lite-260428
+ALTERA_ARK_GENERATE=doubao-seedream-4-0-20260415
+ALTERA_ARK_EDIT=doubao-seedream-4-0-20260415
+ALTERA_ARK_GENERATE_HIGH=doubao-seedream-5-0-pro-260628
+ALTERA_ARK_EDIT_HIGH=doubao-seedream-5-0-pro-260628
+
+# 可选：统一网关（AiHubMix / OpenRouter / New API）
+# ALTERA_GATEWAY_URL=
+# ALTERA_GATEWAY_KEY=
+
+# 可选：Authing OIDC 登录（构建前端时同步作为 --build-arg 传入）
+VITE_AUTHING_ISSUER=
+VITE_AUTHING_CLIENT_ID=
 ```
 
-如需将 API 服务独立进程运行：
+### 3. Docker 一键生产部署
 
-```sh
-# 终端一：启动独立 API 服务（默认 127.0.0.1:5180）
-npm run start:api
+项目内置多阶段 [Dockerfile](Dockerfile)，打包后由 `server/start.ts` 同时托管前端静态资源（内置内存 Brotli / Gzip 缓存与静态资源 404 防护）及 `/api/v1` 接口：
 
-# 终端二：前端画布将 /api/v1/ 转发至独立服务
-ALTERA_USE_API_SERVICE=1 npm run dev
+```bash
+# 1. 构建镜像（若启用 Authing 登录，请传入 VITE_AUTHING_* 构建参数）
+docker build \
+  --build-arg VITE_AUTHING_ISSUER="https://<your-tenant>.authing.cn/oidc" \
+  --build-arg VITE_AUTHING_CLIENT_ID="<your-client-id>" \
+  -t altera-studio:latest .
+
+# 2. 启动容器（持久化 /data 目录以保留用量账本与分享数据）
+docker run -d \
+  --name altera-studio \
+  --restart unless-stopped \
+  -p 8787:8787 \
+  -v $(pwd)/data:/data \
+  --env-file .env.production \
+  altera-studio:latest
+
+# 3. 健康与模型状态检查
+curl http://127.0.0.1:8787/healthz
+curl http://127.0.0.1:8787/api/v1/capabilities
 ```
 
-独立服务提供 `/healthz` 与 `/api/v1/`，分享与用量记录保存在 `runtime/altera-usage.sqlite`（部署时请持久化该目录）。不要将 Vite 开发服务或 `/api/ai-proxy` 直接暴露到公网。详细说明见 [模型接入指南](docs/05-AI模型接入.md) 与 [统一网关配置](docs/gateway-new-api.md)。
-
-</details>
+> 更多部署细节与排查指南请参考 [内测上线部署清单](docs/12-内测上线部署清单.md) 与 [AI 模型接入指南](docs/05-AI模型接入.md)。
 
 ---
 
-## 技术架构
+## 测试与质量保障
 
-- **前端栈**：Vite 8 · React 19 · TypeScript 5.9 · Tailwind CSS 4（Warm Sand 黑白设计体系）· `@xyflow/react` · Zustand 5 + Zundo · Radix UI · Motion
-- **核心引擎**：`src/features/exploration/` 与 `src/core/` 保持纯 TypeScript 领域解耦，不强耦合 React / DOM
-- **验证与基准**：
-
-```sh
-npm run typecheck && npm test && npm run build
-npm run lint && npm run eval:golden && npm run test:e2e
-```
-
-<details>
-<summary>代码目录结构</summary>
-
-| 路径 | 职责 |
+| 命令 | 说明 |
 | --- | --- |
-| [src/canvas](src/canvas)、[src/nodes](src/nodes) | 画布视口、连线渲染、节点与空间分组组件 |
-| [src/components](src/components)、[src/share](src/share) | 资产库、侧栏、底栏指令、精修面板与独立访客分享页 |
-| [src/store](src/store) | 画布状态、撤销重做、分组与资产动作、自动保存 |
-| [src/core](src/core)、[src/features/exploration](src/features/exploration) | 排版与配色引擎、配方脱敏校验、AI 客户端与 IndexedDB 存储 |
-| [server](server) | 平台模型路由、外部网页采集代理、用量统计与只读分享服务 |
-| [tests](tests)、[e2e](e2e)、[evals](evals) | 452 项单元测试、7 项 Playwright E2E 回归与 31 项 Golden Eval 基准 |
+| `npm run typecheck` | TypeScript 严格模式全量类型检查（`tsc --noEmit`） |
+| `npm test` | 运行全部 **463 项** Node 原生单元测试（`tests/*.test.ts` & `.mjs`） |
+| `npm run build` | Vite 8 生产构建与多入口拆包校验（`index` / `website` / `share`） |
+| `npm run lint` | Biome 静态代码检查（`src` / `server` / `e2e`） |
+| `npm run test:e2e` | 运行 **8 套** Playwright 端到端回归测试 |
+| `npm run eval:golden` | 运行 Golden Eval 设计语义与排版质量基准 |
+| `npm run doctor` | 检查本机环境与模型接口配置健康度 |
 
-</details>
+提交改动前请确保核心验证全部通过：
+
+```bash
+npm run typecheck && npm test && npm run build
+```
 
 ---
 
 ## 文档导航
 
-- **使用与规范** · [设计基因与变量矩阵方案](docs/16-设计基因、变量矩阵与商品保护落地方案.md) · [可执行修复清单](docs/14-可执行修复清单.md) · [节点系统与配置规范](docs/07-节点系统与配置规范.md) · [画布状态与回归验证](docs/10-画布状态与回归验证.md) · [Agent 工程规范](AGENTS.md)
-- **架构与部署** · [内测上线部署清单](docs/12-内测上线部署清单.md) · [AI 模型接入](docs/05-AI模型接入.md) · [统一网关配置](docs/gateway-new-api.md) · [前端工程化架构](docs/08-V1前端工程化架构方案.md) · [设计资产库与存储架构](docs/06-设计资产库与云端存储架构.md) · [M1 技术架构](docs/04-M1技术架构与开发清单.md)
+- **工程与节点规范**：[AGENTS.md](AGENTS.md) · [节点系统与配置规范](docs/07-节点系统与配置规范.md) · [设计基因与变量矩阵方案](docs/16-设计基因、变量矩阵与商品保护落地方案.md) · [画布状态与回归验证](docs/10-画布状态与回归验证.md)
+- **架构与存储设计**：[前端工程化架构](docs/08-V1前端工程化架构方案.md) · [设计资产库与存储架构](docs/06-设计资产库与云端存储架构.md) · [M1 技术架构](docs/04-M1技术架构与开发清单.md)
+- **部署与运维手册**：[内测上线部署清单](docs/12-内测上线部署清单.md) · [AI 模型接入](docs/05-AI模型接入.md) · [统一网关配置](docs/gateway-new-api.md) · [10 人内测与云端基线手册](docs/13-10人内测与云端基线执行手册.md)
