@@ -1,5 +1,5 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { canFollowEdit, snapshotOrigin } from "@core/editInputs.ts";
+import { snapshotOrigin } from "@core/editInputs.ts";
 import { type ArtworkSpec } from "@core/posterSvg.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { editScope, editSource } from "@core/imageTask.ts";
@@ -145,22 +145,40 @@ export function createEditorActions(context: ActionContext): Actions {
     closeEditor: () => set({ editingNodeId: null, pendingEdit: null }),
     selectEditDirection: (id, label) => {
       const { nodes } = get();
-      const edit = nodes.find((n) => n.id === id);
+      const edit = nodes.find((n) => n.id === id && n.kind === "edit");
       const parent = nodes.find((n) => n.id === edit?.editLink?.sourceId);
+      const targetDir =
+        parent?.kind === "generate"
+          ? parent.directions?.find((d) => d.label === label)
+          : undefined;
       if (
         !edit ||
-        !canFollowEdit(edit) ||
         !parent ||
         parent.disabled ||
         parent.kind !== "generate" ||
-        !parent.directions?.some((d) => d.label === label) ||
+        !targetDir ||
         label === edit.editLink?.label
       )
         return;
+      const nextArtwork = targetDir.artwork;
       set({
         ...pushHistory(),
         nodes: nodes.map((n) =>
-          n === edit ? { ...n, editLink: { sourceId: parent.id, label } } : n,
+          n.id === edit.id
+            ? {
+                ...n,
+                artwork: nextArtwork ?? n.artwork,
+                image: undefined,
+                editLink: {
+                  sourceId: parent.id,
+                  label: targetDir.label,
+                  version: targetDir.version ?? 1,
+                  directionId: targetDir.id,
+                },
+                status: nextArtwork ? ("ready" as const) : ("idle" as const),
+                stale: false,
+              }
+            : n,
         ),
         selectedIds: [id],
       });

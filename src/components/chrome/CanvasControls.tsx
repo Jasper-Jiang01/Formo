@@ -1,3 +1,4 @@
+import { m } from "motion/react";
 import { useMemo } from "react";
 import type { CanvasNode } from "@core/types.ts";
 import { computeAutoLayout } from "@core/canvasAlignment.ts";
@@ -9,6 +10,7 @@ import { AssistantFab } from "./AssistantFab.tsx";
 
 interface BottomDockProps {
   onFit: () => void;
+  revealed?: boolean;
   assistantOpen?: boolean;
   assistantDocked?: boolean;
   assistantRunning?: boolean;
@@ -117,6 +119,7 @@ function CanvasMinimap({
 
 export function CanvasControls({
   onFit,
+  revealed = true,
   assistantOpen = false,
   assistantDocked = false,
   assistantRunning = false,
@@ -171,7 +174,12 @@ export function CanvasControls({
   return (
     <>
       {/* FLORA-style Bottom-Left: Live Minimap */}
-      <div className="fixed bottom-2.5 left-2.5 lg:left-7 lg:bottom-7 z-20 flex items-end gap-1.5">
+      <m.div
+        initial={{ y: 72, opacity: 0 }}
+        animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
+        transition={{ duration: 0.52, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+        className="fixed bottom-2.5 left-2.5 lg:left-7 lg:bottom-7 z-20 flex items-end gap-1.5"
+      >
         <CanvasMinimap
           nodes={nodes}
           selectedIds={selectedIds}
@@ -179,10 +187,13 @@ export function CanvasControls({
           scale={scale}
           onFit={onFit}
         />
-      </div>
+      </m.div>
 
       {/* Bottom Right: Auto-Tidy + FLORA-style Compact Zoom Pill + AI Assistant Toggle */}
-      <div
+      <m.div
+        initial={{ y: 72, opacity: 0 }}
+        animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
+        transition={{ duration: 0.52, delay: 0.13, ease: [0.22, 1, 0.36, 1] }}
         className={`fixed bottom-2.5 lg:bottom-7 z-20 flex items-center gap-1.5 transition-[right] duration-200 ${
           assistantOpen && assistantDocked
             ? "right-2.5 md:right-[408px]"
@@ -233,7 +244,7 @@ export function CanvasControls({
             onToggle={onToggleAssistant}
           />
         )}
-      </div>
+      </m.div>
     </>
   );
 }

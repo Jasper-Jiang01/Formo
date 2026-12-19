@@ -127,8 +127,9 @@ export function formatGenerationFailure(
       : "未扣积分（若已预占将自动退回）"
     : "不消耗积分";
 
-  const nextAction =
-    category === "quota"
+  const nextAction = !isCloud
+    ? "请检查输入后重试"
+    : category === "quota"
       ? "可先体验本机混搭，或明天额度恢复后再试"
       : category === "auth"
         ? "可先体验本机混搭，或重新登录后重试"

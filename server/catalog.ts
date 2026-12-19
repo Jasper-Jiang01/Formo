@@ -8,6 +8,7 @@ import {
   type CloudTask,
   type Offer,
 } from "../src/core/platform.ts";
+import { supportsMultiImageModel } from "../src/core/ai/providerAdapters.ts";
 import { resolveEnvApiKey } from "./modelKeys.ts";
 type Env = Record<string, string>;
 export interface Candidate {
@@ -235,6 +236,12 @@ function candidate(
     ...(id === "gateway" ? { gateway: true } : {}),
   };
 }
+export function multiImageCandidates(plan: Pick<Plan, "primary" | "backup">) {
+  return [plan.primary, plan.backup].filter(
+    (item): item is Candidate => !!item && supportsMultiImageModel(item.url, item.model),
+  );
+}
+
 export function buildCatalog(env: Env) {
   const catalog = defaultCatalog();
   const plans = new Map<string, Plan>();
@@ -255,7 +262,15 @@ export function buildCatalog(env: Env) {
           promptVersion, primary.jsonSchema, backup?.jsonSchema]))
         .digest("hex")
         .slice(0, 20);
-      const offer = { model, provider, units, backup: alt, version, promptVersion };
+      const offer: Offer = { model, provider, units, backup: alt, version, promptVersion };
+      if (task === "edit") {
+        const [first, second] = multiImageCandidates({ primary, backup });
+        offer.multiImage = first ? {
+          provider: first.provider,
+          model: first.model,
+          backup: second && second.provider + " / " + second.model,
+        } : false;
+      }
       catalog[quality][task] = offer;
       plans.set(version, { offer, primary, backup });
     }

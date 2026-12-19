@@ -26,11 +26,11 @@ test("新画布从 100% 开始，缩放、双击添加和既有项目画布互�
   await expect(page.locator(".studio-rail")).toBeVisible();
 });
 
-test("从卡片编辑项目已有的需求，刷新后不再展示起点", async ({ page }) => {
+test("点击写下需求直接出节点流程且无弹窗打断，刷新后不再展示起点", async ({ page }) => {
   await page.getByRole("button", { name: /写下需求/ }).click();
-  await expect(page.getByRole("dialog")).toContainText("需求");
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".react-flow__node-brief")).toHaveCount(1);
+  await expect(page.locator(".react-flow__node-generate")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".react-flow__node-brief")).toHaveCount(1);
   await expect(page.locator(".canvas-start")).toHaveCount(0);

@@ -33,12 +33,12 @@ const TEMPLATE_COVER: Partial<
 > = {
   "ecommerce-scene": {
     src: "/templates/ecommerce-hero.jpg",
-    cls: "h-full w-full object-cover object-[center_20%]",
+    cls: "h-full w-full object-cover object-center",
     bg: "bg-[#1a1816]",
   },
   "ip-style": {
     src: "/templates/ip-character.jpg",
-    cls: "h-full w-full object-cover object-[center_18%]",
+    cls: "h-full w-full object-cover object-[center_24%]",
     bg: "bg-[#12141a]",
   },
   "icon-color": {
@@ -48,12 +48,29 @@ const TEMPLATE_COVER: Partial<
   },
 };
 
-const projectPreviewCache = new Map<string, string>();
+interface CachedPreview {
+  primary: string;
+  siblings: string[];
+  fitMode: "cover" | "framed";
+}
+
+const projectPreviewCache = new Map<string, CachedPreview>();
+
+function isLandscapeRatio(ratio?: string): boolean {
+  if (!ratio) return false;
+  const [w, h] = ratio.split(":").map(Number);
+  return Boolean(w && h && w / h >= 1.25);
+}
+
+function artworkToPreviewUri(art: Parameters<typeof renderArtworkSvg>[0]): string {
+  if (art.mode === "visual" && art.image) return art.image;
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
+}
 
 function ProjectCover({ project, compact = false }: { project: ProjectMeta; compact?: boolean }) {
   const tile = useRef<HTMLDivElement>(null);
   const cacheKey = `${project.id}:${project.updatedAt}`;
-  const [preview, setPreview] = useState<string | undefined>(() =>
+  const [preview, setPreview] = useState<CachedPreview | undefined>(() =>
     projectPreviewCache.get(cacheKey),
   );
   useEffect(() => {
@@ -70,17 +87,46 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
         void loadWorkspaceFromIndexedDb(project.id)
           .then((saved) => {
             if (!saved || cancelled) return;
-            // Prefer the last edited/mixed result, then the retained direction. Never put raw images in the project index.
-            const result = saved.nodes
-              .slice()
-              .reverse()
-              .find((n) => n.artwork || n.directions?.length);
-            const art = result?.artwork ?? result?.directions?.[result.keepIdx ?? 0]?.artwork;
+            // Prefer the last edited/mixed/series/generated result, then uploaded asset image.
+            const reversed = saved.nodes.slice().reverse();
+            const result = reversed.find(
+              (n) => n.artwork || n.directions?.length || n.seriesItems?.length,
+            );
+            const art =
+              result?.artwork ??
+              result?.directions?.[result.keepIdx ?? 0]?.artwork ??
+              result?.seriesItems?.[0]?.artwork;
             if (art) {
-              const src =
-                "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
-              projectPreviewCache.set(cacheKey, src);
-              setPreview(src);
+              const primary = artworkToPreviewUri(art);
+              const rawSiblings =
+                result?.directions
+                  ?.map((d) => d.artwork)
+                  .filter((a) => a && a !== art)
+                  .slice(0, 2) ??
+                result?.seriesItems
+                  ?.map((s) => s.artwork)
+                  .filter((a) => a && a !== art)
+                  .slice(0, 2) ??
+                [];
+              const siblings = rawSiblings.map(artworkToPreviewUri);
+              const fitMode: CachedPreview["fitMode"] =
+                (art.mode === "visual" && Boolean(art.image)) || isLandscapeRatio(art.ratio)
+                  ? "cover"
+                  : "framed";
+              const entryData: CachedPreview = { primary, siblings, fitMode };
+              projectPreviewCache.set(cacheKey, entryData);
+              setPreview(entryData);
+              return;
+            }
+            const assetNode = reversed.find((n) => n.kind === "asset" && n.image);
+            if (assetNode?.image) {
+              const entryData: CachedPreview = {
+                primary: assetNode.image,
+                siblings: [],
+                fitMode: "cover",
+              };
+              projectPreviewCache.set(cacheKey, entryData);
+              setPreview(entryData);
             }
           })
           .catch(() => {
@@ -99,11 +145,11 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
   return (
     <div
       ref={tile}
-      className={`relative grid aspect-[374/218] rounded-2xl w-full shrink-0 place-items-center overflow-hidden ${
+      className={`relative grid aspect-[374/218] w-full shrink-0 place-items-center overflow-hidden rounded-2xl ring-1 ring-inset ring-white/[0.06] ${
         templateCover ? templateCover.bg : "bg-well"
       }`}
       style={
-        templateCover
+        templateCover || preview
           ? undefined
           : {
               backgroundImage: `radial-gradient(ellipse at 50% 110%, color-mix(in srgb, ${project.accent} 30%, transparent), transparent 90%), radial-gradient(circle, var(--al-dot) 1px, transparent 1px)`,
@@ -112,11 +158,56 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
       }
     >
       {preview ? (
-        <img
-          src={preview}
-          alt={project.name + " 作品预览"}
-          className="absolute inset-0 h-full w-full object-contain transition-transform motion-safe:group-hover:scale-105"
-        />
+        preview.fitMode === "cover" || compact ? (
+          <>
+            <img
+              src={preview.primary}
+              alt={project.name + " 作品预览"}
+              className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
+            />
+            {!compact && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/35 to-transparent" />
+            )}
+          </>
+        ) : (
+          <>
+            {/* Ambient color backdrop derived from the artwork itself — eliminates harsh letterbox bars */}
+            <img
+              src={preview.primary}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-55 blur-2xl saturate-125"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/45"
+            />
+            {/* Framed gallery presentation for portrait posters / multi-direction explorations */}
+            <div className="relative flex h-full w-full items-center justify-center px-4 py-3">
+              {preview.siblings[0] && (
+                <img
+                  src={preview.siblings[0]}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none h-[72%] w-auto -mr-6 -rotate-6 rounded-lg object-cover opacity-75 shadow-lg ring-1 ring-white/12 transition-transform duration-300 ease-out motion-safe:group-hover:-translate-x-1.5 motion-safe:group-hover:-rotate-8"
+                />
+              )}
+              <img
+                src={preview.primary}
+                alt={project.name + " 作品预览"}
+                className="relative z-10 h-[86%] w-auto rounded-[10px] object-contain shadow-[0_14px_32px_rgba(0,0,0,0.48)] ring-1 ring-white/15 transition-transform duration-300 ease-out motion-safe:group-hover:scale-[1.04]"
+              />
+              {preview.siblings[1] && (
+                <img
+                  src={preview.siblings[1]}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none h-[72%] w-auto -ml-6 rotate-6 rounded-lg object-cover opacity-75 shadow-lg ring-1 ring-white/12 transition-transform duration-300 ease-out motion-safe:group-hover:translate-x-1.5 motion-safe:group-hover:rotate-8"
+                />
+              )}
+            </div>
+          </>
+        )
       ) : project.template === "poster-demo" && project.id === "default" ? (
         <div
           className="absolute inset-0 flex flex-col justify-between bg-cover bg-center p-5 text-white"

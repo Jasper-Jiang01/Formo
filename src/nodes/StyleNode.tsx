@@ -17,12 +17,13 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState, type DragEvent } from "react";
-import { buildLocalDecomposition, mergeVlmDecomposition } from "@core/designDeconstruct.ts";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { buildLocalDecomposition, mergeVlmDecomposition, updateDnaTrait } from "@core/designDeconstruct.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
-import { boardItems } from "@core/references.ts";
+import { asReference, boardItems, replaceBoardImage } from "@core/references.ts";
+import type { DnaDimension } from "@core/types.ts";
 import { BoardImages } from "@/components/nodes/BoardImages.tsx";
-import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
+import { MoodboardDnaStrip, type MoodboardDnaDim } from "@/nodes/MoodboardDnaStrip.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -31,7 +32,6 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
-  const importImages = useCanvasStore((s) => s.importImages);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
   const isRenaming = useCanvasStore((s) => s.renamingNodeId === node.id);
@@ -44,6 +44,19 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
 
   const members = useCanvasStore(useShallow((s) => selectNodes(s.nodes).members.get(node.id) ?? []));
   const isGrouped = members.length > 0;
+  const connectedDnaKey = useCanvasStore((s) =>
+    s.edges
+      .filter((e) => e.from === node.id && e.dimension)
+      .map((e) => e.dimension)
+      .join(","),
+  );
+  const connectedDnaDims = useMemo(
+    () =>
+      new Set<DnaDimension>(
+        connectedDnaKey ? (connectedDnaKey.split(",") as DnaDimension[]) : [],
+      ),
+    [connectedDnaKey],
+  );
 
   const [draftName, setDraftName] = useState(node.name || "情绪板");
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
@@ -60,9 +73,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       if (!targets.length) return;
       setAnalyzing(true);
       try {
-        for (const member of targets) {
-          await decomposeAsset(member.id, { spawnNodes: false });
-        }
+        await decomposeAsset(targets.map((member) => member.id), { spawnNodes: false });
       } finally {
         setAnalyzing(false);
       }
@@ -94,27 +105,20 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       });
       let nextTags = analyzed.moodTags;
 
-      const aiCfg = useCanvasStore.getState().aiConfig;
-      const canUseCloudVlm =
-        aiCfg.enabled &&
-        Boolean(aiCfg.platform ? aiCfg.platform.routes.vision : aiCfg.apiKey);
-      if (canUseCloudVlm) {
-        const ok = await confirmAction({
-          title: "调用云端视觉模型分析情绪板？",
-          description: "将发送当前参考图用于视觉维度识别（配色、构图、质感与氛围），按视觉读图计费。",
-          confirmLabel: "确认分析",
-        });
+      const state = useCanvasStore.getState();
+      if (!state.service) await state.refreshPlatform();
+      if (useCanvasStore.getState().projectId !== startProjectId) return;
+      if (useCanvasStore.getState().aiConfig.platform) {
+        const aiCfg = await state.requestAi("vision", "情绪板分析", ctrl.signal, activeImage);
+        if (!aiCfg) return;
+        const client = await import("@core/aiClient.ts");
+        const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
         if (useCanvasStore.getState().projectId !== startProjectId) return;
-        if (ok) {
-          const client = await import("@core/aiClient.ts");
-          const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
-          if (useCanvasStore.getState().projectId !== startProjectId) return;
-          if (outcome.data) {
-            finalDecomp = mergeVlmDecomposition(finalDecomp, outcome.data);
-            if (outcome.data.moodTags?.length) nextTags = outcome.data.moodTags;
-          } else if (outcome.error) {
-            showToast(`视觉分析回退至本机解构：${outcome.error}`);
-          }
+        if (outcome.data) {
+          finalDecomp = mergeVlmDecomposition(finalDecomp, outcome.data);
+          if (outcome.data.moodTags?.length) nextTags = outcome.data.moodTags;
+        } else if (outcome.error) {
+          showToast(`视觉分析回退至本机解构：${outcome.error}`);
         }
       }
 
@@ -171,18 +175,41 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     setRenamingNodeId(null);
   };
 
-  // Legacy / empty standalone moodboard created before grouping
+  // Single-image standalone moodboard
   if (!isGrouped) {
-    const count = node.images?.length || 0;
-    const isFull = count >= 4;
+    const primaryItem = boardItems(node)[0];
+    const activeSrc = primaryItem?.image || node.images?.[0] || "";
+    const hasImage = Boolean(activeSrc);
+
+    const replaceSingleImage = async (file: File | undefined) => {
+      if (!file) return;
+      const startProjectId = useCanvasStore.getState().projectId;
+      try {
+        showToast("正在提取参考图色彩特征…");
+        const analyzed = await analyzeImageSource(file);
+        if (useCanvasStore.getState().projectId !== startProjectId) return;
+        const item = asReference(analyzed);
+        updateNode(
+          node.id,
+          {
+            ...replaceBoardImage(item),
+            decomposition: undefined,
+          },
+          hasImage ? "已替换情绪板参考图" : "已上传情绪板参考图",
+        );
+      } catch {
+        if (useCanvasStore.getState().projectId === startProjectId) {
+          showToast("图片读取失败，请重试");
+        }
+      }
+    };
 
     const triggerFilePicker = () => {
-      if (isFull) return;
       fileInputRef.current?.click();
     };
 
     const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-      if (isFull || !e.dataTransfer.types.includes("Files")) return;
+      if (!e.dataTransfer.types.includes("Files")) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = "copy";
@@ -199,12 +226,11 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
-      if (isFull) return;
-      const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+      const file = Array.from(e.dataTransfer.files || []).find((f) =>
         f.type.startsWith("image/"),
       );
-      if (files.length) {
-        void importImages(files, { boardId: node.id });
+      if (file) {
+        void replaceSingleImage(file);
       }
     };
 
@@ -212,7 +238,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       <div className="relative">
         <NodeFrame
           toolbarActions={
-            count ? (
+            hasImage ? (
               <>
                 <button
                   type="button"
@@ -225,7 +251,15 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   ) : (
                     <Wand2 className="h-3.5 w-3.5" />
                   )}
-                  {analyzing ? "分析中…" : "分析维度"}
+                  {analyzing ? "分析中…" : "智能分析"}
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerFilePicker}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  替换图片
                 </button>
                 <span className="mx-0.5 h-3.5 w-px bg-white/15" />
                 <button
@@ -240,7 +274,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           }
           node={node}
           selected={Boolean(selected)}
-          subtitle={`${count} / 4`}
+          disableEditDialog
           widthOverride={Math.max(node.width, 300)}
           onQuickExtend={() => connectMoodboardToExplore(node.id)}
           quickExtendTitle="将情绪板连接到探索"
@@ -254,17 +288,15 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           <input
             ref={fileInputRef}
             type="file"
-            multiple
             accept="image/*"
-            disabled={isFull}
             className="hidden"
             onChange={(e) => {
-              void importImages(Array.from(e.target.files || []), { boardId: node.id });
+              void replaceSingleImage(e.target.files?.[0]);
               e.target.value = "";
             }}
           />
 
-          {count === 0 ? (
+          {!hasImage ? (
             <div className="p-3">
               <div
                 className={`flex h-[244px] flex-col items-center justify-center rounded-xl border border-dashed px-4 text-center transition ${
@@ -280,7 +312,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   {isDragging ? "松开以添加参考图" : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
                 <div className="mt-1 text-[11.5px] text-muted">
-                  JPG、PNG、WebP · 最多 4 张参考图
+                  JPG、PNG、WebP · 单张风格参考图
                 </div>
                 <button
                   type="button"
@@ -294,102 +326,47 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             </div>
           ) : (
             <div>
-              {count === 1 ? (
-                /* Full-bleed single image — stays exact same size whether selected or not */
-                <div className="relative w-full overflow-hidden bg-well">
-                  <SmoothImage
-                    src={node.images![0]!}
-                    alt="参考图 1"
-                    draggable={false}
-                    className="block min-h-[180px] max-h-[360px] h-auto w-full object-cover"
-                  />
-                </div>
-              ) : (
-                /* Full-bleed proportional collage — stays exact same size whether selected or not */
-                <div
-                  className={`grid gap-0.5 bg-well ${
-                    count === 2 ? "aspect-[4/3] grid-cols-2" : "aspect-square grid-cols-2 grid-rows-2"
-                  }`}
-                >
-                  {(node.images || []).slice(0, 4).map((src, idx) => (
-                    <div
-                      key={`${idx}-${src.slice(0, 24)}`}
-                      className={`relative h-full w-full overflow-hidden bg-well ${
-                        count === 3 && idx === 0 ? "row-span-2" : ""
-                      }`}
-                    >
-                      <SmoothImage
-                        src={src}
-                        alt={`参考图 ${idx + 1}`}
-                        draggable={false}
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                className="nodrag nopan flex items-center justify-between gap-2 px-3 py-2.5"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {node.analyzedColors?.length ? (
-                    <span className="flex h-3.5 w-14 shrink-0 overflow-hidden rounded-full border border-white/15">
-                      {node.analyzedColors.slice(0, 5).map((hex, i) => (
-                        <span
-                          key={`${hex}-${i}`}
-                          className="flex-1"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </span>
-                  ) : null}
-                  <p className="min-w-0 flex-1 truncate text-[12px] leading-[18px] text-ink-2">
-                    {node.tags?.length ? node.tags.slice(0, 4).join(" · ") : `${count} 张参考图`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={analyzing}
-                  onClick={() => void runInlineAnalyze()}
-                  title="自动分析画面风格与维度"
-                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-surface-2 px-2 text-[11px] font-medium text-ink-2 transition hover:bg-fill-hover hover:text-ink disabled:opacity-60"
-                >
-                  {analyzing ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                  ) : (
-                    <Wand2 className="h-3 w-3 shrink-0" />
-                  )}
-                  <span>{analyzing ? "分析中…" : "分析"}</span>
-                </button>
+              {/* Full-bleed single image — stays exact same size whether selected or not */}
+              <div className="relative w-full overflow-hidden bg-well">
+                <SmoothImage
+                  src={activeSrc}
+                  alt={primaryItem?.name || "风格参考图"}
+                  draggable={false}
+                  className="block min-h-[180px] max-h-[360px] h-auto w-full object-cover"
+                />
+                {isDragging && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white backdrop-blur-[2px]">
+                    松开以替换参考图
+                  </div>
+                )}
               </div>
-              {selected && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="nodrag nopan space-y-2.5 border-t border-line bg-surface/60 px-3 py-2.5"
-                >
-                  <BoardImages
-                    compact
-                    hideSingleThumbnail
-                    node={node}
-                    update={(patch) => updateNode(node.id, patch)}
-                  />
-                  {!isFull && (
-                    <button
-                      type="button"
-                      onClick={triggerFilePicker}
-                      className={`nodrag nopan flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-dashed text-[11.5px] transition ${
-                        isDragging
-                          ? "border-accent-bright bg-[var(--al-accent-tint)] text-accent-bright"
-                          : "border-line-strong text-ink-2 hover:border-accent-bright hover:text-ink"
-                      }`}
-                    >
-                      ＋ 添加参考图 ({count}/4)
-                    </button>
-                  )}
-                </div>
+              {node.decomposition || analyzing ? (
+                <MoodboardDnaStrip
+                  decomposition={node.decomposition}
+                  analyzing={analyzing}
+                  connectedDims={connectedDnaDims}
+                  onReanalyze={() => void runInlineAnalyze()}
+                  onUpdateTrait={(dim: MoodboardDnaDim, summary: string) => {
+                    if (!node.decomposition) return;
+                    const nextDecomp = updateDnaTrait(node.decomposition, dim, { summary });
+                    updateNode(node.id, { decomposition: nextDecomp }, "已更新维度关键词");
+                  }}
+                />
+              ) : (
+                selected && (
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="nodrag nopan border-t border-line bg-surface/60 px-3 py-2.5"
+                  >
+                    <BoardImages
+                      compact
+                      hideSingleThumbnail
+                      node={node}
+                      update={(patch) => updateNode(node.id, patch)}
+                    />
+                  </div>
+                )
               )}
             </div>
           )}
@@ -423,6 +400,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         type="button"
         onClick={() => {
           closeMenus();
+          if (node.collapsed) toggleMoodboardCollapse(node.id);
           setRenamingNodeId(node.id);
         }}
         className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-ink transition hover:bg-fill-hover"
@@ -698,6 +676,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         {isRenaming ? (
           <div
             className="nodrag nopan flex items-center gap-2"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex h-[36px] w-[228px] items-center gap-2 rounded-[9px] border border-primary bg-[#10100f]/90 px-3">
@@ -707,7 +687,10 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 type="text"
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
+                onBlur={commitRename}
                 onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") commitRename();
                   else if (e.key === "Escape") cancelRename();
                 }}
@@ -717,6 +700,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             </div>
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={commitRename}
               className="inline-flex h-[36px] items-center gap-1.5 rounded-[9px] bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
             >

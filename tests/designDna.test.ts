@@ -343,3 +343,106 @@ test("GenerateNode strictly honors typed DNA edges: palette wire never leaks ori
   assert.match(collected.data.instruction, /Palette DNA.*深蓝 \/ 玫红/);
   assert.match(collected.data.instruction, /\[LOCKED HARD CONSTRAINT\] Lighting DNA.*侧逆光 \/ 霓虹/);
 });
+
+test("Moodboard (style) 4-dimension Smart Analyze wires independently to GenerateNode without palette image leak", async () => {
+  const { connection } = await import("../src/features/exploration/graph.ts");
+  const { collectExploreInputs } = await import("../src/store/explorationPipeline.ts");
+
+  const productMain: CanvasNode = {
+    id: 300,
+    kind: "asset",
+    x: 0,
+    y: 0,
+    width: 260,
+    name: "product.png",
+    image: IMG_PRODUCT,
+    role: "作为主图",
+  };
+  const moodDecomp = updateDnaTrait(
+    mergeVlmDecomposition(
+      buildLocalDecomposition({
+        name: "moon-board",
+        analyzedColors: ["#0E1028", "#2E2B6B", "#9A84F8", "#D9D4FF"],
+        analyzedLock: "#9A84F8",
+        analyzedPaletteName: "深空霓虹紫",
+        analyzedLayouts: ["大图沉浸"],
+        analyzedMoodTags: ["梦幻", "冷静"],
+      }),
+      {
+        focalPoint: "居中对称满月",
+        lighting: "冷调轮廓背光",
+        material: "微颗粒星空质感",
+        moodTags: ["梦幻", "冷静"],
+      },
+    ),
+    "mood",
+    { summary: "静谧 / 深空孤独感" },
+  );
+  const styleNode: CanvasNode = {
+    id: 301,
+    kind: "style",
+    x: 0,
+    y: 340,
+    width: 300,
+    name: "月球情绪板",
+    images: [IMG_MOVIE],
+    analyzedColors: ["#0E1028", "#2E2B6B", "#9A84F8", "#D9D4FF"],
+    analyzedLock: "#9A84F8",
+    analyzedPaletteName: "深空霓虹紫",
+    tags: ["梦幻", "冷静"],
+    decomposition: moodDecomp,
+  };
+  const genNode: CanvasNode = {
+    id: 310,
+    kind: "generate",
+    x: 420,
+    y: 120,
+    width: 668,
+    mode: "visual",
+  };
+
+  // Graph allows wiring multiple distinct dimensions from the same style node to one generate node
+  const firstEdge: CanvasEdge = { from: 301, to: 310, dimension: "palette" };
+  const secondCheck = connection(
+    [productMain, styleNode, genNode],
+    [{ from: 300, to: 310 }, firstEdge],
+    301,
+    310,
+    "mood",
+  );
+  assert.equal("error" in secondCheck, false);
+  assert.equal(secondCheck.replace, undefined);
+
+  // Palette-only wire from style must NOT leak IMG_MOVIE into photos, while injecting OKLab colors + directive
+  const paletteOnly = collectExploreInputs(
+    [productMain, styleNode, genNode],
+    [{ from: 300, to: 310 }, firstEdge],
+    genNode,
+    new Set(),
+  );
+  assert.equal(paletteOnly.ok, true);
+  if (!paletteOnly.ok) return;
+  assert.equal(
+    paletteOnly.data.photos.some((p) => p.image === IMG_MOVIE),
+    false,
+    "style palette-only wire must not attach full-color moodboard photo",
+  );
+  assert.deepEqual(paletteOnly.data.baseColors, styleNode.analyzedColors);
+  assert.match(paletteOnly.data.instruction, /Palette DNA.*深空霓虹紫/);
+
+  // Adding mood + material wires injects user-edited mood and material directives
+  const multiDim = collectExploreInputs(
+    [productMain, styleNode, genNode],
+    [
+      { from: 300, to: 310 },
+      { from: 301, to: 310, dimension: "material" },
+      { from: 301, to: 310, dimension: "mood" },
+    ],
+    genNode,
+    new Set(),
+  );
+  assert.equal(multiDim.ok, true);
+  if (!multiDim.ok) return;
+  assert.match(multiDim.data.instruction, /Material DNA.*微颗粒星空质感/);
+  assert.match(multiDim.data.instruction, /Atmosphere & Mood DNA.*静谧 \/ 深空孤独感/);
+});

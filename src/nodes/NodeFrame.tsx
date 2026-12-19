@@ -4,10 +4,13 @@ import { Handle, NodeToolbar, Position } from "@xyflow/react";
 import {
   Blend,
   Box,
+  Orbit,
+  Dices,
   Check,
   Copy,
   Dna,
   Download,
+  Frame,
   Image,
   Images,
   LayoutGrid,
@@ -41,12 +44,15 @@ const NODE_KIND_ICON: Record<CanvasNode["kind"], LucideIcon> = {
   brief: Type,
   style: Images,
   model3d: Box,
+  mutation: Dices,
+  material: Orbit,
   generate: Sparkles,
   palette: Palette,
   mix: Blend,
   dna: Dna,
   edit: SquarePen,
   series: PanelsTopLeft,
+  mockup: Frame,
   layout: LayoutGrid,
   export: Download,
 };
@@ -113,6 +119,10 @@ export function NodeFrame({
   const showToolbar = selectedCount === 1 ? selected : selectedCount === 0 && hovered;
   const [toolbarMounted, setToolbarMounted] = useState(showToolbar);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!details && expanded) setExpanded(false);
+  }, [details, expanded]);
 
   useEffect(() => {
     if (!selected) setHovered(false);
@@ -278,7 +288,10 @@ export function NodeFrame({
 
                   <button
                     type="button"
-                    onClick={deleteSelected}
+                    onClick={() => {
+                      if (!selected) selectNode(node.id);
+                      deleteSelected();
+                    }}
                     title="删除节点 (Delete / Backspace)"
                     aria-label="删除节点"
                     className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400"
@@ -321,7 +334,13 @@ export function NodeFrame({
 
         {/* Right-aligned 12px muted annotation (or custom headerRight) */}
         <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-          {node.stale && node.status !== "running" && node.status !== "error" ? (
+          {node.stale &&
+          node.status !== "running" &&
+          node.status !== "error" &&
+          node.kind !== "generate" &&
+          node.kind !== "material" &&
+          node.kind !== "mutation" &&
+          node.kind !== "edit" ? (
             <span className="shrink-0 text-[12px] font-medium text-[#ffc478]">待更新</span>
           ) : headerRight ? (
             headerRight
@@ -397,7 +416,9 @@ export function NodeFrame({
         )}
 
         <div
-          className={`altera-node-card relative overflow-hidden rounded-[16px] border bg-surface transition-colors ${
+          className={`altera-node-card relative ${
+            node.kind === "dna" ? "overflow-visible" : "overflow-hidden"
+          } rounded-[16px] border bg-surface transition-colors ${
             selected
               ? "altera-node-selected border-[1.5px] border-ink"
               : edgeAwakened
@@ -422,7 +443,7 @@ export function NodeFrame({
         )}
 
         {/* STATE 2 & 3 (Hover/Selected): Interactive magnetic quick-extend (+) button beside right socket */}
-        {!hideQuickExtend && (
+        {!hideQuickExtend && (Boolean(onQuickExtend) || !disableEditDialog) && (
           <QuickExtendButton
             visible={selected || hovered || edgeAwakened}
             awakened={edgeAwakened}

@@ -1,8 +1,16 @@
 import { z } from "zod";
 
-// Both operations use the text planning offer and its price. Only the typed
+// These operations use the text planning offer and its price. Only the typed
 // input crosses the platform boundary, never a client-supplied system prompt.
+const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const briefTaskSchema = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("palette"),
+    prompt: z.string().max(1200),
+    colors: z.array(hexColor).max(8),
+    lockedColors: z.array(hexColor).max(8),
+    lockColor: hexColor.optional(),
+  }),
   z.strictObject({
     operation: z.literal("organize"),
     text: z.string().max(12000).optional(),
@@ -20,11 +28,36 @@ export const briefTaskSchema = z.discriminatedUnion("operation", [
 ]);
 export type BriefTask = z.infer<typeof briefTaskSchema>;
 export const briefResults = {
+  palette: z.object({
+    name: z.string().optional(),
+    colors: z.array(hexColor).min(3).max(8),
+    lockColor: hexColor.optional(),
+  }),
   organize: z.object({ title: z.string().optional(), summary: z.string().trim().min(1) }),
   polish: z.object({ text: z.string().trim().min(1) }),
 };
 
 export function briefPayload(input: BriefTask) {
+  if (input.operation === "palette") {
+    const targetCount = Math.max(3, Math.min(8, input.colors.length || 5));
+    const lockedList = [...new Set(input.lockedColors.map((c) => c.toUpperCase()))];
+    const primary = (input.lockColor || lockedList[0] || input.colors[2] || "#6247EF").toUpperCase();
+    return {
+      temperature: 0.7,
+      max_tokens: 260,
+      messages: [
+        {
+          role: "system",
+          content:
+            '你是资深色彩设计师。严格按照用户的配色要求输出合法 JSON，不要输出其他任何解释：{"name":"4字中文色系名","colors":["#HEX1","#HEX2","#HEX3","#HEX4","#HEX5"],"lockColor":"#HEX"}。如果用户要求「保留某色、其他更换」，则保留色必须原样留在 colors 中，其余色块必须换成明显不同的色相（严禁全部输出同色系渐变）。',
+        },
+        {
+          role: "user",
+          content: `当前色板（共 ${targetCount} 色）：${input.colors.join(", ")}\n当前主色：${primary}\n已锁定色（必须原样保留）：${lockedList.length ? lockedList.join(", ") : "无"}\n用户需求：${input.prompt || "请拉开色彩层次，生成一套更和谐且有对比度的新配色"}\n请输出 ${targetCount} 个 6 位大写 HEX 色值。`,
+        },
+      ],
+    };
+  }
   if (input.operation === "organize") {
     const lockedNote = input.lockedSnippets?.length
       ? `\n必须原样保留的锁定语句：${input.lockedSnippets.map((s) => `「${s}」`).join("、")}`

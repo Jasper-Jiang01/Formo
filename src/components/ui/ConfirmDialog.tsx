@@ -1,3 +1,5 @@
+import { CreditDialog, type CreditQuote } from "./CreditDialog.tsx";
+import { creditShortfall, formatCreditBalance, formatCredits } from "@core/platform.ts";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "./button.tsx";
@@ -14,6 +16,7 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  credits?: CreditQuote;
 }
 
 interface PendingConfirm extends ConfirmOptions {
@@ -31,15 +34,23 @@ function notifyListeners() {
 
 /**
  * Unified async confirmation dialog backed by Radix Dialog.
- * Falls back cleanly to `window.confirm` (or `true` in headless tests) if no host is mounted.
+ * Use native confirmation if the host is absent. Paid actions require an explicit response.
  */
 export function confirmAction(options: ConfirmOptions): Promise<boolean> {
   if (listeners.size === 0) {
     if (typeof window !== "undefined" && typeof window.confirm === "function") {
-      const msg = options.description ? `${options.title}\n${options.description}` : options.title;
+      let msg = options.description ? `${options.title}\n${options.description}` : options.title;
+      if (options.credits?.cost !== undefined) {
+        msg += "\n预计消耗 " + formatCredits(options.credits.cost) +
+          "，当前可用 " + formatCreditBalance(options.credits.available);
+      }
+      if (options.credits && creditShortfall(options.credits.cost, options.credits.available)) {
+        if (window.confirm(msg + "\n积分不足，去充值？")) options.credits.onRecharge();
+        return Promise.resolve(false);
+      }
       return Promise.resolve(window.confirm(msg));
     }
-    return Promise.resolve(true);
+    return Promise.resolve(!options.credits);
   }
   if (activeRequest) {
     activeRequest.resolve(false);
@@ -68,6 +79,19 @@ export function ConfirmDialogHost() {
       listeners.delete(setPending);
     };
   }, []);
+
+  if (pending?.credits) {
+    return (
+      <CreditDialog
+        {...pending.credits}
+        title={pending.title}
+        description={pending.description ?? ""}
+        confirmLabel={pending.confirmLabel}
+        onCancel={() => settle(false)}
+        onConfirm={() => settle(true)}
+      />
+    );
+  }
 
   return (
     <Dialog open={Boolean(pending)} onOpenChange={(open) => !open && settle(false)}>

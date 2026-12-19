@@ -11,11 +11,12 @@
  */
 
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { collectUpstreamNodes } from "./graphHelpers.ts";
+import { collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
 import { canvasRequest, resolveVisualModel } from "./explorationPipeline.ts";
 import { loadModelClient } from "./loadModelClient.ts";
 import { buildSwatchReference, describePalette } from "@core/paletteSwatch.ts";
-import { fetchExplorationJobStatus } from "@core/platform.ts";
+import { supportsMultiImageModel } from "@core/ai/providerAdapters.ts";
+import { fetchExplorationJobStatus, multiImageEdit } from "@core/platform.ts";
 import {
   buildEmptyScenePrompt,
   compositeProductOnCanvas,
@@ -217,7 +218,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
 
   return {
     runMatrixCells: async (genNodeId, cellIds, options) => {
-      if (get().aiConfig.platform) {
+      if (get().aiConfig.platform || (typeof document !== "undefined" && !get().aiConfig.enabled)) {
         await get().refreshPlatform();
       }
       const { nodes, edges, aiConfig: base } = get();
@@ -226,6 +227,8 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       if (gen.disabled) return notify("请先启用该探索节点");
 
       const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
+      const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
+      if (conflict) return notify(conflict);
       const { fixedBase, mainAsset } = buildMatrixFixedBase(gen, upstream);
       const plan = planMatrixRun(gen.matrix, fixedBase, cellIds, options);
 
@@ -282,7 +285,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       }
       const { cfg: aiConfig, directImage } = run;
       if (!aiConfig.enabled) {
-        return notify("当前为本机模式，矩阵已提供零付费本机示意；开启云端生图模型后可生成真实商品场景");
+        return notify("平台生图暂不可用，仍可免费查看本机矩阵预览");
       }
 
       const modelRes = resolveVisualModel(
@@ -293,7 +296,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
         "商品场景矩阵生成",
       );
       if (!modelRes.ok || !modelRes.model) {
-        return notify(modelRes.ok ? "未配置图片模型，请先在右上角「模型」中开启" : modelRes.error);
+        return notify(modelRes.ok ? "平台图片模型暂不可用，请稍后重试" : modelRes.error);
       }
 
       const signal = begin(genNodeId);
@@ -301,18 +304,38 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       const reuseSuffix =
         plan.reusedCells.length > 0 ? `（复用 ${plan.reusedCells.length} 格）` : "";
 
+      // Build each distinct swatch before consent. The cell worker reuses those exact cards.
+      const swatches = new Map<string, NonNullable<ReturnType<typeof buildSwatchReference>>>();
+      const previews = [...run.photos];
+      const multiImageSupported = aiConfig.platform ? Boolean(multiImageEdit(aiConfig.platform.routes.edit))
+        : supportsMultiImageModel(aiConfig.baseUrl, aiConfig.imageModel);
+      if (multiImageSupported && !useLocalComposite && fixedBase.baseImage) {
+        const seen = new Set<string>();
+        for (const cell of plan.runnableCells) {
+          const value = cell.rowValue.colors?.length ? cell.rowValue : cell.colValue;
+          if (!value.colors?.length) continue;
+          const swatch = buildSwatchReference(value.colors, value.accent);
+          if (!swatch) continue;
+          swatches.set(cell.cellId, swatch);
+          if (!seen.has(swatch.image)) previews.push(swatch);
+          seen.add(swatch.image);
+        }
+      }
       const approvedPhotos =
         typeof document !== "undefined"
           ? await approve(
-              run.photos,
+              previews,
               signal,
               run.label || `${modelRes.model} · 矩阵 ${codesLabel}（共 ${plan.runnableCells.length} 张）${reuseSuffix}`,
               run.cost,
-              directImage,
-              undefined,
-              run.breakdown,
+              {
+                title: "商品场景矩阵",
+                description: `生成 ${plan.runnableCells.length} 张场景图${reuseSuffix}`,
+                fullImage: directImage,
+                breakdown: run.breakdown,
+              },
             )
-          : run.photos;
+          : previews;
 
       if (!approvedPhotos || signal.aborted) {
         if (!signal.aborted) jobs.delete(genNodeId);
@@ -329,7 +352,6 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       if (signal.aborted) return;
 
       const runId = safeRandomUUID();
-      const multiImageSupported = client.supportsMultiImageInput(aiConfig);
       trackEvent("generate_start", {
         meta: { matrix: true, count: plan.runnableCells.length, reused: plan.reusedCells.length },
       });
@@ -384,16 +406,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
           }));
 
           const prompt = buildMatrixCellPrompt(cell, fixedBase, policy);
-          const palVal = cell.rowValue.colors?.length
-            ? cell.rowValue
-            : cell.colValue.colors?.length
-              ? cell.colValue
-              : undefined;
-          const swatch =
-            multiImageSupported && palVal?.colors?.length
-              ? buildSwatchReference(palVal.colors, palVal.accent)
-              : undefined;
-
+          const swatch = swatches.get(cell.cellId);
           try {
             const res = await client.generateImageWithAi(
               prompt,

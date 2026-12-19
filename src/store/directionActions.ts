@@ -274,6 +274,12 @@ export function createDirectionActions(context: ActionContext): Actions {
       const gen = nodes.find((n) => n.id === genNodeId);
       if (!gen?.directions?.length) return notify("请先生成至少一个方向");
 
+      if (overrideIdx === undefined && !get().crossMix.layout && !get().crossMix.color) {
+        const selected = get().selectedDirections.filter((item) => item.nodeId === genNodeId);
+        if (selected.length > 1) return notify("请选择一个方向编辑，或使用组合功能");
+        if (selected.length === 1)
+          overrideIdx = gen.directions.findIndex((dir) => dir.id === selected[0]?.directionId);
+      }
       const picked = gen.directions[overrideIdx ?? 0];
       if (!picked) return notify("此方向已不存在，请重新选择");
       if (

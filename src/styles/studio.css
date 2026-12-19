@@ -238,3 +238,195 @@
     min-height: 98px;
   }
 }
+
+/* Core Hero CTA ("开始探索") — playful 3-card fan-out + cursor-tracking spotlight */
+.altera-explore-cta {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  --mx: 50%;
+  --my: 50%;
+  transition:
+    transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 260ms ease,
+    background-color 180ms ease;
+}
+
+.altera-explore-cta::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    90px circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.85),
+    rgba(255, 255, 255, 0) 70%
+  );
+  transition: opacity 220ms ease;
+}
+
+.altera-explore-cta:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow:
+    0 10px 24px -10px rgba(250, 250, 242, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.altera-explore-cta:hover:not(:disabled)::before {
+  opacity: 0.65;
+}
+
+.altera-explore-cta:active:not(:disabled) {
+  transform: translateY(0) scale(0.95);
+  transition-duration: 110ms;
+}
+
+/* Miniature 3-card fan icon that springs open on hover (1 idea -> 3 directions) */
+.altera-fan-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 18px;
+}
+
+.altera-fan-card {
+  position: absolute;
+  width: 10px;
+  height: 13px;
+  border-radius: 2.5px;
+  border: 1.4px solid currentColor;
+  background: var(--al-primary);
+  transform-origin: 50% 100%;
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 220ms ease;
+}
+
+.altera-fan-card-left {
+  transform: translate(0, 1px) rotate(-6deg) scale(0.92);
+  opacity: 0.55;
+}
+
+.altera-fan-card-mid {
+  transform: translate(0, 0) rotate(0deg);
+  z-index: 2;
+}
+
+.altera-fan-card-right {
+  transform: translate(0, 1px) rotate(6deg) scale(0.92);
+  opacity: 0.55;
+}
+
+.altera-explore-cta:hover:not(:disabled) .altera-fan-card-left {
+  transform: translate(-6.5px, 0.5px) rotate(-24deg) scale(0.96);
+  opacity: 0.92;
+}
+
+.altera-explore-cta:hover:not(:disabled) .altera-fan-card-mid {
+  transform: translate(0, -2.5px) rotate(0deg) scale(1.06);
+}
+
+.altera-explore-cta:hover:not(:disabled) .altera-fan-card-right {
+  transform: translate(6.5px, 0.5px) rotate(24deg) scale(0.96);
+  opacity: 0.92;
+  transition-delay: 35ms;
+}
+
+/* Tiny kinetic nudge on the label */
+.altera-explore-label {
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.altera-explore-cta:hover:not(:disabled) .altera-explore-label {
+  transform: translateX(1.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .altera-explore-cta,
+  .altera-explore-cta::before,
+  .altera-fan-card,
+  .altera-explore-label {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Precision photo-editor range slider (EditNode adjust panel) */
+.altera-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+}
+
+.altera-slider:focus {
+  outline: none;
+}
+
+.altera-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.altera-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #f7f7f5;
+  border: 1.5px solid rgba(18, 18, 17, 0.9);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms ease;
+}
+
+.altera-slider:hover::-webkit-slider-thumb,
+.altera-slider:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.16);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.6),
+    0 0 0 3px rgba(255, 255, 255, 0.14);
+}
+
+.altera-slider:active::-webkit-slider-thumb {
+  transform: scale(1.22);
+  box-shadow:
+    0 1px 5px rgba(0, 0, 0, 0.65),
+    0 0 0 4px rgba(255, 255, 255, 0.2);
+}
+
+.altera-slider::-moz-range-track {
+  height: 4px;
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.altera-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #f7f7f5;
+  border: 1.5px solid rgba(18, 18, 17, 0.9);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms ease;
+}
+
+.altera-slider:hover::-moz-range-thumb,
+.altera-slider:focus-visible::-moz-range-thumb {
+  transform: scale(1.16);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.6),
+    0 0 0 3px rgba(255, 255, 255, 0.14);
+}

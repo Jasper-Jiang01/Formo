@@ -6,10 +6,11 @@ import { CanvasControls } from "./CanvasControls.tsx";
 
 interface BottomDockProps {
   starting?: boolean;
+  revealed?: boolean;
   onFit: () => void;
 }
 
-export function BottomDock({ onFit, starting = false }: BottomDockProps) {
+export function BottomDock({ onFit, starting = false, revealed = true }: BottomDockProps) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDocked, setAssistantDocked] = useState(false);
   const running = useCanvasStore((s) =>
@@ -21,6 +22,7 @@ export function BottomDock({ onFit, starting = false }: BottomDockProps) {
       {!starting && (
         <CanvasControls
           onFit={onFit}
+          revealed={revealed}
           assistantOpen={assistantOpen}
           assistantDocked={assistantDocked}
           assistantRunning={running}

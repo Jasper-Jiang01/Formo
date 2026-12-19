@@ -56,14 +56,16 @@ export function createAutosave(
   };
 }
 
-export function watchPageLifecycle(save: ReturnType<typeof createAutosave>) {
+export function watchPageLifecycle(save: ReturnType<typeof createAutosave>, checkpoint?: () => boolean) {
   const flush = () => void save.flush();
   const onVisibility = () => {
     if (document.visibilityState === "hidden") flush();
   };
   const onExit = (event: BeforeUnloadEvent) => {
     if (!save.isDirty()) return;
+    const protectedRevision = checkpoint?.();
     flush();
+    if (protectedRevision) return;
     event.preventDefault();
     event.returnValue = true;
   };

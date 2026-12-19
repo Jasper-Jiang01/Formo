@@ -210,9 +210,13 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                         type="text"
                         autoFocus
                         value={draftValue}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
                         onChange={(e) => setDraftValue(e.target.value)}
                         onBlur={() => commitEdit(entry.id)}
                         onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.nativeEvent.isComposing) return;
                           if (e.key === "Enter") commitEdit(entry.id);
                           if (e.key === "Escape") setEditingDim(null);
                         }}

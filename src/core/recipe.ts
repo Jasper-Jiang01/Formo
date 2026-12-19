@@ -1,3 +1,5 @@
+import { mutationState } from "./mutation.ts";
+import { MATERIALS, materialSettings } from "./material.ts";
 import { z } from "zod/mini";
 import { template, inputs, inputLimit } from "./graph.ts";
 import type { AlteraRecipeFile, CanvasEdge, CanvasNode } from "./types.ts";
@@ -17,6 +19,15 @@ function encode(options: string[], value?: string) {
 }
 
 export function decodeConfiguration(n: AlteraRecipeFile["nodes"][number]): Partial<CanvasNode> {
+  if (n.kind === "mutation") return {
+    mutation: mutationState({axes:n.mutationAxes,level:n.mutationLevel}),
+  };
+  if (n.kind === "material") return {
+    materialSettings: materialSettings({
+      preset: MATERIALS[n.finish ?? 0]?.id, strength: n.intensity,
+      keepColor: n.tint, subjectOnly: n.isolate,
+    }),
+  };
   const structure = n.layouts?.map((i) => layouts[i]!).filter(Boolean);
   if (n.kind === "asset") return { role: roles[n.role ?? 3] || "只作参考" };
   if (n.kind === "style") return { strength: strengths[n.strength ?? 1] };
@@ -100,7 +111,7 @@ function checkGraph(
       const legacyGenBranch = workspace && source.kind === "generate" && target.kind === "generate";
       if (!legacyGenBranch) {
         if (!origins || target.kind !== "palette" || origins.has(to) ||
-            (source.kind !== "generate" && source.kind !== "palette")) return false;
+            (source.kind !== "generate" && source.kind !== "palette" && source.kind !== "style")) return false;
         origins.set(to, { nodeId: from, kind: source.kind });
       }
     }
@@ -108,6 +119,8 @@ function checkGraph(
     if (seenEdges.has(edgeKey)) return false;
     seenEdges.add(edgeKey);
     if (dimension) {
+      if (!workspace && (!["asset", "style", "dna"].includes(source.kind) ||
+          !["generate", "dna", "mix"].includes(target.kind))) return false;
       const dimKey = `${to}:${dimension}`;
       if (seenDimensions.has(dimKey)) return false;
       seenDimensions.add(dimKey);
@@ -120,11 +133,16 @@ function checkGraph(
     }
     const incomingCount = (totalIncoming.get(to) ?? 0) + 1;
     totalIncoming.set(to, incomingCount);
-    const key = to + ":" + source.kind;
+    const key = dimension ? `${to}:dim:${dimension}` : to + ":" + (target.kind === "dna" ? "base" : source.kind);
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
     // Preserve legacy links on workspace load. New edit previews have one
     // source, while mixed artwork stores frozen origins outside the graph.
+    if ((target.kind === "material" || target.kind === "mutation") && incomingCount > 1) return false;
+    if (dimension && (target.kind === "mutation" || source.kind === "mutation")) return false;
+    if (dimension && (target.kind === "material" || source.kind === "material")) return false;
+    if (!workspace && (target.kind === "series" || target.kind === "mockup") && incomingCount > 1)
+      return false;
     if (target.kind === "edit" || target.kind === "export") {
       // Only v1 imports may retain two generated parents for manual resolution.
       const legacyMix = origins && target.kind === "edit" && source.kind === "generate" &&
@@ -175,6 +193,15 @@ export function buildRecipeFile(
     layouts: n.layouts?.flatMap((l) => encode(layouts, l) ?? []),
     role: encode(roles, n.role),
     strength: encode(strengths, n.strength),
+    ...(n.kind === "mutation" && {
+      mutationAxes: mutationState(n.mutation).axes, mutationLevel:mutationState(n.mutation).level,
+    }),
+    ...(n.kind === "material" && {
+      finish: MATERIALS.findIndex((m) => m.id === materialSettings(n.materialSettings).preset),
+      intensity: materialSettings(n.materialSettings).strength,
+      tint: n.materialSettings?.keepColor === true,
+      isolate: n.materialSettings?.subjectOnly === true,
+    }),
   }));
   const sanitized = template(normalized, edges);
   return {
@@ -211,6 +238,12 @@ const recipeNodeSchema = z.object({
   layouts: z.optional(z.array(z.int().check(z.gte(0), z.lt(layouts.length)))),
   role: optionIndex(roles),
   strength: optionIndex(strengths),
+  finish: optionIndex(MATERIALS.map((m) => m.id)),
+  intensity: z.optional(z.int().check(z.gte(1), z.lte(100))),
+  tint: z.optional(z.boolean()),
+  isolate: z.optional(z.boolean()),
+  mutationAxes: z.optional(z.int().check(z.gte(1),z.lte(7))),
+  mutationLevel: z.optional(z.int().check(z.gte(0),z.lte(2))),
 });
 
 const recipeFileSchema = z.object({

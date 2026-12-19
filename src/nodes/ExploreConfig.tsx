@@ -1,8 +1,10 @@
 import * as Popover from "@radix-ui/react-popover";
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
   Cpu,
+  Dna,
   FileText,
   Image as ImageIcon,
   LayoutGrid,
@@ -20,8 +22,8 @@ import type { CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import {
   formatCreditBalance,
+  reportCreditShortfall,
   isUnlimitedCredits,
-  quoteExploreRun,
 } from "@core/platform.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import {
@@ -31,8 +33,20 @@ import {
   MAX_DIRECTIONS,
 } from "@core/subscriptions.ts";
 import { createInputSelector, inferExploreMode } from "@/store/graphHelpers.ts";
+import { useExplorePreview } from "./useExplorePreview.ts";
+import { canvasRequest } from "@/store/explorationPipeline.ts";
 import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { LAYOUT_MAP } from "@/store/initialGraph.ts";
+import {
+  collectBreedParents,
+  computeBreedSpectrumRatios,
+  divergenceToMutationRate,
+  effectiveDimensionRatioB,
+  formatBreedRatio,
+  hasActiveBreedWeights,
+  interpolatePaletteOklab,
+} from "@core/breedEngine.ts";
+import { BreedWeightsControl } from "./BreedWeightsControl.tsx";
 import { EXPLORE_DIMENSIONS } from "./exploreOptions.ts";
 
 const DIVERGENCE_STEPS: {
@@ -76,6 +90,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   const [avoidDraft, setAvoidDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [breedWeightsOpen, setBreedWeightsOpen] = useState(false);
   const [ratioOpen, setRatioOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const [customCountDraft, setCustomCountDraft] = useState("");
@@ -92,26 +107,19 @@ export default function ExploreConfig({ node, onClose, onRun }: {
   const briefNode = upstream.find((n) => n.kind === "brief");
   const effectiveMode = inferExploreMode(explorationBrief(briefNode), node);
   const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
-  const isVisualMode = effectiveMode === "visual";
-  const perDirUnits = aiConfig.platform
-    ? isVisualMode
-      ? (aiConfig.platform.routes.edit?.units ?? aiConfig.platform.routes.generate?.units ?? 0)
-      : 0
-    : 0;
-  const planUnits = aiConfig.platform
-    ? (() => {
-        if (isVisualMode) return 0;
-        try {
-          const q = quoteExploreRun(aiConfig.platform, {
-            isVisual: false,
-            count: 1,
-          });
-          return q?.cost ?? 0;
-        } catch {
-          return aiConfig.platform.routes.plan?.units ?? 0;
-        }
-      })()
-    : 0;
+  const preview = useExplorePreview(node);
+  const estimate = useMemo(() => {
+    if (!preview) return undefined;
+    try {
+      return canvasRequest(aiConfig, preview.photos, preview.isVisual, preview.img, node.frameMode === "extend", 1, {
+        posterHero: !preview.isVisual && !preview.img, style: preview.style,
+      });
+    } catch {
+      return undefined;
+    }
+  }, [aiConfig, preview, node.frameMode]);
+  const perDirUnits = estimate?.breakdown.find((item) => item.unitLabel === "张")?.unitPrice ?? 0;
+  const planUnits = (estimate?.cost ?? 0) - perDirUnits;
   const estimatedUnits = (n: number) => estimateDirectionUnits(n, planUnits, perDirUnits);
   const availableUnits =
     aiConfig.platform && typeof serviceUsage?.available === "number"
@@ -131,6 +139,21 @@ export default function ExploreConfig({ node, onClose, onRun }: {
     customValid && !unlimitedCredits && availableUnits !== undefined && customEst > availableUnits;
   const customTierLocked = customValid && Boolean(tier) && parsedCustom > maxDirections;
   const dimension = node.exploreDimension || "smart";
+  const breedPair = useMemo(
+    () => collectBreedParents(upstream, node.breedConfig, node.upstreamDirectionLabel),
+    [upstream, node.breedConfig, node.upstreamDirectionLabel],
+  );
+  const showBreedOption = !node.branchBase && (breedPair.candidates.length >= 2 || dimension === "breed");
+  const visibleDimensions = useMemo(
+    () =>
+      showBreedOption
+        ? [...EXPLORE_DIMENSIONS, { id: "breed" as const, label: "双源繁衍" }]
+        : EXPLORE_DIMENSIONS,
+    [showBreedOption],
+  );
+  const isBreedMode = dimension === "breed";
+  const breedRatios = useMemo(() => computeBreedSpectrumRatios(count), [count]);
+  const mutationInfo = divergenceToMutationRate(node.divergence);
   const dimBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [dimIndicator, setDimIndicator] = useState<{
     left: number;
@@ -150,7 +173,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
       height: el.offsetHeight,
       ready: prev.width > 0 || prev.ready,
     }));
-  }, [dimension]);
+  }, [dimension, showBreedOption]);
   const divergence = node.divergence || "balanced";
   const divergenceIdx = DIVERGENCE_STEPS.find((s) => s.id === divergence)?.idx ?? 1;
   const directIncomingEdges = useCanvasStore(useShallow((s) =>
@@ -311,7 +334,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   >
                     <span className="inline-flex items-center gap-1.5 truncate">
                       <Cpu className="h-3.5 w-3.5 text-accent-bright" />
-                      {aiConfig.enabled ? aiConfig.model || "智能选择" : "本机引擎（点击配置）"}
+                      {aiConfig.enabled ? estimate?.cfg.model || "平台自动选择" : "平台暂不可用"}
                     </span>
                     <ChevronDown className="h-3.5 w-3.5 text-muted" />
                   </button>
@@ -358,7 +381,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                 (n.kind === "generate" && Boolean(pickUpstreamDirection(n, node.upstreamDirectionLabel)?.artwork?.image)),
             );
             const toggleAssetPrimaryRole = (target: CanvasNode) => {
-              const isPrimaryNow = target.role === "作为主图" || target.role === "已有原稿";
+              const isPrimaryNow = preview?.main?.id === target.id || target.role === "作为主图" || target.role === "已有原稿";
               if (isPrimaryNow) {
                 updateNode(target.id, { role: "只作参考" }, `已将「${target.name || "图片"}」切为参考风格`);
                 return;
@@ -390,7 +413,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               const isGeneratePrimary =
                 u.kind === "generate" && Boolean(pickedUpstreamDir?.artwork?.image);
               const isAssetPrimary =
-                u.kind === "asset" && (u.role === "作为主图" || u.role === "已有原稿");
+                u.kind === "asset" && (preview?.main?.id === u.id || u.role === "作为主图" || u.role === "已有原稿");
               const isAssetRef = u.kind === "asset" && !isAssetPrimary && u.role !== "Logo";
               const memberCount =
                 u.kind === "style"
@@ -425,7 +448,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     <span className="rounded bg-primary px-1 py-0.5 text-[10px] font-semibold text-primary-foreground">
                       主图
                     </span>
-                  ) : u.kind === "asset" && u.role !== "Logo" ? (
+                  ) : u.kind === "asset" && u.role !== "Logo" && directIncomingEdges.some((e) => e.from === u.id && !e.dimension) ? (
                     <button
                       type="button"
                       onClick={() => toggleAssetPrimaryRole(u)}
@@ -482,8 +505,12 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   {isDirect && (
                     <button
                       type="button"
-                      onClick={() => removeEdge(u.id, node.id)}
-                      title="移除此连接"
+                      onClick={() => {
+                        for (const edge of directIncomingEdges) {
+                          if (edge.from === u.id) removeEdge(u.id, node.id, edge.dimension);
+                        }
+                      }}
+                      title="移除此来源的全部连接"
                       className="ml-0.5 rounded p-0.5 text-muted transition hover:bg-fill-hover hover:text-ink"
                     >
                       <X className="h-2.5 w-2.5" />
@@ -500,6 +527,9 @@ export default function ExploreConfig({ node, onClose, onRun }: {
       <textarea
         rows={3}
         value={noteDraft ?? node.note ?? ""}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
         onChange={(e) => setNoteDraft(e.target.value)}
         onBlur={(e) => {
           const note = e.target.value;
@@ -530,7 +560,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
               }`}
             />
           )}
-          {EXPLORE_DIMENSIONS.map((d) => {
+          {visibleDimensions.map((d) => {
             const active = dimension === d.id;
             return (
               <button
@@ -546,7 +576,11 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     : "border-line bg-well/85 text-ink-2 hover:border-line-strong hover:bg-fill-hover hover:text-ink"
                 }`}
               >
-                {active && <Check className="altera-check-pop h-3 w-3 shrink-0" />}
+                {active ? (
+                  <Check className="altera-check-pop h-3 w-3 shrink-0" />
+                ) : d.id === "breed" ? (
+                  <Dna className="h-3 w-3 shrink-0 text-accent-bright" />
+                ) : null}
                 {d.label}
               </button>
             );
@@ -554,21 +588,199 @@ export default function ExploreConfig({ node, onClose, onRun }: {
         </div>
       </div>
 
+      {/* Conditional Dual-Source Visual Breeding Panel */}
+      {isBreedMode && (
+        <div className="nodrag nopan mt-3 rounded-xl border border-line bg-well/90 p-3">
+          {breedPair.ready && breedPair.parentA && breedPair.parentB ? (
+            <div className="space-y-2.5">
+              {/* Parent A <-> Parent B selector & swap */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1">
+                  <span className="shrink-0 rounded bg-primary/15 px-1 text-[10px] font-semibold text-ink">
+                    A
+                  </span>
+                  {breedPair.candidates.length > 2 ? (
+                    <select
+                      aria-label="父母参考 A"
+                      value={breedPair.parentA.nodeId}
+                      onChange={(e) =>
+                        updateGenerateConstraint(node.id, {
+                          breedConfig: {
+                            ...node.breedConfig,
+                            parentAId: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-ink focus:outline-none"
+                    >
+                      {breedPair.candidates.map((c) => (
+                        <option key={c.nodeId} value={c.nodeId}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="truncate text-[11px] text-ink">{breedPair.parentA.label}</span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  title="互换 A 与 B"
+                  aria-label="互换父母 A 与 B"
+                  onClick={() =>
+                    updateGenerateConstraint(node.id, {
+                      breedConfig: {
+                        ...node.breedConfig,
+                        parentAId: breedPair.parentB!.nodeId,
+                        parentBId: breedPair.parentA!.nodeId,
+                      },
+                    })
+                  }
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line bg-surface text-muted transition hover:border-line-strong hover:text-ink"
+                >
+                  <ArrowLeftRight className="h-3 w-3" />
+                </button>
+
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1">
+                  <span className="shrink-0 rounded bg-accent/20 px-1 text-[10px] font-semibold text-accent-bright">
+                    B
+                  </span>
+                  {breedPair.candidates.length > 2 ? (
+                    <select
+                      aria-label="父母参考 B"
+                      value={breedPair.parentB.nodeId}
+                      onChange={(e) =>
+                        updateGenerateConstraint(node.id, {
+                          breedConfig: {
+                            ...node.breedConfig,
+                            parentBId: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-ink focus:outline-none"
+                    >
+                      {breedPair.candidates
+                        .filter((c) => c.nodeId !== breedPair.parentA?.nodeId)
+                        .map((c) => (
+                          <option key={c.nodeId} value={c.nodeId}>
+                            {c.label}
+                          </option>
+                        ))}
+                    </select>
+                  ) : (
+                    <span className="truncate text-[11px] text-ink">{breedPair.parentB.label}</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Spectrum Ratio Strip with OKLab preview dots */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[10.5px] text-muted">
+                  <span>后代继承光谱（{breedRatios.length} 档）</span>
+                  <button
+                    type="button"
+                    onClick={() => setBreedWeightsOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[10.5px] text-ink-2 transition hover:text-ink"
+                  >
+                    <span>
+                      分维度权重
+                      {hasActiveBreedWeights(node.breedConfig?.weights) ? "（已微调）" : ""}
+                    </span>
+                    <ChevronDown
+                      className={`h-3 w-3 transition-transform ${breedWeightsOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                </div>
+                <div
+                  className="grid gap-1"
+                  style={{
+                    gridTemplateColumns: `repeat(${Math.min(breedRatios.length, 6)}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {breedRatios.slice(0, 6).map((ratioB, idx) => {
+                    const palRatio = effectiveDimensionRatioB(
+                      ratioB,
+                      node.breedConfig?.weights,
+                      "palette",
+                    );
+                    const swatches = interpolatePaletteOklab(
+                      breedPair.parentA!.colors,
+                      breedPair.parentB!.colors,
+                      palRatio,
+                      3,
+                    );
+                    return (
+                      <div
+                        key={`${ratioB}-${idx}`}
+                        className="flex flex-col items-center gap-1 rounded-lg border border-line bg-surface px-1 py-1.5"
+                      >
+                        <div className="flex h-2 w-full overflow-hidden rounded-sm">
+                          {swatches.map((hex, sIdx) => (
+                            <span
+                              key={`${hex}-${sIdx}`}
+                              className="flex-1"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-mono text-[9.5px] text-ink-2">
+                          {formatBreedRatio(ratioB)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {breedWeightsOpen && (
+                <div className="border-t border-line pt-2.5">
+                  <BreedWeightsControl
+                    parentA={breedPair.parentA}
+                    parentB={breedPair.parentB}
+                    weights={node.breedConfig?.weights}
+                    onChange={(weights) =>
+                      updateGenerateConstraint(node.id, {
+                        breedConfig: {
+                          ...node.breedConfig,
+                          parentAId: breedPair.parentA?.nodeId,
+                          parentBId: breedPair.parentB?.nodeId,
+                          weights,
+                        },
+                      })
+                    }
+                    compact
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] leading-relaxed text-muted">
+              双源繁衍需要至少连入 2 个视觉来源（参考图、情绪板、探索或编辑节点），即可生成 A ↔ B 视觉基因梯度光谱。
+            </p>
+          )}
+        </div>
+      )}
+
       <p className="mt-2 text-[11px] leading-relaxed text-muted">
-        {effectiveMode === "visual"
-          ? aiConfig.enabled ? "图片模型按指令近似探索，无法保证局部完全不变。" : "本机视觉仅提供滤镜预览，探索要求需启用图片模型。"
-          : dimension === "palette" ? "固定构图、文字和图片，仅调整未锁定颜色。"
-          : dimension === "composition" ? "沿用文案和颜色，在可用版式中变化构图。"
-          : dimension === "texture" ? "使用本机纹理叠层，保留原稿轮廓和构图。"
-          : dimension === "concept" && (!aiConfig.enabled || node.branchBase)
-            ? "本机以色调和版式近似表现概念，保留原图。" : "保留必留信息，调整未锁定部分。"}
-        {!aiConfig.enabled && !node.branchBase && " 本机海报支持常见避用色，其他避用要求请核对预览。"}
+        {isBreedMode
+          ? "按光谱权重生成后代：配色采用 OKLab 连续插值，构图与风格按控制权重切换；可继续将后代连入下一轮探索形成进化树。"
+          : effectiveMode === "visual"
+            ? aiConfig.enabled ? "图片模型按指令近似探索，无法保证局部完全不变。" : "平台暂不可用，本机仅提供滤镜预览。"
+            : dimension === "palette" ? "固定构图、文字和图片，仅调整未锁定颜色。"
+            : dimension === "composition" ? "沿用文案和颜色，在可用版式中变化构图。"
+            : dimension === "texture" ? "使用本机纹理叠层，保留原稿轮廓和构图。"
+            : dimension === "concept" && (!aiConfig.enabled || node.branchBase)
+              ? "本机以色调和版式近似表现概念，保留原图。" : "保留必留信息，调整未锁定部分。"}
+        {!aiConfig.enabled && !node.branchBase && !isBreedMode && " 本机海报支持常见避用色，其他避用要求请核对预览。"}
       </p>
-      {/* 3-Step Divergence Slider with smooth animated progress track */}
+      {/* 3-Step Divergence / Mutation Rate Slider with smooth animated progress track */}
       <div className="nodrag nopan mt-4">
         <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
-          <span className="text-muted">发散程度</span>
-          <span className="font-medium text-ink">{DIVERGENCE_STEPS[divergenceIdx]?.label}</span>
+          <span className="text-muted">{isBreedMode ? "突变率" : "发散程度"}</span>
+          <span className="font-medium text-ink">
+            {isBreedMode ? mutationInfo.label : DIVERGENCE_STEPS[divergenceIdx]?.label}
+          </span>
         </div>
         <div className="group/slider relative flex h-5 items-center">
           {/* Base track */}
@@ -605,7 +817,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
             max={2}
             step={1}
             value={divergenceIdx}
-            aria-label="发散程度"
+            aria-label={isBreedMode ? "突变率" : "发散程度"}
             onChange={(e) => {
               const step = DIVERGENCE_STEPS[Number(e.target.value)];
               if (step) updateGenerateConstraint(node.id, { divergence: step.id });
@@ -625,7 +837,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   : "text-muted hover:text-ink-2"
               }`}
             >
-              {s.label}
+              {isBreedMode ? divergenceToMutationRate(s.id).label : s.label}
             </button>
           ))}
         </div>
@@ -720,7 +932,7 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                   <button
                     key={n}
                     type="button"
-                    aria-disabled={locked || overBudget}
+                    aria-disabled={locked}
                     onClick={() => {
                       if (locked) {
                         showToast(
@@ -729,18 +941,18 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                         setCountOpen(false);
                         return;
                       }
-                      if (overBudget && affordableMax !== undefined) {
-                        showToast(
-                          `当前剩余 ${formatCreditBalance(availableUnits)}（最多需 ${est} 积分），最多可生成 ${affordableMax} 个方向`,
-                        );
-                        return;
+                      if (overBudget) {
+                        setCountOpen(false);
+                        return reportCreditShortfall(`探索 ${n} 个方向`, est, availableUnits);
                       }
                       updateGenerateConstraint(node.id, { directionCount: n });
                       setCountOpen(false);
                     }}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                      locked || overBudget
+                      locked
                         ? "cursor-not-allowed text-muted/65 hover:bg-fill-hover/50"
+                        : overBudget
+                          ? "text-muted hover:bg-fill-hover"
                         : count === n
                           ? "bg-primary text-primary-foreground"
                           : "hover:bg-fill-hover"
@@ -789,11 +1001,9 @@ export default function ExploreConfig({ node, onClose, onRun }: {
                     );
                     return;
                   }
-                  if (customOverBudget && affordableMax !== undefined) {
-                    showToast(
-                      `积分不足：${parsedCustom} 个方向约需 ${customEst} 积分，当前剩 ${availableUnits} 积分，最多可生 ${affordableMax} 个`,
-                    );
-                    return;
+                  if (customOverBudget) {
+                    setCountOpen(false);
+                    return reportCreditShortfall(`探索 ${parsedCustom} 个方向`, customEst, availableUnits);
                   }
                   updateGenerateConstraint(node.id, { directionCount: parsedCustom });
                   setCountOpen(false);
@@ -876,10 +1086,10 @@ export default function ExploreConfig({ node, onClose, onRun }: {
           </span>
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => void useCanvasStore.getState().refreshPlatform()}
             className="shrink-0 font-medium text-accent-bright underline-offset-2 hover:underline"
           >
-            开启云端模型
+            重新连接平台
           </button>
         </div>
       )}

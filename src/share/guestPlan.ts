@@ -1,16 +1,18 @@
 import { directionResult, type DirectionTask } from "../core/ai/contracts.ts";
-import { capabilities, dispatchPlatform, quote, type PlatformConfig } from "../core/platform.ts";
+import { capabilities, dispatchPlatform, needsCloudAuth, platformQuality, quote, type PlatformConfig } from "../core/platform.ts";
 import type { ShareRecipe } from "../core/shareContract.ts";
 import { renderExample, type PosterCopy } from "./renderExample.ts";
 
 export async function guestQuote() {
   const service = await capabilities();
+  if (needsCloudAuth(service)) throw new Error("请先登录后使用智能排版，仍可免费在本机换字");
+  const quality = platformQuality(service, "balanced", "plan");
+  if (!quality) throw new Error("平台排版暂不可用，仍可免费在本机换字");
   const config: PlatformConfig = {
-    quality: "balanced", routes: service.catalog.balanced, maxTask: service.maxTask,
+    quality, routes: service.catalog[quality], maxTask: service.maxTask,
   };
   const { cost, label } = quote(config, "plan");
-  if (cost > service.usage.available) throw new Error("匿名试用额度不足，仍可免费在本机换字");
-  return { config, label };
+  return { config, label, cost, available: service.usage.available };
 }
 
 export async function planGuestPosters(

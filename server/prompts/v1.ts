@@ -41,7 +41,7 @@ function directions(input: DirectionTask, quality: Quality) {
 }
 
 export function prepareChat(task: "plan" | "vision", body: Record<string, unknown>, quality: Quality) {
-  if (body.operation === "organize" || body.operation === "polish") {
+  if (body.operation === "organize" || body.operation === "polish" || body.operation === "palette") {
     const parsed = briefTaskSchema.safeParse(body);
     if (task !== "plan" || !parsed.success) throw new Rejected(400, "需求输入无效或过长");
     return { payload: briefPayload(parsed.data), schema: briefResults[parsed.data.operation] };

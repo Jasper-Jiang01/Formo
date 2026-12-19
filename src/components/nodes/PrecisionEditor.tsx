@@ -1,4 +1,4 @@
-import { quote } from "@core/platform.ts";
+import { configForTask, quote } from "@core/platform.ts";
 import { subjectMask, checkQuality, type QualityReport } from "@core/imageQuality.ts";
 import { runNeuralCutout } from "@core/smartCutout.ts";
 import { maskPng } from "@core/imageFrame.ts";
@@ -108,8 +108,8 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   const { fitView } = useReactFlow();
   const close = useCanvasStore((s) => s.closeImageEdit);
   const save = useCanvasStore((s) => s.saveImageEdit);
-  const cfg = useCanvasStore((s) => s.aiConfig);
-  const settings = useCanvasStore((s) => s.setSettingsOpen);
+  const base = useCanvasStore((s) => s.aiConfig);
+  const refreshPlatform = useCanvasStore((s) => s.refreshPlatform);
   const [image, setImage] = useState<HTMLImageElement>();
   const [scope, setScope] = useState(session.scope);
   const [brush, setBrush] = useState(36);
@@ -149,7 +149,9 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
   const job = useRef<AbortController | null>(null);
   const requiresMask = scope !== "both" && !cutout;
   const ready = !!image && (cutout || !requiresMask || !!baseMask || strokes.some((s) => !s.erase));
-  const nativeMask = !!cfg.maskModel?.trim() && requiresMask;
+  const maskConfig = configForTask(base, "mask");
+  const nativeMask = !!maskConfig.maskModel?.trim() && requiresMask;
+  const cfg = nativeMask ? maskConfig : configForTask(base, "edit");
   const model = nativeMask ? cfg.maskModel! : cfg.imageModel;
   function clearMask() {
     setBaseMask(undefined);
@@ -218,13 +220,10 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
       }
     }
   }
-  const remaining = useCanvasStore((s) => s.service?.usage.available);
   let quoteError = "";
   if (cfg.platform) {
     try {
-      const q = quote(cfg.platform, nativeMask ? "mask" : "edit");
-      if (remaining !== undefined && q.cost > remaining)
-        quoteError = "剩余 " + remaining + " 点，本次最多需要 " + q.cost + " 点。";
+      quote(cfg.platform, nativeMask ? "mask" : "edit");
     } catch (e) {
       quoteError = (e as Error).message;
     }
@@ -410,9 +409,13 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
       setReport(undefined);
       setAccepted(false);
       if (remote) {
+        const approved = await useCanvasStore.getState().requestAi(
+          nativeMask ? "mask" : "edit", "AI 精修", ctrl.signal, session.image,
+        );
+        if (!approved || ctrl.signal.aborted) return;
         const outcome = await generateImageWithAi(
           imageInstruction(text + location, scope, true),
-          cfg,
+          approved,
           session.image,
           ctrl.signal,
           { requireSource: true, mask: nativeMask && paint ? maskPng(paint) : undefined },
@@ -787,13 +790,13 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                         </p>
                       ) : (
                         <p className="text-[11.5px] text-amber-300">
-                          {quoteError || "当前未开启 AI 修图模型。"}
+                          {quoteError || "平台修图服务暂不可用。"}
                           <button
                             type="button"
                             className="ml-1 underline underline-offset-2"
-                            onClick={() => settings(true)}
+                            onClick={() => void refreshPlatform()}
                           >
-                            前往设置
+                            刷新报价
                           </button>
                         </p>
                       )}

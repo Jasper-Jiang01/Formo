@@ -330,7 +330,7 @@ export function pickUpstreamDirection(
 }
 export function mainAsset(upstream: CanvasNode[], gen?: CanvasNode) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
-  const edits = upstream.filter((n) => n.kind === "edit" && (n.artwork?.image || n.image) && !n.disabled);
+  const edits = upstream.filter((n) => (n.kind === "edit" || n.kind === "model3d") && (n.artwork?.image || n.image) && !n.disabled);
   const genMains = upstream.flatMap((n): CanvasNode[] => {
     if (n.kind !== "generate" || n.disabled) return [];
     const picked = pickUpstreamDirection(n, gen?.upstreamDirectionLabel);
@@ -390,27 +390,20 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
     [...new Set(visualText)].join("\n") || title || (main ? "保持原图主体，探索无字画面" : "");
   const scope: EditScope =
     editText || targeted ? editScope(editText || note, gen.visualTarget) : "both";
-  const hasSources = upstream.some(
-    (n) =>
-      !n.disabled &&
-      ((n.kind === "asset" && n.image) ||
-        (n.kind === "style" && n.images?.length) ||
-        (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
-        (n.kind === "generate" && Boolean(pickUpstreamDirection(n, gen.upstreamDirectionLabel)?.artwork?.image))),
-  );
-  const asksForImage = explicit || input.some((t) => t && imageCreation.test(t));
+  // A moodboard or a borrowed dimension describes a style, not an edit target.
   const requiresSource = Boolean(
     editText ||
       targeted ||
+      gen.frameMode === "extend" ||
       gen.imageTask === "style" ||
+      (!explicit && input.some((t) => t && /风格迁移|换个?风格|(?:改|变|转)成.{0,6}风/.test(t))) ||
       upstream.some(
         (n) =>
           !n.disabled &&
           ((n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图")) ||
-            (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+            ((n.kind === "edit" || n.kind === "model3d") && Boolean(n.artwork?.image || n.image)) ||
             (n.kind === "generate" && Boolean(pickUpstreamDirection(n, gen.upstreamDirectionLabel)?.artwork?.image))),
-      ) ||
-      (hasSources && !asksForImage),
+      ),
   );
   return {
     scope,
@@ -446,6 +439,7 @@ export function visualRequest(
     scope?: EditScope;
     paletteLocked?: boolean;
     isModel3dSource?: boolean;
+    breedDirective?: string;
   },
 ) {
   if (isPageRedesignRequest(text)) {
@@ -577,9 +571,10 @@ export function visualRequest(
   ];
   return [
     text,
+    options?.breedDirective ?? "",
     "Only when consistent with the requested style and protected areas: " + style,
-    focus[variant % focus.length],
-    divergenceHint,
+    options?.breedDirective ? "" : focus[variant % focus.length],
+    options?.breedDirective ? "" : divergenceHint,
     version > 1 ? "New take " + version + ". " + variation[(version - 1) % 4] : "",
   ]
     .filter(Boolean)
@@ -820,6 +815,11 @@ export function imageInstruction(
           }[scope];
 
   const styleLines: string[] = [];
+  if (hasSource && !isPage && !isModel3d && scope === "both") {
+    styleLines.push(
+      "Keep the same subjects, count, identities and distinguishing features from Image 1 unless explicitly asked to change them. Render one finished scene, never a palette chart, color grid or hex labels.",
+    );
+  }
   if (hasStyleRefs && styleContext?.multiImageSupported && hasSource) {
     const refCount = styleContext.styleRefCount!;
     const refRange = refCount === 1 ? "Image 2" : `Images 2-${refCount + 1}`;

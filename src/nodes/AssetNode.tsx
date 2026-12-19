@@ -1,3 +1,4 @@
+import { hasDefaultDimensions } from "@core/references.ts";
 import { selectNodes } from "@/store/graphIndex.ts";
 import { Check, ImagePlus, Maximize2, Pipette, Upload } from "lucide-react";
 import { lazy, memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
@@ -5,6 +6,7 @@ import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import {
   buildCssFilter,
   computeAssetCardWidth,
+  computeInitialNormalizedCropRect,
   DEFAULT_ADJUSTMENTS,
   DEFAULT_CROP_STATE,
   renderAdjustedImage,
@@ -13,10 +15,9 @@ import {
   type ImageAdjustments,
   type ImageCropState,
 } from "@core/assetTransforms.ts";
-import { resolveProductPolicy, toLegacySubjectProtection } from "@core/productProtection.ts";
-import { ProductMaskDrawer } from "@/components/nodes/ProductMaskDrawer.tsx";
+import { AssetCropOverlay } from "./AssetCropOverlay.tsx";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
-import { AssetRoleMenu, AssetToolbar } from "./AssetToolbar.tsx";
+import { AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -31,24 +32,23 @@ const FALLBACK_COLORS = ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
 
 export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const automaticRole = !node.referenceOnly && hasDefaultDimensions(node);
   const openImageEdit = useCanvasStore((s) => s.openImageEdit);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
   const updateAssetPalette = useCanvasStore((s) => s.updateAssetPalette);
   const applyAssetImageTransform = useCanvasStore((s) => s.applyAssetImageTransform);
   const startExploreFromAsset = useCanvasStore((s) => s.startExploreFromAsset);
-  const updateNode = useCanvasStore((s) => s.updateNode);
   const selectNode = useCanvasStore((s) => s.selectNode);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
+  const updateNode = useCanvasStore((s) => s.updateNode);
   const showToast = useCanvasStore((s) => s.showToast);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [panel, setPanel] = useState<AssetPanelMode>(null);
-  const [maskDrawerOpen, setMaskDrawerOpen] = useState(false);
-  const [roleOpen, setRoleOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [starred, setStarred] = useState(false);
@@ -136,7 +136,18 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     setEyedropperActive(false);
     setEyedropperPreview(null);
     setComparingOriginal(false);
-    setPanel((prev) => (prev === mode ? null : mode));
+    setPanel((prev) => {
+      const next = prev === mode ? null : mode;
+      if (next === "crop") {
+        const w = imageSize?.[0] ?? 4;
+        const h = imageSize?.[1] ?? 3;
+        setCrop((cur) => ({
+          ...cur,
+          rect: cur.rect ?? computeInitialNormalizedCropRect(w, h, cur.ratio),
+        }));
+      }
+      return next;
+    });
   };
 
   const triggerFilePicker = () => {
@@ -246,21 +257,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     showToast(`已复制色值 ${hex}`);
   };
 
-  const headerRight = node.image ? (
-    selected ? (
-      <AssetRoleMenu
-        roleValue={node.role}
-        open={roleOpen}
-        onOpenChange={setRoleOpen}
-        onSelectRole={(value, label) => updateNode(node.id, { role: value }, `已切换为「${label}」`)}
-      />
-    ) : (
-      <span className="max-w-[160px] truncate text-[12px] font-medium text-muted">
-        {shortImageName}
-      </span>
-    )
-  ) : null;
-
   /* Figma Selected Floating Palette Footer (208:13167) */
   const selectedFooter = node.image ? (
     <div
@@ -296,45 +292,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
           <span>{extractingColors ? "提取中…" : "提取色板"}</span>
         </button>
       </div>
-
-      {(node.role === "作为主图" || node.role === "已有原稿") && (() => {
-        const policy = resolveProductPolicy({ mainAsset: node, task: "asset_badge" });
-        const isProtecting = policy.effectiveMode !== "creative_redesign";
-        return (
-          <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-surface px-3 py-2">
-            <button
-              type="button"
-              onClick={() => {
-                const nextMode = isProtecting ? "creative_redesign" : "ai_preserve";
-                updateNode(
-                  node.id,
-                  {
-                    productProtectionMode: nextMode,
-                    subjectProtection: toLegacySubjectProtection(nextMode),
-                  },
-                  nextMode === "ai_preserve"
-                    ? "已设为「保留主体」"
-                    : "已设为「允许重绘」",
-                );
-              }}
-              className={`inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition ${
-                isProtecting
-                  ? "bg-jade/15 text-jade"
-                  : "bg-surface-2 text-ink-2 hover:text-ink"
-              }`}
-            >
-              {isProtecting ? "● 保留主体" : "○ 允许重绘"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMaskDrawerOpen(true)}
-              className="inline-flex h-6 items-center rounded-lg bg-surface-2 px-2 text-[11px] text-ink-2 transition hover:text-ink"
-            >
-              {node.productMask?.confirmed ? "检查范围" : "框选商品"}
-            </button>
-          </div>
-        );
-      })()}
     </div>
   ) : null;
 
@@ -348,6 +305,8 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       onMoreOpenChange={setMoreOpen}
       onTogglePanel={togglePanel}
       onStartExplore={() => startExploreFromAsset(node.id)}
+      onMutation={() => useCanvasStore.getState().addNodeConnected(node.id, "mutation", node.x + cardWidth + 80, node.y)}
+      onMaterial={() => useCanvasStore.getState().addNodeConnected(node.id, "material", node.x + cardWidth + 80, node.y)}
       onReturnToGroup={() => selectNode(node.groupId!)}
       onStar={() => {
         setStarred(true);
@@ -356,7 +315,10 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       onTriggerFilePicker={triggerFilePicker}
       onOpenImageEdit={() => openImageEdit(node.id)}
       onDuplicate={() => duplicateNode(node.id)}
-      onDelete={deleteSelected}
+      onDelete={() => {
+        if (!selected) selectNode(node.id);
+        deleteSelected();
+      }}
     />
   );
 
@@ -372,8 +334,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       <NodeFrame
         node={node}
         selected={Boolean(selected)}
-        subtitle={node.image ? shortImageName : undefined}
-        headerRight={headerRight}
         customToolbar={customToolbar}
         footer={selectedFooter}
         disableEditDialog
@@ -453,6 +413,19 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     {node.role === "Logo" ? "Logo" : "主图"}
                   </div>
                 )}
+                {!selected && node.role === "只作参考" && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateNode(node.id, { role: "作为主图" }, "已设为主图");
+                    }}
+                    title={automaticRole ? "与情绪板直接连接探索时自动作为主图，点击固定用途" : "当前为「只作参考」，点击切换为「作为主图」"}
+                    className="nodrag nopan absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-black/75 px-2 py-0.5 text-[10px] font-medium text-amber-300 backdrop-blur-md transition hover:bg-black/90 hover:text-amber-200"
+                  >
+                    {automaticRole ? "自动 · 设为主图" : "仅参考 · 设为主图"}
+                  </button>
+                )}
 
                 {/* 04.03.05 Isolated single-image edit indicator when inside a Moodboard */}
                 {isIsolatedMember && selected && (
@@ -462,19 +435,21 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   </div>
                 )}
 
-                {/* 04.02.06 Crop Rule-of-Thirds Overlay */}
+                {/* 04.02.06 Interactive Draggable & Resizable Crop Overlay */}
                 {panel === "crop" && (
-                  <div className="pointer-events-none absolute inset-4 border border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
-                    <div className="grid h-full w-full grid-cols-3 grid-rows-3">
-                      {Array.from({ length: 9 }).map((_, idx) => (
-                        <div key={idx} className="border border-white/25" />
-                      ))}
-                    </div>
-                    <span className="absolute -top-1 -left-1 h-2.5 w-2.5 bg-white" />
-                    <span className="absolute -top-1 -right-1 h-2.5 w-2.5 bg-white" />
-                    <span className="absolute -bottom-1 -left-1 h-2.5 w-2.5 bg-white" />
-                    <span className="absolute -right-1 -bottom-1 h-2.5 w-2.5 bg-white" />
-                  </div>
+                  <AssetCropOverlay
+                    rect={
+                      crop.rect ??
+                      computeInitialNormalizedCropRect(
+                        imageSize?.[0] ?? 4,
+                        imageSize?.[1] ?? 3,
+                        crop.ratio,
+                      )
+                    }
+                    ratio={crop.ratio}
+                    naturalSize={imageSize}
+                    onChange={(nextRect) => setCrop((cur) => ({ ...cur, rect: nextRect }))}
+                  />
                 )}
 
                 {/* 04.02.07 Interactive Eyedropper Floating Badge */}
@@ -526,14 +501,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
             </div>
           )}
         </div>
-        {maskDrawerOpen && (
-        <ProductMaskDrawer
-          node={node}
-          open={maskDrawerOpen}
-          onClose={() => setMaskDrawerOpen(false)}
-          onApply={(patch, toast) => updateNode(node.id, patch, toast)}
-        />
-      )}
     </NodeFrame>
 
       {/* 4 Attached Floating Side Panels */}
@@ -559,7 +526,19 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
             <AssetCropPanel
               crop={crop}
               applying={applyingTransform}
-              onChange={setCrop}
+              onChange={(next) => {
+                const ratioChanged = next.ratio !== crop.ratio || next.rotation !== crop.rotation;
+                const rotated = next.rotation === 90 || next.rotation === 270;
+                const baseW = imageSize?.[0] ?? 4;
+                const baseH = imageSize?.[1] ?? 3;
+                const effW = rotated ? baseH : baseW;
+                const effH = rotated ? baseW : baseH;
+                setCrop(
+                  ratioChanged || !next.rect
+                    ? { ...next, rect: computeInitialNormalizedCropRect(effW, effH, next.ratio) }
+                    : next,
+                );
+              }}
               onCancel={() => {
                 setCrop(DEFAULT_CROP_STATE);
                 setPanel(null);

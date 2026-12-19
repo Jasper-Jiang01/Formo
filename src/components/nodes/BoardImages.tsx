@@ -33,7 +33,7 @@ export function BoardImages({
   hideSingleThumbnail?: boolean;
 }) {
   const enabled = useCanvasStore((s) => s.aiConfig.enabled);
-  const items = boardItems(node);
+  const items = boardItems(node).slice(0, 1);
   if (!items.length) return null;
 
   if (compact) {
@@ -61,20 +61,20 @@ export function BoardImages({
                 />
               )}
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="truncate font-medium text-ink-2">
-                    {isSingle ? "借鉴维度" : label}
-                  </span>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted transition hover:bg-fill-hover hover:text-ink"
-                    aria-label={"移除第" + (i + 1) + "张图"}
-                    onClick={() => update(boardPatch(items.filter((_, j) => i !== j)))}
-                  >
-                    {isSingle ? "移除" : "×"}
-                  </button>
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {!isSingle && (
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="truncate font-medium text-ink-2">{label}</span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted transition hover:bg-fill-hover hover:text-ink"
+                      aria-label={"移除第" + (i + 1) + "张图"}
+                      onClick={() => update(boardPatch(items.filter((_, j) => i !== j)))}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1.5">
                   {dimensionKeys.map((d) => {
                     const active = activeDims.includes(d);
                     return (
@@ -109,11 +109,7 @@ export function BoardImages({
   }
 
   return (
-    <div
-      className={`nodrag nopan grid gap-2.5 ${
-        items.length >= 2 ? "grid-cols-2" : "grid-cols-1"
-      }`}
-    >
+    <div className="nodrag nopan grid grid-cols-1 gap-2.5">
       <AnimatePresence initial={false}>
         {items.map((item, i) => (
           <m.div

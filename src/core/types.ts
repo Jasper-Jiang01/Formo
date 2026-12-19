@@ -225,7 +225,14 @@ export interface CanvasNode {
   currentVersion?: number;
   frameMode?: import("./imageFrame.ts").FrameMode;
   styleDna?: StyleDna;
+  seriesSourceStamp?: string;
   seriesItems?: import("./seriesEngine.ts").SeriesItem[];
+  mutation?: import("./mutation.ts").MutationState;
+  mutationResult?: import("./mutation.ts").MutationResult;
+  materialSettings?: import("./material.ts").MaterialSettings;
+  materialSelection?: { sourceStamp: string; image: string };
+  materialResult?: { stamp: string; method: "local" | "ai"; warning?: string };
+  mockup?: import("./mockupEngine.ts").MockupState;
   model3d?: import("./model3d.ts").Model3dState;
   id: number;
   kind: Kind;
@@ -242,6 +249,8 @@ export interface CanvasNode {
   name?: string;
   image?: string;
   role?: string;
+  /** Distinguish an intentional reference from the implicit role in older imports. */
+  referenceOnly?: boolean;
   dimensions?: BorrowDimension[];
   analyzedColors?: string[];
   analyzedLock?: string;
@@ -281,7 +290,7 @@ export interface CanvasNode {
   // Local provenance only. Unlike an input edge it never forwards data or changes.
   sourceRef?: {
     nodeId: number;
-    kind: "generate" | "palette";
+    kind: "generate" | "palette" | "style";
     directionId?: string;
     label?: string;
     version?: number;
@@ -311,8 +320,10 @@ export interface CanvasNode {
   /** When wired directly from an upstream generate node, picks which direction ("A" | "B" | "C"...) is used as source. */
   upstreamDirectionLabel?: string;
   visualTarget?: VisualTarget;
-  exploreDimension?: "smart" | "style" | "composition" | "palette" | "texture" | "concept";
+  exploreDimension?: "smart" | "style" | "composition" | "palette" | "texture" | "concept" | "breed";
   divergence?: "faithful" | "balanced" | "bold";
+  /** Visual breeding / dual-source interpolation configuration (Explore breed mode & Mix weights) */
+  breedConfig?: import("./breedEngine.ts").BreedConfig;
   avoid?: string;
   runMessage?: string;
   lastRunMeta?: {

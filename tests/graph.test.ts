@@ -11,8 +11,8 @@ const e = [
   { from: 1, to: 2 },
   { from: 2, to: 3 },
 ];
-test("twelve node graph rejects duplicate and reverse edges and identifies replaceable input", () => {
-  assert.equal(Object.keys(inputs).length, 12);
+test("node graph rejects duplicate and reverse edges and identifies replaceable input", () => {
+  assert.equal(Object.keys(inputs).length, 15);
   assert.ok(connection([...nodes], e, 1, 2).error);
   assert.ok(connection([...nodes], e, 3, 2).error);
   assert.deepEqual(connection([...nodes], e, 4, 2).replace, e[0]);
@@ -34,11 +34,11 @@ test("templates keep only whitelisted configuration and internal edges", () => {
   assert.equal(JSON.stringify(saved).includes("私人"), false);
   assert.deepEqual(saved.edges, [e[0]]);
 });
-test("style accepts up to four inputs and export has one active source", () => {
-  const refs = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, kind: "asset" as const }));
+test("style accepts one active image input and export has one active source", () => {
+  const refs = Array.from({ length: 2 }, (_, i) => ({ id: i + 1, kind: "asset" as const }));
   const list = [...refs, { id: 6, kind: "style" as const }];
-  const wires = refs.slice(0, 4).map((n) => ({ from: n.id, to: 6 }));
-  assert.ok(connection(list, wires, 5, 6).error);
+  const wires = [{ from: 1, to: 6 }];
+  assert.deepEqual(connection(list, wires, 2, 6).replace, { from: 1, to: 6 });
   const graph = [...nodes, { id: 5, kind: "export" as const }];
   const old = { from: 3, to: 5 };
   assert.deepEqual(connection(graph, [...e, old], 2, 5).replace, old);
@@ -68,4 +68,18 @@ test("edit node and generate node can connect to downstream generate, palette an
   // direct generate -> generate is allowed (picks upstream A/B/C direction), while reverse loop is rejected
   assert.deepEqual(connection(chain, wires, 2, 5), { replace: undefined });
   assert.ok(connection(chain, [...wires, { from: 2, to: 5 }], 5, 2).error);
+});
+
+test("DNA keeps one base across kinds and mix accepts six traits before the main image", () => {
+  const sources = [
+    { id: 1, kind: "asset" as const }, { id: 2, kind: "edit" as const },
+    { id: 3, kind: "dna" as const }, { id: 4, kind: "mix" as const },
+  ];
+  const dims = ["palette", "composition", "material", "lighting", "mood", "typography"] as const;
+  const typed = dims.map((dimension) => ({ from: 1, to: 4, dimension }));
+  assert.equal(connection(sources, typed, 1, 4).error, undefined);
+  assert.ok(connection(sources, [...typed, { from: 1, to: 4 }], 2, 4).error);
+  const base = { from: 1, to: 3 };
+  const incoming = [...typed.map((edge) => ({ ...edge, to: 3 })), base];
+  assert.deepEqual(connection(sources, incoming, 2, 3).replace, base);
 });

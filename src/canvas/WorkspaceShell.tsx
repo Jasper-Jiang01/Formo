@@ -13,7 +13,8 @@ import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { AlteraLogoLoader } from "@/components/ui/AlteraLogoLoader.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
 import { computeSafeFitViewport } from "@/store/graphHelpers.ts";
-import { useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
+import { CreditShortfallHost } from "@/components/ui/CreditDialog.tsx";
+import { checkpointCurrentWorkspace, openCreditPacks, useCanvasStore, workspaceSave } from "@/store/canvasStore.ts";
 
 const PROJECT_LAUNCH_MIN_MS = 680;
 
@@ -124,8 +125,9 @@ function WorkspaceShell({
 
   useEffect(() => {
     if (!hydrated || showStart) return;
-    const frame = requestAnimationFrame(() => runSafeFit(180));
-    const settleTimer = window.setTimeout(() => runSafeFit(200), 180);
+    const reduced = prefersReducedMotion();
+    const frame = requestAnimationFrame(() => runSafeFit(reduced ? 0 : 180));
+    const settleTimer = window.setTimeout(() => runSafeFit(reduced ? 0 : 200), 180);
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(settleTimer);
@@ -140,7 +142,7 @@ function WorkspaceShell({
     if (!hydrated || storeProjectId !== projectId || !hasResult || fittedProject === projectId)
       return;
     const timer = window.setTimeout(() => {
-      runSafeFit(180);
+      runSafeFit(prefersReducedMotion() ? 0 : 180);
       setFittedProject(projectId);
     }, 110);
     return () => window.clearTimeout(timer);
@@ -154,7 +156,7 @@ function WorkspaceShell({
     }
   }, [hydrated, storeProjectId, projectId, focusNodeId]);
 
-  useEffect(() => watchPageLifecycle(workspaceSave), []);
+  useEffect(() => watchPageLifecycle(workspaceSave, checkpointCurrentWorkspace), []);
 
   const refreshPlatform = useCanvasStore((s) => s.refreshPlatform);
   useEffect(() => {
@@ -305,6 +307,7 @@ function WorkspaceShell({
         <>
           <Topbar
             starting={showStart}
+            revealed={!showLaunchLoader}
             onFit={handleFit}
             onBackToWorkspace={onBackToWorkspace}
             user={user}
@@ -340,11 +343,17 @@ function WorkspaceShell({
               </div>
             </div>
           )}
-          <LeftRail starting={showStart} />
+          <LeftRail starting={showStart} revealed={!showLaunchLoader} />
           <CanvasViewport starting={showStart}>
-            {showStart && <CanvasStart onDismiss={onDismissStart} onFit={handleFit} />}
+            {showStart && (
+              <CanvasStart
+                onDismiss={onDismissStart}
+                onFit={handleFit}
+                revealed={!showLaunchLoader}
+              />
+            )}
           </CanvasViewport>
-          <BottomDock onFit={handleFit} starting={showStart} />
+          <BottomDock onFit={handleFit} starting={showStart} revealed={!showLaunchLoader} />
           <Suspense fallback={null}>
             {imageEdit && <PrecisionEditor session={imageEdit} />}
             {editing && <NodeEditDialog />}
@@ -353,6 +362,7 @@ function WorkspaceShell({
 
           <MixPanel />
           <ImageApproval onOpenAuth={onOpenAuth} />
+          <CreditShortfallHost onRecharge={openCreditPacks} />
           <ReviewDialog />
           {saveError && (
             <div role="alert" className="fixed top-14 left-4 z-50 bg-surface p-2 text-rose-400">

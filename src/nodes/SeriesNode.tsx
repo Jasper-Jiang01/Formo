@@ -4,6 +4,7 @@ import {
   SERIES_LAYOUT_PRIORITIES,
   SERIES_PALETTE_THEMES,
   syncSeriesFromUpstream,
+  seriesSource,
   syncSeriesItems,
   toggleSeriesItemLock,
   toggleSeriesItemPaletteLock,
@@ -11,6 +12,8 @@ import {
   type SeriesItem,
   type SeriesLayoutPriority,
 } from "@core/seriesEngine.ts";
+import { checkExportLockedFacts } from "@core/briefFacts.ts";
+import { collectUpstreamNodes } from "@/store/graphHelpers.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { exportArtworkAsPng, exportArtworkAsSvg } from "@core/exportImage.ts";
 import { trackEvent } from "@core/telemetry.ts";
@@ -115,28 +118,9 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   const updateNode = useCanvasStore((s) => s.updateNode);
   const showToast = useCanvasStore((s) => s.showToast);
 
-  // Strict WYSIWYG: only read directly connected upstream mix/edit/generate node
-  const upstreamArtwork = useMemo(() => {
-    const incoming = edges.filter((e) => e.to === node.id).map((e) => e.from);
-    for (const fromId of incoming.slice().reverse()) {
-      const src = nodes.find((n) => n.id === fromId && !n.disabled);
-      if (!src) continue;
-      if (src.artwork) return src.artwork;
-      const dirArt = src.directions?.[src.keepIdx ?? 0]?.artwork;
-      if (dirArt) return dirArt;
-    }
-    return undefined;
-  }, [edges, node.id, nodes]);
-
-  const items: SeriesItem[] = useMemo(() => {
-    if (node.seriesItems?.length) return node.seriesItems;
-    if (upstreamArtwork) {
-      return syncSeriesFromUpstream(undefined, upstreamArtwork, {
-        mode: upstreamArtwork.mode === "visual" ? "visual" : "poster",
-      });
-    }
-    return [];
-  }, [node.seriesItems, upstreamArtwork]);
+  const origin = seriesSource(node, nodes, edges);
+  const upstreamArtwork = origin?.artwork;
+  const items = node.seriesItems ?? [];
 
   const [exporting, setExporting] = useState(false);
   const [showStory, setShowStory] = useState(true);
@@ -170,7 +154,7 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   }, [lead?.artwork.bg, upstreamArtwork]);
 
   const commitItems = (next: SeriesItem[], toastMsg?: string) => {
-    updateNode(node.id, { seriesItems: next, status: "ready" }, toastMsg);
+    updateNode(node.id, { seriesItems: next, status: node.stale ? "stale" : "ready" }, toastMsg);
   };
 
   const handleSyncFromUpstream = () => {
@@ -181,8 +165,9 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
     const next = syncSeriesFromUpstream(items, upstreamArtwork, {
       mode: upstreamArtwork.mode === "visual" ? "visual" : "poster",
     });
-    commitItems(
-      next,
+    setLayoutPriority("title");
+    updateNode(
+      node.id, { seriesItems: next, stale: false, status: "ready" },
       lockedCount > 0
         ? `已同步上游改动至未锁定物料（保留 ${lockedCount} 项锁定）`
         : "已按上游最新稿同步全部联动物料",
@@ -229,9 +214,31 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
     commitItems(next, locked ? "已锁定横幅配色（切换整体配色时横幅保持原色）" : "已解锁横幅配色");
   };
 
+  const confirmDelivery = async (targets: SeriesItem[]) => {
+    if (!origin) return true;
+    const source = origin.src;
+    const inputs = collectUpstreamNodes(nodes, edges, source.id);
+    const missing = targets.flatMap((item) =>
+      checkExportLockedFacts({ ...source, artwork: item.artwork }, inputs).missing.map(
+        (fact) => item.label + " · " + fact.label + " 应保留「" + fact.expected + "」",
+      ),
+    );
+    if (missing.length) {
+      const { confirmAction } = await import("@/components/ui/ConfirmDialog.tsx");
+      const confirmed = await confirmAction({
+        title: "导出前核对延展文案", description: missing.join("\n"),
+        confirmLabel: "仍要导出", cancelLabel: "去修改",
+      });
+      if (!confirmed) return false;
+    }
+    const latest = useCanvasStore.getState().nodes.find((n) => n.id === node.id);
+    return !!latest && !latest.stale && latest.seriesItems === node.seriesItems;
+  };
+
   const handleBatchExport = async () => {
+    if (node.stale) return showToast("延展稿待更新，请先同步上游");
     const targets = visibleItems;
-    if (!targets.length || exporting) return;
+    if (!targets.length || exporting || !(await confirmDelivery(targets))) return;
     setExporting(true);
     trackEvent("export_click", {
       meta: { format: "png_batch", mode: "canvas_series", count: targets.length },
@@ -250,13 +257,15 @@ export const SeriesNode = memo(function SeriesNode({ data, selected }: AlteraNod
   };
 
   const handleExportOne = async (item: SeriesItem, format: "png" | "svg") => {
+    if (node.stale) return showToast("延展稿待更新，请先同步上游");
+    if (!(await confirmDelivery([item]))) return;
     trackEvent("export_click", { meta: { format, mode: "canvas_series", ratio: item.ratio } });
     const baseName = `${(item.artwork.title || "formo").replace(/[^\w\u4e00-\u9fa5-]+/g, "-")}-${item.label}`;
     try {
       if (format === "png") {
         await exportArtworkAsPng(item.artwork, baseName, 2);
       } else {
-        exportArtworkAsSvg(item.artwork, baseName);
+        await exportArtworkAsSvg(item.artwork, baseName);
       }
       showToast(`已导出「${item.label}（${item.ratio}）」`);
     } catch {

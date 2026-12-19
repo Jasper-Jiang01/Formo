@@ -8,6 +8,11 @@ import {
 } from "./types.ts";
 
 export const defaultDimensions: BorrowDimension[] = ["palette", "composition", "mood"];
+export function hasDefaultDimensions(item: { dimensions?: BorrowDimension[] }) {
+  return item.dimensions?.length === defaultDimensions.length &&
+    defaultDimensions.every((d) => item.dimensions?.includes(d));
+}
+
 export const defaultStyleBoardDimensions: BorrowDimension[] = [
   "palette",
   "texture",
@@ -49,7 +54,7 @@ export async function readImages(files: File[], analyze = analyzeImageSource) {
 }
 
 export function boardItems(board: CanvasNode): ImageInput[] {
-  return (board.images || []).map((image, i) => {
+  return (board.images || []).slice(0, MAX_MOODBOARD_IMAGES).map((image, i) => {
     const settings = board.imageSettings?.[i];
     return {
       ...settings,
@@ -59,31 +64,39 @@ export function boardItems(board: CanvasNode): ImageInput[] {
   });
 }
 export function boardPatch(items: ImageInput[]) {
+  const single = items.slice(0, MAX_MOODBOARD_IMAGES);
   return {
-    images: items.map((i) => i.image),
-    imageSettings: items.map(({ image, role, ...settings }) => settings),
+    images: single.map((i) => i.image),
+    imageSettings: single.map(({ image, role, ...settings }) => settings),
   };
 }
+export const MAX_MOODBOARD_IMAGES = 1;
+
+function normalizeBoardItem(item: ImageInput): ImageInput {
+  return {
+    ...item,
+    dimensions:
+      item.dimensions &&
+      !hasDefaultDimensions(item)
+        ? item.dimensions
+        : [...defaultStyleBoardDimensions],
+  };
+}
+
+export function replaceBoardImage(item: ImageInput) {
+  return boardPatch([normalizeBoardItem(item)]);
+}
+
 export function appendToBoard(board: CanvasNode, items: ImageInput[]) {
-  const current = boardItems(board);
+  const current = boardItems(board).slice(0, MAX_MOODBOARD_IMAGES);
   const existing = new Set(current.map((r) => r.image));
   const overflow: ImageInput[] = [];
   const start = current.length;
   for (const item of items) {
     if (existing.has(item.image)) continue;
     existing.add(item.image);
-    const normalized: ImageInput = {
-      ...item,
-      dimensions:
-        item.dimensions &&
-        !(
-          item.dimensions.length === defaultDimensions.length &&
-          defaultDimensions.every((d) => item.dimensions!.includes(d))
-        )
-          ? item.dimensions
-          : [...defaultStyleBoardDimensions],
-    };
-    if (current.length >= 4) overflow.push(normalized);
+    const normalized = normalizeBoardItem(item);
+    if (current.length >= MAX_MOODBOARD_IMAGES) overflow.push(normalized);
     else current.push(normalized);
   }
   return { patch: boardPatch(current), added: current.length - start, overflow };

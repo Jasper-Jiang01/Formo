@@ -4,14 +4,14 @@ import { collectAsset, createLocalAssetRepository } from "@core/assetRepository.
 import { rasterizeArtworkToDataUrl } from "@core/exportImage.ts";
 import { fetchExternalWebAsset } from "@core/webAssetImport.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { quote } from "@core/platform.ts";
+import { configForTask, quote } from "@core/platform.ts";
 import type { AiConfig } from "@core/aiConfig.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
-import { connection, NODE_META } from "@core/graph.ts";
+import { connection } from "@core/graph.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
 import type { CanvasNode, Kind } from "@core/types.ts";
 import { collectUpstreamNodes, freeSlot } from "./graphHelpers.ts";
-import { asReference, boardPatch, appendToBoard, defaultDimensions, readImages } from "@core/references.ts";
+import { asReference, boardPatch, appendToBoard, defaultDimensions, hasDefaultDimensions, readImages } from "@core/references.ts";
 import { generatePaletteBranches, shufflePalettePreservingLocks } from "@core/paletteTools.ts";
 import {
   COLLAPSED_BOARD_HEIGHT,
@@ -72,6 +72,175 @@ export function createReferenceActions(context: ActionContext): Actions {
     () => get().collections,
     (collections) => set({ collections }),
   );
+  const decomposeOne = async (id: number, cfg: AiConfig, spawnNodes: boolean) => {
+    const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
+    if (!asset?.image) return notify("请先上传一张参考图");
+
+    const signal = begin(id);
+    let colors = asset.analyzedColors;
+    let lockColor = asset.analyzedLock;
+    let paletteName = asset.analyzedPaletteName;
+    let ratio = asset.analyzedRatio;
+    let layouts = asset.analyzedLayouts;
+    let moodTags = asset.analyzedMoodTags;
+
+    if (!colors?.length) {
+      try {
+        const analyzed = await analyzeImageSource(asset.image, asset.name || "参考图.png");
+        colors = analyzed.colors;
+        lockColor = analyzed.lockColor;
+        paletteName = analyzed.paletteName;
+        ratio = analyzed.ratio;
+        layouts = analyzed.layouts;
+        moodTags = analyzed.moodTags;
+      } catch {
+        if (!signal.aborted) {
+          jobs.delete(id);
+          notify("图片分析失败，请重新上传参考图");
+        }
+        return;
+      }
+    }
+    if (signal.aborted) return;
+
+    const baseDecomp = buildLocalDecomposition({
+      name: asset.name,
+      analyzedColors: colors,
+      analyzedLock: lockColor,
+      analyzedPaletteName: paletteName,
+      analyzedRatio: ratio,
+      analyzedLayouts: layouts,
+      analyzedMoodTags: moodTags,
+      decomposition: asset.decomposition,
+    });
+
+    let usedVlm = false;
+    let vlmError: string | undefined;
+    let vlmFields: VlmDeconstructFields | undefined;
+    if (cfg.enabled) {
+      set((s) => ({
+        nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "running" } : n)),
+      }));
+      notify(`正在调用 ${cfg.model} 识别 6 维 Design DNA…`);
+      let client;
+      try {
+        client = loadedModelClient ?? await loadModelClient();
+      } catch (error) {
+        if (signal.aborted) return;
+        jobs.delete(id);
+        set((s) => ({
+          nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "idle" } : n)),
+        }));
+        notify((error as Error).message);
+        return;
+      }
+      if (signal.aborted) return;
+      const vlmOutcome = await client.analyzeImageWithVlm(asset.image, cfg, signal);
+      if (signal.aborted) return;
+      if (cfg.platform && vlmOutcome.actualModel) cfg.model = vlmOutcome.actualModel;
+      if (vlmOutcome.data) {
+        vlmFields = vlmOutcome.data;
+        if (vlmOutcome.data.paletteName) paletteName = vlmOutcome.data.paletteName;
+        if (vlmOutcome.data.layouts?.length) layouts = vlmOutcome.data.layouts;
+        if (vlmOutcome.data.moodTags?.length) moodTags = vlmOutcome.data.moodTags;
+        usedVlm = true;
+      } else if (vlmOutcome.error) {
+        vlmError = vlmOutcome.error;
+      }
+    }
+
+    const finalDecomp = vlmFields ? mergeVlmDecomposition(baseDecomp, vlmFields) : baseDecomp;
+
+    const { nodes, edges } = get();
+    jobs.delete(id);
+    if (!nodes.some((n) => n.id === id && n.image === asset.image)) return;
+
+    let nextNodes = nodes.map((n) =>
+      n.id === id
+        ? {
+            ...n,
+            status: usedVlm ? ("ready" as const) : ("idle" as const),
+            analyzedColors: colors,
+            analyzedLock: lockColor,
+            analyzedPaletteName: paletteName,
+            analyzedRatio: ratio,
+            analyzedLayouts: layouts,
+            analyzedMoodTags: moodTags,
+            decomposition: finalDecomp,
+          }
+        : n,
+    );
+    let nextEdges = [...edges];
+    let nextSelectedIds: number[] = [id];
+
+    if (spawnNodes) {
+      const existingOf = (k: Kind) =>
+        edges
+          .filter((e) => e.from === asset.id)
+          .map((e) => nodes.find((n) => n.id === e.to))
+          .find((t) => t?.kind === k);
+
+      const bottomY = Math.max(...nodes.map((n) => n.y + (n.kind === "generate" ? 460 : 280))) + 44;
+      let nextId = Math.max(0, ...nextNodes.map((n) => n.id)) + 1;
+
+      const upsert = (k: Kind, x: number, patch: Partial<CanvasNode>): number => {
+        const found = existingOf(k);
+        // Existing boards and palettes may have been edited or paused independently.
+        if (found) {
+          return found.id;
+        }
+        const nid = nextId++;
+        nextNodes.push({
+          id: nid,
+          kind: k,
+          x,
+          y: bottomY,
+          width: k === "style" ? 260 : 248,
+          ...patch,
+        });
+        nextEdges.push({ from: asset.id, to: nid });
+        return nid;
+      };
+
+      const id1 = upsert("palette", asset.x + 20, { name: paletteName, colors, lockColor });
+      const id2 = upsert("style", asset.x + 296, {
+        name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 情绪板`,
+        images: [asset.image],
+        tags: moodTags,
+        strength: "适中融合",
+      });
+
+      // Also wire decomposed palette/style to any generate node connected to this asset
+      const linkedGenIds = new Set(nextEdges.filter((e) => e.from === asset.id).map((e) => e.to));
+      for (const gid of linkedGenIds) {
+        const gnode = nextNodes.find((n) => n.id === gid);
+        if (gnode?.kind !== "generate") continue;
+        for (const from of [id1, id2]) {
+          const check = connection(nextNodes, nextEdges, from, gid);
+          if (!check.error && !check.replace) nextEdges.push({ from, to: gid });
+        }
+      }
+      nextSelectedIds = [id1, id2];
+    }
+
+    set({
+      ...pushHistory(),
+      nodes: nextNodes,
+      edges: nextEdges,
+      selectedIds: nextSelectedIds,
+    });
+    notify(
+      usedVlm
+        ? `视觉模型（${cfg.model}）已完成 5 维度设计解构`
+        : vlmError
+          ? `视觉模型调用失败（${vlmError}），已降级为本地 5 维度解构`
+          : spawnNodes
+            ? "已基于本地算法拆解：配色资产块 + 容器情绪板"
+            : "已完成本机设计解构，未消耗积分",
+    );
+    scheduleDownstreamExplore([id]);
+  };
+
   return {
     assets,
     saveCollection: (id) => {
@@ -268,7 +437,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         ...pushHistory(),
         nodes: [
           ...nodes.map((n) =>
-            idSet.has(n.id) && n.kind === "asset" ? { ...n, groupId: newId, role: "只作参考" } : n,
+            idSet.has(n.id) && n.kind === "asset" ? { ...n, groupId: newId } : n,
           ),
           styleNode,
         ],
@@ -407,7 +576,7 @@ export function createReferenceActions(context: ActionContext): Actions {
             if (n.id === nodeId) {
               const cur = n.dimensions ?? ["palette", "composition", "mood"];
               const next = cur.includes(dim) ? cur.filter((d) => d !== dim) : [...cur, dim];
-              return { ...n, dimensions: next };
+              return { ...n, dimensions: next, referenceOnly: n.role === "只作参考" };
             }
             return n;
           }),
@@ -473,11 +642,12 @@ export function createReferenceActions(context: ActionContext): Actions {
           target.analyzedPaletteName || `${(target.name || "参考图").replace(/\.[^.]+$/, "")}色板`,
         colors: [...colors],
         lockColor,
+        ...(target.kind === "style" && { sourceRef: { nodeId: assetId, kind: target.kind } }),
       };
       set((s) => ({
         ...pushHistory(),
         nodes: [...s.nodes, paletteNode],
-        edges: [...s.edges, { from: assetId, to: palId }],
+        edges: target.kind === "style" ? s.edges : [...s.edges, { from: assetId, to: palId }],
         selectedIds: [palId],
       }));
       notify("已提取独立配色节点，可继续连接到探索");
@@ -828,7 +998,9 @@ export function createReferenceActions(context: ActionContext): Actions {
         ...image,
         id: first + i,
         kind: "asset",
-        role: "只作参考",
+        role: image.role ?? (board || (image.dimensions?.length && !hasDefaultDimensions(image))
+          ? "只作参考" : "作为主图"),
+        referenceOnly: image.role === "只作参考" || Boolean(board),
         width: batchMetrics[i]!.width,
         x: placedPositions[i]!.x,
         y: placedPositions[i]!.y,
@@ -863,6 +1035,7 @@ export function createReferenceActions(context: ActionContext): Actions {
                   ...n,
                   width: nextWidth,
                   name: analyzed.name,
+                  role: n.role === "Logo" || n.role === "已有原稿" || n.referenceOnly ? n.role : "作为主图",
                   image: analyzed.dataUrl,
                   analyzedColors: analyzed.colors,
                   analyzedLock: analyzed.lockColor,
@@ -902,55 +1075,21 @@ export function createReferenceActions(context: ActionContext): Actions {
           nodes: updatedNodes,
         };
       });
-      notify(
-        nextDisabled
-          ? `已暂停「${NODE_META[target.kind].label}」基因卡，已更新输入`
-          : `已勾选「${NODE_META[target.kind].label}」参与探索，已更新输入`,
-      );
       scheduleDownstreamExplore([id]);
     },
-    decomposeAsset: async (id, options) => {
+    decomposeAsset: async (ids, options) => {
+      if (options?.auto) return;
       const spawnNodes = options?.spawnNodes !== false;
-      const auto = Boolean(options?.auto);
-      const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
-      if (!asset?.image) return notify("请先上传一张参考图");
-
-      const signal = begin(id);
-      let colors = asset.analyzedColors;
-      let lockColor = asset.analyzedLock;
-      let paletteName = asset.analyzedPaletteName;
-      let ratio = asset.analyzedRatio;
-      let layouts = asset.analyzedLayouts;
-      let moodTags = asset.analyzedMoodTags;
-
-      if (!colors?.length) {
-        try {
-          const analyzed = await analyzeImageSource(asset.image, asset.name || "参考图.png");
-          colors = analyzed.colors;
-          lockColor = analyzed.lockColor;
-          paletteName = analyzed.paletteName;
-          ratio = analyzed.ratio;
-          layouts = analyzed.layouts;
-          moodTags = analyzed.moodTags;
-        } catch {
-          if (!signal.aborted) notify("图片分析失败，请重新上传参考图");
-          return;
-        }
-      }
-      if (signal.aborted) return;
-
-      const baseDecomp = buildLocalDecomposition({
-        name: asset.name,
-        analyzedColors: colors,
-        analyzedLock: lockColor,
-        analyzedPaletteName: paletteName,
-        analyzedRatio: ratio,
-        analyzedLayouts: layouts,
-        analyzedMoodTags: moodTags,
-        decomposition: asset.decomposition,
+      const project = get().projectId;
+      const targets = [...new Set(Array.isArray(ids) ? ids : [ids])].flatMap((id) => {
+        const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
+        return asset?.image ? [{ id, image: asset.image }] : [];
       });
-
-      const base = get().aiConfig;
+      if (!targets.length) return notify("请先上传一张参考图");
+      if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
+        await get().refreshPlatform();
+      if (get().projectId !== project) return;
+      const base = configForTask(get().aiConfig, "vision");
       const cfg: AiConfig = base.platform
         ? {
             ...base,
@@ -959,161 +1098,28 @@ export function createReferenceActions(context: ActionContext): Actions {
             model: base.platform.routes.vision?.model ?? "",
           }
         : base;
-      let usedVlm = false;
-      let vlmError: string | undefined;
-      let vlmFields: VlmDeconstructFields | undefined;
-      if (cfg.enabled && asset.image) {
-        let label = cfg.model;
-        let estimate;
+      if (cfg.enabled && typeof document !== "undefined") {
+        const signal = begin(targets[0]!.id);
         try {
-          if (cfg.platform) {
-            const q = quote(cfg.platform, "vision");
-            label = q.label;
-            estimate = q.cost;
-          }
-        } catch (e) {
-          jobs.delete(id);
-          if (!auto) notify((e as Error).message);
-          return;
-        }
-        if (
-          !auto &&
-          typeof document !== "undefined" &&
-          !(await approve(
-            [{ image: asset.image, scope: "设计解构参考图", required: true }],
-            signal,
-            label,
-            estimate,
-          ))
-        ) {
-          if (!signal.aborted) jobs.delete(id);
-          return;
-        }
-        if (signal.aborted) return;
-        set((s) => ({
-          nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "running" } : n)),
-        }));
-        if (!auto) notify(`正在调用 ${cfg.model} 识别 6 维 Design DNA…`);
-        let client;
-        try {
-          client = loadedModelClient ?? await loadModelClient();
+          const price = cfg.platform ? quote(cfg.platform, "vision", targets.length) : undefined;
+          const approved = await approve(
+            targets.map(({ image }) => ({ image, scope: "设计解构参考图", required: true })),
+            signal, price?.label ?? cfg.model, price?.cost,
+            { title: "画面分析", description: `发送 ${targets.length} 张缩略图，分析画面风格`, confirmLabel: "确认分析" },
+          );
+          if (!approved || signal.aborted) return;
         } catch (error) {
-          if (signal.aborted) return;
-          jobs.delete(id);
-          set((s) => ({
-            nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "idle" } : n)),
-          }));
-          if (!auto) notify((error as Error).message);
+          if (!signal.aborted) notify((error as Error).message);
           return;
+        } finally {
+          if (!signal.aborted) jobs.delete(targets[0]!.id);
         }
-        if (signal.aborted) return;
-        const vlmOutcome = await client.analyzeImageWithVlm(asset.image, cfg, signal);
-        if (signal.aborted) return;
-        if (cfg.platform && vlmOutcome.actualModel) cfg.model = vlmOutcome.actualModel;
-        if (vlmOutcome.data) {
-          vlmFields = vlmOutcome.data;
-          if (vlmOutcome.data.paletteName) paletteName = vlmOutcome.data.paletteName;
-          if (vlmOutcome.data.layouts?.length) layouts = vlmOutcome.data.layouts;
-          if (vlmOutcome.data.moodTags?.length) moodTags = vlmOutcome.data.moodTags;
-          usedVlm = true;
-        } else if (vlmOutcome.error) {
-          vlmError = vlmOutcome.error;
-        }
-      } else if (auto) {
-        jobs.delete(id);
-        return;
       }
-
-      const finalDecomp = vlmFields ? mergeVlmDecomposition(baseDecomp, vlmFields) : baseDecomp;
-
-      const { nodes, edges } = get();
-      jobs.delete(id);
-      if (!nodes.some((n) => n.id === id && n.image === asset.image)) return;
-
-      let nextNodes = nodes.map((n) =>
-        n.id === id
-          ? {
-              ...n,
-              status: usedVlm ? ("ready" as const) : ("idle" as const),
-              analyzedColors: colors,
-              analyzedLock: lockColor,
-              analyzedPaletteName: paletteName,
-              analyzedRatio: ratio,
-              analyzedLayouts: layouts,
-              analyzedMoodTags: moodTags,
-              decomposition: finalDecomp,
-            }
-          : n,
-      );
-      let nextEdges = [...edges];
-      let nextSelectedIds: number[] = [id];
-
-      if (spawnNodes) {
-        const existingOf = (k: Kind) =>
-          edges
-            .filter((e) => e.from === asset.id)
-            .map((e) => nodes.find((n) => n.id === e.to))
-            .find((t) => t?.kind === k);
-
-        const bottomY = Math.max(...nodes.map((n) => n.y + (n.kind === "generate" ? 460 : 280))) + 44;
-        let nextId = Math.max(0, ...nextNodes.map((n) => n.id)) + 1;
-
-        const upsert = (k: Kind, x: number, patch: Partial<CanvasNode>): number => {
-          const found = existingOf(k);
-          // Existing boards and palettes may have been edited or paused independently.
-          if (found) {
-            return found.id;
-          }
-          const nid = nextId++;
-          nextNodes.push({
-            id: nid,
-            kind: k,
-            x,
-            y: bottomY,
-            width: k === "style" ? 260 : 248,
-            ...patch,
-          });
-          nextEdges.push({ from: asset.id, to: nid });
-          return nid;
-        };
-
-        const id1 = upsert("palette", asset.x + 20, { name: paletteName, colors, lockColor });
-        const id2 = upsert("style", asset.x + 296, {
-          name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 情绪板`,
-          images: [asset.image],
-          tags: moodTags,
-          strength: "适中融合",
-        });
-
-        // Also wire decomposed palette/style to any generate node connected to this asset
-        const linkedGenIds = new Set(nextEdges.filter((e) => e.from === asset.id).map((e) => e.to));
-        for (const gid of linkedGenIds) {
-          const gnode = nextNodes.find((n) => n.id === gid);
-          if (gnode?.kind !== "generate") continue;
-          for (const from of [id1, id2]) {
-            const check = connection(nextNodes, nextEdges, from, gid);
-            if (!check.error && !check.replace) nextEdges.push({ from, to: gid });
-          }
-        }
-        nextSelectedIds = [id1, id2];
+      for (const { id, image } of targets) {
+        if (get().projectId !== project || !get().nodes.some((n) => n.id === id && n.image === image))
+          return;
+        await decomposeOne(id, { ...cfg }, spawnNodes);
       }
-
-      set({
-        ...pushHistory(),
-        nodes: nextNodes,
-        edges: nextEdges,
-        selectedIds: nextSelectedIds,
-      });
-      notify(
-        usedVlm
-          ? `视觉模型（${cfg.model}）已完成 5 维度设计解构`
-          : vlmError
-            ? `视觉模型调用失败（${vlmError}），已降级为本地 5 维度解构`
-            : spawnNodes
-              ? "已基于本地算法拆解：配色资产块 + 容器情绪板"
-              : "已完成本地 5 维度设计解构（连接视觉模型可识别更细腻的排版与光影）",
-      );
-      scheduleDownstreamExplore([id]);
     },
 
     cutoutAssetSubject: async (id, options) => {

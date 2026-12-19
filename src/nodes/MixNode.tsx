@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ChevronDown,
   Download,
   LayoutGrid,
   Loader2,
@@ -9,6 +10,7 @@ import {
   Pencil,
   RefreshCw,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   Square,
 } from "lucide-react";
@@ -30,8 +32,13 @@ import {
 } from "@core/geneBindings.ts";
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
+import { BreedWeightsControl } from "@/nodes/BreedWeightsControl.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
+import {
+  collectBreedParents,
+  hasActiveBreedWeights,
+} from "@core/breedEngine.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps) {
@@ -46,6 +53,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
   const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
   const [noteDraft, setNoteDraft] = useState(node.note ?? "");
   const [showManifest, setShowManifest] = useState(false);
+  const [showBreedWeights, setShowBreedWeights] = useState(false);
   const composingRef = useRef(false);
 
   useEffect(() => {
@@ -82,6 +90,10 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
     const ids = new Set(candidates.map((c) => c.nodeId));
     return nodes.filter((n) => ids.has(n.id) && !n.disabled);
   }, [candidates, nodes]);
+  const mixBreedPair = useMemo(
+    () => collectBreedParents(connectedUpstreamNodes, node.breedConfig),
+    [connectedUpstreamNodes, node.breedConfig],
+  );
   const primaryProductNode = useMemo(
     () =>
       connectedUpstreamNodes.find(
@@ -321,6 +333,53 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   )}
                   <div className="space-y-2 [&>div]:rounded-xl [&>div]:border [&>div]:border-line [&>div]:bg-well [&>div]:p-3 [&>div]:text-sm [&_select]:p-2 [&_select]:text-sm [&_button]:p-2 [&_button]:text-xs">
                     {sourceControls()}
+
+                  {mixBreedPair.ready && mixBreedPair.parentA && mixBreedPair.parentB && (
+                    <div className="rounded-lg border border-line bg-well/70 px-2 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowBreedWeights((v) => !v)}
+                        className="flex w-full items-center justify-between text-[11px] text-ink-2 transition hover:text-ink"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <SlidersHorizontal className="h-3 w-3 text-muted" />
+                          <span>
+                            基因权重微调
+                            {hasActiveBreedWeights(node.breedConfig?.weights) ? "（已调整）" : ""}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`h-3 w-3 text-muted transition-transform ${
+                            showBreedWeights ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {showBreedWeights && (
+                        <div className="mt-2 border-t border-line pt-2">
+                          <BreedWeightsControl
+                            parentA={mixBreedPair.parentA}
+                            parentB={mixBreedPair.parentB}
+                            weights={node.breedConfig?.weights}
+                            onChange={(weights) =>
+                              updateNode(
+                                node.id,
+                                {
+                                  breedConfig: {
+                                    ...node.breedConfig,
+                                    parentAId: mixBreedPair.parentA?.nodeId,
+                                    parentBId: mixBreedPair.parentB?.nodeId,
+                                    weights,
+                                  },
+                                },
+                                "已更新混搭基因权重",
+                              )
+                            }
+                            compact
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                   </div>
                   <p className="text-xs leading-5 text-muted">
                     预览展示当前底图。返回画布后可继续编辑指令并运行混搭。
@@ -498,6 +557,53 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   )}
 
                   {sourceControls()}
+
+                  {mixBreedPair.ready && mixBreedPair.parentA && mixBreedPair.parentB && (
+                    <div className="rounded-lg border border-line bg-well/70 px-2 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowBreedWeights((v) => !v)}
+                        className="flex w-full items-center justify-between text-[11px] text-ink-2 transition hover:text-ink"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <SlidersHorizontal className="h-3 w-3 text-muted" />
+                          <span>
+                            基因权重微调
+                            {hasActiveBreedWeights(node.breedConfig?.weights) ? "（已调整）" : ""}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`h-3 w-3 text-muted transition-transform ${
+                            showBreedWeights ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {showBreedWeights && (
+                        <div className="mt-2 border-t border-line pt-2">
+                          <BreedWeightsControl
+                            parentA={mixBreedPair.parentA}
+                            parentB={mixBreedPair.parentB}
+                            weights={node.breedConfig?.weights}
+                            onChange={(weights) =>
+                              updateNode(
+                                node.id,
+                                {
+                                  breedConfig: {
+                                    ...node.breedConfig,
+                                    parentAId: mixBreedPair.parentA?.nodeId,
+                                    parentBId: mixBreedPair.parentB?.nodeId,
+                                    weights,
+                                  },
+                                },
+                                "已更新混搭基因权重",
+                              )
+                            }
+                            compact
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {geneState.conflicts.map((conflict) => (
                     <div

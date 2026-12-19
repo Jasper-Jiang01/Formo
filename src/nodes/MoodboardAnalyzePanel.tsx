@@ -14,7 +14,6 @@ import { buildLocalDecomposition, mergeVlmDecomposition } from "@core/designDeco
 import { analyzeImageSource, extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import { boardItems, boardPatch, changeDimension } from "@core/references.ts";
 import { BORROW_DIMENSION_META, type BorrowDimension, type CanvasNode } from "@core/types.ts";
-import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 interface MoodboardAnalyzePanelProps {
@@ -150,27 +149,20 @@ export function MoodboardAnalyzePanel({
       });
       let nextTags = analyzed.moodTags;
 
-      const aiCfg = useCanvasStore.getState().aiConfig;
-      const canUseCloudVlm =
-        aiCfg.enabled &&
-        Boolean(aiCfg.platform ? aiCfg.platform.routes.vision : aiCfg.apiKey);
-      if (canUseCloudVlm) {
-        const ok = await confirmAction({
-          title: "调用云端视觉模型分析情绪板？",
-          description: "将发送当前参考图用于视觉维度识别（配色、构图、质感与氛围），按视觉读图计费。",
-          confirmLabel: "确认分析",
-        });
+      const state = useCanvasStore.getState();
+      if (!state.service) await state.refreshPlatform();
+      if (useCanvasStore.getState().projectId !== startProjectId) return;
+      if (useCanvasStore.getState().aiConfig.platform) {
+        const aiCfg = await state.requestAi("vision", "情绪板分析", ctrl.signal, activeImage);
+        if (!aiCfg) return;
+        const client = await import("@core/aiClient.ts");
+        const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
         if (useCanvasStore.getState().projectId !== startProjectId) return;
-        if (ok) {
-          const client = await import("@core/aiClient.ts");
-          const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
-          if (useCanvasStore.getState().projectId !== startProjectId) return;
-          if (outcome.data) {
-            finalDecomp = mergeVlmDecomposition(finalDecomp, outcome.data);
-            if (outcome.data.moodTags?.length) nextTags = outcome.data.moodTags;
-          } else if (outcome.error) {
-            showToast(`视觉分析回退至本机解构：${outcome.error}`);
-          }
+        if (outcome.data) {
+          finalDecomp = mergeVlmDecomposition(finalDecomp, outcome.data);
+          if (outcome.data.moodTags?.length) nextTags = outcome.data.moodTags;
+        } else if (outcome.error) {
+          showToast(`视觉分析回退至本机解构：${outcome.error}`);
         }
       }
 
@@ -212,7 +204,7 @@ export function MoodboardAnalyzePanel({
     <div
       ref={panelRef}
       onPointerDown={(e) => e.stopPropagation()}
-      className={`altera-toolbar-enter nodrag nopan absolute top-0 ${
+      className={`altera-toolbar-enter nodrag nopan nowheel absolute top-0 ${
         openLeft ? "right-[calc(100%+20px)]" : "left-[calc(100%+20px)]"
       } z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]`}
     >

@@ -113,35 +113,11 @@ export async function generatePaletteWithAi(
   signal?: AbortSignal,
 ): Promise<AiCallOutcome<AiPaletteResult>> {
   if (!cfg.enabled) return { data: null, error: "AI 未启用" };
-  if (cfg.platform)
-    return { data: null, error: "当前托管模式暂未开通色板直连，已用本地色相算法生成" };
-  if (!cfg.baseUrl || !cfg.model) return { data: null, error: "未配置模型地址或模型名" };
   const targetCount = Math.max(3, Math.min(8, input.colors.length || 5));
   const lockedList = [...new Set(input.lockedColors.map((c) => c.toUpperCase()))];
   const primary = (input.lockColor || lockedList[0] || input.colors[2] || "#6247EF").toUpperCase();
   try {
-    const data = await postProxy(
-      cfg,
-      "/chat/completions",
-      {
-        model: cfg.model,
-        temperature: 0.7,
-        max_tokens: 260,
-        messages: [
-          {
-            role: "system",
-            content:
-              '你是资深色彩设计师。严格按照用户的配色要求输出合法 JSON，不要输出其他任何解释：{"name":"4字中文色系名","colors":["#HEX1","#HEX2","#HEX3","#HEX4","#HEX5"],"lockColor":"#HEX"}。如果用户要求「保留某色、其他更换」，则保留色必须原样留在 colors 中，其余色块必须换成明显不同的色相（严禁全部输出同色系渐变）。',
-          },
-          {
-            role: "user",
-            content: `当前色板（共 ${targetCount} 色）：${input.colors.join(", ")}\n当前主色：${primary}\n已锁定色（必须原样保留）：${lockedList.length ? lockedList.join(", ") : "无"}\n用户需求：${input.prompt || "请拉开色彩层次，生成一套更和谐且有对比度的新配色"}\n请输出 ${targetCount} 个 6 位大写 HEX 色值。`,
-          },
-        ],
-      },
-      25000,
-      signal,
-    );
+    const data = await sendBrief(cfg, { ...input, operation: "palette" }, signal);
     const raw =
       (
         data.choices as { message?: { content?: string } }[] | undefined
@@ -176,7 +152,7 @@ export async function generatePaletteWithAi(
         : "AI 定制色板";
     return {
       data: { name: outName, colors: merged, lockColor: outLock },
-      actualModel: cfg.model,
+      actualModel: (data.actualModel as string) || cfg.model,
     };
   } catch (err) {
     return {

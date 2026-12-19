@@ -44,10 +44,19 @@ export const DEFAULT_ADJUSTMENTS: ImageAdjustments = {
 
 export type CropRatioOption = "free" | "original" | "1:1" | "4:3" | "3:4" | "16:9";
 
+export interface NormalizedCropRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  w: number; // 0..1
+  h: number; // 0..1
+}
+
 export interface ImageCropState {
   ratio: CropRatioOption;
   rotation: number; // 0 | 90 | 180 | 270
   flipX: boolean;
+  /** Optional interactive normalized crop rectangle (0..1 relative to rotated stage) */
+  rect?: NormalizedCropRect;
 }
 
 export const DEFAULT_CROP_STATE: ImageCropState = {
@@ -121,6 +130,44 @@ export function computeCenteredCropRect(
   }
   const sh = Math.round(naturalW / targetRatio);
   return { sx: 0, sy: Math.round((naturalH - sh) / 2), sw: naturalW, sh };
+}
+
+export function computeInitialNormalizedCropRect(
+  stageW: number,
+  stageH: number,
+  ratio: CropRatioOption,
+): NormalizedCropRect {
+  const w = Math.max(1, stageW);
+  const h = Math.max(1, stageH);
+  if (ratio === "free") {
+    return { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
+  }
+  const px = computeCenteredCropRect(w, h, ratio);
+  return {
+    x: px.sx / w,
+    y: px.sy / h,
+    w: px.sw / w,
+    h: px.sh / h,
+  };
+}
+
+export function resolveCropPixelRect(
+  stageW: number,
+  stageH: number,
+  crop: ImageCropState,
+): { sx: number; sy: number; sw: number; sh: number } {
+  if (!crop.rect) {
+    return computeCenteredCropRect(stageW, stageH, crop.ratio);
+  }
+  const rx = clamp(crop.rect.x, 0, 0.96);
+  const ry = clamp(crop.rect.y, 0, 0.96);
+  const rw = clamp(crop.rect.w, 0.04, 1 - rx);
+  const rh = clamp(crop.rect.h, 0.04, 1 - ry);
+  const sx = Math.round(rx * stageW);
+  const sy = Math.round(ry * stageH);
+  const sw = Math.max(16, Math.min(stageW - sx, Math.round(rw * stageW)));
+  const sh = Math.max(16, Math.min(stageH - sy, Math.round(rh * stageH)));
+  return { sx, sy, sw, sh };
 }
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
@@ -442,8 +489,8 @@ export async function renderCroppedImage(
   if (crop.flipX) ctx1.scale(-1, 1);
   ctx1.drawImage(img, -nw / 2, -nh / 2, nw, nh);
 
-  // Step 2: crop to target aspect ratio
-  const rect = computeCenteredCropRect(step1.width, step1.height, crop.ratio);
+  // Step 2: crop to interactive rect or centered target aspect ratio
+  const rect = resolveCropPixelRect(step1.width, step1.height, crop);
   const maxDim = 1200;
   const scale = Math.min(1, maxDim / Math.max(rect.sw, rect.sh));
   const outW = Math.max(1, Math.round(rect.sw * scale));

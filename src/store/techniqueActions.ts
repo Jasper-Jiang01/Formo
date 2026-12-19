@@ -1,6 +1,7 @@
+import { MUTATION_WIDTH } from "@core/mutation.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { decodeConfiguration, parseRecipeJson } from "@core/recipe.ts";
+import { decodeConfiguration, parseRecipeJson, validGraph } from "@core/recipe.ts";
 import { boardPatch, referencePlan } from "@core/references.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, TechniqueItem } from "@core/types.ts";
 import { chooseNode, collectUpstreamNodes, inferExploreMode } from "./graphHelpers.ts";
@@ -137,6 +138,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
         palette: "配色",
         texture: "材质",
         concept: "创意概念",
+        breed: "双源繁衍",
       };
       const dimLabel = dimLabelMap[gen.exploreDimension || "smart"] || "智能发散";
       const count = gen.directionCount || gen.directions?.length || 3;
@@ -219,7 +221,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
             kind: rn.kind,
             x: maxRight + 100 + rn.x,
             y: rn.y,
-            width: rn.kind === "generate" ? EXPLORATION_CARD_WIDTH : 260,
+            width: rn.kind === "generate" ? EXPLORATION_CARD_WIDTH : rn.kind === "material" ? 380 : rn.kind === "mutation" ? MUTATION_WIDTH : 260,
             ...(rn.kind === "brief" && {
               title: `${recipe.name} · 新需求`,
               text: "请补齐本次项目的文案与必留信息，再触发探索。",
@@ -259,10 +261,16 @@ export function createTechniqueActions(context: ActionContext): Actions {
           .map((re) => {
             const from = idMap.get(re.from);
             const to = idMap.get(re.to);
-            return from && to ? { from, to } : null;
+            return from !== undefined && to !== undefined
+              ? { from, to, ...(re.dimension && { dimension: re.dimension }) } : null;
           })
           .filter((e): e is CanvasEdge => Boolean(e));
 
+        if (importedEdges.length !== recipe.edges.length ||
+            !validGraph([...nodes, ...importedNodes], [...edges, ...importedEdges], true)) {
+          notify("配方连线无效，已取消导入，原画布已保留");
+          return;
+        }
         const target = importedNodes.find((n) => n.kind === "generate") ?? importedNodes[0];
         set({
           ...pushHistory(),

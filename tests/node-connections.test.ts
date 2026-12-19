@@ -115,17 +115,20 @@ test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibl
     }
   }
 
-  // Verify compatibleDownstream excludes legacy kinds (layout, export) and matches inputs
-  assert.deepEqual(compatibleDownstream("asset").sort(), ["dna", "edit", "generate", "mix", "palette", "style"]);
-  assert.deepEqual(compatibleDownstream("model3d").sort(), ["edit", "generate", "mix"]);
+  // Verify compatibleDownstream excludes legacy kinds (layout, mix, export) and matches inputs
+  assert.deepEqual(compatibleDownstream("asset").sort(), ["dna", "edit", "generate", "material", "mockup", "mutation", "palette", "style"]);
+  assert.deepEqual(compatibleDownstream("model3d").sort(), ["edit", "generate", "material", "mutation"]);
+  assert.deepEqual(compatibleDownstream("material").sort(), ["edit", "generate", "mutation"]);
   assert.deepEqual(compatibleDownstream("brief").sort(), ["generate", "style"]);
-  assert.deepEqual(compatibleDownstream("palette").sort(), ["generate", "mix"]);
-  assert.deepEqual(compatibleDownstream("dna").sort(), ["generate", "mix", "palette"]);
-  assert.deepEqual(compatibleDownstream("style").sort(), ["dna", "generate", "mix"]);
-  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "generate", "mix", "series"]);
-  assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "series"]);
-  assert.deepEqual(compatibleDownstream("edit").sort(), ["dna", "generate", "mix", "palette", "series", "style"]);
-  assert.deepEqual(compatibleDownstream("series"), []);
+  assert.deepEqual(compatibleDownstream("palette").sort(), ["generate"]);
+  assert.deepEqual(compatibleDownstream("dna").sort(), ["generate", "palette"]);
+  assert.deepEqual(compatibleDownstream("style").sort(), ["dna", "generate"]);
+  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "generate", "material", "mockup", "mutation", "series"]);
+  assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "material", "mockup", "mutation", "series"]);
+  assert.deepEqual(compatibleDownstream("edit").sort(), ["dna", "generate", "material", "mockup", "mutation", "palette", "series", "style"]);
+  assert.deepEqual(compatibleDownstream("series"), ["mockup"]);
+  assert.deepEqual(compatibleDownstream("mutation").sort(), ["edit", "generate", "mockup", "mutation"]);
+  assert.deepEqual(compatibleDownstream("mockup"), []);
   assert.deepEqual(compatibleDownstream("export"), []);
 });
 
@@ -141,18 +144,13 @@ test("multiplicity limits and replacement rules across heterogeneous inputs", ()
     { id: 7, kind: "brief" as const },
     { id: 10, kind: "style" as const },
   ];
-  const styleEdges: CanvasEdge[] = [
-    { from: 1, to: 10 },
-    { from: 2, to: 10 },
-    { from: 3, to: 10 },
-    { from: 4, to: 10 },
-  ];
-  assert.equal(inputLimit("asset", "style"), 4);
-  assert.equal(inputLimit("edit", "style"), 4);
+  const styleEdges: CanvasEdge[] = [{ from: 1, to: 10 }];
+  assert.equal(inputLimit("asset", "style"), 1);
+  assert.equal(inputLimit("edit", "style"), 1);
   assert.equal(inputLimit("brief", "style"), 1);
-  // 5th media (asset) rejected
-  assert.ok(connection(styleNodes, styleEdges, 5, 10).error);
-  // brief still allowed alongside 4 media
+  // 2nd media (asset) replaces the single moodboard image
+  assert.deepEqual(connection(styleNodes, styleEdges, 5, 10).replace, { from: 1, to: 10 });
+  // brief still allowed alongside the single media
   assert.deepEqual(connection(styleNodes, styleEdges, 6, 10), { replace: undefined });
   // 2nd brief replaces 1st brief
   assert.deepEqual(
@@ -300,7 +298,7 @@ test("collectUpstreamNodes enforces WYSIWYG isolation, disabled skipping, moodbo
   }
 });
 
-test("inputConflict catches dual main images (direct or via moodboard) and legacy generate->generate", () => {
+test("inputConflict distinguishes a moodboard reference from a directly connected draft", () => {
   // 1) edit + asset(作为主图) => conflict
   const editNode = makeNode(1, "edit", { artwork: makeArtwork({ image: "data:image/png;base64,E1" }) });
   const mainAsset = makeNode(2, "asset", { role: "作为主图", image: "data:image/png;base64,A1" });
@@ -308,7 +306,7 @@ test("inputConflict catches dual main images (direct or via moodboard) and legac
   assert.ok(inputConflict([editNode, mainAsset]));
   assert.equal(inputConflict([editNode, refAsset]), undefined);
 
-  // 2) asset(已有原稿) inside style + edit => conflict after collectUpstreamNodes
+  // 2) A grouped draft is a reference via the board, but remains a draft on its explicit wire.
   const style = makeNode(10, "style", { name: "板" });
   const origAsset = makeNode(4, "asset", { role: "已有原稿", image: "data:image/png;base64,O1", groupId: 10 });
   const gen = makeNode(20, "generate");
@@ -320,7 +318,14 @@ test("inputConflict catches dual main images (direct or via moodboard) and legac
     ],
     20,
   );
-  assert.ok(inputConflict(upstream));
+  assert.equal(inputConflict(upstream), undefined);
+  assert.equal(upstream.find((n) => n.id === 4)?.role, "只作参考");
+  assert.equal(origAsset.role, "已有原稿");
+  const direct = collectUpstreamNodes([editNode, style, origAsset, gen], [
+    { from: 10, to: 20 }, { from: 1, to: 20 }, { from: 4, to: 20 },
+  ], 20);
+  assert.ok(inputConflict(direct));
+  assert.equal(direct.filter((n) => n.id === 4).length, 1);
 
   // 3) empty upstream generate -> generate => conflict; populated generate -> generate => allowed
   const oldGen = makeNode(5, "generate");
@@ -711,4 +716,74 @@ test("canvasStore connectNodes enforces branchBase lock, saved edit lock, mix la
       selectedIds: prevState.selectedIds,
     });
   }
+});
+
+test("sourceImage falls back to directly connected dropped asset without dropping it in poster mode", () => {
+  const droppedAsset = makeNode(101, "asset", {
+    image: "data:image/png;base64,GAMER_GIRL",
+    role: "只作参考",
+  });
+  const paletteOnlyRef = makeNode(102, "asset", {
+    image: "data:image/png;base64,PALETTE_REF",
+    role: "只作参考",
+    dimensions: ["palette"],
+  });
+  const logoAsset = makeNode(103, "asset", {
+    image: "data:image/png;base64,LOGO",
+    role: "Logo",
+  });
+  const explicitMain = makeNode(104, "asset", {
+    image: "data:image/png;base64,EXPLICIT_MAIN",
+    role: "作为主图",
+  });
+
+  // Directly connected dropped asset (default role "只作参考", no borrow-only dimensions) is preserved
+  assert.equal(sourceImage([droppedAsset]), "data:image/png;base64,GAMER_GIRL");
+  // Borrow-only reference or Logo is NOT promoted to sourceImage
+  assert.equal(sourceImage([paletteOnlyRef]), undefined);
+  assert.equal(sourceImage([logoAsset]), undefined);
+  // Explicit primary asset still takes priority
+  assert.equal(sourceImage([droppedAsset, explicitMain]), "data:image/png;base64,EXPLICIT_MAIN");
+});
+
+test("旧主图与不同的情绪板直连时按图编辑，换版沿用同一图片顺序，手动参考和借色不被提升", async () => {
+  const { exploreRequest } = await import("../src/store/explorationPipeline.ts");
+  const { DEFAULT_AI_CONFIG } = await import("../src/core/aiConfig.ts");
+  const gen = makeNode(13, "generate", { mode: "visual", directionCount: 1 });
+  const dropped = makeNode(11, "asset", {
+    role: "只作参考", dimensions: ["palette", "composition", "mood"], image: "sheep",
+    analyzedColors: ["#F4B121", "#723F2D"],
+  });
+  const style = makeNode(12, "style", { images: ["board"] });
+  const edges = [{ from: 12, to: 13 }, { from: 11, to: 13 }];
+  const input = (asset: CanvasNode, wires: CanvasEdge[] = edges) => {
+    const result = collectExploreInputs(
+      [asset, style, gen, makeNode(45, "asset", { image: "unrelated", role: "作为主图" })],
+      wires, gen, new Set(),
+    );
+    assert.ok(result.ok);
+    return result.data;
+  };
+  const inputs = input(dropped);
+  assert.equal(inputs.img, "sheep");
+  assert.equal(inputs.requiresSource, true);
+  assert.match(inputs.instruction, /保持原图主体/);
+  assert.doesNotMatch(inputs.instruction, /#F4B121/);
+  assert.equal(dropped.role, "只作参考");
+  const edit = { model: "seedream-4", provider: "火山方舟", units: 3, version: "v1" };
+  const cfg = {
+    ...DEFAULT_AI_CONFIG, enabled: true,
+    platform: { quality: "balanced" as const, maxTask: 10, routes: { edit } },
+  };
+  for (const retry of [false, true]) {
+    const run = exploreRequest(cfg, inputs, gen, retry);
+    assert.equal(run.breakdown[0]?.task, "edit");
+    assert.deepEqual(run.photos.map((p) => p.image), ["sheep", "board"]);
+    assert.match(run.photos[1]!.scope, /情绪板/);
+  }
+  assert.equal(input({ ...dropped, referenceOnly: true }).img, undefined);
+  assert.equal(input({ ...dropped, role: "Logo" }).img, undefined);
+  assert.equal(input({ ...dropped, dimensions: ["palette"] }).img, undefined);
+  assert.equal(input(dropped, [{ from: 11, to: 13, dimension: "palette" }, edges[0]!]).img, undefined);
+  assert.equal(input({ ...dropped, groupId: 12 }, [edges[0]!]).img, undefined);
 });

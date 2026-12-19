@@ -266,12 +266,18 @@ test("锁定单次、每日、平台预算和并发，运行中的占用可查�
     gate.resolve();
   }
   assert.equal((await task).status, 200);
-  assert.equal((await f.post(f.job())).status, 429);
-  assert.equal((await f.post(f.job("generate", { prompts: ["one"] }))).status, 429);
+  const personal = await f.post(f.job());
+  assert.equal(personal.status, 429);
+  assert.deepEqual(personal.data.shortfall, { cost: 1, available: 0 });
+  const capped = await f.post(f.job("generate", { prompts: ["one"] }));
+  assert.equal(capped.status, 429);
+  assert.equal(capped.data.shortfall, undefined);
   assert.equal(f.calls.length, 1);
   const global = await fixture(t, { ...both, ALTERA_DAILY_PLATFORM_UNITS: "2" });
   assert.equal((await global.post(global.job())).status, 200);
-  assert.equal((await global.post(global.job())).status, 429);
+  const exhausted = await global.post(global.job());
+  assert.equal(exhausted.status, 429);
+  assert.equal(exhausted.data.shortfall, undefined);
   assert.equal(global.calls.length, 1);
 });
 test("意外中断后释放过期预留，保留请求编号和平台风险用量，按北京时间换日", () => {
@@ -897,4 +903,45 @@ test("高并发疯狂发散：支持最高 12 个方向动态扩容 max_tokens�
   assert.equal(imgRes.status, 200);
   assert.equal(imgRes.data.items.length, 8);
   assert.ok(maxInFlight <= 3, `生图并发池应限制 <= 3，实测 ${maxInFlight}`);
+});
+
+test("平台配色仅提交结构化颜色与要求，保留用户锁定色", async (t) => {
+  const { generatePaletteWithAi } = await import("../src/core/aiClient.ts");
+  const f = await fixture(t, both, () => Response.json({
+    choices: [{ message: { content: JSON.stringify({
+      name: "海岸", colors: ["#334455", "#778899", "#AABBCC"], lockColor: "#AABBCC",
+    }) } }],
+  }));
+  const cfg = effectiveConfig("smart", "balanced", {}, f.cap);
+  const direct = globalThis.fetch;
+  const submitted = [];
+  t.mock.method(globalThis, "fetch", (path, init) => {
+    assert.equal(path, "/api/v1/explorations");
+    submitted.push(JSON.parse(init.body));
+    return direct(f.origin + path, {
+      ...init, headers: { ...init.headers, origin: f.origin, cookie: f.cookie },
+    });
+  });
+  const result = await generatePaletteWithAi(cfg, {
+    prompt: "海边", colors: ["#112233", "#443322", "#110011"], lockedColors: ["#112233"],
+  });
+  assert.deepEqual(result.data?.colors, ["#112233", "#778899", "#AABBCC"], result.error);
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].task, "plan");
+  assert.equal(submitted[0].body.operation, "palette");
+  assert.doesNotMatch(JSON.stringify(submitted), /messages|apiKey|baseUrl|test-only/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("多图编辑不会在主备切换时丢掉风格图，单图平台预留前拒绝多图", async (t) => {
+  const body = { image: png, styleImages: [png], prompts: ["keep the subject"], intent: "page_style" };
+  const single = await fixture(t, both);
+  assert.equal((await single.post(single.job("edit", body, "balanced"))).status, 409);
+  assert.equal(single.calls.length, 0);
+  assert.equal((await single.get()).available, 40);
+  const multi = await fixture(t, { ...both, ARK_API_KEY: "test-only" },
+    () => new Response(null, { status: 429 }));
+  await multi.post(multi.job("edit", body, "balanced"));
+  assert.equal(multi.calls.length, 1);
+  assert.deepEqual(JSON.parse(multi.calls[0].body).image, [png, png]);
 });

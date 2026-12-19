@@ -8,7 +8,7 @@ import {
 } from "./providerAdapters.ts";
 import { compressForVlm, postProxy, type AiCallOutcome } from "./transport.ts";
 import { DIRECTION_BATCH_SIZE, MAX_DIRECTIONS } from "../subscriptions.ts";
-import { dispatchPlatform, type EditIntent } from "../platform.ts";
+import { dispatchPlatform, multiImageEdit, type EditIntent } from "../platform.ts";
 import { cropImage, prepareFrame, type FrameMode } from "../imageFrame.ts";
 import { loadBitmap, raster } from "../pixelEdit.ts";
 import { imageRoute, type AiConfig } from "../aiConfig.ts";
@@ -63,17 +63,7 @@ function editInput(src: string, signal?: AbortSignal) {
 }
 
 export function supportsMultiImageInput(cfg: AiConfig): boolean {
-  if (cfg.platform) {
-    const edit = cfg.platform.routes.edit;
-    if (!edit) return false;
-    if (edit.provider === "OpenRouter") {
-      return supportsMultiImageModel("https://openrouter.ai/api/v1", edit.model);
-    }
-    return (
-      edit.provider === "火山方舟" &&
-      supportsMultiImageModel("https://ark.cn-beijing.volces.com/api/v3", edit.model)
-    );
-  }
+  if (cfg.platform) return Boolean(multiImageEdit(cfg.platform.routes.edit));
   return supportsMultiImageModel(cfg.baseUrl, cfg.imageModel);
 }
 

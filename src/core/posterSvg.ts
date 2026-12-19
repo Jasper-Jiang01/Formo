@@ -48,6 +48,7 @@ export interface ArtworkSpec {
   /** Hue rotation in degrees (0-360) applied to icon pixels; preserves white highlights & alpha */
   iconHueRotate?: number;
   texture?: "dots" | "linen" | "lines" | "mesh";
+  textureOpacity?: number;
   typography?: "balanced" | "display" | "compact";
   /** Typographic voice that differentiates font family, weight, and tracking across directions */
   fontPersonality?: FontPersonality;
@@ -612,7 +613,7 @@ function renderSvg(
   <rect data-layer="bg" x="0" y="0" width="${W}" height="${H}" rx="28" fill="${bg}"${ring("bg")} style="cursor:pointer"/>
   ${imgTag}
   ${texture ? `<defs><pattern id="texture" width="12" height="12" patternUnits="userSpaceOnUse" color="${fg}">${pattern}</pattern></defs>
-  <rect width="${W}" height="${H}" rx="28" opacity="0.14" fill="url(#texture)" pointer-events="none"/>` : ""}
+  <rect width="${W}" height="${H}" rx="28" opacity="${Math.min(.25,Math.max(0,spec.textureOpacity ?? .14))}" fill="url(#texture)" pointer-events="none"/>` : ""}
   ${compact && !isSplit && safeCtaX === 48 ? `<line x1="${Math.round(W * 0.53) + 76}" x2="${W - 48}" y1="${safeCtaY + 34}" y2="${safeCtaY + 34}" stroke="${ctaColor}" stroke-width="3"/>` : ""}
   ${
     spec.layout === "hero" && (safeTitle || safeSub)

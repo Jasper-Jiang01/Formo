@@ -13,9 +13,7 @@ import {
   LayoutTemplate,
   List,
   Settings2,
-  Sparkles,
   UserRound,
-  ArrowRight,
   LogOut,
   PanelLeft,
   Pencil,
@@ -36,7 +34,6 @@ import type {
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 import { SmoothImage, preloadImages } from "@/components/ui/SmoothImage.tsx";
 import { trackEvent } from "@core/telemetry.ts";
-import { HeroPlayground } from "./HeroPlayground.tsx";
 import { ProjectTile } from "./ProjectTile.tsx";
 import { MoonPosters } from "./WorkspaceShowcase.tsx";
 
@@ -152,7 +149,6 @@ export function WorkspaceHome({
   onOpenProject,
   onOpenFocusMode,
   onCreateProject,
-  onCreateFromGraph,
   onRenameProject,
   onDuplicateProject,
   onDeleteProject,
@@ -238,27 +234,6 @@ export function WorkspaceHome({
     setCreating(true);
     try {
       await onCreateProject(name, template, remixPreset);
-    } catch (err) {
-      setError(
-        err instanceof Error && err.message
-          ? `无法新建项目：${err.message}`
-          : "无法新建项目，请检查本机存储空间后重试。",
-      );
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function createFromGraph(
-    name: string,
-    nodes: CanvasNode[],
-    edges: CanvasEdge[],
-    accent?: string,
-  ) {
-    if (creating) return;
-    setCreating(true);
-    try {
-      await onCreateFromGraph(name, nodes, edges, accent);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -404,20 +379,11 @@ export function WorkspaceHome({
                           onClick={() => onOpenProject(p.id)}
                           className="group flex h-9 2xl:h-10 w-full items-center gap-2.5 rounded-[10px] px-3 text-[13px] 2xl:text-[13.5px] font-medium text-ink-2 transition hover:bg-white/[0.05] hover:text-ink"
                         >
-                          {p.template === "poster-demo" && p.id === "default" ? (
-                            <img
-                              src="/moon.png"
-                              alt=""
-                              className="size-[22px] shrink-0 rounded-[5px] object-cover"
-                            />
-                          ) : (
-                            <span
-                              className="grid size-[22px] shrink-0 place-items-center rounded-[5px] text-[#141413]"
-                              style={{ backgroundColor: p.accent || "#b6b2fc" }}
-                            >
-                              <FolderClosed size={12} strokeWidth={2} />
-                            </span>
-                          )}
+                          <FolderClosed
+                            size={15}
+                            strokeWidth={1.6}
+                            className="shrink-0 text-muted transition group-hover:text-ink"
+                          />
                           <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
                         </button>
                       )}
@@ -531,7 +497,7 @@ export function WorkspaceHome({
                   </Popover.Close>
                   <Popover.Close className={row} onClick={() => openSettings(true)}>
                     <Settings2 size={17} />
-                    生成设置
+                    我的积分
                   </Popover.Close>
                   <Popover.Close
                     className={row}
@@ -601,25 +567,6 @@ export function WorkspaceHome({
                 <kbd className="hidden font-mono text-[11px] text-muted sm:block">⌘ K</kbd>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenFocusMode()}
-              className="studio-action"
-              aria-label="从我的需求开始"
-            >
-              <Sparkles size={14} />
-              <span className="hidden sm:inline">从我的需求开始</span>
-            </button>
-            <button
-              type="button"
-              aria-label="新建项目"
-              className="studio-action studio-primary"
-              disabled={creating}
-              onClick={newProject}
-            >
-              <Plus size={15} />
-              <span className="hidden sm:inline">新建项目</span>
-            </button>
           </header>
           {error && (
             <button
@@ -643,21 +590,10 @@ export function WorkspaceHome({
               <X size={14} />
             </button>
           )}
-          {!keyword && home && (
-            <HeroPlayground creating={creating} onCreateFromGraph={createFromGraph} />
-          )}
           {recent && (
             <section>
               <div className="mb-5 flex items-center justify-between">
                 <h2 className="text-xl xl:text-[23px] font-medium">场景模板</h2>
-                <button
-                  type="button"
-                  className="studio-action !h-10"
-                  onClick={() => navigate("画布模板")}
-                >
-                  <ArrowRight size={15} />
-                  全部模板
-                </button>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:gap-[22px]">
                 {showcaseTemplates.map((tpl, i) => (
@@ -760,13 +696,6 @@ export function WorkspaceHome({
                 {recent && (
                   <div className="mb-4 flex items-center gap-1">
                     <h2 className="mr-auto text-xl xl:text-[23px] font-medium">最近项目</h2>
-                    <button
-                      type="button"
-                      onClick={() => navigate("我的项目")}
-                      className="studio-action !h-10"
-                    >
-                      <ArrowRight size={15} /> 全部项目
-                    </button>
                   </div>
                 )}
                 {!visible.length && keyword && (

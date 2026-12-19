@@ -7,6 +7,7 @@ type Data = Pick<
   | "note"
   | "exploreDimension"
   | "divergence"
+  | "breedConfig"
   | "avoid"
   | "ratio"
   | "imageTask"
@@ -34,6 +35,7 @@ function snapshot(n: CanvasNode, label: string, parent?: number): Revision {
     note,
     exploreDimension,
     divergence,
+    breedConfig,
     avoid,
     ratio,
     imageTask,
@@ -58,6 +60,7 @@ function snapshot(n: CanvasNode, label: string, parent?: number): Revision {
       note,
       exploreDimension,
       divergence,
+      breedConfig,
       avoid,
       ratio,
       imageTask,

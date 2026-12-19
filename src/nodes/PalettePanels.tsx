@@ -421,7 +421,7 @@ export function PaletteLibraryPanel({
           暂无收藏色板，点击工具栏书签即可收藏
         </div>
       ) : (
-        <div className="grid max-h-[320px] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5">
+        <div className="nowheel grid max-h-[320px] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5">
           {list.map((p) => (
             <button
               key={p.id}

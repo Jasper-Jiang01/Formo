@@ -1,17 +1,13 @@
 import * as Popover from "@radix-ui/react-popover";
 import {
   AlignLeft,
-  Bookmark,
   Check,
   ChevronDown,
   Copy,
-  History,
   Loader2,
-  Lock,
   MoreHorizontal,
   Paperclip,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -29,66 +25,44 @@ const DOC_BADGE_STYLE = {
 
 export function BriefToolbar({
   isBusy,
-  hasContent,
   hasText,
-  hasOriginalText,
   polishOpen,
   moreOpen,
   onPolishOpenChange,
   onMoreOpenChange,
-  onOrganize,
   onPolish,
-  onLockCurrent,
-  onHistory,
   onDuplicate,
-  onSave,
   onAttachDoc,
   onClear,
   onDelete,
 }: {
   isBusy: boolean;
-  hasContent: boolean;
   hasText: boolean;
-  hasOriginalText: boolean;
   polishOpen: boolean;
   moreOpen: boolean;
   onPolishOpenChange: (open: boolean) => void;
   onMoreOpenChange: (open: boolean) => void;
-  onOrganize: () => void;
   onPolish: (style: BriefPolishStyle) => void;
-  onLockCurrent: () => void;
-  onHistory: () => void;
   onDuplicate: () => void;
-  onSave: () => void;
   onAttachDoc: () => void;
   onClear: () => void;
   onDelete: () => void;
 }) {
   return (
     <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
-      <button
-        type="button"
-        disabled={isBusy || !hasContent}
-        onClick={onOrganize}
-        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-45"
-      >
-        {isBusy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
-        ) : (
-          <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
-        )}
-        AI 整理
-      </button>
-
       <Popover.Root open={polishOpen} onOpenChange={onPolishOpenChange}>
         <Popover.Trigger asChild>
           <button
             type="button"
             disabled={isBusy || !hasText}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink disabled:opacity-45"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-ink transition hover:bg-white/[0.08] disabled:opacity-45"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            润色
+            {isBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
+            )}
+            AI 润色
             <ChevronDown className="h-3 w-3 text-muted" />
           </button>
         </Popover.Trigger>
@@ -122,28 +96,13 @@ export function BriefToolbar({
         </Popover.Portal>
       </Popover.Root>
 
-      <span className="mx-1 h-3.5 w-px bg-white/15" />
-
       <button
         type="button"
-        onClick={onLockCurrent}
-        className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+        onClick={onAttachDoc}
+        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
-        <Lock className="h-3.5 w-3.5" />
-        锁定
-      </button>
-
-      <button
-        type="button"
-        onClick={onHistory}
-        className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 transition ${
-          hasOriginalText
-            ? "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-            : "text-muted hover:bg-white/[0.08]"
-        }`}
-      >
-        <History className="h-3.5 w-3.5" />
-        历史
+        <Paperclip className="h-3.5 w-3.5" />
+        上传文档
       </button>
 
       <span className="mx-1 h-3.5 w-px bg-white/15" />
@@ -156,16 +115,6 @@ export function BriefToolbar({
         className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
         <Copy className="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        onClick={onSave}
-        title="保存需求"
-        aria-label="保存需求"
-        className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-      >
-        <Bookmark className="h-3.5 w-3.5" />
       </button>
 
       <Popover.Root open={moreOpen} onOpenChange={onMoreOpenChange}>
@@ -186,17 +135,6 @@ export function BriefToolbar({
             align="end"
             className="altera-glass z-50 w-36 rounded-xl border border-line p-1 text-xs text-ink"
           >
-            <button
-              type="button"
-              onClick={() => {
-                onMoreOpenChange(false);
-                onAttachDoc();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-            >
-              <Paperclip className="h-3.5 w-3.5 text-muted" />
-              添加文档
-            </button>
             <button
               type="button"
               onClick={() => {

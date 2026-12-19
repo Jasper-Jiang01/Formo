@@ -3,7 +3,7 @@ import { BriefFields } from "./BriefFields.tsx";
 import { AssetFields, BoardFields } from "./ReferenceFields.tsx";
 import { PaletteFields } from "./PaletteFields.tsx";
 import { LayoutFields, GenerateFields } from "./LayoutFields.tsx";
-import { readImages, appendToBoard, asReference } from "@core/references.ts";
+import { asReference, replaceBoardImage } from "@core/references.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, X } from "lucide-react";
 import { useEffect, useState, type ChangeEvent } from "react";
@@ -47,13 +47,8 @@ export function NodeEditDialog() {
         const item = asReference(await analyzeImageSource(files[0]!));
         setDraft((d) => (d ? { ...d, ...item, dimensions: d.dimensions } : d));
       } else {
-        const { images, failed } = await readImages(files);
-        const { patch, added, overflow } = appendToBoard(draft, images);
-        if (overflow.length)
-          return showToast("本次未添加，请先腾出位置或分批选择，情绪板最多 4 张");
-        if (failed.length || added !== images.length)
-          showToast(failed.length ? "读取失败：" + failed.join("、") : "已跳过重复图片");
-        setDraft((d) => (d ? { ...d, ...patch } : d));
+        const item = asReference(await analyzeImageSource(files[0]!));
+        setDraft((d) => (d ? { ...d, ...replaceBoardImage(item), decomposition: undefined } : d));
       }
     } catch {
       showToast("图片读取失败");

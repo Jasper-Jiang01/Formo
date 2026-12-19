@@ -18,6 +18,7 @@ const axes = {
   palette: "只改配色，保持构图、文字、图层位置和锁定色",
   texture: "只改材质，保持轮廓、标志与构图",
   concept: "探索创意概念，改变视觉隐喻，保留受众、目标和事实",
+  breed: "双源视觉繁衍，按梯度权重在父母参考 A 与 B 之间连续插值配色并按权重切换构图与氛围",
 };
 const strengths = {
   faithful: "忠于参考，仅作小幅变化",
@@ -123,6 +124,7 @@ export function constrainDirection(
     const i = (index + (candidate.version ?? 1) - 1 + (level === "bold" ? 2 : level === "faithful" ? 1 : 0)) % 4;
     return variant({ ...art, texture: textures[i] }, ["网点", "织纹", "斜纹", "菱格"][i]!, "叠加本机纹理，保留构图和内容");
   }
+  if (axis === "breed") return candidate;
   if (axis === "smart" && level === "balanced" && !branch) return candidate;
   const start = branch ? { ...art, layout } : candidate.artwork;
   const { artwork, warning } = tint(start, candidate.locks, step);

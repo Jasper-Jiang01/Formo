@@ -1,5 +1,6 @@
+import { supportsMultiImageModel } from "./ai/providerAdapters.ts";
 import { needsApiKey, type AiConfig } from "./aiConfig.ts";
-import type { SubscriptionTierId } from "./subscriptions.ts";
+import { DIRECTION_BATCH_SIZE, type SubscriptionTierId } from "./subscriptions.ts";
 import { safeRandomUUID } from "./uuid.ts";
 
 export const qualityNames = { fast: "快速", balanced: "均衡", high: "高质量" } as const;
@@ -23,6 +24,7 @@ export type Offer = {
   units: number;
   version: string;
   promptVersion?: string;
+  multiImage?: false | { provider: string; model: string; backup?: string };
 };
 export type Catalog = Record<Quality, Partial<Record<CloudTask, Offer>>>;
 export type Usage = {
@@ -58,6 +60,7 @@ export interface PlatformConfig {
   planTask?: "vision" | "plan";
   quality: Quality;
   routes: Catalog[Quality];
+  catalog?: Catalog;
   maxTask: number;
   agentPlan?: boolean;
   tier?: Capabilities["tier"];
@@ -67,6 +70,33 @@ export const UNLIMITED_CREDITS_THRESHOLD = 999000;
 
 export function isUnlimitedCredits(available?: number): boolean {
   return available !== undefined && available >= UNLIMITED_CREDITS_THRESHOLD;
+}
+
+export function creditShortfall(cost?: number, available?: number): number {
+  if (cost === undefined || available === undefined || isUnlimitedCredits(available)) return 0;
+  return Math.max(0, cost - available);
+}
+
+export interface CreditShortfall {
+  title: string;
+  cost: number;
+  available: number;
+}
+
+type ShortfallListener = (notice: CreditShortfall) => void;
+const shortfallListeners = new Set<ShortfallListener>();
+
+export function onCreditShortfall(listener: ShortfallListener) {
+  shortfallListeners.add(listener);
+  return () => {
+    shortfallListeners.delete(listener);
+  };
+}
+
+// Only personal balance failures qualify. Rate limits and platform quotas also use HTTP 429.
+export function reportCreditShortfall(title: string, cost?: number, available?: number) {
+  if (typeof cost !== "number" || typeof available !== "number" || !creditShortfall(cost, available)) return;
+  for (const listener of shortfallListeners) listener({ title, cost, available });
 }
 
 export function formatCredits(units: number): string {
@@ -147,7 +177,7 @@ export function quoteExploreRun(
     Boolean(p.agentPlan) &&
     p.quality !== "fast" &&
     (refCount === 0 || (refCount <= 3 && Boolean(p.routes.vision)));
-  const planMultiplier = usesAgentHarness ? 3 : 1;
+  const planMultiplier = (usesAgentHarness ? 3 : 1) * Math.ceil(count / DIRECTION_BATCH_SIZE);
   const { offer, label, cost } = quote(p, planTask, planMultiplier);
   return {
     task: planTask,
@@ -205,13 +235,68 @@ export function savePreferences(mode: ServiceMode, quality: Quality) {
     return false;
   }
 }
+export function platformQuality(
+  service: Pick<Capabilities, "catalog" | "tier">,
+  preferred: Quality,
+  task?: CloudTask,
+) {
+  const choices: Quality[] = [preferred, "balanced", "fast", "high"];
+  return choices.find((q) =>
+    (!service.tier || service.tier.allowedQualities.includes(q)) &&
+    (task ? service.catalog[q]?.[task] : Object.keys(service.catalog[q] ?? {}).length > 0),
+  );
+}
+
+/** Old catalogs did not expose the compatible subset of the edit route. */
+export function multiImageEdit(offer?: Offer): Offer | undefined {
+  if (!offer || offer.multiImage === false) return;
+  if (offer.multiImage) return { ...offer, ...offer.multiImage, backup: offer.multiImage.backup };
+  const url = offer.provider === "火山方舟" ? "https://ark.cn-beijing.volces.com/api/v3"
+    : offer.provider === "OpenRouter" ? "https://openrouter.ai/api/v1" : "";
+  return supportsMultiImageModel(url, offer.model) ? offer : undefined;
+}
+
+export function configForImageReferences(cfg: AiConfig): AiConfig {
+  const p = cfg.platform;
+  if (!p) return cfg;
+  const choices: Quality[] = [p.quality, "balanced", "fast", "high"];
+  for (const quality of new Set(choices)) {
+    if (p.tier && !p.tier.allowedQualities.includes(quality)) continue;
+    const routes = quality === p.quality ? p.routes : p.catalog?.[quality];
+    const edit = multiImageEdit(routes?.edit);
+    if (routes && edit) return withRoutes(cfg, p, quality, { ...routes, edit });
+  }
+  return cfg;
+}
+
+/** Use another permitted platform tier only when the preferred one lacks this task. */
+export function configForTask(cfg: AiConfig, task: CloudTask): AiConfig {
+  const p = cfg.platform;
+  if (!p?.catalog || p.routes[task]) return cfg;
+  const quality = platformQuality({ catalog: p.catalog, tier: p.tier }, p.quality, task);
+  if (!quality) return cfg;
+  return withRoutes(cfg, p, quality, p.catalog[quality]);
+}
+
+function withRoutes(cfg: AiConfig, p: PlatformConfig, quality: Quality, routes: Catalog[Quality]): AiConfig {
+  return {
+    ...cfg,
+    model: routes.plan?.model ?? routes.vision?.model ?? "",
+    imageModel: routes.edit?.model ?? "",
+    textImageModel: routes.generate?.model ?? "",
+    maskModel: routes.mask?.model ?? "",
+    platform: { ...p, quality, routes },
+  };
+}
+
 export function effectiveConfig(
   mode: ServiceMode,
   quality: Quality,
   dev: AiConfig,
   service?: Capabilities,
 ): AiConfig {
-  const platformRoutes = service?.catalog[quality] ?? {};
+  const selected = service && platformQuality(service, quality);
+  const platformRoutes = selected ? service!.catalog[selected] : {};
   const hasPlatform = Object.keys(platformRoutes).length > 0;
   // Auto-heal trapped keyless BYOK sessions back to managed platform mode when platform routes are available.
   if (mode === "developer" && (!needsApiKey(dev) || !hasPlatform)) return dev;
@@ -231,8 +316,9 @@ export function effectiveConfig(
     ...(effectiveMode === "smart" && enabled
       ? {
           platform: {
-            quality,
+            quality: selected ?? quality,
             routes,
+            catalog: service?.catalog,
             maxTask: service?.maxTask ?? 0,
             ...(service?.agentPlan ? { agentPlan: true } : {}),
             ...(service?.tier ? { tier: service.tier } : {}),
@@ -245,6 +331,8 @@ export function quote(p: PlatformConfig, task: CloudTask, count = 1) {
   const offer = p.routes[task];
   if (!offer) throw new Error("平台暂未提供" + taskNames[task] + "，请切换任务或使用本机工具");
   const cost = offer.units * count;
+  if (!Number.isFinite(cost) || cost < 0 || !Number.isInteger(count) || count < 1)
+    throw new Error("平台报价无效，请稍后重试");
   if (cost > p.maxTask) throw new Error("本次用量超过单次上限，请减少生成数量或切换偏好");
   return {
     offer,
@@ -281,7 +369,8 @@ export async function capabilities(): Promise<Capabilities> {
   });
   if (!res.ok) throw new Error("无法读取平台能力");
   const data = await res.json();
-  if (!data.catalog?.balanced || !data.usage) throw new Error("未接入平台");
+  if (!data.catalog || !Number.isFinite(data.usage?.available) || !Number.isFinite(data.maxTask))
+    throw new Error("平台未返回有效用量或报价");
   return data;
 }
 export type PlatformResult = {
@@ -313,6 +402,8 @@ export async function dispatchPlatform(
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const result = await res.json().catch(() => null);
+    if (res.status === 429)
+      reportCreditShortfall(taskNames[task], result?.shortfall?.cost, result?.shortfall?.available);
     if (!res.ok || !Array.isArray(result?.items))
       throw new Error(result?.error || `平台服务返回异常（HTTP ${res.status}）`);
     return result;
@@ -388,6 +479,8 @@ export async function dispatchPlatformAgentPlan(
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const data = await res.json().catch(() => null);
+    if (res.status === 429)
+      reportCreditShortfall(taskNames[task], data?.shortfall?.cost, data?.shortfall?.available);
     if (!res.ok || !data?.result) {
       throw new Error(data?.error || `规划服务返回异常（HTTP ${res.status}）`);
     }

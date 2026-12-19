@@ -1,6 +1,7 @@
+import { m } from "motion/react";
 import { useReactFlow, useViewport } from "@xyflow/react";
 import {
-  Aperture, ArrowUpRight, Blend, Hand, Image, Layers, LayoutGrid, Maximize2,
+  Aperture, ArrowUpRight, Hand, Image, Layers, LayoutGrid, Maximize2,
   Minus, MousePointer2, Orbit, Palette, Plus, Type,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -58,7 +59,7 @@ function TemplatePreview() {
   );
 }
 
-function StartViewport({ onFit }: { onFit: () => void }) {
+function StartViewport({ onFit, revealed }: { onFit: () => void; revealed: boolean }) {
   const { x, y, zoom } = useViewport();
   const { zoomIn, zoomOut, zoomTo } = useReactFlow();
   const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 230;
@@ -71,7 +72,14 @@ function StartViewport({ onFit }: { onFit: () => void }) {
           backgroundSize: `${1920 * zoom}px ${1180 * zoom}px`,
         }}
       />
-      <div className="start-zoom" role="group" aria-label="画布缩放">
+      <m.div
+        initial={{ y: 64, opacity: 0 }}
+        animate={revealed ? { y: 0, opacity: 1 } : { y: 64, opacity: 0 }}
+        transition={{ duration: 0.52, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+        className="start-zoom"
+        role="group"
+        aria-label="画布缩放"
+      >
         <button type="button" onClick={onFit} aria-label="适应视野" title="适应视野 F">
           <Maximize2 size={18} />
         </button>
@@ -84,7 +92,7 @@ function StartViewport({ onFit }: { onFit: () => void }) {
         <button type="button" onClick={() => void zoomIn({ duration })} aria-label="放大">
           <Plus size={18} />
         </button>
-      </div>
+      </m.div>
     </>
   );
 }
@@ -92,9 +100,10 @@ function StartViewport({ onFit }: { onFit: () => void }) {
 interface CanvasStartProps {
   onDismiss: () => void;
   onFit: () => void;
+  revealed?: boolean;
 }
 
-export function CanvasStart({ onDismiss, onFit }: CanvasStartProps) {
+export function CanvasStart({ onDismiss, onFit, revealed = true }: CanvasStartProps) {
   const input = useRef<HTMLInputElement>(null);
   const nodeCount = useCanvasStore((s) => s.nodes.length);
   const initialNodeCount = useRef(nodeCount);
@@ -110,8 +119,24 @@ export function CanvasStart({ onDismiss, onFit }: CanvasStartProps) {
 
   function writeBrief() {
     const state = useCanvasStore.getState();
-    const brief = state.nodes.find((node) => node.kind === "brief");
-    state.openEditor(brief?.id ?? add("brief"));
+    const existingBrief = state.nodes.find((node) => node.kind === "brief");
+    const briefId = existingBrief?.id ?? add("brief");
+    const latest = useCanvasStore.getState();
+    const briefNode = latest.nodes.find((n) => n.id === briefId);
+    const hasConnectedGen = latest.edges.some(
+      (e) =>
+        e.from === briefId &&
+        latest.nodes.some((n) => n.id === e.to && n.kind === "generate"),
+    );
+    if (briefNode && !hasConnectedGen) {
+      latest.addNodeConnected(
+        briefId,
+        "generate",
+        briefNode.x + Math.max(briefNode.width || 380, 380) + 96,
+        briefNode.y,
+      );
+    }
+    useCanvasStore.getState().selectNode(briefId);
     onDismiss();
   }
 
@@ -125,7 +150,6 @@ export function CanvasStart({ onDismiss, onFit }: CanvasStartProps) {
     { label: "导入参考图", Icon: Image, run: upload },
     { label: "添加情绪板", Icon: Layers, run: () => add("style") },
     { label: "添加配色", Icon: Palette, run: () => add("palette") },
-    { label: "添加混搭", Icon: Blend, run: () => add("mix") },
     { label: "模板库", Icon: LayoutGrid, run: templates, active: tab === "techniques" },
   ];
   const actions = [
@@ -135,8 +159,8 @@ export function CanvasStart({ onDismiss, onFit }: CanvasStartProps) {
   ];
 
   return (
-    <div className="canvas-start">
-      <StartViewport onFit={onFit} />
+    <div className="canvas-start" data-revealed={revealed ? "true" : "false"}>
+      <StartViewport onFit={onFit} revealed={revealed} />
       <input
         ref={input}
         hidden

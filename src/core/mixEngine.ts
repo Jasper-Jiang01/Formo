@@ -1,3 +1,4 @@
+import { materialAsset } from "./material.ts";
 import {
   DNA_DIMENSION_META,
   type ArtworkSpec,
@@ -34,6 +35,16 @@ import {
   type GeneBinding,
   type ResolvedGeneState,
 } from "./geneBindings.ts";
+import {
+  BREED_DIMENSION_ORDER,
+  breedStepToRatioB,
+  buildInterpolatedTheme,
+  buildMixWeightDirective,
+  formatBreedRatio,
+  hasActiveBreedWeights,
+  type BreedConfig,
+  type BreedParent,
+} from "./breedEngine.ts";
 import { boardItems } from "./references.ts";
 export { describeHexColor } from "./paletteSwatch.ts";
 
@@ -130,12 +141,16 @@ export function collectMixCandidates(
   const result: MixCandidate[] = [];
   for (const edge of edges) {
     if (edge.to !== mixNodeId) continue;
-    const src = byId.get(edge.from);
-    if (!src || src.disabled) continue;
+    const input = byId.get(edge.from);
+    if (!input || input.disabled) continue;
+    if ((input.kind === "edit" || input.kind === "generate") &&
+        (input.stale || input.status === "running" || input.status === "error")) continue;
+    if(input.kind==="mutation" && (input.stale || !input.mutationResult || !input.artwork))continue;
+    const src = input.kind==="mutation" ? {...input,kind:"edit" as const} : materialAsset(input);
 
     if (src.kind === "generate" && src.directions?.length) {
       for (const dir of src.directions) {
-        if (!dir.artwork) continue;
+        if (!dir.artwork || dir.error) continue;
         result.push({
           key: `gen:${src.id}:${dir.id}`,
           nodeId: src.id,
@@ -232,9 +247,30 @@ export function collectMixCandidates(
         .map((e) => byId.get(e.from))
         .filter(
           (m): m is CanvasNode =>
-            Boolean(m && !m.disabled && (m.kind === "asset" || m.kind === "edit")),
+            Boolean(m && !m.disabled && !m.stale && (m.kind === "asset" || m.kind === "edit")),
         );
       const standaloneItems = boardItems(src);
+      if (edge.dimension) {
+        const member = memberNodes[0] ?? wiredNodes[0];
+        const first = standaloneItems[0];
+        const image = first?.image ?? member?.artwork?.image ?? member?.image;
+        const colors = first?.analyzedColors ?? src.analyzedColors ?? member?.analyzedColors ?? member?.artwork?.colors;
+        const source = { ...src, image, analyzedColors: colors };
+        const dim = edge.dimension;
+        result.push({
+          key: `style:${src.id}:dna:${dim}`, nodeId: src.id, kind: "dna", edgeDimension: dim,
+          label: DNA_DIMENSION_META[dim].label + " · " + (src.name || "情绪板"),
+          shortLabel: src.name || "情绪板",
+          image: dim === "palette" || dim === "typography" ? undefined : image,
+          artwork: dim === "composition" && image ? assetVisualArtwork(source) : undefined,
+          colors: dim === "palette" ? colors : undefined,
+          bg: dim === "palette" ? colors?.[0] : undefined,
+          accent: dim === "palette" ? first?.analyzedLock ?? src.analyzedLock ?? colors?.[2] : undefined,
+          moodTags: dim === "mood" ? src.tags ?? first?.analyzedMoodTags : undefined,
+          decomposition: src.decomposition ?? member?.decomposition ?? buildLocalDecomposition(source),
+        });
+        continue;
+      }
       const seenImages = new Set<string>();
       const collectedImages: string[] = [];
       const dimSet = new Set<BorrowDimension>();
@@ -361,8 +397,8 @@ export function mixPicksForNewSource(
   currentPicks?: CanvasNode["mixPicks"],
   dimension?: DnaDimension,
 ): CanvasNode["mixPicks"] | null {
-  if ((fromNode.kind === "asset" || fromNode.kind === "dna") && dimension) {
-    const prefix = fromNode.kind === "dna" ? "dna" : "asset";
+  if ((fromNode.kind === "asset" || fromNode.kind === "dna" || fromNode.kind === "style") && dimension) {
+    const prefix = fromNode.kind;
     const key = `${prefix}:${fromNode.id}:dna:${dimension}`;
     if (dimension === "palette") {
       return { ...currentPicks, palette: key };
@@ -382,7 +418,7 @@ export function mixPicksForNewSource(
   if (fromNode.kind === "style") {
     return { ...currentPicks, palette: `style:${fromNode.id}` };
   }
-  if (fromNode.kind === "asset") {
+  if (fromNode.kind === "asset" || fromNode.kind === "material") {
     const key = `asset:${fromNode.id}`;
     const hasStructuredLayout =
       currentPicks?.layout?.startsWith("gen:") || currentPicks?.layout?.startsWith("edit:");
@@ -392,7 +428,7 @@ export function mixPicksForNewSource(
       ...(hasStructuredLayout ? {} : { layout: key }),
     };
   }
-  if (fromNode.kind === "edit") {
+  if (fromNode.kind === "edit" || fromNode.kind === "mutation") {
     const key = `edit:${fromNode.id}`;
     return { ...currentPicks, layout: key, image: key };
   }
@@ -468,9 +504,53 @@ export function resolveMixPicks(
   return { layout, palette, image, copy };
 }
 
+function resolveMixBreedPair(
+  candidates: MixCandidate[],
+  layoutSrc: MixCandidate | undefined,
+  paletteSrc: MixCandidate | undefined,
+  breedConfig?: BreedConfig,
+): { parentA?: BreedParent; parentB?: BreedParent } {
+  const uniqueByNode = new Map<number, MixCandidate>();
+  for (const c of candidates) {
+    if (!uniqueByNode.has(c.nodeId)) uniqueByNode.set(c.nodeId, c);
+  }
+  const pool = [...uniqueByNode.values()];
+  if (pool.length < 2) return {};
+  const toParent = (c: MixCandidate): BreedParent => ({
+    nodeId: c.nodeId,
+    kind: c.kind,
+    label: c.shortLabel || c.label,
+    image: c.image,
+    colors: c.colors?.length
+      ? c.colors
+      : c.artwork?.colors?.length
+        ? c.artwork.colors
+        : [c.bg, c.accent, c.fg].filter((x): x is string => Boolean(x)),
+    accent: c.accent ?? c.artwork?.accent,
+    layout: c.artwork?.layout,
+    typography: c.artwork?.typography,
+    lighting: c.decomposition?.texture?.lighting,
+    material: c.decomposition?.texture?.material,
+    moodTags: c.moodTags ?? c.decomposition?.texture?.moodTags ?? [],
+  });
+  const srcA =
+    (breedConfig?.parentAId ? uniqueByNode.get(breedConfig.parentAId) : undefined) ??
+    layoutSrc ??
+    pool[0]!;
+  const srcB =
+    (breedConfig?.parentBId && breedConfig.parentBId !== srcA.nodeId
+      ? uniqueByNode.get(breedConfig.parentBId)
+      : undefined) ??
+    (paletteSrc && paletteSrc.nodeId !== srcA.nodeId ? paletteSrc : undefined) ??
+    pool.find((c) => c.nodeId !== srcA.nodeId);
+  if (!srcB) return {};
+  return { parentA: toParent(srcA), parentB: toParent(srcB) };
+}
+
 export function composeMixedArtwork(
   candidates: MixCandidate[],
   picks?: CanvasNode["mixPicks"],
+  breedConfig?: BreedConfig,
 ): { artwork?: ArtworkSpec; reason: string; resolved: ResolvedMixPicks } {
   const resolved = resolveMixPicks(candidates, picks);
   const byKey = new Map(candidates.map((c) => [c.key, c]));
@@ -493,11 +573,27 @@ export function composeMixedArtwork(
   const isVisual = base.mode === "visual";
   const colorChanged = Boolean(paletteSrc && paletteSrc.key !== layoutSrc.key && paletteSrc.accent);
 
-  const nextBg = paletteSrc?.bg ?? base.bg;
-  const nextFg = paletteSrc?.fg ?? base.fg;
-  const nextAccent = paletteSrc?.accent ?? base.accent;
-  const nextColors = paletteSrc?.colors?.length ? paletteSrc.colors : base.colors;
-  const paletteLayerColors = paletteSrc?.artwork?.layerColors;
+  const breedPair = resolveMixBreedPair(candidates, layoutSrc, paletteSrc, breedConfig);
+  const paletteWeightStep = breedConfig?.weights?.palette;
+  const interpolatedTheme =
+    paletteWeightStep !== undefined &&
+    paletteWeightStep !== 2 &&
+    breedPair.parentA &&
+    breedPair.parentB &&
+    (breedPair.parentA.colors.length > 0 || breedPair.parentB.colors.length > 0)
+      ? buildInterpolatedTheme(
+          breedPair.parentA,
+          breedPair.parentB,
+          breedStepToRatioB(paletteWeightStep),
+        )
+      : undefined;
+
+  const nextBg = interpolatedTheme?.bg ?? paletteSrc?.bg ?? base.bg;
+  const nextFg = interpolatedTheme?.fg ?? paletteSrc?.fg ?? base.fg;
+  const nextAccent = interpolatedTheme?.accent ?? paletteSrc?.accent ?? base.accent;
+  const nextColors =
+    interpolatedTheme?.colors ?? (paletteSrc?.colors?.length ? paletteSrc.colors : base.colors);
+  const paletteLayerColors = interpolatedTheme ? undefined : paletteSrc?.artwork?.layerColors;
 
   const nextLayerColors: NonNullable<ArtworkSpec["layerColors"]> = isVisual
     ? {}
@@ -585,6 +681,7 @@ export interface BuildMixSpecOptions {
   explicitProtectionMode?: ProductProtectionMode;
   explicitSubjectProtection?: boolean;
   geneBindings?: GeneBinding[];
+  breedConfig?: BreedConfig;
 }
 
 function candidatesToUpstreamStubs(candidates: MixCandidate[]): CanvasNode[] {
@@ -709,7 +806,7 @@ export function buildMixGenerationSpec(
   note?: string,
   options?: BuildMixSpecOptions,
 ): MixGenerationSpec {
-  const { artwork, reason, resolved } = composeMixedArtwork(candidates, picks);
+  const { artwork, reason, resolved } = composeMixedArtwork(candidates, picks, options?.breedConfig);
   const byKey = new Map(candidates.map((c) => [c.key, c]));
   const layoutSrc = resolved.layout ? byKey.get(resolved.layout) : undefined;
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
@@ -823,7 +920,7 @@ export function buildMixGenerationSpec(
     }
     // Push typed DNA visual references (lighting / material / mood) with strict single-dimension scopes
     for (const c of candidates) {
-      if (c.kind === "asset" && c.edgeDimension && c.image && c.image !== sourceImage) {
+      if ((c.kind === "asset" || c.kind === "dna") && c.edgeDimension && c.image && c.image !== sourceImage) {
         if (c.edgeDimension === "lighting") pushStyleImg(c.image, "光影参考");
         else if (c.edgeDimension === "material") pushStyleImg(c.image, "材质参考");
       }
@@ -1041,9 +1138,30 @@ export function buildMixGenerationSpec(
     }
   }
 
+  const breedPair = resolveMixBreedPair(candidates, layoutSrc, paletteSrc, options?.breedConfig);
+  const mixWeightDirective =
+    breedPair.parentA && breedPair.parentB && hasActiveBreedWeights(options?.breedConfig?.weights)
+      ? buildMixWeightDirective(breedPair.parentA, breedPair.parentB, options?.breedConfig?.weights)
+      : undefined;
+  if (mixWeightDirective) {
+    segments.push(`[DESIGN CONTROL WEIGHTS]: ${mixWeightDirective}`);
+  }
+
+  const weightSummary =
+    breedPair.parentA && breedPair.parentB && hasActiveBreedWeights(options?.breedConfig?.weights)
+      ? [
+          `基因权重：${BREED_DIMENSION_ORDER.filter(
+            (d) => options?.breedConfig?.weights?.[d] !== undefined && options.breedConfig.weights[d] !== 2,
+          )
+            .map((d) => `${d} ${formatBreedRatio(breedStepToRatioB(options?.breedConfig?.weights?.[d]))}`)
+            .join(" / ")}`,
+        ]
+      : [];
+
   const outboundManifest = [
     ...productPolicy.outboundSummary,
     ...geneState.outboundManifest,
+    ...weightSummary,
   ];
 
   return {
@@ -1069,7 +1187,7 @@ export function computeMixInputSignature(
   note?: string,
   options?: Pick<
     BuildMixSpecOptions,
-    "explicitProtectionMode" | "explicitSubjectProtection" | "geneBindings"
+    "explicitProtectionMode" | "explicitSubjectProtection" | "geneBindings" | "breedConfig"
   >,
 ): string {
   const byKey = new Map(candidates.map((c) => [c.key, c]));
@@ -1098,6 +1216,7 @@ export function computeMixInputSignature(
       return [
         c.key,
         c.edgeDimension ?? "",
+        c.edgeDimension && c.edgeDimension !== "palette" ? imageFingerprint(c.image) : "",
         trait?.summary ?? "",
         trait?.locked ? "L" : "",
         c.dimensions?.join(",") ?? "",
@@ -1135,8 +1254,26 @@ export function computeMixInputSignature(
     imageFingerprint(primarySubjectAsset?.image),
     productPolicy.signaturePart,
     geneState.signaturePart,
+    options?.breedConfig
+      ? [
+          options.breedConfig.parentAId ?? "",
+          options.breedConfig.parentBId ?? "",
+          ...BREED_DIMENSION_ORDER.map((d) => `${d}:${options.breedConfig?.weights?.[d] ?? 2}`),
+        ].join(",")
+      : "",
     note?.trim() ?? "",
   ]);
+}
+
+/** Compare pending approvals and in-flight renders against the same inputs as the final AI result. */
+export function mixInputStamp(node: CanvasNode, nodes: CanvasNode[], edges: CanvasEdge[]) {
+  const candidates = collectMixCandidates(nodes, edges, node.id);
+  return computeMixInputSignature(candidates, resolveMixPicks(candidates, node.mixPicks), node.note, {
+    explicitProtectionMode: node.productProtectionMode,
+    explicitSubjectProtection: node.subjectProtection,
+    geneBindings: node.geneBindings,
+    breedConfig: node.breedConfig,
+  });
 }
 
 function sameArtwork(a?: ArtworkSpec, b?: ArtworkSpec): boolean {
@@ -1190,13 +1327,19 @@ export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       return { ...n, reason };
     }
     const candidates = collectMixCandidates(nodes, edges, n.id);
-    const { artwork, reason, resolved } = composeMixedArtwork(candidates, n.mixPicks);
+    const { artwork, reason, resolved } = composeMixedArtwork(candidates, n.mixPicks, n.breedConfig);
     // Preserve an AI-generated fused result unless all upstream sources were removed.
+    if (n.artwork?.isAiGeneratedImage && !artwork && edges.some((edge) => edge.to === n.id)) {
+      if (n.stale && n.reason === reason) return n;
+      changed = true;
+      return { ...n, reason, stale: true };
+    }
     if (n.artwork?.isAiGeneratedImage && artwork) {
       const currentSig = computeMixInputSignature(candidates, resolved, n.note, {
         explicitProtectionMode: n.productProtectionMode,
         explicitSubjectProtection: n.subjectProtection,
         geneBindings: n.geneBindings,
+        breedConfig: n.breedConfig,
       });
       const inputsChanged = n.lastRunInputSignature
         ? n.lastRunInputSignature !== currentSig

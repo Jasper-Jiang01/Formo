@@ -29,7 +29,7 @@ import {
   isChatImageModel,
   supportsMultiImageModel,
 } from "../src/core/ai/providerAdapters.ts";
-import { buildCatalog, preferCandidateForIntent, type Candidate } from "./catalog.ts";
+import { buildCatalog, multiImageCandidates, preferCandidateForIntent, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
 import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./auth.ts";
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
@@ -181,22 +181,27 @@ export function createPlatform(
   } = {},
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
-  const tierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
+  const defaultTierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
   const authRequired = env.ALTERA_AUTH_REQUIRED === "1";
-  const unlimitedEntries = new Set(
-    (env.ALTERA_UNLIMITED_USERS || "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  const tierMeta = tierId
-    ? {
-        id: tierId,
-        label: SUBSCRIPTION_TIERS[tierId].label,
-        allowedQualities: SUBSCRIPTION_TIERS[tierId].allowedQualities,
-        maxDirections: SUBSCRIPTION_TIERS[tierId].maxDirections,
-      }
-    : undefined;
+  const parseUserList = (raw?: string) =>
+    new Set(
+      (raw || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+  const unlimitedEntries = parseUserList(env.ALTERA_UNLIMITED_USERS);
+  const teamEntries = parseUserList(env.ALTERA_TEAM_USERS);
+  const proEntries = parseUserList(env.ALTERA_PRO_USERS);
+  const buildTierMeta = (id: ReturnType<typeof parseSubscriptionTier>) =>
+    id
+      ? {
+          id,
+          label: SUBSCRIPTION_TIERS[id].label,
+          allowedQualities: SUBSCRIPTION_TIERS[id].allowedQualities,
+          maxDirections: SUBSCRIPTION_TIERS[id].maxDirections,
+        }
+      : undefined;
   const transport = options.transport ?? fetch;
   const tracer = options.tracer ?? createLangfuseTracer(env, transport);
   const oidcVerifier =
@@ -277,6 +282,7 @@ export function createPlatform(
       let user: string;
       let cookie: string | undefined;
       let authenticated = false;
+      let userTierId = defaultTierId;
       if (bearer) {
         if (!oidcVerifier) {
           throw new Rejected(503, "登录验证服务暂未开放，你可以直接在本机免费体验");
@@ -300,6 +306,11 @@ export function createPlatform(
           ) {
             budget.grantUnlimited(user);
           }
+          if (candidates.some((c) => teamEntries.has(c))) {
+            userTierId = "team";
+          } else if (candidates.some((c) => proEntries.has(c))) {
+            userTierId = "pro";
+          }
         } catch (err) {
           throw new Rejected(
             401,
@@ -313,7 +324,15 @@ export function createPlatform(
         user = guest.user;
         cookie = guest.cookie;
         if (cookie) res.setHeader("Set-Cookie", cookie);
+        const guestClean = user.trim().toLowerCase();
+        if (teamEntries.has(guestClean)) {
+          userTierId = "team";
+        } else if (proEntries.has(guestClean)) {
+          userTierId = "pro";
+        }
       }
+      const tierId = userTierId;
+      const tierMeta = buildTierMeta(tierId);
       if (sharing) {
         shares ??= new ShareRepository(
           budget instanceof Budget ? budget.db : new MemoryShareStore(),
@@ -866,6 +885,15 @@ export function createPlatform(
           `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数或升级 Pro 专业版`,
         );
       }
+      let routed = task === "edit"
+        ? preferCandidateForIntent(plan, quality, body.intent as EditIntent | undefined)
+        : { primary: plan.primary, backup: plan.backup };
+      // Never discard an approved reference on an intent-based switch or a provider retry.
+      if (task === "edit" && Array.isArray(body.styleImages) && body.styleImages.length) {
+        const [primary, backup] = multiImageCandidates(plan);
+        if (!primary) throw new Rejected(409, "当前模型不支持多图，请重新确认发送图片");
+        routed = { primary, backup };
+      }
       const count = work.bodies.length;
       const record: Reservation = {
         id,
@@ -873,8 +901,8 @@ export function createPlatform(
         task,
         hash: createHash("sha256").update(bytes).digest("hex"),
         units: count * plan.offer.units,
-        upper: count * (plan.primary.units + (plan.backup?.units ?? 0)),
-        model: plan.primary.model,
+        upper: count * (routed.primary.units + (routed.backup?.units ?? 0)),
+        model: routed.primary.model,
       };
       await budget.reserve(record);
       const runStart = Date.now();
@@ -998,10 +1026,6 @@ export function createPlatform(
       };
       let finished = false;
       try {
-        const routed =
-          task === "edit"
-            ? preferCandidateForIntent(plan, quality, body.intent as EditIntent | undefined)
-            : { primary: plan.primary, backup: plan.backup };
         // Cap simultaneous upstream image requests (pool of 3) so 6-12 direction batches don't trip provider QPS 429s.
         const poolLimit = work.path.startsWith("/images/") ? 3 : work.bodies.length;
         const answers: Array<
@@ -1080,8 +1104,8 @@ export function createPlatform(
               : "failed";
         const model =
           [...names].join(" · ") ||
-          (usedBackup ? plan.backup?.model : undefined) ||
-          plan.primary.model;
+          (usedBackup ? routed.backup?.model : undefined) ||
+          routed.primary.model;
         const cappedCharge = Math.min(record.units, charge);
         await budget.finish(
           record,
@@ -1123,7 +1147,8 @@ export function createPlatform(
         if (!finished) await budget.finish(record, "failed", 0, spend, record.model, usedBackup);
       }
     } catch (error) {
-      if (error instanceof Rejected) return send(error.status, { error: error.message });
+      if (error instanceof Rejected)
+        return send(error.status, { error: error.message, shortfall: error.shortfall });
       send(500, { error: "平台服务暂不可用，请稍后重试" });
     }
   };

@@ -33,6 +33,17 @@ import { type BriefPolishStyle } from "@core/briefDocument.ts";
 import { type DeconstructIntent } from "@core/designDeconstruct.ts";
 import { type QualityReport } from "@core/imageQuality.ts";
 
+export interface ApprovalOptions {
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  fullImage?: boolean;
+  imageNotice?: string;
+  attachment?: string;
+  breakdown?: CreditBreakdownItem[];
+  alreadyConfirmed?: boolean;
+}
+
 export interface CanvasState {
   viewVersion: (id: number, version: number) => void;
   imageEdit: EditSession | null;
@@ -50,16 +61,13 @@ export interface CanvasState {
     remote: boolean,
     quality?: QualityReport,
   ) => void;
-  approval: {
+  approval: (ApprovalOptions & {
     id: number;
     photos: ReferencePhoto[];
     model: string;
     estimate?: number;
-    breakdown?: CreditBreakdownItem[];
-    fullImage?: boolean;
-    attachment?: string;
     resolve: (allow: boolean, chosen?: number[]) => void;
-  } | null;
+  }) | null;
   projectId: string;
   projectName: string;
   nodes: CanvasNode[];
@@ -104,6 +112,9 @@ export interface CanvasState {
   service?: Capabilities;
   serviceError?: string;
   refreshPlatform: () => Promise<void>;
+  requestAi: (
+    task: "plan" | "vision" | "mask" | "edit", label: string, signal: AbortSignal, image?: string,
+  ) => Promise<AiConfig | null>;
   setService: (mode: ServiceMode, quality: Quality, dev?: AiConfig) => void;
   theme: "dark" | "light";
   toolMode: "select" | "pan";
@@ -176,6 +187,9 @@ export interface CanvasState {
   focusPromptBar: () => void;
   showToast: (msg: string) => void;
 
+  adoptMutation: (id:number, index:number, token?:string)=>Promise<void>;
+  attachImageSource: (id: number, file: File) => Promise<void>;
+  applyMaterial: (id: number, method: "local" | "ai", confirmation?: string) => Promise<void>;
   uploadAssetImage: (nodeId: number, file: File) => Promise<void>;
   toggleAssetDimension: (nodeId: number, dim: BorrowDimension) => void;
   updateAssetDnaTrait: (nodeId: number, dim: DnaDimension, patch: Partial<DnaTraitOverride>) => void;
@@ -232,6 +246,7 @@ export interface CanvasState {
       note?: string;
       exploreDimension?: CanvasNode["exploreDimension"];
       divergence?: CanvasNode["divergence"];
+      breedConfig?: CanvasNode["breedConfig"];
       avoid?: string;
       directionCount?: number;
       upstreamDirectionLabel?: string;
@@ -241,7 +256,7 @@ export interface CanvasState {
   runMix: (nodeId: number) => Promise<void>;
   extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
   promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
-  decomposeAsset: (id: number, options?: { spawnNodes?: boolean; auto?: boolean }) => Promise<void>;
+  decomposeAsset: (id: number | number[], options?: { spawnNodes?: boolean; auto?: boolean }) => Promise<void>;
   cutoutAssetSubject: (id: number, options?: { spawnNode?: boolean }) => Promise<string | null>;
   applyDeconstructIntent: (id: number, intent: DeconstructIntent) => Promise<void>;
   runExplore: (
@@ -252,6 +267,7 @@ export interface CanvasState {
       onAccepted?: () => void;
       onRejected?: (reason: string) => void;
     },
+    localPreview?: boolean,
   ) => Promise<void>;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
   createMatrixFromMix: (mixNodeId: number) => number | null;
@@ -275,7 +291,7 @@ export interface CanvasState {
   exportReviewBoard: (genNodeId?: number) => Promise<void>;
   exportPalette: (nodeId?: number) => void;
   addNode: (kind: Kind, x?: number, y?: number) => number;
-  addNodeConnected: (fromId: number, kind: Kind, x: number, y: number) => number;
+  addNodeConnected: (fromId: number, kind: Kind, x: number, y: number, dimension?: DnaDimension) => number;
   applyTechnique: (techniqueId: string) => void;
   saveCurrentAsTechnique: (genNodeId?: number) => void;
   importRecipeFile: (file: File) => Promise<void>;
@@ -309,8 +325,7 @@ export interface ActionContext {
   getRevision: () => number;
   approve: (
     photos: ReferencePhoto[], signal: AbortSignal, model: string,
-    estimate?: number, fullImage?: boolean, attachment?: string,
-    breakdown?: CreditBreakdownItem[],
+    estimate: number | undefined, options: ApprovalOptions,
   ) => Promise<ReferencePhoto[] | null>;
   exploreTarget: (id: number) => CanvasEdge | null | undefined;
   afterQuickConnect: (id: number) => void;

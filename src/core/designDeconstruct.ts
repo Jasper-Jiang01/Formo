@@ -566,7 +566,7 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       .filter((e) => e.to === n.id)
       .map((e) => ({ edge: e, src: byId.get(e.from) }))
       .filter((item): item is { edge: CanvasEdge; src: CanvasNode } =>
-        Boolean(item.src && !item.src.disabled),
+        Boolean(item.src && !item.src.disabled && !(item.src.kind === "edit" && item.src.stale)),
       );
 
     if (incoming.length === 0) {
@@ -692,7 +692,8 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       n.decomposition?.texture.lighting === mergedDecomp.texture.lighting &&
       n.decomposition?.texture.material === mergedDecomp.texture.material &&
       n.decomposition?.typography.style === mergedDecomp.typography.style &&
-      n.decomposition?.source === mergedDecomp.source;
+      n.decomposition?.source === mergedDecomp.source &&
+      JSON.stringify(n.decomposition) === JSON.stringify(mergedDecomp);
 
     if (unchanged) return n;
 

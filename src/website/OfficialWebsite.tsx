@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, Menu, Plus, X } from "lucide-react";
+import { ArrowRight, Menu, Plus, X } from "lucide-react";
 import { FormoLogo } from "../components/ui/FormoLogo.tsx";
 import { ArtworkPreview, BloomPoster, MoonLive, MoonPoster, WorkGallery } from "./WorkGallery.tsx";
 import { Inspiration } from "./Inspiration";
@@ -37,29 +37,19 @@ export interface OfficialWebsiteProps {
   onOpenLunarProject?: () => void;
 }
 
-function ExampleCanvases({
-  openLunar,
-  openFocus,
-}: {
-  openLunar: () => void;
-  openFocus: () => void;
-}) {
-  const preview = useRef<HTMLDialogElement>(null);
+function ExampleCanvases() {
   return (
     <section id="examples" className="site-column">
       <span className="example-label">示例画布</span>
       <h2>一个想法，多种可能。</h2>
       <p className="site-description">
-        打开示例，比较同一主题的不同方向，
+        比较同一主题的不同方向，
         <br className="mobile-break" />
         看看定稿怎样用在海报和周边上。
       </p>
       <div className="example-grid">
-        <button type="button" className="example-card" onClick={openLunar}>
-          <span className="example-heading">
-            同一个月亮，三种气质
-            <ArrowUpRight />
-          </span>
+        <div className="example-card">
+          <span className="example-heading">同一个月亮，三种气质</span>
           <span>月球漫游　/　方向对比</span>
           <span className="example-fan" aria-hidden="true">
             <MoonPoster grain />
@@ -72,55 +62,16 @@ function ExampleCanvases({
             </span>
             <MoonLive />
           </span>
-        </button>
-        <button
-          type="button"
-          className="example-card"
-          onClick={() => preview.current?.showModal()}
-          aria-haspopup="dialog"
-        >
-          <span className="example-heading">
-            从一张海报到一只帆布袋
-            <ArrowUpRight />
-          </span>
+        </div>
+        <div className="example-card">
+          <span className="example-heading">从一张海报到一只帆布袋</span>
           <span>高山花卉展　/　场景延展</span>
           <span className="example-fan">
             <img loading="lazy" decoding="async" src={photos.streetPoster} alt="户外海报" />
             <img loading="lazy" decoding="async" src={photos.toteBag} alt="帆布袋" />
           </span>
-        </button>
-      </div>
-      <dialog ref={preview} className="bloom-detail" aria-label="高山花卉展作品展示">
-        <header>
-          <FormoLogo className="h-7" />
-          <button type="button" className="detail-back" onClick={() => preview.current?.close()}>
-            ← 返回示例
-          </button>
-        </header>
-        <div className="detail-layout">
-          <div className="detail-heading">
-            <h3>
-              Bloom <span aria-hidden="true" />
-            </h3>
-            高山花卉展　/　视觉识别与应用
-          </div>
-          <figure>
-            <img src={photos.streetPoster} alt="高山花卉展户外海报" loading="lazy" decoding="async" />
-            <figcaption>
-              01　户外海报<i>Street poster</i>
-            </figcaption>
-          </figure>
-          <figure>
-            <img src={photos.toteBag} alt="高山花卉展帆布袋" loading="lazy" decoding="async" />
-            <figcaption>
-              02　帆布袋<i>Canvas tote</i>
-            </figcaption>
-          </figure>
         </div>
-        <button type="button" className="site-pill" onClick={openFocus}>
-          开始创作 <ArrowRight />
-        </button>
-      </dialog>
+      </div>
     </section>
   );
 }
@@ -143,7 +94,6 @@ export function OfficialWebsite({
   onEnterWorkspace,
   onOpenLogin,
   onOpenDemo,
-  onOpenFocus,
   onOpenLunarProject,
 }: OfficialWebsiteProps) {
   const site = useRef<HTMLDivElement>(null);
@@ -191,11 +141,6 @@ export function OfficialWebsite({
   const goDemo = () => {
     if (onOpenDemo) onOpenDemo();
     else window.location.href = "/#/demo";
-  };
-
-  const goFocus = () => {
-    if (onOpenFocus) onOpenFocus();
-    else window.location.href = "/#/focus";
   };
 
   const goLunar = () => {
@@ -314,7 +259,7 @@ export function OfficialWebsite({
             在画布里试试 <ArrowRight />
           </button>
         </section>
-        <ExampleCanvases openLunar={goLunar} openFocus={goFocus} />
+        <ExampleCanvases />
         <section id="faq" className="site-column site-faq">
           <h2>常见问题</h2>
           {FAQ_ITEMS.map(({ q, a }, i) => (

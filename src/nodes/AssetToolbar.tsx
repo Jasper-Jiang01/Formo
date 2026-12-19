@@ -7,6 +7,8 @@ import {
   ImagePlus,
   LayoutGrid,
   MoreHorizontal,
+  Orbit,
+  Dices,
   Pipette,
   SlidersHorizontal,
   Star,
@@ -95,6 +97,8 @@ export function AssetToolbar({
   onStar,
   onTriggerFilePicker,
   onOpenImageEdit,
+  onMaterial,
+  onMutation,
   onDuplicate,
   onDelete,
 }: {
@@ -110,6 +114,8 @@ export function AssetToolbar({
   onStar: () => void;
   onTriggerFilePicker: () => void;
   onOpenImageEdit: () => void;
+  onMaterial: () => void;
+  onMutation: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
@@ -242,6 +248,20 @@ export function AssetToolbar({
             align="end"
             className="altera-glass z-50 w-40 rounded-xl border border-line p-1 text-xs text-ink"
           >
+            {hasImage && (
+              <button type="button" onClick={() => { onMoreOpenChange(false); onMutation(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover">
+                <Dices className="h-3.5 w-3.5 text-accent-bright" />
+                灵感突变
+              </button>
+            )}
+            {hasImage && (
+              <button type="button" onClick={() => { onMoreOpenChange(false); onMaterial(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover">
+                <Orbit className="h-3.5 w-3.5 text-accent-bright" />
+                材质转换
+              </button>
+            )}
             {hasImage && (
               <button
                 type="button"

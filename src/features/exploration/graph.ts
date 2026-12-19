@@ -1,7 +1,9 @@
-// The wire protocol has eight node kinds. Only assets are multi-input.
+// Connection compatibility and per-target limits for the canvas wire format.
 export type Kind =
   | "asset"
   | "model3d"
+  | "mutation"
+  | "material"
   | "brief"
   | "palette"
   | "dna"
@@ -11,6 +13,7 @@ export type Kind =
   | "mix"
   | "edit"
   | "series"
+  | "mockup"
   | "export";
 export type DnaDimension =
   | "palette"
@@ -24,20 +27,21 @@ type Wire = { from: number; to: number; dimension?: DnaDimension };
 export const inputs: Record<Kind, Kind[]> = {
   asset: [],
   model3d: [],
+  mutation: ["asset","model3d","material","generate","edit","mix","mutation"],
+  material: ["asset", "model3d", "generate", "edit", "mix"],
   brief: [],
   palette: ["asset", "edit", "dna"],
   dna: ["asset", "edit", "style"],
   layout: ["asset"],
   style: ["asset", "brief", "edit"],
-  generate: ["asset", "model3d", "brief", "palette", "dna", "layout", "style", "edit", "generate"],
-  mix: ["generate", "palette", "dna", "asset", "model3d", "style", "edit"],
-  edit: ["asset", "model3d", "generate", "mix"],
+  generate: ["asset", "mutation", "material", "model3d", "brief", "palette", "dna", "layout", "style", "edit", "generate"],
+  mix: ["mutation", "material", "generate", "palette", "dna", "asset", "model3d", "style", "edit"],
+  edit: ["mutation", "material", "asset", "model3d", "generate", "mix"],
   series: ["mix", "edit", "generate"],
+  mockup: ["mutation","generate", "edit", "mix", "asset", "series"],
   export: ["generate", "edit", "mix"],
 };
 export function inputLimit(from: Kind, to: Kind) {
-  if ((from === "asset" || from === "edit") && to === "style") return 4;
-  if (from === "asset" && to === "dna") return 6;
   if (to === "mix") return 4;
   if ((from === "asset" || from === "dna") && to === "generate") return Infinity;
   return 1;
@@ -67,7 +71,13 @@ export function connection(
   if (seen.has(from)) return { error: "无法接回上游" };
   // Typed DNA edges (e.g. lighting, material) replace an existing edge of the same dimension on the target,
   // and allow multi-source 6-dimension transplants (up to 7 total edges on mix).
+  if (dimension && (b.kind === "mutation" || a.kind === "mutation"))
+    return { error: "灵感突变需要一份完整原稿，请使用主输出端口" };
+  if (dimension && (b.kind === "material" || a.kind === "material"))
+    return { error: "材质转换使用完整图片，请从主输出端口连线" };
   if (dimension) {
+    if (!["asset", "dna", "style"].includes(a.kind) || !["generate", "dna", "mix"].includes(b.kind))
+      return { error: "单维基因只能接入探索、设计基因或混搭" };
     const sameDim = edges.find((e) => e.to === to && e.dimension === dimension);
     if (sameDim) return { replace: sameDim };
     if (b.kind === "mix") {
@@ -77,26 +87,32 @@ export function connection(
       }
       return { replace: undefined };
     }
+    return { replace: undefined };
+  }
+  if (b.kind === "mix" && edges.filter((e) => e.to === to).length >= 7) {
+    return { error: "混搭最多连接 7 个输入" };
   }
   const isMedia = (kind: Kind) => kind === "asset" || kind === "edit";
   const incoming = edges.filter(
     (e) =>
-      e.to === to &&
+      e.to === to && !e.dimension &&
       nodes.some(
         (n) =>
           n.id === e.from &&
           (n.kind === a.kind ||
             b.kind === "edit" ||
+            b.kind === "mockup" || b.kind === "series" || b.kind === "dna" ||
+            b.kind === "material" || b.kind === "mutation" ||
             b.kind === "export" ||
             b.kind === "mix" ||
-            (b.kind === "palette" && isMedia(a.kind) && isMedia(n.kind)) ||
+            b.kind === "palette" ||
             (b.kind === "style" && isMedia(a.kind) && isMedia(n.kind))),
       ),
   );
   const limit = inputLimit(a.kind, b.kind);
   if (limit > 1 && incoming.length >= limit) {
     return {
-      error: b.kind === "mix" ? "混搭最多连接 4 个上游来源" : "风格最多引用 4 张图",
+      error: b.kind === "mix" ? "混搭最多连接 4 个上游来源" : "情绪板仅支持 1 张图片",
     };
   }
   return { replace: limit > 1 ? undefined : incoming[0] };
@@ -121,6 +137,12 @@ export function template(
     count?: number;
     format?: number;
     mult?: number;
+    finish?: number;
+    intensity?: number;
+    tint?: boolean;
+    isolate?: boolean;
+    mutationAxes?: number;
+    mutationLevel?: number;
   })[],
   edges: Wire[],
 ) {
@@ -141,6 +163,7 @@ export function template(
         count,
         format,
         mult,
+        finish, intensity, tint, isolate, mutationAxes, mutationLevel,
       }) => ({
         id,
         kind,
@@ -155,6 +178,15 @@ export function template(
         count,
         format,
         mult,
+        ...(kind === "mutation" && {
+          mutationAxes: Number.isInteger(mutationAxes) && mutationAxes!>=1 && mutationAxes!<=7 ? mutationAxes : undefined,
+          mutationLevel: Number.isInteger(mutationLevel) && mutationLevel!>=0 && mutationLevel!<=2 ? mutationLevel : undefined,
+        }),
+        ...(kind === "material" && {
+          finish: Number.isInteger(finish) ? finish : undefined,
+          intensity: Number.isInteger(intensity) ? intensity : undefined,
+          tint: tint === true, isolate: isolate === true,
+        }),
       }),
     ),
     edges: edges

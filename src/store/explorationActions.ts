@@ -5,14 +5,14 @@ import {
   applyPosterThemes,
   constrainDirection,
   directionLocks,
+  directionLabel,
   withExplorationSettings,
 } from "@core/explorationSettings.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import type { VisualTarget, VisualTreatment } from "@core/posterSvg.ts";
 import type { CanvasNode, DirectionItem } from "@core/types.ts";
-import { collectUpstreamNodes, focusNodePatch, inputConflict } from "./graphHelpers.ts";
+import { collectUpstreamNodes, focusNodePatch } from "./graphHelpers.ts";
 import { CONCEPT_INFO, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
-import { referencePlan } from "@core/references.ts";
 import { planLayouts } from "@core/directions.ts";
 import {
   buildPosterHeroPrompt,
@@ -22,26 +22,29 @@ import {
   imageInstruction,
 } from "@core/imageTask.ts";
 import { analyzeImageComposition, type SmartCompositionAnalysis } from "@core/smartLayout.ts";
-import { classifyIntentWithPlatform } from "@core/platform.ts";
+import { classifyIntentWithPlatform, configForTask } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
-import { compileBriefPacket } from "@core/briefPacket.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
+import {
+  buildBreedSlotDirective,
+} from "@core/breedEngine.ts";
 import {
   buildEmptyScenePrompt,
   compositeProductOnCanvas,
   type ProductVerificationReport,
 } from "@core/productComposite.ts";
 import { inferSemanticPalette } from "@core/localSemantics.ts";
+import { SWATCH_SCOPE } from "@core/paletteSwatch.ts";
 import { compileDesignIR } from "@core/designIr.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import { formatGenerationFailure } from "@core/userErrors.ts";
 import { trackEvent } from "@core/telemetry.ts";
 import {
-  allowedLayouts,
   buildExploreDirections,
   canvasRequest,
   collectExploreInputs,
+  exploreRequest,
   planDirectionsStage,
   renderAndInspectImagesStage,
   resolveVisualModel,
@@ -141,6 +144,7 @@ export function createExplorationActions(context: ActionContext): Actions {
     },
 
     cancelExplore: (nodeId) => {
+      const imageTool = get().nodes.find((n) => n.id === nodeId && (n.kind === "material" || n.kind==="mutation"));
       cancel(nodeId);
       clearStreaming(nodeId);
       set((s) => ({
@@ -148,16 +152,18 @@ export function createExplorationActions(context: ActionContext): Actions {
           n.id === nodeId
             ? {
                 ...n,
-                status: n.directions?.length ? "ready" : "idle",
+                status: imageTool?.stale ? "stale" : imageTool?.image || n.directions?.length ? "ready" : "idle",
                 runMessage: undefined,
               }
             : n,
         ),
       }));
-      notify("已停止当前探索");
+      notify(imageTool?.kind==="mutation" ? "已停止灵感突变" : imageTool ? "已取消材质转换" : "已停止当前探索");
     },
 
     retryDirectionSlot: async (genNodeId, dirIdx) => {
+      if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
+        await get().refreshPlatform();
       const { nodes, edges, aiConfig: base } = get();
       const gen = nodes.find((n) => n.id === genNodeId);
       const curDir = gen?.directions?.[dirIdx];
@@ -190,27 +196,15 @@ export function createExplorationActions(context: ActionContext): Actions {
         notify(message);
       };
 
-      const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
-      const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
-      if (conflict) return finishRetry(conflict);
-      const rawBrief = upstream.find((n) => n.kind === "brief");
-      if (rawBrief && fileReads.has(rawBrief.id)) return finishRetry("文档读取中，请稍后再试");
-      const retryPacket = compileBriefPacket(rawBrief, gen, upstream);
-      const brief = retryPacket.brief;
-      const pal = upstream.find((n) => n.kind === "palette");
-      const style = upstream.find((n) => n.kind === "style");
-      const isVisual = curDir.artwork.mode === "visual" || retryPacket.isVisual;
-      const locked = isVisual ? undefined : retryPacket.lockedFacts;
-
-      const { main, scope, visualInstruction: instruction, requiresSource } = retryPacket;
-      const model3dNode = upstream.find((n) => n.kind === "model3d" && n.image);
-      const img = main?.image ?? main?.artwork?.image ?? model3dNode?.image;
-      if (isVisual && requiresSource && !img) return finishRetry("换版需要主图，请指定唯一的原稿");
-      if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图");
-      const retryPlan = referencePlan(upstream, gen.upstreamDirectionLabel);
+      const collected = collectExploreInputs(nodes, edges, gen, fileReads);
+      if (!collected.ok) return finishRetry(collected.error, false);
+      const { upstream, brief, pal, style, isVisual, main, scope, instruction, requiresSource,
+        img, breed, uniqueMoodTags, colorAsset, layoutSequence: allLayouts, isModel3dSource } = collected.data;
+      const locked = isVisual ? undefined : collected.data.locked;
+      if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图", false);
       let run;
       try {
-        run = canvasRequest(base, retryPlan.photos, isVisual, img, gen.frameMode === "extend");
+        run = exploreRequest(base, collected.data, gen, true);
       } catch (e) {
         return finishRetry((e as Error).message);
       }
@@ -219,11 +213,6 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (!modelRes.ok) return finishRetry(modelRes.error);
       let model = modelRes.model;
 
-      const allLayouts = allowedLayouts(
-        gen,
-        upstream.find((n) => n.kind === "layout"),
-        retryPlan.composition?.analyzedLayouts,
-      );
       const usedLayouts = new Set(
         (gen.directions || []).filter((_, i) => i !== dirIdx).map((d) => d.artwork.layout),
       );
@@ -248,9 +237,14 @@ export function createExplorationActions(context: ActionContext): Actions {
               signal,
               run.label || aiConfig.model + (isVisual && model ? " + " + model + " × 1" : ""),
               run.cost,
-              directImage,
-              brief?.document?.status === "ready" ? brief.document.name : undefined,
-              run.breakdown,
+              {
+                title: "方向换版",
+                description: `重新生成方向 ${curDir.label}，保留其他方向`,
+                fullImage: directImage,
+                attachment: brief?.document?.status === "ready" ? brief.document.name : undefined,
+                breakdown: run.breakdown,
+                imageNotice: run.imageNotice,
+              },
             )
           : run.photos;
       if (!retryPhotos) {
@@ -308,12 +302,13 @@ export function createExplorationActions(context: ActionContext): Actions {
             note: isVisual
               ? "探索另一种视觉处理，禁止新增文字"
               : withExplorationSettings(
-                  gen.exploreDimension && gen.exploreDimension !== "smart"
+                  [gen.exploreDimension && gen.exploreDimension !== "smart"
                     ? gen.note || ""
                     : `${gen.note || ""}（请给出与「${curDir.concept}」明显不同的新构思）`,
+                    collected.data.dnaInstruction].filter(Boolean).join("\n"),
                   gen,
                 ),
-            moodTags: [...(style?.tags || []), ...retryPlan.moods],
+            moodTags: uniqueMoodTags,
             paletteName: retryIr.palette?.name || pal?.name || "定制色系",
             paletteColors: retryIr.palette?.colors,
             lockedColorIndices: retryLockedColorIndices?.length ? retryLockedColorIndices : undefined,
@@ -343,12 +338,11 @@ export function createExplorationActions(context: ActionContext): Actions {
       let quality: QualityReport | undefined;
       let replacementSize: [number, number] | undefined;
       if (isVisual && (curDir.artwork.isAiGeneratedImage || (model && aiConfig.enabled))) {
-        if (!aiConfig.enabled || !model) return finishRetry("请先开启生图模型，已保留原图");
-        const retryRefs = retryPhotos.filter((p) => p.image !== img);
+        if (!aiConfig.enabled || !model) return finishRetry("平台生图暂不可用，已保留原图");
+        const retryRefs = retryPhotos.filter((p) => p.image !== img && p.scope !== SWATCH_SCOPE);
         const retryStyleHash = retryRefs.length
           ? client!.computeStyleSourceHash(retryRefs.map((r) => r.image))
           : "";
-        const isModel3dSource = upstream.some((n) => n.kind === "model3d" && n.image);
         const job = styleTransferJob({
           photos: retryPhotos,
           img,
@@ -358,13 +352,23 @@ export function createExplorationActions(context: ActionContext): Actions {
           gen,
           pal,
           style,
-          colorRef: retryPlan.refs.find((r) => r.image !== img && r.analyzedColors?.length),
-          moodTags: [...new Set([...(style?.tags || []), ...retryPlan.moods])].slice(0, 6),
+          colorRef: colorAsset,
+          moodTags: uniqueMoodTags,
           styleDna: style?.styleDna?.sourceHash === retryStyleHash ? style.styleDna : undefined,
           multiImageSupported: client!.supportsMultiImageInput(aiConfig),
           isModel3dSource,
           mainAssetNode: main,
         });
+        const retryBreedDirective =
+          breed
+            ? buildBreedSlotDirective({
+                parentA: breed.parentA,
+                parentB: breed.parentB,
+                slotRatioB: breed.ratios[dirIdx] ?? 0.5,
+                weights: gen.breedConfig?.weights,
+                divergence: gen.divergence,
+              })
+            : undefined;
         const image = await client!.generateImageWithAi(
           imageInstruction(
             visualRequest(instruction, dirIdx, nextTreat, (curDir.version ?? 1) + 1, {
@@ -372,6 +376,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               divergence: gen.divergence,
               scope,
               isModel3dSource,
+              breedDirective: retryBreedDirective,
             }),
             scope,
             !!img,
@@ -509,7 +514,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       finishRetry(`已单独替换方向 ${curDir.label}，其余方向保持不变（⌘Z 可撤销）`, false);
     },
 
-    runExplore: async (nodeId, automatic = false, pending) => {
+    runExplore: async (nodeId, automatic = false, pending, localPreview = false) => {
       const { nodes: currentNodes, edges: currentEdges, aiConfig: initialBase } = get();
       const nodes = pending?.nodes ?? currentNodes;
       const edges = pending?.edges ?? currentEdges;
@@ -518,14 +523,13 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (gen.disabled) return notify("请先启用该探索节点");
       if (gen.status === "running") return;
       if (gen.branchBase) return refreshBranch(gen, automatic);
-      if (!automatic) trackEvent("generate_start", { meta: { mode: gen.mode ?? "auto" } });
       if (gen.sourceRef?.kind === "generate")
         return failRun(gen.id, "原始版本不可用，请从具体方向重新创建分支");
       if (automatic && gen.directions?.some((d) => d.artwork.isAiGeneratedImage)) return;
 
       const signal = begin(nodeId);
       if (
-        !automatic &&
+        !automatic && !localPreview &&
         typeof document !== "undefined" &&
         get().serviceMode === "smart" &&
         !get().service &&
@@ -534,12 +538,17 @@ export function createExplorationActions(context: ActionContext): Actions {
         await get().refreshPlatform();
         if (signal.aborted) return;
       }
-      const base = get().aiConfig;
-      const rejectInput = (reason: string) => {
-        if (!pending) return failRun(nodeId, reason);
+      const base = localPreview
+        ? { ...initialBase, enabled: false, platform: undefined }
+        : get().aiConfig;
+      // Validation happens before a run. Keep the last result and its metadata intact.
+      const rejectInput = (reason: string, offerRetry = false) => {
         jobs.delete(nodeId);
-        pending.onRejected?.(reason);
-        notify(reason);
+        if (automatic) return;
+        pending?.onRejected?.(reason);
+        notify(reason, offerRetry
+          ? { label: "重新连接平台", onClick: () => void get().refreshPlatform() }
+          : undefined);
       };
 
       // Stage 1: L1 + L2 Hybrid Intent Resolution & Upstream Input Collection
@@ -579,18 +588,18 @@ export function createExplorationActions(context: ActionContext): Actions {
 
       let run;
       try {
-        run = canvasRequest(base, inputs.photos, isVisual, img, gen.frameMode === "extend", count);
+        run = exploreRequest(base, inputs, gen);
       } catch (e) {
         return rejectInput((e as Error).message);
       }
       const { cfg: aiConfig, directImage } = run;
       if (isVisual && gen.frameMode === "extend" && !aiConfig.enabled)
-        return rejectInput("扩图需要启用遮罩模型");
+        return rejectInput("平台扩图服务暂不可用，请稍后重试", true);
 
       const modelRes = resolveVisualModel(aiConfig, gen, isVisual, img, instruction, {
         requireInstruction: true,
       });
-      if (!modelRes.ok) return rejectInput(modelRes.error);
+      if (!modelRes.ok) return rejectInput(modelRes.error, true);
       let model = modelRes.model;
 
       if (
@@ -598,7 +607,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         !aiConfig.enabled &&
         (!img || gen.directions?.some((d) => d.artwork.isAiGeneratedImage))
       ) {
-        return rejectInput("当前仅支持本机原图调整，生成新图需要可用的图片模型");
+        return rejectInput(
+          !img
+            ? "平台生图暂不可用，本机预览需要主图。"
+            : "平台生图暂不可用，已保留原图。",
+          true,
+        );
       }
 
       // Stage 2: Budget & consent approval
@@ -610,9 +624,14 @@ export function createExplorationActions(context: ActionContext): Actions {
               run.label ||
                 aiConfig.model + (isVisual && model ? " + " + model + " × " + count : ""),
               run.cost,
-              directImage,
-              brief?.document?.status === "ready" ? brief.document.name : undefined,
-              run.breakdown,
+              {
+                title: isVisual ? (gen.frameMode === "extend" ? "AI 扩图" : "视觉探索") : "海报设计",
+                description: `生成 ${count} 个${isVisual ? "视觉" : "海报"}方向`,
+                fullImage: directImage,
+                attachment: brief?.document?.status === "ready" ? brief.document.name : undefined,
+                breakdown: run.breakdown,
+                imageNotice: run.imageNotice,
+              },
             )
           : run.photos;
       if (!approvedPhotos) {
@@ -632,6 +651,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         pending.onAccepted?.();
       }
 
+      if (!automatic) trackEvent("generate_start", { meta: { mode: resolvedMode } });
       const t0 = performance.now();
       clearStreaming(nodeId);
       const setRunStatus = (msg: string) => {
@@ -685,6 +705,8 @@ export function createExplorationActions(context: ActionContext): Actions {
 
       // Stage 4 & 5: Image generation + Style DNA + Quality inspection
       const styles = treatments(count, aiDirs);
+      let heroWarning: string | undefined;
+      let styleWarning: string | undefined;
       let sizes: ([number, number] | undefined)[] = [];
       let generatedImages: Array<string | null> = Array.from({ length: count }, () => null);
       let imageErrors: (string | undefined)[] = [];
@@ -703,6 +725,7 @@ export function createExplorationActions(context: ActionContext): Actions {
           styles,
           signal,
           setRunStatus,
+          onWarning: (message) => { styleWarning = message; },
           onStyleDnaUpdate: (styleId, dna) => {
             set((s) => ({
               nodes: s.nodes.map((n) => (n.id === styleId ? { ...n, styleDna: dna } : n)),
@@ -724,8 +747,9 @@ export function createExplorationActions(context: ActionContext): Actions {
         // Bridge AI Hero Visual + Editable Poster Typography:
         // When cloud image generation is available and no photo was uploaded, generate text-free AI hero
         // visuals and compose crisp, editable poster typography on top using content-aware quiet-zone analysis.
+        const heroConfig = configForTask(aiConfig, "generate");
         const canGenPosterHero = Boolean(
-          aiConfig.platform?.routes.generate || (!aiConfig.platform && aiConfig.textImageModel?.trim()),
+          heroConfig.platform?.routes.generate || (!aiConfig.platform && aiConfig.textImageModel?.trim()),
         );
         if (canGenPosterHero) {
           setRunStatus(`正在生成 ${count} 张 AI 海报主视觉并智能排版…`);
@@ -744,7 +768,7 @@ export function createExplorationActions(context: ActionContext): Actions {
             }),
           );
           try {
-            const heroResults = await client.generateImages(heroPrompts, aiConfig, undefined, signal, {
+            const heroResults = await client.generateImages(heroPrompts, heroConfig, undefined, signal, {
               requireSource: false,
               ratio: inputs.ratio,
               frame: "crop",
@@ -753,11 +777,17 @@ export function createExplorationActions(context: ActionContext): Actions {
               },
             });
             if (signal.aborted) return;
-            generatedImages = heroResults.map((r) => r.data);
-          } catch {
-            // Gracefully fall back to procedural poster motifs if hero visual generation fails.
-            generatedImages = Array.from({ length: count }, () => null);
+            generatedImages = Array.from({ length: count }, (_, i) => heroResults[i]?.data ?? null);
+            const missing = generatedImages.flatMap((image, i) => image ? [] : [i]);
+            if (missing.length) {
+              const reasons = [...new Set(missing.map((i) => heroResults[i]?.error || "未返回图片"))];
+              heroWarning = `AI 主视觉成功 ${count - missing.length}/${count} 张，方向 ${missing.map(directionLabel).join("、")} 已使用本机图形（${reasons.join("，")}）`;
+            }
+          } catch (error) {
+            if (signal.aborted) return;
+            heroWarning = `AI 主视觉成功 0/${count} 张，全部方向已使用本机图形（${error instanceof Error ? error.message : "生成失败"}）`;
           }
+          if (heroWarning) aiError = heroWarning;
         }
       }
 
@@ -828,7 +858,11 @@ export function createExplorationActions(context: ActionContext): Actions {
           meta: { mode: resolvedMode, count: newDirs.length, cloud: Boolean(aiDirs || usedImageGen) },
         });
       }
-      if (!isVisual && inputs.semanticPalette?.notice && !imageErrors.length) {
+      if (styleWarning && !imageErrors.length) {
+        notify(styleWarning);
+      } else if (heroWarning) {
+        notify(heroWarning);
+      } else if (!isVisual && inputs.semanticPalette?.notice && !imageErrors.length) {
         notify(inputs.semanticPalette.notice);
       } else if (!automatic || imageErrors.length) {
         notify(
@@ -837,10 +871,10 @@ export function createExplorationActions(context: ActionContext): Actions {
             : isVisual && !usedImageGen
               ? inputs.scope === "background"
                 ? aiConfig.enabled
-                  ? "未配置图片编辑模型，当前仅生成本机预览；更换背景请在右上角「模型」中配置图片模型"
-                  : "更换背景需要云端图片模型，当前仅为本机预览；请在右上角开启云端模型"
+                  ? "平台图片编辑暂不可用，当前为本机预览"
+                  : "平台生图暂不可用，当前仅为本机预览"
                 : aiConfig.enabled
-                  ? "未配置图片模型，当前仅生成本机滤镜预览；如需改图请在右上角「模型」中设置图片模型"
+                  ? "平台生图暂不可用，当前为本机滤镜预览"
                   : "已生成本机滤镜预览，未调用图片模型"
               : aiDirs || usedImageGen
                 ? `AI 模型（${usedImageGen ? model : aiConfig.model}）已生成 ${count} 个差异化方向${run.cost ? `（本次上限 ${run.cost} 积分，以用量明细为准）` : ""}`
@@ -868,6 +902,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         explicitProtectionMode: mix.productProtectionMode,
         explicitSubjectProtection: mix.subjectProtection,
         geneBindings: mix.geneBindings,
+        breedConfig: mix.breedConfig,
       });
       if (!spec.fallbackArtwork && !spec.sourceImage) {
         return notify("请先连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点");
@@ -935,14 +970,14 @@ export function createExplorationActions(context: ActionContext): Actions {
           }));
         }
         trackEvent("mix_complete", { meta: { cloud: false } });
-        return notify("已在本机更新维度混搭预览；开启云端生图模型可生成像素级 AI 融合新图");
+        return notify("平台生图暂不可用，已在本机更新混搭预览");
       }
 
       const modelRes = resolveVisualModel(aiConfig, mix, true, spec.sourceImage, spec.prompt);
       if (!modelRes.ok) return failRun(nodeId, modelRes.error);
       const model = modelRes.model;
       if (!model) {
-        return failRun(nodeId, "未配置图片模型，请在右上角「模型」中开启智能选择或填写图片模型");
+        return failRun(nodeId, "平台图片模型暂不可用，请稍后重试");
       }
 
       const approvedPhotos =
@@ -952,9 +987,13 @@ export function createExplorationActions(context: ActionContext): Actions {
               signal,
               run.label || `${model} · 混搭融合 × 1`,
               run.cost,
-              directImage,
-              undefined,
-              run.breakdown,
+              {
+                title: "混搭融合",
+                description: "融合所选素材，生成 1 张图片",
+                fullImage: directImage,
+                breakdown: run.breakdown,
+                imageNotice: run.imageNotice,
+              },
             )
           : run.photos;
       if (!approvedPhotos) {
@@ -989,6 +1028,7 @@ export function createExplorationActions(context: ActionContext): Actions {
             explicitProtectionMode: mix.productProtectionMode,
             explicitSubjectProtection: mix.subjectProtection,
             geneBindings: mix.geneBindings,
+            breedConfig: mix.breedConfig,
           });
       const styleRefs = multiImageSupported
         ? approvedPhotos.filter((p) => useLocalComposite || p.image !== spec.sourceImage)

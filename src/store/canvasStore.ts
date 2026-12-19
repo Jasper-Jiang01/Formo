@@ -2,23 +2,30 @@ import { createAutosave } from "./autosave.ts";
 import { exploreEdges, selectNodes } from "./graphIndex.ts";
 import {
   capabilities,
+  configForTask,
+  creditShortfall,
+  reportCreditShortfall,
+  quote,
   preferences,
   savePreferences,
   effectiveConfig,
   qualityNames,
   type Capabilities,
-  type CreditBreakdownItem,
 } from "@core/platform.ts";
 import { canFollowEdit, editInputChanged, snapshotOrigin, syncEditInputs } from "@core/editInputs.ts";
+import { syncSeriesInputs } from "@core/seriesEngine.ts";
 import { normalizeDirectionLabels } from "@core/explorationSettings.ts";
-import { mixPicksForNewSource, syncMixNodes } from "@core/mixEngine.ts";
+import { mixInputStamp, mixPicksForNewSource, syncMixNodes } from "@core/mixEngine.ts";
 import { syncDnaNodes } from "@core/designDeconstruct.ts";
 import { temporal } from "zundo";
 import { create } from "zustand";
 import { loadAiConfig, saveAiConfig } from "@core/aiConfig.ts";
 import { connection, NODE_META } from "@core/graph.ts";
 import { createDefaultModel3dState } from "@core/model3d.ts";
+import { createDefaultMockupState } from "@core/mockupEngine.ts";
 import {
+  checkpointWorkspace,
+  type PersistedWorkspace,
   settledNodes,
   loadWorkspaceFromIndexedDb,
   saveWorkspaceToIndexedDb,
@@ -41,9 +48,14 @@ import {
 import { type ReferencePhoto } from "@core/references.ts";
 import { recordVersion } from "@core/versions.ts";
 import { contentNodes, moveCards } from "./positions.ts";
-import type { CanvasState, ActionContext } from "./canvasState.ts";
+import type { CanvasState, ActionContext, ApprovalOptions } from "./canvasState.ts";
 import { createExplorationActions } from "./explorationActions.ts";
 import { createBriefActions } from "./briefActions.ts";
+import { DEFAULT_MATERIAL, syncMaterialInputs } from "@core/material.ts";
+import { MUTATION_WIDTH, mutationState, syncMutationInputs } from "@core/mutation.ts";
+import { createMutationActions } from "./mutationActions.ts";
+import { createImageNodeActions } from "./imageNodeActions.ts";
+import { createMaterialActions } from "./materialActions.ts";
 import { createReferenceActions } from "./referenceActions.ts";
 import { createDirectionActions } from "./directionActions.ts";
 import { createMatrixActions } from "./matrixActions.ts";
@@ -88,6 +100,10 @@ function withBeforeRun(nodes: CanvasNode[], beforeRun?: CanvasNode): CanvasNode[
   return dehydrateHistoryImages(settledNodes(previous));
 }
 
+export function openCreditPacks() {
+  useCanvasStore.getState().setSettingsOpen(true);
+}
+
 export const useCanvasStore = create<CanvasState>()(
   temporal(
     (commit, get) => {
@@ -98,16 +114,76 @@ export const useCanvasStore = create<CanvasState>()(
           if (patch === state || (!patch.nodes && !patch.edges)) return patch;
           const nodes = patch.nodes ?? state.nodes;
           const edges = patch.edges ?? state.edges;
-          const normalized = normalizeDirectionLabels(nodes);
-          const synced = syncEditInputs(
-            syncMixNodes(syncDnaNodes(normalized, edges), edges),
-            edges,
-          );
+          let synced = normalizeDirectionLabels(nodes);
+          let previous = patch.projectId !== undefined || patch.hydrated !== undefined || patch.projectName !== undefined
+            ? synced : state.nodes;
+          // Settle the DAG before publishing. A changed preview can feed another tool
+          // in any order, but each pass advances at least one edge.
+          for (let step = 0; step <= nodes.length; step++) {
+            const before = synced;
+            synced = syncMaterialInputs(synced, edges);
+            synced = syncMutationInputs(synced, edges);
+            synced = syncEditInputs(synced, edges);
+            synced = syncDnaNodes(synced, edges);
+            // Cancel before composing previews, including during the confirmation dialog.
+            for (const id of jobs.keys()) {
+              const old = selectNodes(state.nodes).byId.get(id);
+              if (old?.kind !== "mix") continue;
+              const current = selectNodes(synced).byId.get(id);
+              if (!current || current.disabled ||
+                  mixInputStamp(old, state.nodes, state.edges) !== mixInputStamp(current, synced, edges)) {
+                cancel(id);
+                if (current?.status === "running") {
+                  synced = synced.map((n) => n.id === id
+                    ? { ...n, status: n.artwork ? "ready" : "idle", runMessage: undefined }
+                    : n);
+                }
+              }
+            }
+            synced = syncMixNodes(synced, edges);
+            if (previous !== synced) {
+              const prior = selectNodes(previous).byId;
+              const changedOutputs = new Set<number>();
+              for (const n of synced) {
+                const old = prior.get(n.id);
+                if (!old || n === old || old.kind !== n.kind) continue;
+                if (n.kind !== "edit" && n.kind !== "generate" && n.kind !== "dna" && n.kind !== "mix") continue;
+                if (n.artwork !== old.artwork || n.disabled !== old.disabled || !!n.stale !== !!old.stale ||
+                    n.decomposition !== old.decomposition || n.directions !== old.directions ||
+                    (n.kind === "generate" && n.status !== old.status && (n.status === "error" || n.status === "running"))) {
+                  changedOutputs.add(n.id);
+                }
+              }
+              if (changedOutputs.size) {
+                const byId = selectNodes(synced).byId;
+                for (const { from, to } of edges) {
+                  if (changedOutputs.has(from) && byId.get(to)?.kind === "style") changedOutputs.add(to);
+                }
+                const invalidate = new Set(edges.filter((e) => changedOutputs.has(e.from) &&
+                  byId.get(e.to)?.kind === "generate" && !byId.get(e.to)?.branchBase).map((e) => e.to));
+                for (const id of invalidate) cancel(id);
+                if (invalidate.size) synced = synced.map((n) =>
+                  invalidate.has(n.id) && (!n.stale || n.status !== "stale")
+                    ? { ...n, status: "stale", stale: true, runMessage: undefined } : n);
+              }
+            }
+            if (before === synced) break;
+            previous = before;
+          }
+          synced = syncSeriesInputs(synced, edges);
+          if (jobs.size && synced !== nodes) {
+            for (const id of jobs.keys()) {
+              if (synced.some((n,i) => n.id === id && n.kind === "generate" &&
+                n.status === "stale" && nodes[i]?.status !== "stale"))
+                cancel(id);
+            }
+          }
           return synced === nodes ? patch : { ...patch, nodes: synced };
         });
       const initial = createInitialGraph();
       const developerConfig = loadAiConfig();
-      const pref = preferences(developerConfig);
+      // Legacy device preferences still provide quality, never the provider for a new canvas session.
+      const { quality: preferredQuality } = preferences(developerConfig);
       let refreshing: Promise<void> | undefined;
 
       // Keep requests and delayed refreshes outside the persisted document.
@@ -132,16 +208,28 @@ export const useCanvasStore = create<CanvasState>()(
         photos: ReferencePhoto[],
         signal: AbortSignal,
         model: string,
-        estimate?: number,
-        fullImage = false,
-        attachment?: string,
-        breakdown?: CreditBreakdownItem[],
+        estimate: number | undefined,
+        options: ApprovalOptions,
       ) => {
+        if (signal.aborted) return Promise.resolve(null);
+        const service = get().service;
         get().approval?.resolve(false);
         return new Promise<ReferencePhoto[] | null>((done) => {
           const abort = () => resolve(false);
           const resolve = (allow: boolean, chosen?: number[]) => {
             signal.removeEventListener("abort", abort);
+            const current = get().service;
+            if (allow && service && current !== service &&
+                (!current || JSON.stringify(current.catalog) !== JSON.stringify(service.catalog) ||
+                  JSON.stringify(current.tier) !== JSON.stringify(service.tier) ||
+                  current.maxTask !== service.maxTask || current.authenticated !== service.authenticated)) {
+              allow = false;
+              notify("平台报价或权限已变化，请重新确认");
+            }
+            if (allow && current && creditShortfall(estimate, current.usage.available)) {
+              allow = false;
+              reportCreditShortfall(options.title, estimate, current.usage.available);
+            }
             if (get().approval?.resolve === resolve) set({ approval: null });
             done(
               allow && !signal.aborted
@@ -153,12 +241,10 @@ export const useCanvasStore = create<CanvasState>()(
           set({
             approval: {
               id: ++approvalId,
+              ...options,
               photos,
               model,
               estimate,
-              breakdown,
-              fullImage,
-              attachment,
               resolve,
             },
           });
@@ -166,6 +252,7 @@ export const useCanvasStore = create<CanvasState>()(
       };
       const fileReads = new Map<number, symbol>();
       const cancelAll = () => {
+        get().approval?.resolve(false);
         fileReads.clear();
         revision++;
         for (const id of jobs.keys()) cancel(id);
@@ -202,32 +289,27 @@ export const useCanvasStore = create<CanvasState>()(
           const node = byId.get(cid);
           if (node?.groupId) expandedIds.add(node.groupId);
         }
-        // One hop plus moodboard/dna assets/edits. Sampling and provenance never propagate.
-        for (const { from, to } of edges) {
-          const fromKind = byId.get(from)?.kind;
-          const toKind = byId.get(to)?.kind;
-          if (
-            expandedIds.has(from) &&
-            (fromKind === "asset" || fromKind === "edit") &&
-            (toKind === "style" || toKind === "dna")
-          )
-            expandedIds.add(to);
+        // Follow only live inputs, stopping at independent edits and palette snapshots.
+        for (const id of expandedIds) {
+          for (const edge of edges) {
+            if (edge.from !== id) continue;
+            const next = byId.get(edge.to);
+            if (next && (canFollowEdit(next) || next.kind === "style" || next.kind === "dna"))
+              expandedIds.add(next.id);
+          }
         }
         const targetGenIds = new Set(changedNodeIds.filter((id) => byId.get(id)?.kind === "generate"));
-        const targetSeriesIds = new Set<number>();
         for (const { from, to } of edges) {
           const toKind = byId.get(to)?.kind;
           if (expandedIds.has(from) && byId.get(from)?.kind !== "generate" && toKind === "generate")
             targetGenIds.add(to);
-          if (expandedIds.has(from) && toKind === "series")
-            targetSeriesIds.add(to);
         }
-        if (!targetGenIds.size && !targetSeriesIds.size) return;
+        if (!targetGenIds.size) return;
 
         for (const id of targetGenIds) cancel(id);
         set((s) => ({
           nodes: s.nodes.map((n) =>
-            targetGenIds.has(n.id) || targetSeriesIds.has(n.id)
+            targetGenIds.has(n.id)
               ? { ...n, stale: true, status: "stale", runMessage: undefined }
               : n,
           ),
@@ -264,6 +346,9 @@ export const useCanvasStore = create<CanvasState>()(
         ...createExplorationActions(context),
         ...createBriefActions(context),
         ...createReferenceActions(context),
+        ...createImageNodeActions(context),
+        ...createMutationActions(context),
+        ...createMaterialActions(context),
         ...createDirectionActions(context),
         ...createMatrixActions(context),
         ...createCommandActions(context),
@@ -298,10 +383,28 @@ export const useCanvasStore = create<CanvasState>()(
         settingsOpen: false,
         exportOpen: false,
         setExportOpen: (exportOpen) => set({ exportOpen }),
-        aiConfig: effectiveConfig(pref.mode, pref.quality, developerConfig),
+        aiConfig: effectiveConfig("smart", preferredQuality, developerConfig),
         developerConfig,
-        serviceMode: pref.mode,
-        quality: pref.quality,
+        serviceMode: "smart",
+        quality: preferredQuality,
+        requestAi: async (task, label, signal, image) => {
+          const project = get().projectId;
+          if (!get().service) await get().refreshPlatform();
+          if (signal.aborted || project !== get().projectId) return null;
+          const cfg = configForTask(get().aiConfig, task);
+          if (!cfg.platform) throw new Error(get().serviceError || "平台模型暂不可用，请稍后重试");
+          const price = quote(cfg.platform, task);
+          const photos = image ? [{ image, scope: label, required: true }] : [];
+          const ok = await approve(photos, signal, price.label, price.cost, {
+            title: label,
+            description: task === "plan" ? "根据提示调整配色，保留锁定色" :
+              task === "vision" ? "发送 1 张缩略图，分析画面风格" :
+              task === "mask" ? "发送原图与选区，生成 1 张预览" : "发送原图，生成 1 张精修预览",
+            fullImage: task === "edit" || task === "mask",
+            confirmLabel: task === "vision" ? "确认分析" : "确认生成",
+          });
+          return ok && !signal.aborted && project === get().projectId ? cfg : null;
+        },
         refreshPlatform: () => {
           if (refreshing) return refreshing;
           refreshing = (async () => {
@@ -395,6 +498,8 @@ export const useCanvasStore = create<CanvasState>()(
           } else {
             const target = nodes.find((n) => n.id === id);
             if (!target) return;
+            if (target.kind === "asset" && patch.role !== undefined)
+              patch = { ...patch, referenceOnly: patch.role === "只作参考" };
             if (target.kind === "edit" && patch.artwork && editInputChanged(patch, target))
               return notify("预览方向已变化，未覆盖当前稿件，请重新打开编辑");
             cancel(id);
@@ -423,7 +528,9 @@ export const useCanvasStore = create<CanvasState>()(
                   : n,
               ),
             });
-            scheduleDownstreamExplore([id]);
+            // Mutation previews are local drafts. Only adoption changes the published image.
+            if (target.kind !== "mutation" || !patch.mutation)
+              scheduleDownstreamExplore([id], target.kind !== "material" && target.kind !== "mutation");
           }
           if (toastMsg) notify(toastMsg);
         },
@@ -584,11 +691,6 @@ export const useCanvasStore = create<CanvasState>()(
             notify("此分支固定使用来源快照。如需连接新输入，请新建探索");
             return false;
           }
-          if (nodes.some((n) => n.id === fromId && n.kind === "generate") &&
-              nodes.some((n) => n.id === toId && n.kind === "generate")) {
-            notify("探索节点包含多个方向，请先连接到编辑节点选定方向，再从编辑节点继续探索");
-            return false;
-          }
           const check = connection(nodes, edges, fromId, toId, dimension);
           if ("error" in check && check.error) {
             notify(check.error);
@@ -607,24 +709,41 @@ export const useCanvasStore = create<CanvasState>()(
             !window.confirm("此输入已有连接，是否替换为新来源？")
           )
             return false;
-          const singleBase = target?.kind === "edit" || target?.kind === "export";
+          const singleBase = target?.kind === "palette" || target?.kind === "dna" || target?.kind === "series" || target?.kind === "mockup" || target?.kind === "edit" || target?.kind === "export" || target?.kind === "material" || target?.kind === "mutation";
           const nextEdges = check.replace
             ? edges.filter((e) => {
                 if (e.to !== toId) return true;
                 if (dimension) return e.dimension !== dimension;
-                return !singleBase && e.from !== check.replace!.from;
+                return !!e.dimension || (!singleBase && e.from !== check.replace!.from);
               })
             : [...edges];
           nextEdges.push(dimension ? { from: fromId, to: toId, dimension } : { from: fromId, to: toId });
           const fromNode = nodes.find((n) => n.id === fromId);
           const nextNodes =
-            target?.kind === "mix" && fromNode
+            (target?.kind === "material" || target?.kind === "mutation" || (target?.kind === "generate" && fromNode?.kind === "generate")) && fromNode
+              ? nodes.map((n) => n.id === toId ? {
+                  ...n, upstreamDirectionLabel: fromNode.directions?.find((dir) =>
+                    get().selectedDirections.some((sel) => sel.nodeId === fromId && sel.directionId === dir.id)
+                  )?.label ?? fromNode.directions?.find((d) => !d.error)?.label,
+                } : n)
+              : target?.kind === "mix" && fromNode
               ? nodes.map((n) => {
                   if (n.id !== toId) return n;
                   const nextPicks = mixPicksForNewSource(fromNode, n.mixPicks, dimension);
                   return nextPicks ? { ...n, mixPicks: nextPicks } : n;
                 })
-              : nodes;
+              : target?.kind === "edit" && fromNode
+                ? nodes.map((n) =>
+                    n.id === toId
+                      ? {
+                          ...n,
+                          artwork: n.editLink?.sourceId === fromNode.id ? n.artwork : undefined,
+                          image: undefined,
+                          editLink: { sourceId: fromNode.id },
+                        }
+                      : n,
+                  )
+                : nodes;
           set({
             ...pushHistory(),
             nodes: nextNodes,
@@ -636,19 +755,21 @@ export const useCanvasStore = create<CanvasState>()(
             notify(`已移植「${dimLabel}」基因 →「${NODE_META[toNode.kind].label}」`);
           } else if (toNode?.kind === "edit") {
             notify(get().nodes.find((n) => n.id === toId)?.reason || "已连接编辑预览");
+          } else if (toNode?.kind === "palette") {
+            notify("已记录取色来源，色板独立保存，点击「从连线取色」可更新颜色");
           } else if (fromNode && toNode) {
             notify(
               `已连接「${NODE_META[fromNode.kind].label}」→「${NODE_META[toNode.kind].label}」，已更新输入`,
             );
           }
-          scheduleDownstreamExplore([toId]);
+          scheduleDownstreamExplore([toId], target?.kind !== "material" && target?.kind !== "mutation");
           return true;
         },
 
         transplantDnaToAsset: (fromId, targetAssetId, dimension) => {
           const { nodes, edges } = get();
           if (fromId === targetAssetId) return null;
-          const fromNode = nodes.find((n) => n.id === fromId && n.kind === "asset");
+          const fromNode = nodes.find((n) => n.id === fromId && ["asset", "dna", "style"].includes(n.kind));
           const targetAsset = nodes.find((n) => n.id === targetAssetId && n.kind === "asset");
           if (!fromNode || !targetAsset) return null;
           // Reuse an existing downstream mix node if targetAsset already feeds one, otherwise spawn one.
@@ -698,7 +819,7 @@ export const useCanvasStore = create<CanvasState>()(
           const match = (e: CanvasEdge) =>
             e.from === fromId &&
             e.to === toId &&
-            (dimension !== undefined ? e.dimension === dimension : true);
+            e.dimension === dimension;
           if (!edges.some(match)) return;
           const nextEdges = edges.filter((e) => !match(e));
           const fromNode = nodes.find((n) => n.id === fromId);
@@ -709,7 +830,7 @@ export const useCanvasStore = create<CanvasState>()(
               : undefined;
           set({ ...pushHistory(), ...(nextNodes ? { nodes: nextNodes } : {}), edges: nextEdges });
           notify("已断开连线，已更新下游输入（⌘Z 可撤销）");
-          scheduleDownstreamExplore([toId]);
+          scheduleDownstreamExplore([toId], toNode?.kind !== "material" && toNode?.kind !== "mutation");
         },
 
         setPan: (pan) => set({ pan }),
@@ -771,12 +892,17 @@ export const useCanvasStore = create<CanvasState>()(
               ? EXPLORATION_CARD_WIDTH
               : kind === "series"
                 ? 640
-                : kind === "model3d"
+                : kind === "mutation" ? MUTATION_WIDTH
+                : kind === "material"
+                  ? 380
+                : kind === "mockup"
+                  ? 480
+                  : kind === "model3d"
                   ? 340
                   : kind === "palette"
                   ? 428
                   : kind === "brief"
-                    ? 380
+                    ? 320
                     : kind === "mix"
                       ? 360
                       : kind === "asset"
@@ -787,7 +913,7 @@ export const useCanvasStore = create<CanvasState>()(
           let posY: number;
           if (x !== undefined && y !== undefined) {
             posX = x;
-            posY = y;
+            posY = kind === "material" || kind === "mutation" ? freeSlot(nodes, x, y, width, estH) : y;
           } else if (typeof window !== "undefined" && window.innerWidth > 0 && window.innerHeight > 0) {
             const slot = findVisibleViewportSlot(
               nodes,
@@ -850,6 +976,15 @@ export const useCanvasStore = create<CanvasState>()(
               status: "idle",
               reason: "从左侧「混搭 / 编辑 / 探索」拖线连入，一键延展 4 种联动尺寸",
             }),
+            ...(kind === "mockup" && {
+              status: "idle",
+              mockup: createDefaultMockupState("lightbox"),
+            }),
+            ...(kind === "mutation" && {status:"idle",mutation:mutationState()}),
+            ...(kind === "material" && {
+              status: "idle",
+              materialSettings: { ...DEFAULT_MATERIAL },
+            }),
             ...(kind === "model3d" && {
               name: "护肤滴管瓶",
               role: "作为主图" as const,
@@ -868,7 +1003,7 @@ export const useCanvasStore = create<CanvasState>()(
           return id;
         },
 
-        addNodeConnected: (fromId, kind, x, y) => {
+        addNodeConnected: (fromId, kind, x, y, dimension) => {
           const parent = get().nodes.find((n) => n.id === fromId);
           if (kind === "generate" && parent?.kind === "generate") {
             const dirs = parent.directions ?? [];
@@ -882,8 +1017,11 @@ export const useCanvasStore = create<CanvasState>()(
             get().branchDirection(fromId, index, undefined, { x, y });
             return get().selectedIds[0] ?? fromId;
           }
-          const newId = get().addNode(kind, x, y);
-          get().connectNodes(fromId, newId);
+          const nextY = parent?.kind === "material" || parent?.kind === "mutation"
+            ? freeSlot(get().nodes, x, y, kind === "generate" ? EXPLORATION_CARD_WIDTH : 360, 540)
+            : y;
+          const newId = get().addNode(kind, x, nextY);
+          get().connectNodes(fromId, newId, dimension);
           return newId;
         },
 
@@ -1214,29 +1352,34 @@ useCanvasStore.temporal.subscribe((tState, prevTState) => {
   });
 });
 
+function currentWorkspace(state: CanvasState): PersistedWorkspace {
+  return {
+    schema: "altera.workspace.v1",
+    graphVersion: 2,
+    projectName: state.projectName,
+    nodes: settledNodes(state.nodes),
+    edges: state.edges,
+    groups: state.groups,
+    crossMix: state.crossMix,
+    collections: state.collections,
+    techniques: state.techniques,
+    savedAt: Date.now(),
+  };
+}
+
+export function checkpointCurrentWorkspace() {
+  const state = useCanvasStore.getState();
+  return !!(state.hydrated && state.projectId && checkpointWorkspace(currentWorkspace(state), state.projectId));
+}
+
 export const workspaceSave = createAutosave(
   async () => {
     const state = useCanvasStore.getState();
     if (!state.hydrated || !state.projectId) return;
     const targetProjectId = state.projectId;
-    const targetProjectName = state.projectName;
-    const targetNodes = settledNodes(state.nodes);
-    const now = Date.now();
-    await saveWorkspaceToIndexedDb(
-      {
-        schema: "altera.workspace.v1",
-        graphVersion: 2,
-        projectName: targetProjectName,
-        nodes: targetNodes,
-        edges: state.edges,
-        groups: state.groups,
-        crossMix: state.crossMix,
-        collections: state.collections,
-        techniques: state.techniques,
-        savedAt: now,
-      },
-      targetProjectId,
-    );
+    const snapshot = currentWorkspace(state);
+    const { projectName: targetProjectName, nodes: targetNodes, savedAt: now } = snapshot;
+    await saveWorkspaceToIndexedDb(snapshot, targetProjectId);
     try {
       if (typeof localStorage !== "undefined") {
         updateProjectMeta(targetProjectId, {
@@ -1259,7 +1402,12 @@ useCanvasStore.subscribe((state, previous) => {
   if (state.collections !== previous.collections) {
     void saveSharedAssetLibrary(state.collections);
   }
-  const immediate = state.edges !== previous.edges ||
+  const imageCommitted = state.nodes !== previous.nodes && state.nodes.some((node, index) =>
+    (node.materialResult || node.mutationResult) &&
+    (node.materialResult !== previous.nodes[index]?.materialResult ||
+      node.mutationResult !== previous.nodes[index]?.mutationResult ||
+      node.stale !== previous.nodes[index]?.stale));
+  const immediate = imageCommitted || state.edges !== previous.edges ||
     state.groups !== previous.groups ||
     state.collections !== previous.collections || state.techniques !== previous.techniques;
   if (

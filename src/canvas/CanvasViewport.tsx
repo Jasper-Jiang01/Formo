@@ -18,8 +18,11 @@ import {
 import {
   Blend,
   Box,
+  Orbit,
+  Dices,
   Dna,
   Folder,
+  Frame,
   Image,
   Images,
   Layers,
@@ -58,6 +61,8 @@ const EDGE_TYPES: EdgeTypes = {
 const QUICK_ADD_ICON: Record<Kind, typeof Image> = {
   asset: Image,
   model3d: Box,
+  mutation: Dices,
+  material: Orbit,
   brief: Type,
   style: Images,
   generate: Sparkles,
@@ -66,6 +71,7 @@ const QUICK_ADD_ICON: Record<Kind, typeof Image> = {
   dna: Dna,
   edit: SquarePen,
   series: Layers,
+  mockup: Frame,
   layout: LayoutGrid,
   export: Layers,
 };
@@ -183,9 +189,10 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
     return () => window.removeEventListener("paste", paste);
   }, [importImages, screenToFlowPosition]);
   const contextPosRef = useRef<{ x: number; y: number } | null>(null);
-  const connectingFromRef = useRef<number | null>(null);
+  const connectingFromRef = useRef<{ fromId: number; dimension?: import("@core/types.ts").DnaDimension } | null>(null);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
   const [dropMenu, setDropMenu] = useState<{
+    dimension?: import("@core/types.ts").DnaDimension;
     fromId: number;
     fromKind: Kind;
     screenX: number;
@@ -633,7 +640,11 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
   const handleConnectStart = useCallback(
     (_event: globalThis.MouseEvent | TouchEvent, params: OnConnectStartParams) => {
       if (params.handleType === "source" && params.nodeId) {
-        connectingFromRef.current = Number(params.nodeId);
+        connectingFromRef.current = {
+          fromId: Number(params.nodeId),
+          dimension: params.handleId?.startsWith("dna:")
+            ? params.handleId.slice(4) as import("@core/types.ts").DnaDimension : undefined,
+        };
       } else {
         connectingFromRef.current = null;
       }
@@ -644,12 +655,14 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
 
   const handleConnectEnd = useCallback(
     (event: globalThis.MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
-      const fromId = connectingFromRef.current;
+      const pending = connectingFromRef.current;
       connectingFromRef.current = null;
-      if (connectionState.isValid || fromId === null) return;
+      if (connectionState.isValid || !pending) return;
+      const { fromId, dimension } = pending;
       const fromNode = useCanvasStore.getState().nodes.find((n) => n.id === fromId);
       if (!fromNode) return;
-      const options = compatibleDownstream(fromNode.kind);
+      const options = compatibleDownstream(fromNode.kind).filter((kind) =>
+        !dimension || kind === "generate" || kind === "dna" || kind === "mix");
       if (!options.length) return;
 
       const clientX =
@@ -662,7 +675,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
           : (event as globalThis.MouseEvent).clientY;
       const flowPos = screenToFlowPosition({ x: clientX, y: clientY });
       setDropMenu({
-        fromId,
+        fromId, dimension,
         fromKind: fromNode.kind,
         screenX: Math.min(window.innerWidth - 220, Math.max(16, clientX)),
         screenY: Math.min(window.innerHeight - 240, Math.max(16, clientY)),
@@ -865,20 +878,6 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
                 打组
                 <span className="text-[10.5px] opacity-65">⌘G</span>
               </button>
-              {selectedAssetNodes.length >= 2 &&
-                selectedAssetNodes.length === selectedCanvasNodes.length && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      optionsStore.setState({ nodesSelectionActive: false });
-                      createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
-                    }}
-                    className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] border border-line bg-surface-2 px-3 font-medium text-ink transition hover:border-line-strong hover:bg-fill-hover"
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    建情绪板
-                  </button>
-                )}
               <span className="inline-flex h-[34px] items-center px-2.5 text-[12.5px] text-ink-2">
                 已选 {selectedCanvasNodes.length} 个
               </span>
@@ -952,7 +951,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
                   key={k}
                   type="button"
                   onClick={() => {
-                    addNodeConnected(dropMenu.fromId, k, dropMenu.flowX, dropMenu.flowY);
+                    addNodeConnected(dropMenu.fromId, k, dropMenu.flowX, dropMenu.flowY, dropMenu.dimension);
                     setDropMenu(null);
                   }}
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-accent/18 hover:text-ink"
@@ -974,34 +973,6 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
 
       <ContextMenu.Portal>
         <ContextMenu.Content className="altera-glass z-50 min-w-[220px] rounded-xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl">
-          {selectedAssetNodes.length >= 2 ? (
-            <>
-              <ContextMenu.Label className="px-2.5 py-1.5 text-[12px] font-normal text-ink-2">
-                已选中 {selectedAssetNodes.length} 张参考图
-              </ContextMenu.Label>
-              <ContextMenu.Separator className="my-1 h-px bg-line" />
-              <ContextMenu.Item
-                onSelect={() => {
-                  optionsStore.setState({ nodesSelectionActive: false });
-                  createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
-                }}
-                className="flex cursor-pointer items-center gap-2 rounded-[9px] bg-primary px-2.5 py-2 text-[13px] font-medium text-primary-foreground outline-none transition hover:opacity-90"
-              >
-                <LayoutGrid className="h-4 w-4" />
-                创建情绪板
-              </ContextMenu.Item>
-              <ContextMenu.Item
-                onSelect={() => {
-                  optionsStore.setState({ nodesSelectionActive: false });
-                  setSelectedIds([]);
-                }}
-                className="mt-0.5 flex cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-2 text-[13px] text-ink-2 outline-none transition hover:bg-fill-hover hover:text-ink"
-              >
-                <X className="h-4 w-4" />
-                取消选择
-              </ContextMenu.Item>
-            </>
-          ) : (
             <>
               <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
                 核心节点
@@ -1055,7 +1026,6 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
                 </ContextMenu.Item>
               ))}
             </>
-          )}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

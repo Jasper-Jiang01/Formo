@@ -1,3 +1,6 @@
+import { MUTATION_WIDTH, mutationAsset } from "@core/mutation.ts";
+import { defaultDimensions } from "@core/references.ts";
+import { materialAsset } from "@core/material.ts";
 import { contentNodes } from "./positions.ts";
 import { indexNodes, indexEdges, selectNodes, selectEdges } from "./graphIndex.ts";
 import { computeAssetCardWidth } from "../core/assetTransforms.ts";
@@ -7,12 +10,11 @@ import { computeCollisionFreePositions } from "../features/exploration/placement
 import type { ArtworkSpec, ExploreMode } from "@core/posterSvg.ts";
 import type { BorrowDimension, CanvasEdge, CanvasNode, DnaDimension } from "@core/types.ts";
 
-function mapDnaToBorrowDimension(dim: DnaDimension): BorrowDimension {
+function mapDnaToBorrowDimension(dim: Exclude<DnaDimension, "typography">): BorrowDimension {
   switch (dim) {
     case "palette":
       return "palette";
     case "composition":
-    case "typography":
       return "composition";
     case "lighting":
     case "material":
@@ -34,7 +36,7 @@ export function collectUpstreamNodes(
   const { byId, members } = indexed?.nodes ?? indexNodes(nodes);
   const { incoming } = indexed?.edges ?? indexEdges(edges);
   const visited = new Set<number>([targetId]);
-  const queue: number[] = [targetId];
+  const boards: CanvasNode[] = [];
   const result: CanvasNode[] = [];
   // Track direct typed DNA edges into targetId so single-dimension wires (e.g. ● 配色 / ● 光影)
   // strictly narrow the upstream asset to that dimension and never hijack the primary subject slot.
@@ -51,32 +53,64 @@ export function collectUpstreamNodes(
     }
   }
 
-  for (const cur of queue) {
-    for (const { from: id } of incoming.get(cur) ?? []) {
-      if (visited.has(id)) continue;
-      const src = byId.get(id);
-      if (!src || src.disabled || (cur !== targetId && src.kind !== "asset" && src.kind !== "edit")) continue;
-      visited.add(id);
-      const typedDims = cur === targetId && !directHasUntyped.has(id) ? directTypedDims.get(id) : undefined;
-      if (typedDims?.length && src.kind === "asset") {
-        const mappedDims = [...new Set(typedDims.map(mapDnaToBorrowDimension))];
-        result.push({
-          ...src,
-          role: "只作参考",
-          dimensions: mappedDims,
-        });
-      } else {
-        result.push(src);
-      }
-      if (src.kind === "style") {
-        queue.push(src.id);
-        for (const member of members.get(src.id) ?? []) {
-          if (!member.disabled && !visited.has(member.id)) {
-            visited.add(member.id);
-            result.push(member);
-          }
-        }
-      }
+  function append(src: CanvasNode, dims?: DnaDimension[], viaBoard = false) {
+    if (visited.has(src.id) || src.disabled) return;
+    visited.add(src.id);
+    const reference = viaBoard && src.kind === "edit"
+      ? { ...src, kind: "asset" as const, image: src.artwork?.image ?? src.image,
+          analyzedColors: src.artwork?.colors, analyzedLock: src.artwork?.accent }
+      : src;
+    const base: CanvasNode = viaBoard
+      ? { ...reference, role: "只作参考", dimensions: reference.dimensions ?? [...defaultDimensions] }
+      : reference;
+    if (!dims?.length) {
+      result.push(base.kind === "mutation" ? mutationAsset(base) : materialAsset(base));
+      return;
+    }
+    // Limit both metadata and media, including nested board images.
+    const dimensions = [...new Set(dims.filter((d) => d !== "typography").map(mapDnaToBorrowDimension))];
+    const palette = dims.includes("palette");
+    const composition = dims.includes("composition");
+    const mood = dims.includes("mood");
+    const settings = base.imageSettings?.[0];
+    const scoped = {
+      dimensions,
+      analyzedColors: palette ? settings?.analyzedColors ?? base.analyzedColors ?? base.colors : undefined,
+      analyzedLock: palette ? settings?.analyzedLock ?? base.analyzedLock ?? base.lockColor : undefined,
+      analyzedPaletteName: palette ? settings?.analyzedPaletteName ?? base.analyzedPaletteName : undefined,
+      analyzedLayouts: composition ? settings?.analyzedLayouts ?? base.analyzedLayouts : undefined,
+      analyzedRatio: composition ? settings?.analyzedRatio ?? base.analyzedRatio : undefined,
+      analyzedMoodTags: mood ? settings?.analyzedMoodTags ?? base.analyzedMoodTags ?? base.tags : undefined,
+    };
+    result.push({
+      ...base, ...scoped,
+      role: "只作参考",
+      image: dimensions.length ? base.image : undefined,
+      colors: palette ? base.colors : undefined,
+      lockColor: palette ? base.lockColor : undefined,
+      tags: mood ? base.tags : undefined,
+      dnaActiveDims: dims,
+      decomposition: undefined,
+      styleDna: undefined,
+      imageSettings: base.kind === "style" ? [{ ...settings, ...scoped }] : undefined,
+    });
+  }
+  const dimensionsFor = (id: number) => directHasUntyped.has(id) ? undefined : directTypedDims.get(id);
+  // Explicit connections take priority over membership, regardless of wire order.
+  for (const { from } of directIncoming) {
+    const src = byId.get(from);
+    if (!src || src.disabled || visited.has(from)) continue;
+    append(src, dimensionsFor(from));
+    if (src.kind === "style") boards.push(src);
+  }
+  for (const board of boards) {
+    const dims = dimensionsFor(board.id);
+    for (const member of members.get(board.id) ?? []) {
+      if (member.kind === "asset" || member.kind === "edit") append(member, dims, true);
+    }
+    for (const { from } of incoming.get(board.id) ?? []) {
+      const src = byId.get(from);
+      if (src?.kind === "asset" || src?.kind === "edit") append(src, dims, true);
     }
   }
   return result;
@@ -96,12 +130,30 @@ export function createInputSelector(targetId: number) {
   };
 }
 
-export function inputConflict(upstream: CanvasNode[], preferredDirectionLabel?: string) {
+export function inputConflict(
+  upstream: CanvasNode[],
+  preferredDirectionLabel?: string,
+  allowMultiplePrimary = false,
+) {
+  if (upstream.some((n) => n.kind === "mutation")) return "请先在灵感突变节点采用一个有效方向";
+  if (upstream.some((n) => n.kind === "material"))
+    return "请先在上游材质转换节点应用最新效果";
   const emptyGen = upstream.find((n) => n.kind === "generate" && !n.directions?.length);
   if (emptyGen) return "上游探索节点还没有生成结果，请先运行上游探索";
+  if (upstream.some((n) => (n.kind === "edit" || n.kind === "generate" || n.kind === "asset") &&
+      (n.stale || n.status === "stale" || n.status === "error" || n.status === "running")))
+    return "上游预览已过期或尚未就绪，请先更新上游或保存独立稿";
+  if (upstream.some((n) => n.kind === "generate" &&
+      (pickUpstreamDirection(n, preferredDirectionLabel)?.error ||
+       (preferredDirectionLabel && !n.directions?.some((d) => d.label === preferredDirectionLabel)))))
+    return "上游方向不可用，请重新选择方向";
+  if (upstream.some((n) => n.kind === "generate" && !pickUpstreamDirection(n, preferredDirectionLabel)?.artwork?.image))
+    return "所选上游方向没有可用底图，请选择带图方向，或从该方向创建分支";
+  if (allowMultiplePrimary && !upstream.some((n) => n.kind === "model3d" && n.image)) return undefined;
   const targets = upstream.filter(
     (n) =>
       (n.kind === "asset" && n.image && (n.role === "已有原稿" || n.role === "作为主图")) ||
+      (n.kind === "model3d" && !!n.image) ||
       (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
       (n.kind === "generate" && Boolean(pickUpstreamDirection(n, preferredDirectionLabel)?.artwork?.image)),
   );
@@ -129,13 +181,20 @@ export function sourceImage(upstream: CanvasNode[], preferredDirectionLabel?: st
   const genImg = upstreamGen
     ? pickUpstreamDirection(upstreamGen, preferredDirectionLabel)?.artwork?.image
     : undefined;
+  // When a user drops an image onto the canvas and wires it straight into Explore,
+  // its default role is "只作参考" with no explicit borrow-only dimensions.
+  // Treat such directly connected assets as the source image instead of dropping them.
+  const directAssetFallback = assets.find(
+    (n) => n.role !== "Logo" && !n.referenceOnly && !(n.role === "只作参考" && n.dimensions?.length),
+  )?.image;
   return (
     assets.find((n) => n.role === "已有原稿")?.image ??
     assets.find((n) => n.role === "作为主图")?.image ??
     model3d?.image ??
     edit?.artwork?.image ??
     edit?.image ??
-    genImg
+    genImg ??
+    directAssetFallback
   );
 }
 
@@ -155,10 +214,13 @@ export function estimatedWidth(
   n: Pick<CanvasNode, "kind" | "width" | "analyzedSize" | "directions" | "collapsed">,
 ): number {
   const base = Math.max(220, Math.round(n.width || 320));
-  if (n.kind === "brief") return Math.max(base, 380);
+  if (n.kind === "brief") return 320;
   if (n.kind === "palette") return Math.max(base, 428);
   if (n.kind === "asset") return computeAssetCardWidth(n.analyzedSize, n.width);
   if (n.kind === "series") return Math.max(base, 660);
+  if (n.kind === "mutation") return MUTATION_WIDTH;
+  if (n.kind === "material") return 380;
+  if (n.kind === "mockup") return Math.max(base, 480);
   if (n.kind === "style") return n.collapsed ? Math.max(base, 360) : Math.max(base, 380);
   if (n.kind === "generate") {
     const dirs = n.directions ?? [];
@@ -192,6 +254,9 @@ export function estimatedHeight(
   if (n.kind === "series") {
     return (n.seriesItems?.length ?? 0) > 0 ? 720 : 340;
   }
+  if (n.kind === "mutation") return 540;
+  if (n.kind === "material") return 510;
+  if (n.kind === "mockup") return 480;
   if (n.kind === "mix") {
     const w = estimatedWidth(n);
     const ratio = n.artwork?.ratio || "";
@@ -205,7 +270,7 @@ export function estimatedHeight(
     if (n.height) return Math.max(n.height, 260);
     return 320;
   }
-  if (n.kind === "brief") return 520;
+  if (n.kind === "brief") return 340;
   if (n.kind === "palette") return 340;
   const w = estimatedWidth(n);
   let media = 0;

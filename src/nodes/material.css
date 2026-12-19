@@ -1,0 +1,45 @@
+.material-stage {
+  background-image: radial-gradient(
+    ellipse at 50% 36%,
+    var(--al-fill-selected) 0%,
+    transparent 72%
+  );
+}
+.material-sculpture {
+  width: 164px;
+  height: 164px;
+  filter: drop-shadow(0 12px 9px var(--al-well));
+}
+.material-choice canvas {
+  transition: transform 180ms var(--ease-ui);
+}
+.material-choice:hover canvas,
+.material-choice:focus-visible canvas {
+  transform: translateY(-2px) scale(1.06);
+}
+.material-strength {
+  appearance: none;
+  height: 20px;
+  background: transparent center / 100% 4px no-repeat;
+}
+.material-strength::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  background: var(--al-primary);
+  border: 1px solid var(--al-line);
+  border-radius: 50%;
+  box-shadow: var(--al-shadow-card);
+}
+.material-strength::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  background: var(--al-primary);
+  border: 1px solid var(--al-line);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .material-choice canvas {
+    transition: none;
+  }
+}

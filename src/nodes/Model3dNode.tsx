@@ -8,7 +8,6 @@ import {
   Lock,
   Orbit,
   RotateCcw,
-  Sparkles,
   Sun,
   Upload,
 } from "lucide-react";
@@ -100,9 +99,9 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
       handleRef.current?.dispose();
       handleRef.current = null;
     };
-    // Intentionally only remount when toggling interactive mode or loading a new file
+    // Intentionally only remount when toggling interactive mode; in-place file/preset swaps use handleRef directly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing3d, uploadedFile]);
+  }, [editing3d]);
 
   const commitSnapshotFromViewport = (nextPatch?: Partial<Model3dState>, nextName?: string) => {
     const h = handleRef.current;
@@ -221,11 +220,6 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
     }
   };
 
-  const activeModelLabel =
-    modelState.source === "upload" && modelState.fileName
-      ? modelState.fileName
-      : (MODEL3D_PRESETS.find((p) => p.id === modelState.presetId)?.label ?? "护肤滴管瓶");
-
   const handleChangeLighting = async (lighting: Model3dLightingId) => {
     setSheetResult(null);
     const nextState: Model3dState = { ...modelState, lighting };
@@ -310,6 +304,16 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
     <>
       <button
         type="button"
+        onClick={() => fileInputRef.current?.click()}
+        title="导入本地 GLB / GLTF / OBJ 3D 模型"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full bg-white/12 px-3 font-medium text-ink transition hover:bg-white/18"
+      >
+        <Upload className="h-3.5 w-3.5" />
+        导入模型
+      </button>
+      <span className="mx-0.5 h-3.5 w-px bg-white/15" />
+      <button
+        type="button"
         onClick={() => {
           if (editing3d) commitSnapshotFromViewport();
           else setEditing3d(true);
@@ -356,25 +360,6 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
       >
         {modelState.backdrop === "dark" ? "暗底" : "亮底"}
       </button>
-      <span className="mx-0.5 h-3.5 w-px bg-white/15" />
-      <button
-        type="button"
-        onClick={() => fileInputRef.current?.click()}
-        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-      >
-        <Upload className="h-3.5 w-3.5" />
-        导入
-      </button>
-      <button
-        type="button"
-        onClick={() =>
-          addNodeConnected(node.id, "generate", node.x + (node.width || 340) + 72, node.y)
-        }
-        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium text-sky-300 transition hover:bg-sky-400/12 hover:text-sky-200"
-      >
-        <Sparkles className="h-3.5 w-3.5" />
-        探索
-      </button>
     </>
   );
 
@@ -382,109 +367,7 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
     <NodeFrame
       node={node}
       selected={Boolean(selected)}
-      subtitle={activeModelLabel}
       toolbarActions={toolbarActions}
-      details={
-        !editing3d
-          ? () => (
-              <div className="grid gap-7 md:grid-cols-[4fr_5fr]">
-                <div>
-                  <div className="grid h-80 place-items-center overflow-hidden rounded-xl bg-well">
-                    {node.image ? (
-                      <img
-                        className="h-80 w-full object-contain"
-                        src={node.image}
-                        alt={activeModelLabel}
-                      />
-                    ) : (
-                      <p className="text-muted">
-                        {loading3d ? "白模渲染中…" : "未能渲染预览，请检查 WebGL 支持"}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    className="studio-action mt-4 w-full"
-                    type="button"
-                    disabled={loading3d}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    导入 GLB / GLTF / OBJ
-                  </button>
-                </div>
-                <fieldset disabled={loading3d} className="min-w-0 space-y-5">
-                  <label className="block">
-                    白模
-                    <select
-                      className="mt-2 block w-full rounded-xl border border-line bg-well p-3"
-                      value={modelState.source === "upload" ? "" : modelState.presetId}
-                      onChange={(e) => void handleSelectPreset(e.target.value as Model3dPresetId)}
-                    >
-                      {modelState.source === "upload" && (
-                        <option disabled value="">
-                          {activeModelLabel}
-                        </option>
-                      )}
-                      {MODEL3D_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div>
-                    <h3 className="mb-2">机位</h3>
-                    {sheetResult ? (
-                      <div className="grid grid-cols-4 gap-2">
-                        {sheetResult.views.map((view) => (
-                          <button
-                            key={view.label}
-                            type="button"
-                            className="rounded-xl border border-line bg-well p-2 hover:border-ink"
-                            onClick={() => handlePickSheetView(view)}
-                          >
-                            <img src={view.image} alt="" className="mb-1 w-full rounded-lg" />
-                            {view.label}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleCaptureSheet()}
-                        className="studio-action w-full"
-                      >
-                        预览正面、45°、侧面与俯拍
-                      </button>
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="mb-2">棚拍布光</h3>
-                    <div className="grid grid-cols-2 gap-2">
-                      {MODEL3D_LIGHTING_PRESETS.map((l) => (
-                        <button
-                          key={l.id}
-                          type="button"
-                          className="rounded-xl border border-line bg-well p-3 aria-pressed:border-ink aria-pressed:bg-fill-selected"
-                          aria-pressed={modelState.lighting === l.id}
-                          onClick={() => void handleChangeLighting(l.id)}
-                        >
-                          {l.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="studio-action w-full"
-                    onClick={() => void handleToggleBackdrop()}
-                  >
-                    {modelState.backdrop === "dark" ? "切换到亮底" : "切换到暗底"}
-                  </button>
-                </fieldset>
-              </div>
-            )
-          : undefined
-      }
       disableEditDialog
       widthOverride={Math.max(node.width || 320, 320)}
       onQuickExtend={() =>
@@ -510,7 +393,7 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
             if (!editing3d) setEditing3d(true);
           }}
           className={`group/m3d relative h-[232px] w-full overflow-hidden rounded-[12px] bg-gradient-to-b from-[#4c4c4c] to-[#262626] ${
-            editing3d ? "nodrag nopan ring-1 ring-ink/60" : "cursor-pointer"
+            editing3d ? "nodrag nopan nowheel ring-1 ring-ink/60" : "cursor-pointer"
           }`}
         >
           {editing3d ? (

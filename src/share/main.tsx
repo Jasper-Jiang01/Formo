@@ -1,6 +1,8 @@
+import { creditShortfall } from "@core/platform.ts";
+import { CreditDialog, CreditShortfallHost } from "@/components/ui/CreditDialog.tsx";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import { createRoot } from "react-dom/client";
-import { useEffect, useState, useRef, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, useRef, type FormEvent } from "react";
 import "../styles/tokens.css";
 import {
   Dialog,
@@ -110,6 +112,8 @@ function CopyDialog({ example, onClose }: { example: Example; onClose: () => voi
   );
 }
 
+const GuestCreditCenter = lazy(() => import("./GuestCreditCenter.tsx"));
+
 function GuestView({ example }: { example: Example }) {
   const { recipe } = example;
   const [copy, setCopy] = useState<PosterCopy>({ title: "", sub: "", badge: "", cta: "" });
@@ -121,6 +125,8 @@ function GuestView({ example }: { example: Example }) {
     model?: string;
     notes?: string[];
   }>();
+  const [recharge, setRecharge] = useState(false);
+  const openCreditPacks = () => setRecharge(true);
   const [approval, setApproval] = useState<Awaited<ReturnType<typeof guestQuote>>>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,7 +157,7 @@ function GuestView({ example }: { example: Example }) {
     }
   }
   async function confirm() {
-    if (!approval || request.current || !copy.title.trim()) return;
+    if (!approval || request.current || !copy.title.trim() || creditShortfall(approval.cost, approval.available)) return;
     const controller = new AbortController();
     request.current = controller;
     setApproval(undefined);
@@ -250,18 +256,17 @@ function GuestView({ example }: { example: Example }) {
             </button>
           </div>
           {approval && (
-            <section className="mt-4 rounded-xl bg-well p-4 text-sm">
-              <p>{approval.label} · 使用访客额度</p>
-              <p className="my-2 text-ink-2">
-                仅发送上方新文案和可用版式，由模型建议排列和理由。确认后可能消耗积分。
-              </p>
-              <button type="button" className={primary} onClick={() => void confirm()}>
-                确认使用模型
-              </button>
-              <button type="button" className="ml-4" onClick={() => setApproval(undefined)}>
-                取消
-              </button>
-            </section>
+            <CreditDialog
+              title="智能排版"
+              description="仅发送新文案和可用版式，使用访客积分"
+              model={approval.label}
+              available={approval.available}
+              onRecharge={openCreditPacks}
+              cost={approval.cost}
+              confirmLabel="确认排版"
+              onConfirm={() => void confirm()}
+              onCancel={() => setApproval(undefined)}
+            />
           )}
           {busy && (
             <p className="mt-3 text-sm" role="status">
@@ -315,6 +320,12 @@ function GuestView({ example }: { example: Example }) {
           <summary className="mb-4 cursor-pointer text-sm text-ink-2">回放设计步骤</summary>
           <TrajectoryReplay recipe={recipe} />
         </details>
+      )}
+      <CreditShortfallHost onRecharge={openCreditPacks} />
+      {recharge && (
+        <Suspense fallback={null}>
+          <GuestCreditCenter onClose={() => setRecharge(false)} />
+        </Suspense>
       )}
     </main>
   );

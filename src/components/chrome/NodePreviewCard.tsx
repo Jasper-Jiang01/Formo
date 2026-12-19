@@ -1,4 +1,5 @@
 import { HelpCircle, Lock, Sparkles, Star } from "lucide-react";
+import { MaterialSample } from "@/nodes/MaterialSample.tsx";
 import { NODE_META } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
 
@@ -23,13 +24,13 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
     subtitle: "上传与编辑核心主图素材",
     description:
       "拖入主图、产品图或已有原稿，支持裁剪、调色、取色与主体保护，连入探索后作为核心画面或底图直接入稿。",
-    hint: "点击添加「主图」节点 · 可连入 探索 / 混搭 / 配色",
+    hint: "点击添加「主图」节点 · 可连入 探索 / 编辑 / 配色",
   },
   brief: {
-    subtitle: "编写需求与锁定必留信息",
+    subtitle: "输入关键词与锁定必留信息",
     description:
-      "用一句话描述目标画面或拖入 MD / PDF / TXT 文档。支持 AI 整理与润色，并可锁定标题、时间地点或关键词，确保后续发散绝不跑偏。",
-    hint: "点击添加「需求」节点 · 连入「探索」即可按意图发散",
+      "用关键词或一句话描述目标画面，或拖入 MD / PDF / TXT 文档。支持 AI 整理与润色，并可锁定标题、时间地点或关键词，确保后续发散绝不跑偏。",
+    hint: "点击添加「关键词」节点 · 连入「探索」即可按意图发散",
   },
   style: {
     subtitle: "收纳 1–4 张图形成容器情绪板",
@@ -38,7 +39,7 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
     hint: "点击添加「情绪板」节点 · 支持拖入多图并自由调整融合强度",
   },
   generate: {
-    subtitle: "多方向发散与跨版混搭核心",
+    subtitle: "多方向灵感发散与方案探索核心",
     description:
       "读取所有已连线的参考、需求、色板与情绪板，一次产出 2–4 个差异化方案（A/B/C）。支持纯视觉无字与版式海报双模式，以及单版重试和子分支发散。",
     hint: "点击添加「探索」节点 · 支持借 A 的配色 + 留 B 的版式",
@@ -64,8 +65,18 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
   series: {
     subtitle: "一张定稿延展整套联动视觉系列",
     description:
-      "连入混搭、编辑或探索节点，即时生成主海报（3:4）、社媒方图（1:1）、活动横幅（16:9）、竖版快拍（9:16），支持改字同步与单张锁定。",
+      "连入编辑或探索节点，即时生成主海报（3:4）、社媒方图（1:1）、活动横幅（16:9）、竖版快拍（9:16），支持改字同步与单张锁定。",
     hint: "点击添加「延展」节点 · 从一张灵感，到一整套设计",
+  },
+  mutation: {
+    subtitle: "一份原稿，三个意外方向",
+    description: "从主图或设计稿出发，试换配色、构图和纹理。固定喜欢的一版，再为其余位置换一组。",
+    hint: "本机预览免费 · 采用后可继续突变或编辑",
+  },
+  material: {
+    subtitle: "一张主图，六种表面质感",
+    description: "接入主图、3D 白模、探索方向或编辑与混搭稿中的图片。本机调节强度、保留原色，再选择应用或 AI 重塑。",
+    hint: "将结果连到探索、编辑或混搭，原图保持不变",
   },
   model3d: {
     subtitle: "3D 白模机位与棚拍布光控制",
@@ -73,9 +84,30 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
       "导入 .glb/.obj 白模或选用内置 6 款高频产品白模，自由旋转锁定相机视角与棚拍光向；连入「探索」配合情绪板与色板，稳定产出同机位商业渲染图。",
     hint: "点击添加「3D」节点 · 锁定 3D 轮廓与视角再上材质",
   },
+  mockup: {
+    subtitle: "商业实景样机贴图与提案展示",
+    description:
+      "连入探索、编辑或主图，一键贴合地铁灯箱、街头海报墙、手提袋、杂志封面、手机屏幕、咖啡杯 6 大商业场景；支持实时 0 积分预览、AI 实景光影精修与全套高清导出。",
+    hint: "点击添加「实景样机」节点 · 一张设计稿秒变客户提案合集",
+  },
 };
 
 function MiniNodePreview({ kind }: { kind: Kind }) {
+  if (kind === "mutation") {
+    return <div className="flex h-[108px] w-[220px] items-center justify-center rounded-xl border border-line bg-well">
+      {["hue-rotate-180 -rotate-12","z-10 -translate-y-1","hue-rotate-290 rotate-12"].map((look)=>
+        <img key={look} src="/website/previews/poppy.jpg" alt="" className={"-mx-1 h-20 w-16 rounded-lg border-2 border-surface object-cover shadow-lg "+look}/>)}
+    </div>;
+  }
+  if (kind === "material") {
+    return (
+      <div className="flex w-[228px] items-center justify-around rounded-xl border border-line bg-well p-3">
+        {(["chrome", "gold", "glass"] as const).map((id) =>
+          <MaterialSample ring key={id} preset={id} className="size-14"/>)}
+      </div>
+    );
+  }
+
   if (kind === "brief") {
     return (
       <div className="w-[228px] rounded-xl border border-line-strong bg-surface p-3 shadow-xl">

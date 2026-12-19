@@ -301,13 +301,6 @@
   overflow: hidden;
   background: var(--site-card);
   border-radius: 7.2%;
-  transition:
-    translate 0.42s var(--ease-spring),
-    box-shadow 0.42s var(--ease-ui);
-}
-.example-card:is(:hover, :focus-visible) {
-  translate: 0 -4px;
-  box-shadow: 0 22px 44px -18px color-mix(in srgb, var(--site-title) 20%, transparent);
 }
 .example-card:first-child {
   background: var(--site-lavender);
@@ -407,21 +400,6 @@
   left: 50%;
   top: 18%;
   rotate: 5deg;
-}
-.example-card:is(:hover, :focus-visible) .example-fan > :first-child {
-  rotate: -15deg;
-  translate: -5% -2%;
-}
-.example-card:is(:hover, :focus-visible) .example-fan > :nth-child(2) {
-  rotate: 14deg;
-  translate: 4% -2%;
-}
-.example-card:is(:hover, :focus-visible) .lunar-live {
-  translate: 0 -4%;
-}
-.example-card:where(:hover) svg {
-  background: var(--site-title);
-  color: var(--al-surface);
 }
 
 .formo-site:has(dialog[open]) {

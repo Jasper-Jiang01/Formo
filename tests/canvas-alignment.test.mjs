@@ -100,7 +100,7 @@ test("computeAutoLayout guarantees zero overlap across wide generate, palette, b
   // Realistic rendered sizes matching NodeFrame / GenerateNode / SeriesNode
   const renderedSize = new Map([
     [1, { w: 427, h: 400 }],
-    [2, { w: 380, h: 520 }],
+    [2, { w: 320, h: 340 }],
     [3, { w: 428, h: 340 }],
     [4, { w: 920, h: 660 }],
     [5, { w: 320, h: 647 }],

@@ -572,7 +572,7 @@ select:focus-visible {
   background: var(--al-surface);
   border: 1.5px solid var(--al-muted);
   transition:
-    transform 150ms var(--ease-ui),
+    scale 150ms var(--ease-ui),
     border-color 150ms var(--ease-ui),
     background-color 150ms var(--ease-ui),
     box-shadow 150ms var(--ease-ui),
@@ -585,7 +585,8 @@ select:focus-visible {
   border-color: var(--al-accent-bright);
   background: var(--al-accent);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--al-accent) 20%, transparent);
-  transform: scale(1.25);
+  /* Preserve React Flow’s positioning transform while the pointer is over a port. */
+  scale: 1.25;
 }
 
 .react-flow__attribution {

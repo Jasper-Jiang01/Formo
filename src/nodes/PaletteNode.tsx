@@ -1,4 +1,3 @@
-import { selectEdges } from "@/store/graphIndex.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Bookmark,
@@ -9,7 +8,6 @@ import {
   Lock,
   Minus,
   MoreHorizontal,
-  PaintBucket,
   Palette,
   Plus,
   Shuffle,
@@ -59,8 +57,12 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const showToast = useCanvasStore((s) => s.showToast);
-  const aiConfig = useCanvasStore((s) => s.aiConfig);
 
+  const sample = useCanvasStore((s) => {
+    const edge = s.edges.find((e) => e.to === node.id);
+    return edge && s.nodes.find((n) => n.id === edge.from);
+  });
+  const sampleColors = sample?.colors ?? sample?.analyzedColors ?? sample?.artwork?.colors;
   const colors = node.colors || [];
   const lockedColors = (node.lockedColors || []).map((c) => c.toUpperCase());
   const primaryHex = (node.lockColor || "").toUpperCase();
@@ -79,7 +81,6 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const activeHex = (colors[safeIdx] || "").toUpperCase();
   const isActivePrimary = Boolean(activeHex && primaryHex === activeHex);
   const isActiveLocked = Boolean(activeHex && lockedColors.includes(activeHex));
-  const linkedFromAsset = useCanvasStore((s) => selectEdges(s.edges).incoming.has(node.id));
 
   const toggleLockForHex = (hex: string) => {
     const upper = hex.toUpperCase();
@@ -101,36 +102,34 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
     if (aiBusy) return;
     const nextSeed = aiSeed + 1;
     setAiSeed(nextSeed);
-    if (aiConfig.enabled && !aiConfig.platform) {
-      setAiBusy(true);
-      try {
+    const initial = useCanvasStore.getState();
+    const ctrl = new AbortController();
+    setAiBusy(true);
+    try {
+      if (!initial.service) await initial.refreshPlatform();
+      if (initial.projectId !== useCanvasStore.getState().projectId) return;
+      if (useCanvasStore.getState().aiConfig.platform) {
+        const aiConfig = await initial.requestAi("plan", "AI 配色", ctrl.signal);
+        if (!aiConfig) return;
         const client = await loadModelClient();
         const res = await client.generatePaletteWithAi(aiConfig, {
-          prompt: aiPrompt,
-          colors,
-          lockedColors,
-          lockColor: primaryHex || undefined,
-        });
-        if (res.data) {
-          updatePaletteColors(
-            node.id,
-            {
-              colors: res.data.colors,
-              lockColor: res.data.lockColor,
-              lockedColors,
-              name: res.data.name,
-            },
-            `AI（${res.actualModel?.split("/").pop() || aiConfig.model}）已完成配色`,
-          );
-          setAiMode(false);
-          return;
-        }
-        if (res.error) {
-          showToast(`模型配色失败（${res.error}），已切换本地撞色算法`);
-        }
-      } finally {
-        setAiBusy(false);
+          prompt: aiPrompt, colors, lockedColors, lockColor: primaryHex || undefined,
+        }, ctrl.signal);
+        const state = useCanvasStore.getState();
+        if (state.projectId !== initial.projectId) return;
+        if (!res.data) return showToast(res.error || "平台配色失败，已保留原色板");
+        updatePaletteColors(
+          node.id,
+          { colors: res.data.colors, lockColor: res.data.lockColor, lockedColors, name: res.data.name },
+          "AI 已完成配色",
+        );
+        setAiMode(false);
+        return;
       }
+    } catch (error) {
+      return showToast((error as Error).message);
+    } finally {
+      setAiBusy(false);
     }
     const [picked] = generatePaletteBranches(
       colors,
@@ -149,7 +148,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
           lockedColors: picked.lockedColors,
           name: picked.name,
         },
-        "已按提示替换当前色板",
+        "平台暂不可用，已使用本机算法配色",
       );
     }
     setAiMode(false);
@@ -251,12 +250,6 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
     setSidePanel(null);
     setAiMode(false);
   };
-
-  const headerRight = (
-    <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-muted">
-      {node.name || (linkedFromAsset ? "来自参考图" : "色板")}  /  {colors.length} 色
-    </span>
-  );
 
   const customToolbar = (
     <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
@@ -365,6 +358,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
               type="button"
               onClick={() => {
                 setMoreOpen(false);
+                if (!selected) useCanvasStore.getState().selectNode(node.id);
                 deleteSelected();
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400 transition hover:bg-rose-500/15"
@@ -383,13 +377,27 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
       <NodeFrame
         node={node}
         selected={Boolean(selected)}
-        subtitle={node.name}
-        headerRight={headerRight}
         customToolbar={customToolbar}
         disableEditDialog
         onQuickExtend={() => applyPaletteToExplore(node.id)}
         quickExtendTitle="将此配色应用到探索"
       >
+        {sample && (
+          <div className="nodrag nopan flex items-center justify-between gap-2 px-4 pt-2 text-xs text-muted">
+            <span className="truncate">取色来源 · {sample.name || "#" + sample.id}</span>
+            <button type="button" className="shrink-0 text-accent-bright disabled:text-muted"
+              disabled={sample.disabled || sample.stale || !sampleColors?.length}
+              onClick={() => {
+                if (!sampleColors?.length) return;
+                const lock = sample.lockColor ?? sample.analyzedLock ?? sample.artwork?.accent;
+                updatePaletteColors(node.id, { colors: [...sampleColors], lockedColors: [],
+                  lockColor: lock && sampleColors.includes(lock) ? lock : sampleColors[0] }, "已从连线取色");
+                setActiveIdx(0);
+              }}>
+              {sample.disabled || sample.stale || !sampleColors?.length ? "等待来源就绪" : "从连线取色"}
+            </button>
+          </div>
+        )}
         {/* STATE 04.04.00: Empty Palette */}
         {colors.length === 0 ? (
           <div className="p-3.5">
@@ -494,7 +502,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       void handleApplyAiRecolor();
                     }
                   }}
-                  placeholder="保留品牌紫，其他尝试别的颜色。（⌘Enter 直接换色）"
+                  placeholder="保留品牌紫，其他尝试别的颜色。（⌘Enter 查看报价）"
                   className="w-full resize-none rounded-xl border border-line bg-well p-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-accent-bright focus:outline-none disabled:opacity-55"
                 />
                 <div className="flex items-center justify-between text-[11.5px]">
@@ -531,7 +539,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-3 text-[12px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-45"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      生成分支
+                      本机分支
                     </button>
                     <button
                       type="button"
@@ -603,29 +611,6 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       <Copy className="h-3.5 w-3.5" />
                     </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => applyPaletteToExplore(node.id)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
-                  >
-                    <PaintBucket className="h-3.5 w-3.5 shrink-0" />
-                    应用到画稿
-                  </button>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between px-0.5 text-[11px] text-muted">
-                  <span>
-                    {colors.length} 色
-                    {lockedColors.length > 0 ? ` · 已锁 ${lockedColors.length}` : ""}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSidePanel((p) => (p === "menu" ? null : "menu"))}
-                    className="nodrag nopan text-[11px] text-muted transition hover:text-ink"
-                  >
-                    色块操作
-                  </button>
                 </div>
               </>
             ) : null}

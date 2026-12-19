@@ -501,10 +501,15 @@ export function AssistantPanel({
           const freeActions = actions.filter((a) => !isPaidAction(a));
           const paidActions = actions.filter(isPaidAction);
 
-          const focus =
-            freeActions.length > 0 ? executeAgentActions(freeActions) : {};
+          // A single generation opens the canvas quote directly. The editor quotes on preview.
+          const focus = executeAgentActions(
+            paidActions.length === 1 ? [...freeActions, ...paidActions] : freeActions,
+            (status) => setLocalMessages((prev) =>
+              prev.map((m) => m.id === pendingId ? { ...m, text: status } : m),
+            ),
+          );
 
-          if (paidActions.length > 0) {
+          if (paidActions.length > 1) {
             const labels = paidActions.map((a) =>
               a.type === "design_poster"
                 ? "海报排版探索"
@@ -515,8 +520,8 @@ export function AssistantPanel({
             setPendingAgentPlan({
               messageId: pendingId,
               actions: paidActions,
-              title: `确认执行「${labels.join("、")}」？`,
-              description: "该操作将调用云端 AI 生成画面并消耗积分，确认后立即在画布开始生成。",
+              title: `「${labels.join("、")}」`,
+              description: "使用平台模型，生成前会显示本次积分用量。",
             });
           }
 
@@ -1296,7 +1301,7 @@ export function AssistantPanel({
                   }}
                   className="rounded-lg bg-primary px-3 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
                 >
-                  确认执行
+                  继续
                 </button>
               </div>
             </div>
@@ -1631,7 +1636,7 @@ export function AssistantPanel({
                   </Popover.Root>
 
                   {/* Service / Model settings shortcut */}
-                  <Tooltip label="配置模型与服务模式" side="top">
+                  <Tooltip label="查看积分与服务" side="top">
                     <button
                       type="button"
                       onClick={() => setSettingsOpen(true)}

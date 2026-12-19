@@ -6,7 +6,8 @@ import {
   directionLocks,
   withExplorationSettings,
 } from "../core/explorationSettings.ts";
-import { quoteExploreRun, type CreditBreakdownItem, type EditIntent } from "../core/platform.ts";
+import { computeStyleSourceHash } from "../core/styleSourceHash.ts";
+import { configForImageReferences, configForTask, multiImageEdit, quote, quoteExploreRun, type CreditBreakdownItem, type EditIntent } from "../core/platform.ts";
 import { supportsMultiImageModel } from "../core/ai/providerAdapters.ts";
 import { imageRoute, type AiConfig } from "../core/aiConfig.ts";
 import type { AiDirectionProposal } from "../core/aiClient.ts";
@@ -26,7 +27,7 @@ import {
   sourceImage,
 } from "./graphHelpers.ts";
 import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from "./initialGraph.ts";
-import { referencePlan, type ReferencePhoto } from "../core/references.ts";
+import { hasDefaultDimensions, referencePlan, type ReferencePhoto } from "../core/references.ts";
 import { planLayouts } from "../core/directions.ts";
 import { applyLockedPaletteToArtwork } from "../core/artworkQuality.ts";
 import { buildDnaDimensionDirective, buildLocalDecomposition } from "../core/designDeconstruct.ts";
@@ -52,6 +53,16 @@ import { hasUpstreamContent } from "../core/nodeRegistry.ts";
 import { compileDesignIR } from "../core/designIr.ts";
 import { buildModel3dRenderDirective } from "../core/model3d.ts";
 import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
+import {
+  buildBreedSlotDirective,
+  buildInterpolatedTheme,
+  collectBreedParents,
+  computeBreedSpectrumRatios,
+  divergenceToMutationRate,
+  effectiveDimensionRatioB,
+  formatBreedRatio,
+  type BreedParent,
+} from "../core/breedEngine.ts";
 import type { QualityReport } from "../core/imageQuality.ts";
 import type { ModelClient } from "./loadModelClient.ts";
 
@@ -92,7 +103,7 @@ export function styleTransferJob(input: {
   gen: CanvasNode;
   pal?: CanvasNode;
   style?: CanvasNode;
-  colorRef?: { analyzedPaletteName?: string; analyzedColors?: string[] };
+  colorRef?: { image?: string; analyzedPaletteName?: string; analyzedColors?: string[] };
   moodTags: string[];
   styleDna?: StyleDna;
   multiImageSupported: boolean;
@@ -109,14 +120,13 @@ export function styleTransferJob(input: {
       geneBindings: gen.geneBindings,
     },
   );
-  const baseStyleRefs = input.photos.filter((p) => p.image !== img);
-  const swatchRef =
-    input.multiImageSupported &&
-    ir.palette?.explicitOverride &&
-    baseStyleRefs.length < 3
-      ? buildSwatchReference(ir.palette.colors, ir.palette.accent)
-      : undefined;
-  const styleRefs = swatchRef ? [...baseStyleRefs, swatchRef] : baseStyleRefs;
+  // The quote already includes any generated palette card. Never attach a new image after consent.
+  const styleRefs = img && input.multiImageSupported ? input.photos.filter((p) => p.image !== img) : [];
+  const baseStyleRefs = styleRefs.filter((p) => p.scope !== SWATCH_SCOPE);
+  // Source analysis describes the original. Only a separate palette or a reference
+  // should turn an ordinary subject edit into a recoloring request.
+  const palette = ir.palette?.explicitOverride || input.isModel3dSource ? ir.palette : undefined;
+  const borrowedColor = colorRef?.image === img ? undefined : colorRef;
   const productPolicy = resolveProductPolicy({
     mainAsset: mainAssetNode
       ? {
@@ -148,9 +158,9 @@ export function styleTransferJob(input: {
     styleContext: {
       styleRefCount: styleRefs.length,
       styleRefScopes: styleRefs.map((r) => r.scope),
-      paletteName: ir.palette?.name || colorRef?.analyzedPaletteName,
-      paletteColors: ir.palette?.colors?.length ? ir.palette.colors : colorRef?.analyzedColors,
-      paletteAccent: ir.palette?.accent,
+      paletteName: palette?.name || borrowedColor?.analyzedPaletteName,
+      paletteColors: palette?.colors ?? borrowedColor?.analyzedColors,
+      paletteAccent: palette?.accent,
       paletteOverride: ir.palette?.explicitOverride,
       moodTags: input.moodTags,
       styleStrength: ir.style.strength ?? style?.strength,
@@ -171,7 +181,7 @@ export function styleTransferJob(input: {
       isPage: !input.isModel3dSource && isPageRedesignRequest(instruction),
       isModel3dSource: input.isModel3dSource,
       scope,
-      styleImages: baseStyleRefs.filter((r) => r.scope !== SWATCH_SCOPE).map((r) => r.image),
+      styleImages: baseStyleRefs.map((r) => r.image),
       targetPalette: ir.palette?.explicitOverride ? ir.palette.colors : undefined,
     },
   };
@@ -196,7 +206,15 @@ export function canvasRequest(
   img?: string,
   extend = false,
   count = 1,
+  extras?: { posterHero?: boolean; style?: CanvasNode },
 ) {
+  const task = visual ? (extend ? "extend" : img ? "edit" : "generate") : refs.length ? "vision" : "plan";
+  const references = refs.filter((ref) => ref.image !== img);
+  if (task === "edit" && references.length > 3) {
+    references.sort((a, b) => Number(b.scope.startsWith("情绪板")) - Number(a.scope.startsWith("情绪板")));
+  }
+  base = configForTask(base, task);
+  if (task === "edit" && references.length) base = configForImageReferences(base);
   const p = base.platform;
   if (!p || !base.enabled)
     return { cfg: base, photos: refs, label: "", directImage: false, breakdown: [] as CreditBreakdownItem[] };
@@ -216,32 +234,47 @@ export function canvasRequest(
       breakdown: [] as CreditBreakdownItem[],
     };
   }
+  // Only a full exploration runs these stages. Matrix, mix and single-slot retries skip them.
+  const include = (task: "generate" | "vision", quantity: number, label: string) => {
+    const extra = quote(configForTask(base, task).platform!, task, quantity);
+    quoted.cost += extra.cost;
+    quoted.label += " + " + extra.label;
+    quoted.breakdown.push({
+      task, label, model: extra.offer.model, provider: extra.offer.provider,
+      backup: extra.offer.backup, unitPrice: extra.offer.units, quantity, unitLabel: task === "vision" ? "次" : "张",
+      maxCost: extra.cost,
+    });
+  };
   if (visual) {
-    const { offer, label, cost, breakdown } = quoted;
-    const canMultiImage =
-      Boolean(img && !extend) &&
-      ((offer.provider === "火山方舟" &&
-        supportsMultiImageModel("https://ark.cn-beijing.volces.com/api/v3", offer.model)) ||
-        (offer.provider === "OpenRouter" &&
-          supportsMultiImageModel("https://openrouter.ai/api/v1", offer.model)));
+    const { offer, breakdown } = quoted;
+    const canMultiImage = task === "edit" && Boolean(multiImageEdit(offer));
     const styleRefs = canMultiImage
-      ? refs
-          .filter((r) => r.image !== img)
-          .slice(0, 3)
-          .map((r) => ({ ...r, required: false }))
+      ? references.slice(0, 3).map((r) => ({ ...r, required: false }))
       : [];
-    const photos = img ? [{ image: img, scope: "编辑主图", required: true }, ...styleRefs] : [];
+    const photos = img ? [{ image: img, scope: "主图", required: true }, ...styleRefs] : [];
+    const imageNotice = !references.length ? undefined
+      : !img ? "未指定主图，本次仅按文字和提取的特征生成，不发送参考图。"
+      : !canMultiImage ? "当前模型仅接收主图，风格参考图不会发送。"
+      : references.length > styleRefs.length ? `最多发送 3 张风格参考图，另有 ${references.length - styleRefs.length} 张未选用。`
+      : undefined;
+    if (extras?.style && styleRefs.length && configForTask(base, "vision").platform?.routes.vision &&
+        extras.style.styleDna?.sourceHash !== computeStyleSourceHash(styleRefs.map((r) => r.image))) {
+      include("vision", 1, "情绪板风格提取");
+    }
     return {
-      cost,
+      cost: quoted.cost,
       breakdown,
       cfg: { ...base, model: offer.model },
       photos,
-      label,
+      imageNotice,
+      label: quoted.label,
       directImage: true,
     };
   }
-  const { offer, label, cost, breakdown, task } = quoted;
-  const planTask = task === "vision" ? ("vision" as const) : ("plan" as const);
+  if (extras?.posterHero && !img && configForTask(base, "generate").platform?.routes.generate)
+    include("generate", count, "海报主视觉");
+  const { offer, label, cost, breakdown } = quoted;
+  const planTask = quoted.task === "vision" ? ("vision" as const) : ("plan" as const);
   return {
     cost,
     breakdown,
@@ -250,6 +283,21 @@ export function canvasRequest(
     label,
     directImage: false,
   };
+}
+
+/** Prepare optional derived images only for a real run, never while rendering a price preview. */
+export function exploreRequest(base: AiConfig, inputs: ExploreInputs, gen: CanvasNode, retry = false) {
+  const { isVisual, img, photos, pal, style, main, brief } = inputs;
+  const run = canvasRequest(base, photos, isVisual, img, gen.frameMode === "extend",
+    retry ? 1 : inputs.count, retry ? undefined : { posterHero: !isVisual && !img, style });
+  if (!isVisual || !img || gen.frameMode === "extend" || run.photos.length >= 4) return run;
+  const multi = run.cfg.platform ? multiImageEdit(run.cfg.platform.routes.edit)
+    : supportsMultiImageModel(run.cfg.baseUrl, run.cfg.imageModel);
+  if (!multi || (!pal && !gen.geneBindings)) return run;
+  const { palette } = compileDesignIR([...(pal ? [pal] : []), ...(style ? [style] : []), ...(main ? [main] : [])],
+    { isVisual: true, brief, geneBindings: gen.geneBindings });
+  const card = palette?.explicitOverride && buildSwatchReference(palette.colors, palette.accent);
+  return card ? { ...run, photos: [...run.photos, card] } : run;
 }
 
 export function resolveVisualModel(
@@ -289,7 +337,7 @@ export function resolveVisualModel(
           ok: false,
           error:
             options.requireInstruction && msg === "请先设置图片模型" && !img
-              ? "未连接主图，请先上传参考图（设为「作为主图」），或在右上角「模型」中配置文生图模型"
+              ? "平台文生图服务暂不可用，请稍后重试"
               : msg,
         };
       }
@@ -301,7 +349,7 @@ export function resolveVisualModel(
     return {
       ok: false,
       error:
-        "页面结构与风格改版需要配置图片编辑模型（如火山方舟 Seedream 4.0、硅基流动 Qwen-Image-Edit 或 OpenAI gpt-image-1），请在右上角「模型」中开启并填写图片模型",
+        "平台图片编辑服务暂不可用，无法进行页面改版，请稍后重试",
     };
   }
   return { ok: true, model };
@@ -345,6 +393,7 @@ export interface ExploreInputs {
   main?: BriefPacket["main"];
   scope: BriefPacket["scope"];
   instruction: string;
+  dnaInstruction?: string;
   requiresSource: boolean;
   isModel3dSource: boolean;
   img?: string;
@@ -358,6 +407,11 @@ export interface ExploreInputs {
   idea: string;
   borrowSummaryParts: string[];
   fallbackNameFromUpstream?: string;
+  breed?: {
+    parentA: BreedParent;
+    parentB: BreedParent;
+    ratios: number[];
+  };
 }
 
 export function collectExploreInputs(
@@ -366,17 +420,36 @@ export function collectExploreInputs(
   gen: CanvasNode,
   fileReads: { has(id: number): boolean },
 ): { ok: true; data: ExploreInputs } | { ok: false; error: string } {
-  const upstream = collectUpstreamNodes(nodes, edges, gen.id);
-  const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
+  let upstream = collectUpstreamNodes(nodes, edges, gen.id);
+  // Old drops used the default borrow dimensions even for a standalone main image.
+  // Infer the role only for this connection, never for a board member or a scoped wire.
+  const directIds = new Set(edges.filter((e) => e.to === gen.id && !e.dimension).map((e) => e.from));
+  const boards = upstream.filter((n) => n.kind === "style");
+  const rawBrief = upstream.find((n) => n.kind === "brief");
+  if (boards.length && !rawBrief && gen.exploreDimension !== "breed") {
+    const direct = upstream.filter((n) => n.kind === "asset" && n.image && directIds.has(n.id));
+    const asset = direct.length === 1 ? direct[0] : undefined;
+    if (asset && asset.role === "只作参考" && !asset.referenceOnly && hasDefaultDimensions(asset) &&
+        (boards.some((board) => board.images?.some((image) => image !== asset.image)) ||
+          upstream.some((n) => n.kind === "asset" && !directIds.has(n.id) && n.image && n.image !== asset.image)) &&
+        !upstream.some((n) => ["edit", "generate", "model3d"].includes(n.kind)) &&
+        !edges.some((edge) => edge.to === gen.id && edge.from === asset.id && edge.dimension)) {
+      upstream = upstream.map((n) => n === asset ? { ...n, role: "作为主图" } : n);
+    }
+  }
+  const conflict = inputConflict(
+    upstream,
+    gen.upstreamDirectionLabel,
+    gen.exploreDimension === "breed",
+  );
   if (conflict) return { ok: false, error: conflict };
 
-  const rawBrief = upstream.find((n) => n.kind === "brief");
   if (rawBrief && fileReads.has(rawBrief.id)) return { ok: false, error: "文档读取中，请稍后再试" };
   const briefPacket = compileBriefPacket(rawBrief, gen, upstream);
   const brief = briefPacket.brief;
   const pal = upstream.find((n) => n.kind === "palette");
   const dnaNodes = upstream.filter((n) => n.kind === "dna");
-  const primaryDna = dnaNodes[dnaNodes.length - 1];
+  const primaryDna = dnaNodes.slice().reverse().find((n) => n.colors?.length || n.analyzedColors?.length);
   const lay = upstream.find((n) => n.kind === "layout");
   const style = upstream.find((n) => n.kind === "style");
 
@@ -416,7 +489,7 @@ export function collectExploreInputs(
           ? colorAsset.analyzedColors
         : inferredSemantic.colors;
   const accent =
-    pal?.lockColor ||
+    pal?.lockColor || primaryDna?.lockColor || primaryDna?.analyzedLock ||
     (useExplicitSemantic ? inferredSemantic.accent : undefined) ||
     colorAsset?.analyzedLock ||
     semanticPalette?.accent ||
@@ -435,27 +508,24 @@ export function collectExploreInputs(
     !brief?.text?.trim() &&
     !brief?.title?.trim() &&
     !Object.values(brief?.lockedFacts ?? {}).some((value) => value?.trim()) &&
+    !upstream.some((src) => src.kind === "dna" && src.dnaActiveDims?.some((dim) => dim !== "typography" || !briefPacket.isVisual)) &&
     !hasUpstreamContent(upstream)
   ) {
     return { ok: false, error: "请先输入探索要求或连接有效素材" };
   }
 
   const model3dNode = upstream.find((n) => n.kind === "model3d" && n.image);
-  const hasExplicitPosterBrief = Boolean(
-    Object.values(briefPacket.lockedFacts ?? {}).some((v) => v?.trim()) ||
-      /海报|排版|邀请函|宣传单|报名卡|活动卡|宣传页|封面排版|标题|副标题|文案|按钮|角标|\b(?:poster|flyer|slogan)\b/i.test(
-        [brief?.title, brief?.text, gen.note].filter(Boolean).join(" "),
-      ),
-  );
-  const resolvedMode =
-    model3dNode && !hasExplicitPosterBrief ? "visual" : briefPacket.mode;
+  const resolvedMode = briefPacket.mode;
   const isVisual = resolvedMode === "visual";
   const { main, scope, requiresSource } = briefPacket;
   const typedDnaDirectives: string[] = [];
   for (const edge of edges) {
     if (edge.to !== gen.id || !edge.dimension) continue;
-    const src = nodes.find((n) => n.id === edge.from && !n.disabled && n.kind === "asset");
+    // The original trait is needed only for this explicit wire, after membership and pause filtering.
+    if (!upstream.some((n) => n.id === edge.from)) continue;
+    const src = nodes.find((n) => n.id === edge.from && ["asset", "style", "dna"].includes(n.kind));
     if (!src) continue;
+    if (edge.dimension === "palette" && pal?.colors?.length) continue;
     const decomp = src.decomposition ?? buildLocalDecomposition(src);
     const directive = buildDnaDimensionDirective(decomp, edge.dimension, {
       isVisual,
@@ -471,23 +541,90 @@ export function collectExploreInputs(
   ]
     .filter(Boolean)
     .join("\n");
+  const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
+  const breedPair =
+    gen.exploreDimension === "breed"
+      ? collectBreedParents(upstream, gen.breedConfig, gen.upstreamDirectionLabel)
+      : undefined;
+  const breed =
+    breedPair?.ready && breedPair.parentA && breedPair.parentB
+      ? {
+          parentA: breedPair.parentA,
+          parentB: breedPair.parentB,
+          ratios: computeBreedSpectrumRatios(count),
+        }
+      : undefined;
   const img = isVisual
     ? (main?.image ?? main?.artwork?.image ?? model3dNode?.image)
     : sourceImage(upstream, gen.upstreamDirectionLabel);
-  if (isVisual && requiresSource && !img) {
+  // Fallback: when a user wires a single `主图` (asset) node directly into Explore with no brief text
+  // (e.g. legacy saved node with role="只作参考" and no borrow-only dimensions), treat it as the primary
+  // image instead of silently dropping it into 0-image text-to-image generation.
+  const directAssetFallback =
+    isVisual && !img && !requiresSource && !briefPacket.rawDirective && !breed
+      ? (() => {
+          const candidates = upstream.filter(
+            (n) =>
+              n.kind === "asset" &&
+              n.image &&
+              !n.disabled &&
+              n.role !== "Logo" &&
+              !n.referenceOnly &&
+              directIds.has(n.id) &&
+              !(n.role === "只作参考" && n.dimensions?.length),
+          );
+          return candidates.length === 1 ? candidates[0] : undefined;
+        })()
+      : undefined;
+  const effectiveMain = main ?? directAssetFallback;
+  const effectiveImg =
+    img ??
+    directAssetFallback?.image ??
+    (breed && isVisual
+      ? (breed.parentA.image ?? breed.parentB.image ?? photos[0]?.image)
+      : undefined);
+  const effectiveRequiresSource = breed || directAssetFallback ? Boolean(effectiveImg) : requiresSource;
+  if (isVisual && effectiveRequiresSource && !effectiveImg) {
     return {
       ok: false,
-      error: "视觉处理需要主图，请将一张目标素材设为「作为主图」或「已有原稿」",
+      error: "这项操作需要主图。请连接一张图片，并将用途设为「作为主图」或「已有原稿」。",
     };
   }
-  const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
+  const effectiveInstruction = directAssetFallback
+    ? [...typedDnaDirectives, withExplorationSettings("保持原图主体，探索无字画面", gen)].join("\n")
+    : instruction.trim() ||
+      (breed
+        ? `双源视觉繁衍：按设计控制权重融合「${breed.parentA.label}」与「${breed.parentB.label}」的视觉基因，生成无字视觉方案`
+        : instruction);
+  const effectivePhotos = photos.filter((photo) => {
+    if (!pal?.colors?.length || photo.required || photo.image === img) return true;
+    const dims = planRefs.find((ref) => ref.image === photo.image)?.dimensions;
+    return !dims?.length || dims.some((d) => d !== "palette" && d !== "composition");
+  });
+  if (breed) {
+    const existing = new Set(effectivePhotos.map((p) => p.image));
+    for (const [tag, parent] of [
+      ["父母参考 A", breed.parentA],
+      ["父母参考 B", breed.parentB],
+    ] as const) {
+      if (parent.image && !existing.has(parent.image)) {
+        effectivePhotos.push({
+          image: parent.image,
+          scope: `${tag}（${parent.label}）`,
+          required: false,
+        });
+        existing.add(parent.image);
+      }
+    }
+  }
 
   const locked = briefPacket.lockedFacts;
   const fallbackNameFromUpstream = gen.note?.slice(0, 12);
   const { title, sub, badge: badgeDefault, cta: ctaDefault, idea } = briefPacket.posterCopy;
-  const uniqueMoodTags = [...new Set([...(style?.tags || []), ...moods])].slice(0, 6);
+  const uniqueMoodTags = [...new Set([...(style?.tags || []), ...dnaMoods, ...moods])].slice(0, 6);
 
   const borrowSummaryParts: string[] = [];
+  if (breed) borrowSummaryParts.push(`繁衍:${breed.parentA.label}×${breed.parentB.label}`);
   if (model3dNode) borrowSummaryParts.push(`3D:${model3dNode.model3d?.fileName || model3dNode.name || "白模视角"}`);
   if (pal) borrowSummaryParts.push(`配色:${pal.name || "自定"}`);
   else if (colorAsset) borrowSummaryParts.push(`借色:${colorAsset.name || "参考图"}`);
@@ -505,7 +642,15 @@ export function collectExploreInputs(
       colorAsset,
       compAsset,
       planRefs,
-      photos,
+      photos: effectivePhotos.map((photo) => {
+        if (photo.image === effectiveImg) return photo;
+        const board = boards.some((n) => n.images?.includes(photo.image));
+        const member = upstream.some((n) => n.kind === "asset" && n.image === photo.image &&
+          !directIds.has(n.id));
+        return board || member
+          ? { ...photo, scope: photo.scope.replace("只作参考", "情绪板") }
+          : photo;
+      }),
       baseColors,
       accent,
       semanticPalette,
@@ -515,12 +660,13 @@ export function collectExploreInputs(
       resolvedMode,
       isVisual,
       briefPacket,
-      main,
+      main: effectiveMain,
       scope,
-      instruction,
-      requiresSource,
+      instruction: effectiveInstruction,
+      dnaInstruction: typedDnaDirectives.join("\n"),
+      requiresSource: effectiveRequiresSource,
       isModel3dSource: Boolean(model3dNode),
-      img,
+      img: effectiveImg,
       count,
       locked,
       title,
@@ -531,6 +677,7 @@ export function collectExploreInputs(
       idea,
       borrowSummaryParts,
       fallbackNameFromUpstream,
+      breed,
     },
   };
 }
@@ -585,7 +732,7 @@ export async function planDirectionsStage(params: {
           ? inputs.instruction
           : inputs.brief?.text || gen.note || "保持主体清晰，输出差异化视觉方案",
         idea: inputs.idea,
-        note: inputs.isVisual ? "禁止新增文字" : withExplorationSettings(gen.note || "", gen),
+        note: inputs.isVisual ? "禁止新增文字" : withExplorationSettings([gen.note, inputs.dnaInstruction].filter(Boolean).join("\n"), gen),
         moodTags: inputs.style?.strength
           ? [inputs.style.strength, ...inputs.uniqueMoodTags]
           : inputs.uniqueMoodTags,
@@ -630,6 +777,7 @@ export async function renderAndInspectImagesStage(params: {
   signal: AbortSignal;
   setRunStatus: (msg: string) => void;
   onStyleDnaUpdate: (styleId: number, dna: StyleDna) => void;
+  onWarning?: (message: string) => void;
   onImageReady?: (index: number, dataUrl: string) => void;
 }): Promise<RenderImagesResult> {
   const {
@@ -646,24 +794,24 @@ export async function renderAndInspectImagesStage(params: {
     onImageReady,
   } = params;
   let { model } = params;
-  const { count, img, instruction, scope, brief, pal, style, planRefs, uniqueMoodTags, requiresSource } =
+  const { count, img, instruction, scope, brief, pal, style, uniqueMoodTags, requiresSource } =
     inputs;
 
   setRunStatus(`正在绘制 ${count} 张视觉探索稿…`);
-  const styleRefs = approvedPhotos.filter((p) => p.image !== img);
-  let activeStyleDna = style?.styleDna;
+  const styleRefs = approvedPhotos.filter((p) => p.image !== img && p.scope !== SWATCH_SCOPE);
+  let activeStyleDna = styleRefs.length ? style?.styleDna : undefined;
   if (style && styleRefs.length > 0) {
     const hash = client.computeStyleSourceHash(styleRefs.map((r) => r.image));
     if (activeStyleDna?.sourceHash !== hash) {
       activeStyleDna = undefined;
-      const canExtractDna =
-        aiConfig.enabled &&
-        Boolean(aiConfig.platform ? aiConfig.platform.routes.vision : aiConfig.apiKey);
+      const vision = configForTask(aiConfig, "vision");
+      const canExtractDna = vision.enabled &&
+        Boolean(vision.platform ? vision.platform.routes.vision : vision.apiKey);
       if (canExtractDna && (!directImage || !client.supportsMultiImageInput(aiConfig) || styleRefs.length > 0)) {
         setRunStatus("正在提炼情绪板风格 DNA（首次提炼后将自动缓存）…");
         const dnaRes = await client.extractStyleDnaWithVlm(
           styleRefs.map((r) => r.image),
-          aiConfig,
+          vision,
           signal,
         );
         if (signal.aborted) {
@@ -680,6 +828,8 @@ export async function renderAndInspectImagesStage(params: {
           const nextDna: StyleDna = { ...dnaRes.data, sourceHash: hash };
           activeStyleDna = nextDna;
           onStyleDnaUpdate(style.id, nextDna);
+        } else if (dnaRes.error) {
+          params.onWarning?.("风格提取失败，已沿用参考图生成：" + dnaRes.error);
         }
         setRunStatus(`正在绘制 ${count} 张视觉探索稿…`);
       }
@@ -695,7 +845,7 @@ export async function renderAndInspectImagesStage(params: {
     gen,
     pal,
     style,
-    colorRef: planRefs.find((r) => r.image !== img && r.analyzedColors?.length),
+    colorRef: inputs.colorAsset,
     moodTags: uniqueMoodTags,
     styleDna: activeStyleDna,
     multiImageSupported: client.supportsMultiImageInput(aiConfig),
@@ -705,6 +855,15 @@ export async function renderAndInspectImagesStage(params: {
 
   const imgResults = await client.generateImages(
     Array.from({ length: count }, (_, i) => {
+      const breedDirective = inputs.breed
+        ? buildBreedSlotDirective({
+            parentA: inputs.breed.parentA,
+            parentB: inputs.breed.parentB,
+            slotRatioB: inputs.breed.ratios[i] ?? 0.5,
+            weights: gen.breedConfig?.weights,
+            divergence: gen.divergence,
+          })
+        : undefined;
       const request = visualRequest(
         instruction,
         i,
@@ -716,6 +875,7 @@ export async function renderAndInspectImagesStage(params: {
           scope,
           paletteLocked: Boolean(job.designIr.palette?.explicitOverride),
           isModel3dSource: inputs.isModel3dSource,
+          breedDirective,
         },
       );
       return imageInstruction(request, scope, !!img, i, job.styleContext);
@@ -967,7 +1127,24 @@ export function buildExploreDirections(params: {
         : undefined;
     const iconHueRotate: number | undefined =
       iconColorIntent && !usedImageGen ? iconHueSteps[i % iconHueSteps.length] : undefined;
-    const th = themeSets[i % themeSets.length]!;
+    const breedSlotRatio = inputs.breed ? (inputs.breed.ratios[i] ?? 0.5) : undefined;
+    const breedPaletteRatio =
+      breedSlotRatio !== undefined
+        ? effectiveDimensionRatioB(breedSlotRatio, gen.breedConfig?.weights, "palette")
+        : undefined;
+    const breedCompRatio =
+      breedSlotRatio !== undefined
+        ? effectiveDimensionRatioB(breedSlotRatio, gen.breedConfig?.weights, "composition")
+        : undefined;
+    const breedTheme =
+      inputs.breed && breedPaletteRatio !== undefined
+        ? buildInterpolatedTheme(inputs.breed.parentA, inputs.breed.parentB, breedPaletteRatio)
+        : undefined;
+    const th = breedTheme ?? themeSets[i % themeSets.length]!;
+    const effectiveLayKey =
+      inputs.breed && breedCompRatio !== undefined
+        ? (breedCompRatio < 0.5 ? inputs.breed.parentA.layout : inputs.breed.parentB.layout) ?? layKey
+        : layKey;
     const aiImg = generatedImages[i];
     const previous = gen.directions?.find((d) => d.label === directionLabel(i));
     if (
@@ -978,7 +1155,11 @@ export function buildExploreDirections(params: {
       return { ...previous, error: imageErrors[i] };
     }
     if (imageErrors[i]) return null;
-    const finalImg = aiImg || img;
+    const finalImg =
+      aiImg ||
+      (inputs.breed && breedSlotRatio !== undefined
+        ? (breedSlotRatio <= 0.5 ? inputs.breed.parentA.image : inputs.breed.parentB.image) ?? img
+        : img);
     const isColorOnlyExplore = gen.exploreDimension === "palette";
     const motifSequence = !isVisual && !finalImg ? inferSemanticMotifSequence(semanticQuery) : undefined;
     const inferredMotif = motifSequence
@@ -1010,7 +1191,13 @@ export function buildExploreDirections(params: {
     const personalityCycle: FontPersonality[] = ["geometric", "editorial", "mono", "grotesque"];
     const cropCycle: ImageCropStrategy[] = ["cover", "top", "right", "contain"];
     const resolvedTypography =
-      gen.typography || (!isVisual && !isColorOnlyExplore ? typographyCycle[i % typographyCycle.length] : undefined);
+      gen.typography ||
+      (inputs.breed && breedCompRatio !== undefined
+        ? (breedCompRatio < 0.5 ? inputs.breed.parentA.typography : inputs.breed.parentB.typography) ??
+          (!isVisual ? typographyCycle[i % typographyCycle.length] : undefined)
+        : !isVisual && !isColorOnlyExplore
+          ? typographyCycle[i % typographyCycle.length]
+          : undefined);
     const resolvedPersonality = !isVisual && !isColorOnlyExplore
       ? personalityCycle[i % personalityCycle.length]
       : undefined;
@@ -1036,7 +1223,7 @@ export function buildExploreDirections(params: {
       iconHueRotate: aiImg ? undefined : iconHueRotate,
       texture: inferredMotif ? inferSemanticTexture(inferredMotif) : undefined,
       visualMotif: inferredMotif,
-      layout: layKey,
+      layout: effectiveLayKey,
       typography: resolvedTypography,
       fontPersonality: resolvedPersonality,
       imageCrop: resolvedCrop,
@@ -1073,19 +1260,29 @@ export function buildExploreDirections(params: {
           lockedColors: pal?.lockedColors,
           paletteColors: pal?.colors,
         });
+    const breedMeta =
+      inputs.breed && breedSlotRatio !== undefined
+        ? {
+            concept: `繁衍 · ${formatBreedRatio(breedSlotRatio)}`,
+            rationale: `继承权重 ${formatBreedRatio(breedSlotRatio)}（${inputs.breed.parentA.label} ↔ ${inputs.breed.parentB.label}）· 配色 OKLab 插值，构图与风格按权重切换（突变率 ${divergenceToMutationRate(gen.divergence).percent}%）`,
+          }
+        : undefined;
     return {
       error: imageErrors[i],
       locks: {
         ...directionLocks(brief, pal),
-        posterThemes: !isVisual && semanticPalette?.priority === "explicit" ? themeSets : undefined,
+        posterThemes: !isVisual && !inputs.breed && semanticPalette?.priority === "explicit" ? themeSets : undefined,
       },
       id: `exp-${nodeId}-${i}-${Date.now()}`,
       label: directionLabel(i),
       version: (previous?.version ?? (previous ? 1 : 0)) + 1,
       concept:
-        ((isVisual || !ai?.layout || ai.layout === layKey) ? ai?.concept : undefined) || info.name,
+        breedMeta?.concept ||
+        ((isVisual || !ai?.layout || ai.layout === effectiveLayKey) ? ai?.concept : undefined) ||
+        info.name,
       rationale:
-        ((isVisual || ai?.layout === layKey) ? ai?.rationale : undefined) ||
+        breedMeta?.rationale ||
+        ((isVisual || ai?.layout === effectiveLayKey) ? ai?.rationale : undefined) ||
         (localPosterMeta
           ? localPosterMeta.rationale
           : `${info.rationale}${uniqueMoodTags[0] ? ` · 融入「${uniqueMoodTags[0]}」` : ""}`),

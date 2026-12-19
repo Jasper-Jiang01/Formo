@@ -1,6 +1,23 @@
 import type { ArtworkSpec, CanvasNode, CanvasEdge, DirectionItem } from "./types.ts";
 import { captureDirection } from "./directions.ts";
 
+// A poster's image is one layer. Its frame and text do not follow a crop of that layer.
+export function editImagePatch(
+  original: ArtworkSpec | undefined, image: string, ratio?: string,
+): { artwork: ArtworkSpec; image?: string } {
+  if (original && original.mode !== "visual") {
+    return { artwork: { ...original, image }, image: undefined };
+  }
+  return {
+    image,
+    artwork: {
+      layout: "hero", bg: "#161615", fg: "#EEEEEC", accent: "#D4D4D0", colors: [],
+      ...original, mode: "visual", image, ratio: ratio || original?.ratio || "1:1",
+      title: "", sub: "", badge: "", cta: "",
+    },
+  };
+}
+
 // Only untouched previews can follow a wire. A saved edit or a mix is a fixed snapshot.
 export function canFollowEdit(node: CanvasNode) {
   return (
@@ -73,6 +90,9 @@ function previewReason(
   if (source === null) return "有多个底稿，请只保留一条输入线";
   if (!source) return card.artwork ? "已断开，保留上次预览" : "请连接探索卡或参考图";
   if (source.disabled || card.disabled) return "输入已暂停";
+  if (source.kind === "mutation") return source.mutationResult && !source.stale ? "跟随灵感突变采用稿" : "等待采用灵感方向";
+  if (source.kind === "material") return source.image && !source.stale ? "跟随材质转换结果" : "等待应用最新材质";
+  if (source.kind === "model3d") return source.image ? "跟随 3D 快照 #" + source.id : "等待生成 3D 快照";
   if (source.kind === "asset") return source.image ? "跟随参考图 #" + source.id : "等待上传图片";
   if (source.kind === "mix") return source.artwork ? "跟随混搭稿 #" + source.id : "等待混搭生成结果";
   if (!dir?.artwork) return label ? "方向 " + label + " 暂不可用，请切换方向" : "等待探索生成方向";
@@ -95,6 +115,8 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
     if (
       source?.kind !== "generate" &&
       source?.kind !== "asset" &&
+      source?.kind !== "mutation" &&
+      source?.kind !== "material" &&
       source?.kind !== "model3d" &&
       source?.kind !== "mix"
     )
@@ -113,13 +135,13 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
       src?.kind === "generate"
         ? label
           ? src.directions?.find((d) => d.label === label)
-          : src.directions?.[0]
+          : (src.directions?.find((d) => Boolean(d.artwork)) ?? src.directions?.[0])
         : undefined;
     const art =
       src && !src.disabled && !n.disabled
-        ? src.kind === "asset"
+        ? src.kind === "asset" || src.kind === "model3d" || (src.kind === "material" && !src.stale)
           ? assetArtwork(src, n.artwork)
-          : src.kind === "mix"
+          : src.kind === "mix" || (src.kind === "mutation" && !src.stale && src.mutationResult)
             ? src.artwork
             : dir?.artwork
         : undefined;
@@ -147,7 +169,7 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
     )
       return n;
     changed = true;
-    return { ...n, artwork, editLink, reason, status, stale };
+    return { ...n, artwork, image: undefined, editLink, reason, status, stale };
   });
   return changed ? next : nodes;
 }

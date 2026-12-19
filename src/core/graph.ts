@@ -21,7 +21,7 @@ export const GENE_KINDS = new Set<Kind>(
 export function compatibleDownstream(fromKind: Kind): Kind[] {
   const candidates: Kind[] = [...CORE_KINDS, ...AUX_KINDS];
   return candidates.filter((target) => {
-    if (target === fromKind && target !== "generate") return false;
+    if (target === fromKind && target !== "generate" && target !== "mutation") return false;
     return inputs[target].includes(fromKind);
   });
 }

@@ -6,9 +6,11 @@ import type { BudgetRepository } from "./storage.ts";
 
 export class Rejected extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  shortfall?: { cost: number; available: number };
+  constructor(status: number, message: string, shortfall?: { cost: number; available: number }) {
     super(message);
     this.status = status;
+    this.shortfall = shortfall;
   }
 }
 export interface Reservation {
@@ -153,8 +155,11 @@ export class Budget implements BudgetRepository {
         throw new Rejected(429, "已有任务运行或平台繁忙，请稍后重试");
       if (!unlimited && Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
-      if (!unlimited && this.usage(r.user, now).available < r.units)
-        throw new Rejected(429, "今日可用积分不足，仍可使用本机编辑");
+      if (!unlimited) {
+        const { available } = this.usage(r.user, now);
+        if (available < r.units)
+          throw new Rejected(429, "今日可用积分不足，仍可使用本机编辑", { cost: r.units, available });
+      }
       db.prepare(
         "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model) VALUES (?,?,?,?,?,?,?,?,'running',?)",
       ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model);

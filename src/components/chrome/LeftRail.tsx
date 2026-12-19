@@ -1,3 +1,4 @@
+import { AnimatePresence, m } from "motion/react";
 import { useState } from "react";
 import { ImportDialog, type ImportSelection } from "./ImportDialog.tsx";
 import { CollectionList } from "./CollectionList.tsx";
@@ -5,9 +6,12 @@ import { NodePreviewCard } from "./NodePreviewCard.tsx";
 import {
   Bookmark,
   Box,
+  Orbit,
+  Dices,
   Combine,
   Dna,
   Download,
+  Frame,
   Images,
   Type,
   SquarePen,
@@ -35,6 +39,8 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 const KIND_ICON: Record<Kind, typeof Image> = {
   asset: Image,
   model3d: Box,
+  mutation: Dices,
+  material: Orbit,
   brief: Type,
   palette: Palette,
   dna: Dna,
@@ -44,10 +50,11 @@ const KIND_ICON: Record<Kind, typeof Image> = {
   mix: Combine,
   edit: SquarePen,
   series: Layers,
+  mockup: Frame,
   export: Layers,
 };
 
-export function LeftRail({ starting = false }: { starting?: boolean }) {
+export function LeftRail({ starting = false, revealed = true }: { starting?: boolean; revealed?: boolean }) {
   const [selection, setSelection] = useState<ImportSelection | null>(null);
   const importImages = useCanvasStore((s) => s.importImages);
   const { screenToFlowPosition } = useReactFlow();
@@ -81,12 +88,22 @@ export function LeftRail({ starting = false }: { starting?: boolean }) {
           {title}
         </div>
         <div className="flex flex-col gap-0.5">
-          {kinds.filter(matches).map((k) => {
+          {kinds.filter(matches).map((k, idx) => {
             const meta = NODE_META[k];
 
             const Icon = KIND_ICON[k];
             return (
-              <div key={k} className="flex items-center gap-1">
+              <m.div
+                key={k}
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{
+                  duration: 0.2,
+                  delay: Math.min(idx * 0.025, 0.16),
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="flex items-center gap-1"
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -124,7 +141,7 @@ export function LeftRail({ starting = false }: { starting?: boolean }) {
                     <SlidersHorizontal size={16} />
                   </button>
                 )}
-              </div>
+              </m.div>
             );
           })}
         </div>
@@ -145,23 +162,38 @@ export function LeftRail({ starting = false }: { starting?: boolean }) {
         />
       )}
       {!starting && (
-        <nav className="studio-rail altera-glass fixed top-1/2 left-2.5 lg:left-[26px] z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[20px] border border-line p-1.5">
+        <div className="pointer-events-none fixed top-1/2 left-2.5 lg:left-[26px] z-20 -translate-y-1/2">
+          <m.nav
+            initial={{ x: -84, opacity: 0 }}
+            animate={revealed ? { x: 0, opacity: 1 } : { x: -84, opacity: 0 }}
+            transition={{ duration: 0.52, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="studio-rail altera-glass pointer-events-auto flex flex-col items-center gap-1 rounded-[20px] border border-line p-1.5"
+          >
           <Tooltip label="添加节点" side="right">
-            <button
+            <m.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
               onClick={() =>
                 drawerOpen && drawerTab === "nodes"
                   ? toggleDrawer(false)
                   : toggleDrawer(true, "nodes")
               }
               aria-label="添加节点"
-              className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition ${
+              aria-expanded={drawerOpen && drawerTab === "nodes"}
+              className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition-colors ${
                 drawerOpen && drawerTab === "nodes"
                   ? "bg-primary text-primary-foreground ring-2 ring-primary/30"
                   : "bg-primary text-primary-foreground hover:opacity-90"
               }`}
             >
-              <Plus className="h-5 w-5 stroke-[2.2]" />
-            </button>
+              <m.span
+                animate={{ rotate: drawerOpen && drawerTab === "nodes" ? 45 : 0 }}
+                transition={{ type: "spring", stiffness: 460, damping: 28 }}
+                className="grid place-items-center"
+              >
+                <Plus className="h-5 w-5 stroke-[2.2]" />
+              </m.span>
+            </m.button>
           </Tooltip>
 
           <Tooltip label="选择模式" side="right">
@@ -269,18 +301,25 @@ export function LeftRail({ starting = false }: { starting?: boolean }) {
               <Bookmark className="h-[18px] w-[18px]" />
             </button>
           </Tooltip>
-        </nav>
+          </m.nav>
+        </div>
       )}
 
       {/* Floating Node & Techniques Picker Popover */}
-      {drawerOpen && (
-        <>
-          <aside
-            onMouseLeave={() => setHoveredKind(null)}
-            className={`altera-glass altera-panel-enter fixed top-1/2 left-[74px] lg:left-[98px] z-30 max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] -translate-y-1/2 overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
-              drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
-            }`}
-          >
+      <AnimatePresence>
+        {drawerOpen && (
+          <div className="pointer-events-none fixed top-1/2 left-[74px] lg:left-[98px] z-30 -translate-y-1/2">
+            <m.aside
+              key="left-rail-drawer"
+              initial={{ opacity: 0, x: -16, scale: 0.94 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: -12, scale: 0.96 }}
+              transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
+              onMouseLeave={() => setHoveredKind(null)}
+              className={`altera-glass pointer-events-auto max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
+                drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
+              }`}
+            >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-0.5 rounded-xl bg-well p-0.5 text-xs">
                 <button
@@ -464,10 +503,11 @@ export function LeftRail({ starting = false }: { starting?: boolean }) {
                 ))}
               </div>
             )}
-          </aside>
-          {drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
-        </>
-      )}
+            </m.aside>
+          </div>
+        )}
+      </AnimatePresence>
+      {drawerOpen && drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
     </>
   );
 }

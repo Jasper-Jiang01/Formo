@@ -1,0 +1,66 @@
+.mutation-art > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.mutation-image {
+  width: 100%;
+  min-height: 108px;
+  max-height: 212px;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.mutation-tile {
+  transition:
+    border-color 160ms var(--ease-ui),
+    background-color 160ms var(--ease-ui);
+}
+.mutation-tile[aria-pressed="true"] {
+  box-shadow: 0 0 0 0.5px var(--al-primary);
+  background-color: var(--al-fill-hover);
+}
+.mutation-empty {
+  background-image: radial-gradient(ellipse at 50% 36%, var(--al-fill-selected), transparent 72%);
+}
+.mutation-fan {
+  display: flex;
+  position: absolute;
+  top: 20px;
+  align-items: center;
+  justify-content: center;
+}
+.mutation-fan img {
+  width: 104px;
+  height: 118px;
+  margin: 0 -16px;
+  object-fit: cover;
+  border: 3px solid var(--al-surface-2);
+  border-radius: 12px;
+  box-shadow: var(--al-shadow-card-hover);
+  transition: transform 250ms var(--ease-ui);
+}
+.mutation-fan img:first-child {
+  transform: translateY(9px) rotate(-13deg);
+}
+.mutation-fan img:nth-child(2) {
+  z-index: 1;
+}
+.mutation-fan img:last-child {
+  transform: translateY(9px) rotate(13deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mutation-empty:hover .mutation-fan img:first-child {
+    transform: translate(-9px, 7px) rotate(-17deg);
+  }
+  .mutation-empty:hover .mutation-fan img:nth-child(2) {
+    transform: translateY(-4px);
+  }
+  .mutation-empty:hover .mutation-fan img:last-child {
+    transform: translate(9px, 7px) rotate(17deg);
+  }
+}
+@media (hover: none) {
+  .mutation-choice button[title="只换这一个"] {
+    opacity: 1;
+  }
+}

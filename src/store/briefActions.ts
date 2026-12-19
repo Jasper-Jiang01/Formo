@@ -1,5 +1,5 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { quote } from "@core/platform.ts";
+import { configForTask, quote } from "@core/platform.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import type { CanvasNode } from "@core/types.ts";
 import { briefFields, briefContent, editableFacts, extractBriefFacts } from "@core/briefFacts.ts";
@@ -46,14 +46,19 @@ export function createBriefActions(context: ActionContext): Actions {
   };
 
   const requestBrief = async (target: CanvasNode, action: "整理" | "润色") => {
-    const cfg = get().aiConfig;
+    const cfg = configForTask(get().aiConfig, "plan");
     const signal = begin(target.id);
     try {
       const price = cfg.platform ? quote(cfg.platform, "plan") : undefined;
       if (typeof document !== "undefined" &&
           !(await approve(
             [], signal, "需求" + action + " · " + (price?.label ?? cfg.model), price?.cost,
-            false, action === "整理" && target.document?.status === "ready" ? target.document.name : undefined,
+            {
+              title: "需求" + action,
+              description: action === "整理" ? "根据需求内容生成整理建议" : "润色当前文案，保留原文备份",
+              confirmLabel: "确认" + action,
+              attachment: action === "整理" && target.document?.status === "ready" ? target.document.name : undefined,
+            },
           ))) {
         if (!signal.aborted) jobs.delete(target.id);
         return;
@@ -199,6 +204,8 @@ export function createBriefActions(context: ActionContext): Actions {
     },
 
     organizeBrief: async (id) => {
+      if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
+        await get().refreshPlatform();
       const { nodes, aiConfig } = get();
       const target = nodes.find((n) => n.id === id && n.kind === "brief");
       if (!target) return;
@@ -311,6 +318,8 @@ export function createBriefActions(context: ActionContext): Actions {
     },
 
     polishBrief: async (id, style = "concise", snippet) => {
+      if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
+        await get().refreshPlatform();
       const { nodes, aiConfig } = get();
       const target = nodes.find((n) => n.id === id && n.kind === "brief");
       if (!target?.text?.trim()) {
@@ -371,7 +380,6 @@ export function createBriefActions(context: ActionContext): Actions {
         x: target.x + target.width + 90,
         y: target.y,
         width: 668,
-        mode: "visual",
         source: "待探索",
         status: "idle",
         directions: [],

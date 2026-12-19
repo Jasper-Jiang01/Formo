@@ -70,9 +70,9 @@ test("授权被取消时显示原因并可继续使用本机画布", async ({ pa
   await page.getByRole("button", { name: "以本机模式继续" }).click();
   await page.getByRole("button", { name: "新建项目" }).first().click();
   await page.getByRole("button", { name: /写下需求/ }).click();
-  await expect(page.getByRole("dialog")).toContainText("需求");
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".react-flow__node-brief")).toHaveCount(1);
+  await expect(page.locator(".react-flow__node-generate")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".react-flow__node-brief")).toHaveCount(1);
   await expect(page.getByText("从哪里开始？")).toHaveCount(0);

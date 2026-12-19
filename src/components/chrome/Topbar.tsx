@@ -1,6 +1,6 @@
+import { m } from "motion/react";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
-import { PosterPreview } from "./CanvasPanels.tsx";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { isUnlimitedCredits } from "@core/platform.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import * as Popover from "@radix-ui/react-popover";
@@ -10,32 +10,22 @@ import {
   MessageCircle,
   CircleCheck,
   CircleAlert,
-  BookmarkPlus,
   ChevronDown,
   Coins,
-  Download,
-  FileCode2,
-  Image as ImageIcon,
-  LayoutPanelTop,
   LogIn,
   LogOut,
   Maximize2,
-  Palette,
   Redo2,
   RotateCcw,
-  Share2,
   Undo2,
 } from "lucide-react";
 import type { AuthUser } from "@core/auth.ts";
-import { estimateExportDimensions } from "@core/exportImage.ts";
-import { chooseNode } from "@/store/graphHelpers.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const PublishDialog = lazy(() => import("./PublishDialog.tsx"));
-
 interface TopbarProps {
   starting?: boolean;
+  revealed?: boolean;
   onFit: () => void;
   onBackToWorkspace?: () => void;
   user?: AuthUser | null;
@@ -43,13 +33,10 @@ interface TopbarProps {
   onSignOut?: () => void;
 }
 
-export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
+export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
   const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
-  const [sharing, setSharing] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
-  const exportOpen = useCanvasStore((s) => s.exportOpen);
-  const setExportOpen = useCanvasStore((s) => s.setExportOpen);
   const saveError = useCanvasStore((s) => s.saveError);
   const projectName = useCanvasStore((s) => s.projectName);
   const setProjectName = useCanvasStore((s) => s.setProjectName);
@@ -79,10 +66,6 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
     : "正在读取积分额度";
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
-  const exportNodeImage = useCanvasStore((s) => s.exportNodeImage);
-  const exportReviewBoard = useCanvasStore((s) => s.exportReviewBoard);
-  const exportPalette = useCanvasStore((s) => s.exportPalette);
-  const saveCurrentAsTechnique = useCanvasStore((s) => s.saveCurrentAsTechnique);
   const resetExample = useCanvasStore((s) => s.resetExample);
 
   const confirmReset = () => {
@@ -96,27 +79,14 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
     });
   };
 
-  const exportTarget = exportOpen
-    ? chooseNode(useCanvasStore.getState(), (n) => !!(n.artwork || n.directions?.length))
-    : undefined;
-  const exportArtwork =
-    exportTarget?.artwork || exportTarget?.directions?.[exportTarget.keepIdx ?? 0]?.artwork;
-  const pngDims = exportArtwork ? estimateExportDimensions(exportArtwork, 2) : null;
-  const svgDims = exportArtwork ? estimateExportDimensions(exportArtwork, 1) : null;
-
-  const handleExportFormat = (format: "png" | "svg" | "copy") => {
-    const target = chooseNode(
-      useCanvasStore.getState(),
-      (n) => !!(n.artwork || n.directions?.length),
-    );
-    if (target) void exportNodeImage(target.id, format);
-    else useCanvasStore.getState().showToast("请选择一个有画面的编辑或探索节点");
-    setExportOpen(false);
-  };
-
   return (
     <>
-      <div className={starting ? "start-project" : "pointer-events-auto fixed top-3 left-3 lg:top-6 lg:left-7 z-30 flex h-12 max-w-[50vw] items-center gap-3"}>
+      <m.div
+        initial={{ y: -64, opacity: 0 }}
+        animate={revealed ? { y: 0, opacity: 1 } : { y: -64, opacity: 0 }}
+        transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+        className={starting ? "start-project" : "pointer-events-auto fixed top-3 left-3 lg:top-6 lg:left-7 z-30 flex h-12 max-w-[50vw] items-center gap-3"}
+      >
         {onBackToWorkspace ? (
           <Tooltip label="返回工作台" side="bottom">
             <button
@@ -203,9 +173,14 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
             )}
           </span>
         </div>
-      </div>
+      </m.div>
 
-      <header className={starting ? "start-tools" : "studio-tools altera-glass fixed top-3 right-3 lg:top-6 lg:right-7 z-30 flex items-center gap-0.5 rounded-[18px] border border-line p-1.5"}>
+      <m.header
+        initial={{ y: -64, opacity: 0 }}
+        animate={revealed ? { y: 0, opacity: 1 } : { y: -64, opacity: 0 }}
+        transition={{ duration: 0.52, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+        className={starting ? "start-tools" : "studio-tools altera-glass fixed top-3 right-3 lg:top-6 lg:right-7 z-30 flex items-center gap-0.5 rounded-[18px] border border-line p-1.5"}
+      >
         <Tooltip label="撤销 ⌘Z">
           <button
             onClick={undo}
@@ -254,11 +229,12 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
           </>
         )}
 
-        <Tooltip label={`${creditTooltip} · 点击设置画质或充值`}>
+        <Tooltip label={`${creditTooltip} · 点击查看明细或充值`}>
           <button
             type="button"
+            data-action="settings"
             onClick={() => setSettingsOpen(true)}
-            aria-label={`积分与生成设置 · ${creditTooltip}`}
+            aria-label={`我的积分 · ${creditTooltip}`}
             className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[12.5px] font-normal text-ink transition hover:bg-fill-hover"
           >
             <Coins className="h-4 w-4 shrink-0 text-ink-2" />
@@ -277,7 +253,7 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
               )}
             </span>
             {usage && (
-              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-white/[0.12]">
+              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line-strong">
                 <span
                   className={`block h-full rounded-full transition-[width] duration-300 ${creditBarColor}`}
                   style={{ width: `${creditPercent}%` }}
@@ -299,16 +275,6 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
             </button>
           </Tooltip>
         )}
-        <button
-          type="button"
-          onClick={() => setSharing(true)}
-          data-action="share"
-          aria-label="分享只读示例"
-          className="inline-flex h-9 items-center gap-1.5 rounded-2xl px-3 text-[13px] text-ink hover:bg-fill-hover"
-        >
-          <Share2 className="h-3.5 w-3.5" />
-          {starting && <span>分享</span>}
-        </button>
 
         {!starting && (user ? (
           <Popover.Root>
@@ -369,143 +335,7 @@ export function Topbar({ starting, onFit, onBackToWorkspace, user, onOpenAuth, o
             </button>
           </Tooltip>
         ) : null)}
-        {sharing && (
-          <Suspense
-            fallback={
-              <span role="status" className="text-xs">
-                加载中…
-              </span>
-            }
-          >
-            <PublishDialog onClose={() => setSharing(false)} />
-          </Suspense>
-        )}
-
-        <Popover.Root open={exportOpen} onOpenChange={setExportOpen}>
-          <Popover.Trigger asChild>
-            <button
-              type="button"
-              data-action="export"
-              aria-label="导出"
-              className="ml-0.5 inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>导出</span>
-              {!starting && <ChevronDown className="h-3.5 w-3.5 opacity-70" />}
-            </button>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              align="end"
-              sideOffset={8}
-              className="altera-glass z-50 w-[min(92vw,380px)] max-h-[78dvh] overflow-auto rounded-[18px] border border-line-strong p-3 text-sm text-ink shadow-2xl focus:outline-none"
-            >
-              <div className="mb-2 flex items-center gap-4 border-b border-line px-3 py-4 text-base font-medium text-ink">
-                {exportArtwork && (
-                  <div className="w-14 shrink-0 overflow-hidden rounded-lg">
-                    <PosterPreview art={exportArtwork} />
-                  </div>
-                )}
-                <span className="min-w-0 truncate">
-                  {projectName}　/　导出
-                  {exportArtwork && (
-                    <small className="mt-2 block text-xs text-muted">
-                      {exportArtwork.ratio}　·　{exportTarget?.artwork ? "编辑副本" : "探索方向"}
-                    </small>
-                  )}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleExportFormat("png")}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <ImageIcon className="h-3.5 w-3.5 text-ink-2" />
-                <div>
-                  <div className="font-medium text-ink">
-                    高清 PNG (2×)
-                    {pngDims && (
-                      <span className="ml-1.5 font-mono text-[10px] font-normal text-muted">
-                        {pngDims[0]}×{pngDims[1]} px
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted">适合直接演示与发图</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleExportFormat("svg")}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
-                <div>
-                  <div className="font-medium text-ink">
-                    可编辑 SVG
-                    {svgDims && (
-                      <span className="ml-1.5 font-mono text-[10px] font-normal text-muted">
-                        {svgDims[0]}×{svgDims[1]}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted">保留矢量文字与形状，嵌入图片</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleExportFormat("copy")}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <FileCode2 className="h-3.5 w-3.5 text-accent-bright" />
-                复制 SVG
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void exportReviewBoard();
-                  setExportOpen(false);
-                }}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <LayoutPanelTop className="h-3.5 w-3.5 text-jade" />
-                <div>
-                  <div className="font-medium text-ink">评审对比长图</div>
-                  <div className="text-xs text-muted">选择顺序与公开说明</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  exportPalette();
-                  setExportOpen(false);
-                }}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <Palette className="h-3.5 w-3.5 text-pink-400" />
-                <div>
-                  <div className="font-medium text-ink">色板 JSON</div>
-                  <div className="text-xs text-muted">仅导出选定配色与主色</div>
-                </div>
-              </button>
-              <div className="my-1 h-px bg-line" />
-              <button
-                type="button"
-                onClick={() => {
-                  saveCurrentAsTechnique();
-                  setExportOpen(false);
-                }}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left transition hover:bg-fill-hover"
-              >
-                <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
-                <div>
-                  <div className="font-medium text-ink">存为脱敏技法卡</div>
-                  <div className="text-xs text-muted">剥离原图与文案，下次一键重跑</div>
-                </div>
-              </button>
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
-      </header>
+      </m.header>
     </>
   );
 }

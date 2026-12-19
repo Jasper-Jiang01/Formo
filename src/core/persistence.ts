@@ -113,6 +113,22 @@ export function settledNodes(nodes: CanvasNode[]): CanvasNode[] {
   );
 }
 
+// A navigation can destroy the page before an asynchronous IndexedDB transaction commits.
+// Reuse the existing per-project recovery record. A successful newer save removes it.
+export function checkpointWorkspace(data: PersistedWorkspace, projectId: string): boolean {
+  if (!validGraph(data.nodes, data.edges, true)) return false;
+  try {
+    const key = fallbackKeyFor(projectId);
+    const previous = localStorage.getItem(key);
+    if (previous && JSON.parse(previous).savedAt > data.savedAt) return false;
+    localStorage.setItem(key, JSON.stringify(data));
+    return true;
+  } catch {
+    // The workspace may exceed the synchronous store quota. Keep the unload warning active.
+    return false;
+  }
+}
+
 export async function saveWorkspaceToIndexedDb(
   data: PersistedWorkspace,
   projectId?: string,
@@ -167,9 +183,23 @@ export async function saveWorkspaceToIndexedDb(
 
 function restoreRecord(data: PersistedWorkspace | null): PersistedWorkspace | null {
   if (!data || !persistedWorkspaceSchema.safeParse(data).success) return null;
-  if (data.graphVersion === 2)
-    return validGraph(data.nodes, data.edges, true) ? data : null;
-  return migrateGraphV1(data);
+  const restored = data.graphVersion === 2
+    ? (validGraph(data.nodes, data.edges, true) ? data : null)
+    : migrateGraphV1(data);
+  if (!restored) return null;
+
+  // Older workspaces persisted preflight hints as failures. Only clear known
+  // validation messages, keeping model errors and any previous drafts intact.
+  const nodes = restored.nodes.map((node): CanvasNode => {
+    if (
+      node.kind !== "generate" || node.status !== "error" ||
+      node.lastRunMeta?.engine !== "fallback" ||
+      !/^(视觉处理需要主图，请将一张目标素材设为|请先输入探索要求或连接有效素材|当前仅支持本机原图调整，生成新图需要可用的图片模型|请补充要生成的画面内容)/.test(node.lastRunMeta.error ?? "")
+    ) return node;
+    const stale = Boolean(node.directions?.length || node.artwork);
+    return { ...node, status: stale ? "stale" : "idle", stale, lastRunMeta: undefined, runMessage: undefined };
+  });
+  return { ...restored, nodes };
 }
 
 function migrateGraphV1(data: PersistedWorkspace): PersistedWorkspace | null {
