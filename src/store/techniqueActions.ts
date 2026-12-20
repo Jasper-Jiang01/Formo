@@ -1,3 +1,4 @@
+import { canvasStarter } from "./canvasStarter.ts";
 import { MUTATION_WIDTH } from "@core/mutation.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
@@ -15,7 +16,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
   const { get, set, pushHistory, notify } = context;
 
   return {
-    applyTechnique: (techniqueId) => {
+    applyTechnique: (techniqueId, fromStart = false) => {
       const { techniques, nodes, edges, selectedIds } = get();
       const tech = techniques.find((t) => t.id === techniqueId);
       if (!tech) return;
@@ -32,11 +33,13 @@ export function createTechniqueActions(context: ActionContext): Actions {
                     (n.role === "作为主图" || n.role === "已有原稿"))),
             )
           : undefined;
-      const maxRight = Math.max(0, ...nodes.map((n) => n.x + n.width));
+      const starter = fromStart ? canvasStarter(get()) : undefined;
+      const maxRight = starter ? 0 : Math.max(0, ...nodes.map((n) => n.x + n.width));
       const baseId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const palId = baseId;
       const styleId = baseId + 1;
-      const genId = baseId + 2;
+      const refs = tech.styleRefs?.slice(0, 4) ?? [];
+      const genId = styleId + Math.max(1, refs.length);
 
       const palNode: CanvasNode = {
         id: palId,
@@ -48,32 +51,21 @@ export function createTechniqueActions(context: ActionContext): Actions {
         colors: [...tech.colors],
         lockColor: tech.lockColor,
       };
-      const stylePatch = tech.styleRefs?.length
-        ? boardPatch(
-            tech.styleRefs.slice(0, 4).map((ref) => ({
-              image: ref.image,
-              dimensions: ref.dimensions ? [...ref.dimensions] : undefined,
-              analyzedColors: ref.analyzedColors ? [...ref.analyzedColors] : undefined,
-              analyzedLock: ref.analyzedLock,
-              analyzedMoodTags: ref.analyzedMoodTags ? [...ref.analyzedMoodTags] : undefined,
-              analyzedLayouts: ref.analyzedLayouts ? [...ref.analyzedLayouts] : undefined,
-            })),
-          )
-        : { images: [], imageSettings: undefined };
-      const styleNode: CanvasNode = {
-        id: styleId,
+      // Each reference gets its own card so per-image settings survive reuse.
+      const styleNodes: CanvasNode[] = (refs.length ? refs : [undefined]).map((ref, index) => ({
+        id: styleId + index,
         kind: "style",
         x: maxRight + 80,
-        y: 230,
-        width: 260,
-        name: tech.name,
-        ...stylePatch,
-        tags: [...tech.tags],
+        y: 360 + index * 560,
+        width: 300,
+        name: refs.length > 1 ? `${tech.name} · 参考 ${index + 1}` : tech.name,
+        ...boardPatch(ref ? [structuredClone(ref)] : []),
+        tags: index === 0 ? [...tech.tags] : [],
         strength: tech.styleStrength || "适中融合",
-        ...(tech.styleDnaSummary
+        ...(refs.length <= 1 && tech.styleDnaSummary
           ? { styleDna: { sourceHash: `recipe:${tech.id}`, summary: tech.styleDnaSummary } }
           : {}),
-      };
+      }));
       const genNode: CanvasNode = {
         id: genId,
         kind: "generate",
@@ -93,21 +85,36 @@ export function createTechniqueActions(context: ActionContext): Actions {
         borrowIdx: 0,
         keepIdx: 1,
       };
+      // Keep the new project's single exploration. Templates add a separate
+      // branch only when there is actual work on the canvas.
+      const entry: CanvasNode | undefined = starter && (techMode === "visual"
+        ? { id: genId + 1, kind: "asset", role: "作为主图",
+            x: 80, y: 60, width: 320 }
+        : { ...starter.brief });
+      if (entry) {
+        entry.y = 60;
+        palNode.x = 560;
+        palNode.y = 60;
+        styleNodes.forEach((n) => { n.y += 160; });
+        genNode.x = 560;
+        genNode.y = 340;
+      }
       const nextEdges: CanvasEdge[] = [
-        ...edges,
+        ...(entry ? [{ from: entry.id, to: genId }] : edges),
         { from: palId, to: genId },
-        { from: styleId, to: genId },
+        ...styleNodes.map((style) => ({ from: style.id, to: genId })),
         ...(activeSubject ? [{ from: activeSubject.id, to: genId }] : []),
       ];
       set({
         ...pushHistory(),
-        nodes: [...nodes, palNode, styleNode, genNode],
+        nodes: [...(entry ? [entry] : nodes), palNode, ...styleNodes, genNode],
         edges: nextEdges,
-        selectedIds: [genId],
+        selectedIds: [entry?.id ?? genId],
         lastAddedNode: { id: genId, seq: (get().lastAddedNode?.seq ?? 0) + 1 },
         drawerOpen: false,
       });
       notify(
+        entry ? (techMode === "visual" ? "模板已就绪，请在主图节点上传图片" : "模板已就绪，请填写设计需求") :
         activeSubject
           ? `已套用视觉配方「${tech.name}」并自动接入当前主图，点击「开始探索」即可出同系列图`
           : techMode === "visual"
@@ -126,11 +133,12 @@ export function createTechniqueActions(context: ActionContext): Actions {
       const upstream = collectUpstreamNodes(nodes, edges, gen.id);
       const brief = upstream.find((n) => n.kind === "brief");
       const pal = upstream.find((n) => n.kind === "palette");
-      const style = upstream.find((n) => n.kind === "style");
-      const plan = referencePlan(upstream);
+      const boards = upstream.filter((n) => n.kind === "style");
+      const style = boards.find((n) => n.styleDna?.summary) ?? boards[0];
+      const plan = referencePlan(upstream, gen.upstreamDirectionLabel);
       const resolvedMode = inferExploreMode(brief, gen);
       const isVisual = resolvedMode === "visual";
-      const tags = [...new Set([...(style?.tags ?? []), ...plan.moods])].slice(0, 6);
+      const tags = [...new Set([...boards.flatMap((n) => n.tags ?? []), ...plan.moods])].slice(0, 6);
       const dimLabelMap: Record<string, string> = {
         smart: "智能发散",
         style: "风格",
@@ -239,7 +247,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
               lockColor: "#6247EF",
             }),
             ...(rn.kind === "style" && {
-              name: `${recipe.name} · 情绪板`,
+              name: `${recipe.name} · 参考`,
               images: [],
               tags: ["极简留白"],
               strength: "适中融合",
@@ -262,7 +270,7 @@ export function createTechniqueActions(context: ActionContext): Actions {
             const from = idMap.get(re.from);
             const to = idMap.get(re.to);
             return from !== undefined && to !== undefined
-              ? { from, to, ...(re.dimension && { dimension: re.dimension }) } : null;
+              ? { from, to, ...(re.dimension && { dimension: re.dimension }), ...(re.imageRole && { imageRole: re.imageRole }) } : null;
           })
           .filter((e): e is CanvasEdge => Boolean(e));
 

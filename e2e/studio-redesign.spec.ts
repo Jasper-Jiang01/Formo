@@ -18,13 +18,13 @@ test("Formo 在宽屏画布使用横标，窄屏仅显示小图标", async ({ pa
     expect(name && tools && name.x + name.width <= tools.x).toBe(true);
   }
   await back.click();
-  await expect(page.getByRole("heading", { name: "我的项目" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "从我的需求开始" })).toBeVisible();
 });
 
 test("工作台搜索、模板、本机登录和项目操作保留真实数据", async ({ page }) => {
   await page.goto("/#/workspace");
   await page.getByRole("button", { name: /登录 \/ 注册/ }).click();
-  await expect(page.getByRole("heading", { name: "欢迎来到 Formo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /欢迎来到 Formo|在本机开始创作/ })).toBeVisible();
   await page.getByRole("button", { name: "返回工作台" }).click();
   const search = page.getByRole("textbox", { name: "搜索项目" });
   await search.fill("图标");
@@ -59,7 +59,11 @@ test("画布示例卡片互不遮挡，左栏搜索和项目对话可操作", as
   await page.getByRole("searchbox", { name: "搜索节点" }).fill("palette");
   await expect(page.locator("aside").getByRole("button", { name: /^配色/ })).toBeVisible();
   await page.getByRole("button", { name: "关闭面板" }).click();
-  await page.getByRole("button", { name: "打开 AI 创意助手" }).click();
+  const assistant = page.getByRole("button", { name: "打开 AI 创意助手" });
+  await expect(assistant).toHaveText("AI 创意助手");
+  await expect(page.locator(".canvas-action-bar")).toHaveCount(0);
+  await assistant.click();
+  await expect(page.getByRole("textbox", { name: "向 AI 创意助手发送指令" })).toBeFocused();
   await expect(page.getByRole("complementary", { name: "AI 创意助手" })).toBeVisible();
 });
 
@@ -143,4 +147,58 @@ test("分享副本使用本机名称并保留只读原稿", async ({ page }) => 
   expect(
     await page.evaluate((key) => sessionStorage.getItem(key), "altera_fork_name_" + record.id),
   ).toBeNull();
+});
+
+test("AI 助手悬停只移动图标，移出归位并尊重减少动态效果", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#/project/default");
+  const button = page.getByRole("button", { name: "打开 AI 创意助手" });
+  const label = button.getByText("AI 创意助手", { exact: true });
+  const icon = button.locator("svg");
+  const symbol = button.locator(".assistant-symbol");
+  await button.hover({ trial: true });
+  const before = await label.boundingBox();
+  const origin = (await symbol.boundingBox())!.x;
+  const bounds = (await button.boundingBox())!;
+  await button.hover({ position: { x: 8, y: bounds.height / 2 } });
+  await expect.poll(async () => (await symbol.boundingBox())!.x).toBeLessThan(origin - 0.5);
+  await button.hover({ position: { x: bounds.width - 8, y: bounds.height / 2 } });
+  await expect.poll(async () => (await symbol.boundingBox())!.x).toBeGreaterThan(origin + 0.5);
+  expect(await label.boundingBox()).toEqual(before);
+  await page.mouse.move(10, 10);
+  await expect(symbol).toHaveCSS("transform", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button.hover();
+  await expect(icon).toHaveCSS("animation-name", "none");
+  await expect(symbol).toHaveCSS("transform", "none");
+});
+
+test("新建和编辑画布的工具图标各自动画，按钮不移位，减少动态效果时停用", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/workspace");
+  await page.getByRole("button", { name: "新建项目" }).first().click();
+  for (const rail of [".start-rail", ".studio-rail"]) {
+    if (rail === ".studio-rail") await page.goto("/#/project/default");
+    const buttons = page.locator(rail).getByRole("button");
+    await expect(buttons.last()).toBeVisible();
+    const count = await buttons.count();
+    expect(count).toBeGreaterThanOrEqual(8);
+    const motions = new Set<string>();
+    for (const button of await buttons.all()) {
+      await button.hover();
+      const box = await button.boundingBox();
+      const names = await button.locator("svg").evaluate((svg) =>
+        [svg, ...svg.children].map(el => getComputedStyle(el).animationName)
+          .filter(name => name.startsWith("rail-")),
+      );
+      expect(names.length, await button.getAttribute("aria-label") ?? rail).toBeGreaterThan(0);
+      motions.add(names.join(","));
+      expect(await button.boundingBox()).toEqual(box);
+    }
+    expect(motions.size).toBe(count);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "新增主图" }).hover();
+  await expect(page.locator(".studio-rail .lucide-image circle")).toHaveCSS("animation-name", "none");
 });

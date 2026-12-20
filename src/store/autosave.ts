@@ -5,6 +5,7 @@ export function createAutosave(
   report: (error: string | null) => void,
   delay = 150,
   maxWait = 1500,
+  saving?: (active: boolean) => void,
 ) {
   let pending = false;
   let failed = false;
@@ -34,12 +35,14 @@ export function createAutosave(
         }
       }
       writing = undefined;
+      saving?.(pending);
     });
     return writing;
   }
 
   function changed(immediate = false) {
     pending = true;
+    saving?.(true);
     if (immediate || ready) return void flush();
     clearTimeout(timer);
     timer = setTimeout(flush, delay);
@@ -49,7 +52,7 @@ export function createAutosave(
   return {
     changed, flush,
     retry() {
-      if (failed && !writing) pending = true;
+      if (failed && !writing) { pending = true; saving?.(true); }
       return flush();
     },
     isDirty: () => pending || !!writing || failed,

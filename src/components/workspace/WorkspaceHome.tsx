@@ -1,3 +1,4 @@
+import { workspaceKey } from "@core/workspaceScope.ts";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as Popover from "@radix-ui/react-popover";
@@ -32,12 +33,16 @@ import type {
   ProjectTemplate,
 } from "@core/projects.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
-import { SmoothImage, preloadImages } from "@/components/ui/SmoothImage.tsx";
+import { sceneTemplates } from "@core/sceneTemplates.ts";
 import { trackEvent } from "@core/telemetry.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
-import { MoonPosters } from "./WorkspaceShowcase.tsx";
+import { ScenePreview } from "./ScenePreview.tsx";
 
 import { useCanvasStore } from "@/store/canvasStore.ts";
+
+const Playground = lazy(() =>
+  import("./HeroPlayground.tsx").then((m) => ({ default: m.HeroPlayground })),
+);
 
 const Settings = lazy(() =>
   import("../chrome/ModelSettingsDialog.tsx").then((m) => ({ default: m.ModelSettingsDialog })),
@@ -66,57 +71,6 @@ interface WorkspaceHomeProps {
   onSignOut: () => Promise<void>;
 }
 
-const showcaseTemplates = [
-  {
-    id: "poster-demo" as const,
-    artwork: "/templates/studio-poster.png",
-    tag: "海报 · 报名卡",
-    engineBadge: "本机即用 · 可混搭",
-    title: "多方案海报与跨稿混搭",
-    desc: "借 A 稿配色、留 B 稿版式，替换文案即可导出 SVG",
-    cover: "",
-    imgClass: "",
-    frameClass: "bg-gradient-to-br from-[#16192c] via-[#1c2338] to-[#2b1f26]",
-    name: "活动海报混搭",
-  },
-  {
-    id: "ecommerce-scene" as const,
-    artwork: "/templates/studio-phone.png",
-    tag: "电商 · 小红书",
-    engineBadge: "需云端生图",
-    title: "产品主图场景发散",
-    desc: "锁住瓶身结构，一键发散 3 组商业光影场景",
-    cover: "/templates/ecommerce-hero.jpg",
-    imgClass: "h-full w-full object-cover object-[center_20%]",
-    frameClass: "bg-[#1a1816]",
-    name: "电商主图发散",
-  },
-  {
-    id: "ip-style" as const,
-    artwork: "/templates/studio-rabbit.png",
-    tag: "IP · 角色视觉",
-    engineBadge: "需云端生图",
-    title: "角色场景与氛围发散",
-    desc: "保持角色造型，快速探索多世界观与光影氛围",
-    cover: "/templates/ip-character.jpg",
-    imgClass: "h-full w-full object-cover object-[center_18%]",
-    frameClass: "bg-[#12141a]",
-    name: "IP 角色视觉发散",
-  },
-  {
-    id: "icon-color" as const,
-    artwork: "/templates/studio-forest.png",
-    tag: "App 图标 · 品牌",
-    engineBadge: "需云端生图",
-    title: "图标配色与材质发散",
-    desc: "连入色板控色，批量探索玻璃与金属质感方案",
-    cover: "/templates/app-icon.jpg",
-    imgClass: "h-full w-full object-contain p-3",
-    frameClass: "bg-[#09090c]",
-    name: "图标配色探索",
-  },
-] as const;
-
 const pages = [
   { title: "首页", icon: House },
   { title: "我的项目", icon: FolderClosed },
@@ -124,7 +78,7 @@ const pages = [
   { title: "画布模板", icon: LayoutTemplate },
 ] as const;
 
-const favoritesKey = "altera_favorites_v1";
+const favoritesKey = workspaceKey("altera_favorites_v1");
 function readFavorites(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(favoritesKey) ?? "[]");
@@ -137,11 +91,7 @@ function readFavorites(): string[] {
 const tool =
   "grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink aria-pressed:bg-white/[0.18] aria-pressed:text-ink";
 const row =
-  "flex h-10 2xl:h-11 w-full items-center gap-3 rounded-[10px] px-3.5 text-[13.5px] 2xl:text-[14px] font-normal text-ink-2 transition hover:bg-white/[0.05] hover:text-ink aria-[current=page]:bg-white/[0.09] aria-[current=page]:text-ink";
-
-function preloadTemplateCovers() {
-  preloadImages(showcaseTemplates.map((tpl) => tpl.cover).filter(Boolean));
-}
+  "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] xl:text-sm font-normal text-ink-2 transition hover:bg-fill-hover hover:text-ink aria-[current=page]:bg-fill-selected aria-[current=page]:text-ink";
 
 export function WorkspaceHome({
   projects,
@@ -149,7 +99,8 @@ export function WorkspaceHome({
   onOpenProject,
   onOpenFocusMode,
   onCreateProject,
-  onRenameProject,
+  onCreateFromGraph,
+  onRenameProject: renameProject,
   onDuplicateProject,
   onDeleteProject,
   onOpenAuth,
@@ -157,9 +108,10 @@ export function WorkspaceHome({
 }: WorkspaceHomeProps) {
   const settingsOpen = useCanvasStore((s) => s.settingsOpen);
   const openSettings = useCanvasStore((s) => s.setSettingsOpen);
-  const [page, setPage] = useState<(typeof pages)[number]["title"]>("我的项目");
+  const [page, setPage] = useState<(typeof pages)[number]["title"]>("首页");
   const [query, setQuery] = useState("");
   const [list, setList] = useState(false);
+  const [columns, setColumns] = useState(4);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -174,22 +126,16 @@ export function WorkspaceHome({
     (p) =>
       (page !== "已收藏" || favorites.includes(p.id)) && p.name.toLowerCase().includes(keyword),
   );
-  const templates = showcaseTemplates.filter((t) =>
-    [t.title, t.tag, t.name, t.desc].join(" ").toLowerCase().includes(keyword),
+  const templates = sceneTemplates.filter((t) =>
+    [t.title, t.tag, t.label, t.desc].join(" ").toLowerCase().includes(keyword),
   );
   const recent = home && !keyword;
-  const visible = recent ? filtered.slice(0, 4) : filtered;
+  const visible = recent ? filtered.slice(0, 12) : filtered;
 
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.title = "Formo · AI 探索工作台";
     }
-    preloadTemplateCovers();
-    preloadImages([
-      "/demos/studio-front-cool.jpg",
-      "/demos/studio-angle-warm.jpg",
-      "/demos/studio-hero-dark.jpg",
-    ]);
     trackEvent("landing_view");
     function keydown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -217,6 +163,14 @@ export function WorkspaceHome({
     setQuery("");
     setDrawer(false);
     main.current?.scrollTo(0, 0);
+  }
+
+  function onRenameProject(id: string, name: string) {
+    try {
+      renameProject(id, name);
+    } catch {
+      setError("项目名称保存失败，请检查浏览器存储空间。");
+    }
   }
 
   function toggleFavorite(id: string) {
@@ -269,6 +223,35 @@ export function WorkspaceHome({
     }
   };
 
+  const viewControls = (
+    <div className="flex shrink-0 items-center gap-1">
+      {!list && (
+        <input
+          type="range"
+          min={3}
+          max={5}
+          value={columns}
+          aria-label="每行项目数"
+          aria-valuetext={`每行 ${columns} 个项目`}
+          onChange={(e) => setColumns(e.currentTarget.valueAsNumber)}
+          className="project-density mr-2 hidden @[760px]:block"
+        />
+      )}
+      {[LayoutGrid, List].map((Icon, i) => (
+        <button
+          key={i}
+          type="button"
+          aria-label={i ? "列表视图" : "网格视图"}
+          aria-pressed={list === Boolean(i)}
+          className="grid size-7 place-items-center rounded-md text-muted transition hover:text-ink aria-pressed:bg-surface-2 aria-pressed:text-ink pointer-coarse:size-9"
+          onClick={() => setList(Boolean(i))}
+        >
+          <Icon size={15} />
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="flex h-dvh w-full bg-canvas text-ink [&_button:enabled]:cursor-pointer [&_button:disabled]:opacity-50">
       <button
@@ -283,24 +266,20 @@ export function WorkspaceHome({
       />
       <aside
         aria-hidden={collapsed && !drawer ? true : undefined}
-        className={`fixed inset-y-0 left-0 z-30 flex shrink-0 overflow-hidden border-line bg-canvas transition-[width,transform,opacity,border-color] duration-300 ease-out md:static md:my-5 2xl:my-6 md:rounded-[18px] 2xl:rounded-[20px] md:bg-well ${
+        className={`fixed inset-y-0 left-0 z-30 flex shrink-0 overflow-hidden border-line bg-canvas transition-[width,transform,opacity,border-color] duration-300 ease-out md:static md:bg-well ${
           drawer
             ? "w-[232px] translate-x-0 border-r opacity-100"
-            : "w-[232px] -translate-x-full border-r opacity-0 pointer-events-none md:pointer-events-auto md:translate-x-0"
+            : "w-[232px] max-md:invisible -translate-x-full border-r opacity-0 pointer-events-none md:pointer-events-auto md:translate-x-0"
         } ${
           collapsed
             ? "md:w-0 md:border-r-0 md:opacity-0 md:pointer-events-none"
-            : "md:ml-5 2xl:ml-6 md:w-[232px] 2xl:w-[252px] md:border-0 md:opacity-100"
+            : "md:w-[168px] xl:w-[196px] 2xl:w-[216px] md:border-0 md:opacity-100"
         }`}
       >
-        <div className="flex h-full w-[232px] 2xl:w-[252px] shrink-0 flex-col px-4 pb-3.5">
-          <div className="group/brand flex h-16 2xl:h-20 shrink-0 items-center justify-between px-1 pt-1">
-            <button
-              type="button"
-              className="flex items-center"
-              onClick={() => navigate("我的项目")}
-            >
-              <FormoLogo className="h-6 2xl:h-7" />
+        <div className="flex h-full w-[232px] shrink-0 flex-col px-3 pb-3 md:w-[168px] xl:w-[196px] 2xl:w-[216px]">
+          <div className="group/brand flex h-16 shrink-0 items-center justify-between pl-2">
+            <button type="button" className="flex items-center" onClick={() => navigate("首页")}>
+              <FormoLogo className="h-5 xl:h-[22px]" />
             </button>
             <button
               type="button"
@@ -318,12 +297,12 @@ export function WorkspaceHome({
             type="button"
             disabled={creating}
             onClick={newProject}
-            className="mt-1 flex h-10 2xl:h-11 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-primary text-[13px] 2xl:text-[14px] font-medium text-primary-foreground transition hover:opacity-90"
+            className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13px] xl:text-sm font-medium text-primary-foreground transition hover:opacity-90"
           >
             <Plus size={15} /> 新建项目
           </button>
-          <div className="min-h-0 flex-1 overflow-y-auto pt-6 2xl:pt-7 pb-3">
-            <nav className="space-y-1">
+          <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-3">
+            <nav className="space-y-0.5">
               {pages.map(({ title, icon: Icon }) => (
                 <button
                   key={title}
@@ -344,7 +323,7 @@ export function WorkspaceHome({
                 </button>
               ))}
             </nav>
-            <h2 className="mx-1 mt-5 mb-2 border-t border-line pt-5 pl-2.5 text-[12px] font-normal text-muted">
+            <h2 className="mx-1 mt-4 mb-1.5 border-t border-line pt-4 pl-1.5 text-xs font-normal text-muted">
               最近打开
             </h2>
             <div className="space-y-0.5">
@@ -377,12 +356,12 @@ export function WorkspaceHome({
                         <button
                           type="button"
                           onClick={() => onOpenProject(p.id)}
-                          className="group flex h-9 2xl:h-10 w-full items-center gap-2.5 rounded-[10px] px-3 text-[13px] 2xl:text-[13.5px] font-medium text-ink-2 transition hover:bg-white/[0.05] hover:text-ink"
+                          className="group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
                         >
-                          <FolderClosed
-                            size={15}
-                            strokeWidth={1.6}
-                            className="shrink-0 text-muted transition group-hover:text-ink"
+                          <span
+                            aria-hidden="true"
+                            className="size-2 shrink-0 rounded-[2px] ring-2 ring-line"
+                            style={{ backgroundColor: p.accent }}
                           />
                           <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
                         </button>
@@ -433,7 +412,10 @@ export function WorkspaceHome({
                               confirmLabel: "删除项目",
                               destructive: true,
                             }).then((ok) => {
-                              if (ok) void onDeleteProject(p.id);
+                              if (ok)
+                                void onDeleteProject(p.id).catch(() =>
+                                  setError("删除失败，请重试。"),
+                                );
                             });
                           }}
                           className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-rose-400 outline-none transition hover:bg-rose-500/15 data-[highlighted]:bg-rose-500/15"
@@ -460,12 +442,16 @@ export function WorkspaceHome({
                         onOpenAuth();
                       }
                 }
-                className="flex h-[60px] 2xl:h-[66px] items-center gap-2.5 border-t border-line px-1 pt-2 text-left transition hover:opacity-90"
+                className="flex h-14 shrink-0 items-center gap-2 border-t border-line px-1 pt-2 text-left transition hover:opacity-90"
               >
                 {user?.avatarUrl ? (
-                  <img className="size-9 shrink-0 rounded-full object-cover" alt="" src={user.avatarUrl} />
+                  <img
+                    className="size-8 shrink-0 rounded-full object-cover"
+                    alt=""
+                    src={user.avatarUrl}
+                  />
                 ) : (
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-ink-2">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-2 text-ink-2">
                     {user ? session[0] : <UserRound size={17} strokeWidth={1.7} />}
                   </span>
                 )}
@@ -505,7 +491,8 @@ export function WorkspaceHome({
                       if (
                         await confirmAction({
                           title: "退出当前账号？",
-                          description: "本地已保存的画布数据不会丢失。",
+                          description:
+                            "项目仅保存在此浏览器。退出后显示本机游客项目，重新登录可查看此账号的项目。",
                           confirmLabel: "退出登录",
                         })
                       )
@@ -528,8 +515,8 @@ export function WorkspaceHome({
       </aside>
 
       <main ref={main} inert={drawer} className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1634px] px-5 pb-16 sm:px-8 xl:pl-[54px] xl:pr-[4.7vw]">
-          <header className="relative flex h-16 items-center gap-2.5 lg:h-20 2xl:h-24">
+        <div className="@container mx-auto max-w-[1680px] px-3 pb-8 sm:px-5 lg:px-[2.2vw]">
+          <header className="relative flex h-16 items-center gap-2.5 xl:h-[72px]">
             <button
               type="button"
               aria-label="展开侧栏"
@@ -543,7 +530,7 @@ export function WorkspaceHome({
               <PanelLeft size={17} />
             </button>
             <h1 className="sr-only">{page}</h1>
-            <div className="relative mr-auto flex h-10 2xl:h-11 min-w-0 flex-1 max-w-[440px] 2xl:max-w-[486px] items-center gap-2.5 rounded-[10px] border border-line-strong bg-well px-3.5 focus-within:border-accent">
+            <div className="relative mr-auto flex h-9 min-w-0 flex-1 max-w-[340px] items-center gap-2 rounded-lg border border-line bg-well px-3 focus-within:border-accent">
               <Search className="shrink-0 text-muted" size={15} />
               <input
                 ref={search}
@@ -557,7 +544,7 @@ export function WorkspaceHome({
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setQuery("");
                 }}
-                className="min-w-0 flex-1 text-[13.5px] 2xl:text-[14px] placeholder:text-muted"
+                className="min-w-0 flex-1 text-[13px] placeholder:text-muted"
               />
               {query ? (
                 <button type="button" aria-label="清除关键词" onClick={() => setQuery("")}>
@@ -567,6 +554,25 @@ export function WorkspaceHome({
                 <kbd className="hidden font-mono text-[11px] text-muted sm:block">⌘ K</kbd>
               )}
             </div>
+            {!keyword && (home || page === "我的项目") && (
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => onOpenFocusMode()}
+                title="写下主题，比较三种方向，混搭配色与版式"
+                className="hidden h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[13px] text-ink hover:bg-fill-hover md:flex"
+              >
+                从我的需求开始 <ArrowUpRight size={15} />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={creating}
+              onClick={newProject}
+              className="flex h-9 shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 text-[13px] font-medium text-primary-foreground md:hidden"
+            >
+              <Plus size={14} /> 新建项目
+            </button>
           </header>
           {error && (
             <button
@@ -591,29 +597,41 @@ export function WorkspaceHome({
             </button>
           )}
           {recent && (
-            <section>
-              <div className="mb-5 flex items-center justify-between">
-                <h2 className="text-xl xl:text-[23px] font-medium">场景模板</h2>
+            <section aria-label="场景模板">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-base font-medium xl:text-lg">场景模板</h2>
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => onOpenFocusMode()}
+                  className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[13px] text-ink md:hidden"
+                >
+                  从我的需求开始 <ArrowUpRight size={15} />
+                </button>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:gap-[22px]">
-                {showcaseTemplates.map((tpl, i) => (
+              <div className="grid grid-cols-2 gap-2 @[520px]:gap-3 @[760px]:grid-cols-4 @[960px]:gap-4">
+                {sceneTemplates.map((tpl) => (
                   <button
                     key={tpl.id}
                     type="button"
                     disabled={creating}
-                    onClick={() => void create(tpl.id, tpl.name)}
-                    title={tpl.title + " · " + tpl.engineBadge}
-                    className="group flex items-center gap-3 rounded-2xl bg-surface border border-line p-3 transition hover:bg-surface-2 2xl:gap-4"
+                    onClick={() => void create(tpl.id, tpl.title)}
+                    title={tpl.desc}
+                    className="group flex min-w-0 items-center gap-2 rounded-2xl bg-surface border border-line p-2 text-left transition hover:bg-surface-2 hover:border-line-strong @[960px]:gap-3 @[960px]:p-3 2xl:gap-4"
                   >
-                    <img
-                      className="w-[35%] max-w-[114px] aspect-[374/218] rounded-lg object-cover"
-                      src={`/templates/studio-mini-${i}.png`}
-                      alt=""
-                    />
-                    <span className="text-sm 2xl:text-base">
-                      {["海报混搭", "产品摄影", "角色设计", "图标配色"][i]}
+                    <ScenePreview scene={tpl} compact />
+                    <span className="min-w-0">
+                      <span className="block whitespace-nowrap text-[13px] font-medium @[380px]:text-sm 2xl:text-base">
+                        {tpl.label}
+                      </span>
+                      <span className="mt-1 block text-xs text-ink-2 @max-[380px]:hidden">
+                        {tpl.tag}
+                      </span>
                     </span>
-                    <ArrowUpRight size={17} className="ml-auto text-ink-2 group-hover:text-ink" />
+                    <ArrowUpRight
+                      size={17}
+                      className="ml-auto shrink-0 text-ink-2 group-hover:text-ink @max-[380px]:hidden"
+                    />
                   </button>
                 ))}
               </div>
@@ -635,67 +653,88 @@ export function WorkspaceHome({
                         : `${projects.length} 个本机项目   ·   按最近编辑排序`}
                 </p>
               </div>
-              {visible.length > 0 && (keyword || page !== "画布模板") && (
-                <div className="flex h-10 2xl:h-11 items-center gap-1 rounded-[12px] border border-line bg-surface p-1">
-                  {[LayoutGrid, List].map((Icon, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      aria-label={i ? "列表视图" : "网格视图"}
-                      aria-pressed={list === Boolean(i)}
-                      className="grid h-8 w-10 2xl:h-9 2xl:w-12 place-items-center rounded-[8px] text-muted transition hover:text-ink aria-pressed:bg-white/[0.18] aria-pressed:text-ink"
-                      onClick={() => setList(Boolean(i))}
-                    >
-                      <Icon size={15} />
-                    </button>
-                  ))}
-                </div>
-              )}
+              {visible.length > 0 && (keyword || page !== "画布模板") && viewControls}
             </div>
           )}
           {((keyword && templates.length > 0) || (!keyword && page === "画布模板")) && (
             <section
               aria-label="画布模板"
-              className="grid grid-cols-1 lg:grid-cols-2 gap-x-[26px] gap-y-8"
+              className="grid grid-cols-1 lg:grid-cols-2 gap-x-[26px] gap-y-4 sm:gap-y-8"
             >
               {templates.map((tpl) => (
                 <button
                   key={tpl.id}
                   type="button"
                   disabled={creating}
-                  onClick={() => void create(tpl.id, tpl.name)}
+                  onClick={() => void create(tpl.id, tpl.title)}
                   title={tpl.desc}
                   className="group min-w-0 rounded-[18px] border border-line bg-surface p-[9px] text-left hover:border-line-strong hover:bg-surface-2 transition"
                 >
-                  <img
-                    src={tpl.artwork}
-                    alt=""
-                    className="w-full aspect-[712/276] rounded-xl object-cover"
-                  />
-                  <div className="flex items-center justify-between gap-3 px-3.5 pt-4 pb-2">
+                  <ScenePreview scene={tpl} />
+                  <div className="flex items-center justify-between gap-3 px-2 pt-3 pb-2 sm:px-3.5 sm:pt-4">
                     <div className="min-w-0">
                       <h3 className="text-base xl:text-[19px] font-medium leading-7">
                         {tpl.title}
                       </h3>
-                      <p className="mt-1.5 text-[13px] leading-5 text-muted">
-                        {tpl.tag}　·　{tpl.engineBadge}
-                      </p>
+                      <p className="mt-1.5 text-[13px] leading-5 text-muted">{tpl.desc}</p>
                     </div>
-                    <span className="studio-action hidden sm:inline-flex">
-                      <ArrowUpRight size={16} />
-                      使用模板
+                    <span className="hidden shrink-0 sm:inline-flex">
+                      <span className="studio-action">
+                        <ArrowUpRight size={16} />
+                        使用模板
+                      </span>
                     </span>
+                    <ArrowUpRight
+                      size={16}
+                      className="shrink-0 self-start mt-1 text-ink-2 sm:hidden"
+                    />
                   </div>
                 </button>
               ))}
             </section>
           )}
+          {page === "画布模板" && !keyword && (
+            <div className="mt-8">
+              <Suspense
+                fallback={
+                  <p role="status" className="mb-6 text-sm text-muted">
+                    正在准备示例…
+                  </p>
+                }
+              >
+                <Playground
+                  creating={creating}
+                  onCreateFromGraph={async (...args) => {
+                    if (creating) return;
+                    setCreating(true);
+                    setError("");
+                    try {
+                      await onCreateFromGraph(...args);
+                    } catch (err) {
+                      setError(
+                        err instanceof Error
+                          ? err.message
+                          : "无法保存新项目，请检查浏览器存储空间。",
+                      );
+                      main.current?.scrollTo(0, 0);
+                    } finally {
+                      setCreating(false);
+                    }
+                  }}
+                />
+              </Suspense>
+            </div>
+          )}
           {(page !== "画布模板" || keyword) &&
             !(keyword && templates.length && !visible.length) && (
-              <section className={recent || (keyword && templates.length) ? "mt-10" : ""}>
+              <section
+                aria-label={recent ? "最近项目" : undefined}
+                className={recent || (keyword && templates.length) ? "mt-6" : ""}
+              >
                 {recent && (
-                  <div className="mb-4 flex items-center gap-1">
-                    <h2 className="mr-auto text-xl xl:text-[23px] font-medium">最近项目</h2>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="text-base font-medium xl:text-lg">最近项目</h2>
+                    {viewControls}
                   </div>
                 )}
                 {!visible.length && keyword && (
@@ -739,7 +778,7 @@ export function WorkspaceHome({
                         {page === "已收藏" ? "还没有收藏的项目" : "还没有项目"}
                       </p>
                       <p className="mt-1 text-xs text-ink-2">
-                        在项目卡片右下角点亮星标即可收藏常复用项目，也可以先从下面挑一个模板开始。
+                        点击项目上的星标即可收藏常用项目，也可以先从下面挑一个模板开始。
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                         <button
@@ -764,30 +803,15 @@ export function WorkspaceHome({
                       <div>
                         <h3 className="mb-3 text-xs font-medium text-muted">推荐先试这几个场景</h3>
                         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                          {showcaseTemplates.map((tpl) => (
+                          {sceneTemplates.map((tpl) => (
                             <button
                               key={`fav-empty-${tpl.id}`}
                               type="button"
                               disabled={creating}
-                              onClick={() => void create(tpl.id, tpl.name)}
+                              onClick={() => void create(tpl.id, tpl.title)}
                               className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition hover:border-line-strong hover:bg-surface-2"
                             >
-                              <div
-                                className={`relative h-28 w-full overflow-hidden ${tpl.frameClass}`}
-                              >
-                                {tpl.cover ? (
-                                  <SmoothImage
-                                    src={tpl.cover}
-                                    alt={tpl.title}
-                                    loading="eager"
-                                    className={`${tpl.imgClass} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
-                                  />
-                                ) : (
-                                  <div className="flex h-full w-full items-center justify-center px-3 pt-3">
-                                    <MoonPosters />
-                                  </div>
-                                )}
-                              </div>
+                              <ScenePreview scene={tpl} />
                               <div className="px-3.5 py-2.5">
                                 <div className="truncate text-[13px] font-medium text-ink">
                                   {tpl.title}
@@ -803,7 +827,7 @@ export function WorkspaceHome({
                     )}
                   </div>
                 )}
-                {list && !recent && visible.length > 0 && (
+                {list && visible.length > 0 && (
                   <div className="project-columns project-heading">
                     <span>项目名称</span>
                     <span>节点</span>
@@ -813,16 +837,22 @@ export function WorkspaceHome({
                 )}
                 <div
                   className={
-                    list && !recent
+                    list
                       ? ""
-                      : "grid grid-cols-1 gap-x-[22px] gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                      : `grid grid-cols-2 gap-x-3 gap-y-4 @[510px]:grid-cols-3 @[760px]:gap-x-3.5 @[960px]:gap-x-4 @[960px]:gap-y-5 ${
+                          columns === 5
+                            ? "@[760px]:grid-cols-5"
+                            : columns === 4
+                              ? "@[760px]:grid-cols-4"
+                              : ""
+                        }`
                   }
                 >
                   {visible.map((project) => (
                     <ProjectTile
                       key={project.id}
                       project={project}
-                      list={list && !recent}
+                      list={list}
                       favorite={favorites.includes(project.id)}
                       onOpen={() => onOpenProject(project.id)}
                       onFavorite={() => toggleFavorite(project.id)}
@@ -833,12 +863,12 @@ export function WorkspaceHome({
                       }
                     />
                   ))}
-                  {recent && visible.length < 4 && (
+                  {recent && !visible.length && (
                     <button
                       type="button"
                       onClick={newProject}
                       disabled={creating}
-                      className="flex min-h-[196px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong text-[13px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                      className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong text-[13px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
                     >
                       <Plus size={22} strokeWidth={1.5} />
                       新建项目
@@ -847,6 +877,14 @@ export function WorkspaceHome({
                 </div>
               </section>
             )}
+          {!keyword && (
+            <p className="mt-7 text-xs leading-5 text-muted">
+              {user
+                ? "当前账号的项目仅保存在此浏览器。登录前的项目可退出账号后查看。"
+                : "游客项目保存在此浏览器，登录后单独保存。"}
+              换设备或清除数据前，请先导出作品。
+            </p>
+          )}
         </div>
       </main>
     </div>

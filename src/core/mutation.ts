@@ -193,7 +193,11 @@ export function mutationSource(nodes: CanvasNode[], edges: CanvasEdge[], id: num
 }
 
 export function mutationInput(node: CanvasNode, source?: CanvasNode) {
-  if (!source || source.disabled || source.stale) return;
+  if (!source || source.disabled) return;
+  const retained = source.kind === "edit" && source.stale && source.editLink?.retainedDirection
+    ? source.editLink
+    : undefined;
+  if (source.stale && !retained) return;
   const committed = source.kind === "mutation" && source.mutationResult;
   if (!committed && (source.status === "running" || source.status === "error")) return;
   const dir =
@@ -230,6 +234,8 @@ export function mutationInput(node: CanvasNode, source?: CanvasNode) {
     source.id,
     dir?.label,
     dir?.version,
+    // Adopting a displayed older direction is a separate decision from adopting a fresh result.
+    ...(retained ? ["retained", retained.sourceId, retained.directionId, retained.label, retained.version] : []),
     JSON.stringify({
       ...artwork,
       image: imageFingerprint(image),

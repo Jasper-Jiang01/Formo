@@ -29,8 +29,9 @@ async function openMaterial(page: Page) {
   await page.goto("/#/workspace");
   await page.getByRole("button", { name: "新建项目" }).first().click();
   await expect(page.getByRole("heading", { name: "从哪里开始？" })).toBeVisible();
-  await page.mouse.dblclick(320, 230);
-  await page.getByRole("menuitem", { name: /材质转换/ }).click();
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.getByRole("searchbox", { name: "搜索节点" }).fill("材质转换");
+  await page.locator("aside").getByRole("button", { name: /^换材质/ }).click();
   const card = page.locator(".react-flow__node-material");
   await expect(card.getByRole("button", { name: "添加图片" })).toBeVisible();
   return { card, calls };
@@ -176,8 +177,7 @@ test("材质转换 · 手动修正只更换选中像素，可从原图再开独�
   await expect(card.getByAltText("绒毛结果")).toBeVisible();
   const source = page.locator(".react-flow__node-asset");
   await source.click();
-  await page.getByRole("button", { name: "更多操作" }).first().click();
-  await page.getByRole("button", { name: "材质转换", exact: true }).click();
+  await page.getByRole("button", { name: "换材质", exact: true }).click();
   await expect(card).toHaveCount(2);
   await expect(page.getByAltText("液态银预览")).toBeVisible();
   expect(calls).toHaveLength(0);

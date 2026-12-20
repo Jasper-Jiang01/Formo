@@ -1,3 +1,4 @@
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { useState, type ChangeEvent } from "react";
 import { BoardImages } from "./BoardImages.tsx";
@@ -15,6 +16,7 @@ const ROLES = ["只作参考", "作为主图", "Logo", "已有原稿"];
 const STRENGTH_OPTIONS = ["轻微借鉴", "适中融合", "高度贴合"];
 
 export function AssetFields({ draft, setDraft, reading, handleImageUpload }: ImageDraftProps) {
+  const desktop = useDesktopCanvas();
   return (
     <>
       {draft.image && (
@@ -54,8 +56,8 @@ export function AssetFields({ draft, setDraft, reading, handleImageUpload }: Ima
       </div>
       <div>
         <label className="mb-1.5 block text-xs font-semibold text-ink-2">图片用途</label>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {ROLES.map((r) => (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+          {ROLES.filter((r) => !desktop || r !== "已有原稿").map((r) => (
             <button
               key={r}
               type="button"
@@ -70,6 +72,12 @@ export function AssetFields({ draft, setDraft, reading, handleImageUpload }: Ima
             </button>
           ))}
         </div>
+        {desktop && <details className="mt-2 text-xs text-ink-2" open={draft.role === "已有原稿" || undefined}>
+          <summary className="cursor-pointer">高级用途{draft.role === "已有原稿" && " · 已有原稿"}</summary>
+          <button type="button" aria-pressed={draft.role === "已有原稿"}
+            className="mt-2 rounded-lg border border-line px-3 py-2 aria-pressed:bg-fill-selected"
+            onClick={() => setDraft({ ...draft, role: "已有原稿" })}>已有原稿 · 优先在这张图上修改</button>
+        </details>}
       </div>
     </>
   );
@@ -80,7 +88,7 @@ export function BoardFields({ draft, setDraft, reading, handleImageUpload }: Ima
   return (
     <>
       <div>
-        <label className="mb-1.5 block text-xs font-semibold text-ink-2">情绪板名称</label>
+        <label className="mb-1.5 block text-xs font-semibold text-ink-2">参考名称</label>
         <input
           value={draft.name || ""}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}

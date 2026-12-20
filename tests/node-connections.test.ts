@@ -27,17 +27,7 @@ const { collectExploreInputs, styleTransferJob } = await import(
 );
 const { useCanvasStore } = await import("../src/store/canvasStore.ts");
 
-const ALL_KINDS: Kind[] = [
-  "asset",
-  "brief",
-  "palette",
-  "layout",
-  "style",
-  "generate",
-  "mix",
-  "edit",
-  "export",
-];
+const ALL_KINDS = Object.keys(inputs) as Kind[];
 
 function makeArtwork(overrides: Partial<ArtworkSpec> = {}): ArtworkSpec {
   return {
@@ -84,10 +74,10 @@ function makeNode(id: number, kind: Kind, overrides: Partial<CanvasNode> = {}): 
 }
 
 // ============================================================================
-// 1. 9x9 Connection Matrix & Topology Rules
+// 1. Connection Matrix & Topology Rules
 // ============================================================================
 
-test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibleDownstream", () => {
+test("Node connection matrix enforces exact allowed/forbidden edges and compatibleDownstream", () => {
   for (const fromKind of ALL_KINDS) {
     for (const toKind of ALL_KINDS) {
       const nodes = [
@@ -115,25 +105,19 @@ test("9x9 connection matrix enforces exact allowed/forbidden edges and compatibl
     }
   }
 
-  // Verify compatibleDownstream excludes legacy kinds (layout, mix, export) and matches inputs
-  assert.deepEqual(compatibleDownstream("asset").sort(), ["dna", "edit", "generate", "material", "mockup", "mutation", "palette", "style"]);
-  assert.deepEqual(compatibleDownstream("model3d").sort(), ["edit", "generate", "material", "mutation"]);
-  assert.deepEqual(compatibleDownstream("material").sort(), ["edit", "generate", "mutation"]);
-  assert.deepEqual(compatibleDownstream("brief").sort(), ["generate", "style"]);
-  assert.deepEqual(compatibleDownstream("palette").sort(), ["generate"]);
-  assert.deepEqual(compatibleDownstream("dna").sort(), ["generate", "palette"]);
-  assert.deepEqual(compatibleDownstream("style").sort(), ["dna", "generate"]);
-  assert.deepEqual(compatibleDownstream("generate").sort(), ["edit", "generate", "material", "mockup", "mutation", "series"]);
-  assert.deepEqual(compatibleDownstream("mix").sort(), ["edit", "material", "mockup", "mutation", "series"]);
-  assert.deepEqual(compatibleDownstream("edit").sort(), ["dna", "generate", "material", "mockup", "mutation", "palette", "series", "style"]);
-  assert.deepEqual(compatibleDownstream("series"), ["mockup"]);
-  assert.deepEqual(compatibleDownstream("mutation").sort(), ["edit", "generate", "mockup", "mutation"]);
-  assert.deepEqual(compatibleDownstream("mockup"), []);
-  assert.deepEqual(compatibleDownstream("export"), []);
+  for (const from of ALL_KINDS) {
+    const expected = ALL_KINDS.filter((to) => to !== "layout" && to !== "export" && inputs[to].includes(from));
+    assert.deepEqual(compatibleDownstream(from).sort(), expected.sort(), from);
+  }
+  assert.deepEqual(compatibleDownstream("brief"), ["generate"]);
+  assert.deepEqual(compatibleDownstream("style").sort(), ["dna", "generate", "mix", "palette"]);
+  assert.ok(compatibleDownstream("mix").includes("generate"));
+  assert.ok(compatibleDownstream("material").includes("mockup"));
+  assert.ok(compatibleDownstream("generate").includes("dna"));
 });
 
 test("multiplicity limits and replacement rules across heterogeneous inputs", () => {
-  // 1) style: shared 4-slot cap for asset+edit, independent 1-slot cap for brief
+  // 1) style: one media input, no indirect brief
   const styleNodes = [
     { id: 1, kind: "asset" as const },
     { id: 2, kind: "asset" as const },
@@ -150,13 +134,7 @@ test("multiplicity limits and replacement rules across heterogeneous inputs", ()
   assert.equal(inputLimit("brief", "style"), 1);
   // 2nd media (asset) replaces the single moodboard image
   assert.deepEqual(connection(styleNodes, styleEdges, 5, 10).replace, { from: 1, to: 10 });
-  // brief still allowed alongside the single media
-  assert.deepEqual(connection(styleNodes, styleEdges, 6, 10), { replace: undefined });
-  // 2nd brief replaces 1st brief
-  assert.deepEqual(
-    connection(styleNodes, [...styleEdges, { from: 6, to: 10 }], 7, 10).replace,
-    { from: 6, to: 10 },
-  );
+  assert.match(connection(styleNodes, styleEdges, 6, 10).error!, /分别连接/);
 
   // 2) mix: 4-slot total cap across heterogeneous kinds
   const mixNodes = [
@@ -786,4 +764,119 @@ test("旧主图与不同的情绪板直连时按图编辑，换版沿用同一�
   assert.equal(input({ ...dropped, dimensions: ["palette"] }).img, undefined);
   assert.equal(input(dropped, [{ from: 11, to: 13, dimension: "palette" }, edges[0]!]).img, undefined);
   assert.equal(input({ ...dropped, groupId: 12 }, [edges[0]!]).img, undefined);
+});
+
+test("多张参考分别参与借色、构图与氛围，重试保持原图顺序且缓存属于探索", async () => {
+  const { exploreRequest } = await import("../src/store/explorationPipeline.ts");
+  const { DEFAULT_AI_CONFIG } = await import("../src/core/aiConfig.ts");
+  const gen = makeNode(10, "generate", { mode: "visual", directionCount: 1 });
+  const nodes = [
+    makeNode(1, "asset", { role: "作为主图", image: "main" }),
+    makeNode(2, "style", { images: ["colors"], tags: ["不借用"], imageSettings: [
+      { dimensions: ["palette"], analyzedColors: ["#335577", "#112233"] },
+    ] }),
+    makeNode(3, "style", { images: ["layout"], imageSettings: [
+      { dimensions: ["composition"], analyzedLayouts: ["杂志分栏"] },
+    ] }),
+    makeNode(4, "style", { images: ["mood"], tags: ["柔光"], imageSettings: [{ dimensions: ["mood"] }] }),
+    makeNode(5, "style", { images: ["ignored"], tags: ["暗调"], disabled: true }),
+    makeNode(6, "style", { images: ["layout"] }),
+    gen,
+  ];
+  const edges: CanvasEdge[] = [];
+  for (const from of [1, 2, 3, 4, 5, 6]) {
+    assert.deepEqual(connection(nodes, edges, from, 10), { replace: undefined });
+    edges.push({ from, to: 10 });
+  }
+  const result = collectExploreInputs(nodes, edges, gen, new Set());
+  assert.ok(result.ok);
+  const { data } = result;
+  assert.equal(data.styleCache?.id, gen.id);
+  const mixed = collectExploreInputs([...nodes, makeNode(7, "asset", { role: "作为主图", image: "wire-ref" })],
+    [{ from: 1, to: 10 }, { from: 3, to: 10 }, { from: 7, to: 10, imageRole: "reference" }], gen, new Set());
+  assert.ok(mixed.ok);
+  assert.equal(mixed.data.styleCache?.id, gen.id);
+  const single = collectExploreInputs(nodes, [{ from: 1, to: 10 }, { from: 3, to: 10 }], gen, new Set());
+  assert.ok(single.ok);
+  assert.equal(single.data.styleCache?.id, 3);
+  assert.deepEqual(data.baseColors, ["#335577", "#112233"]);
+  assert.equal(data.compAsset?.image, "layout");
+  assert.deepEqual(data.uniqueMoodTags, ["柔光"]);
+  assert.equal(buildGeneRecipe(data.upstream).find((slot) => slot.dim === "mood")?.sourceNodeId, 4);
+  const edit = { model: "seedream-4", provider: "火山方舟", units: 3, version: "v1" };
+  const cfg = { ...DEFAULT_AI_CONFIG, enabled: true,
+    platform: { quality: "balanced" as const, maxTask: 10, routes: { edit } } };
+  for (const retry of [false, true]) {
+    const run = exploreRequest(cfg, data, gen, retry);
+    assert.deepEqual(run.photos.map((photo) => photo.image), ["main", "layout", "mood"]);
+  }
+});
+
+test("主图用途限于一条探索连线，保留其他分支、原节点与配方隐私", async () => {
+  const { buildRecipeFile, parseRecipeJson, validGraph } = await import("../src/core/recipe.ts");
+  const prev = useCanvasStore.getState();
+  const nodes = [
+    makeNode(1, "asset", { image: "private-one", role: "作为主图" }),
+    makeNode(2, "asset", { image: "private-two", role: "作为主图" }),
+    makeNode(3, "generate", { mode: "visual" }),
+    makeNode(4, "generate", { mode: "visual" }),
+  ];
+  const state = useCanvasStore.getState;
+  try {
+    useCanvasStore.setState({ nodes, edges: [{ from: 1, to: 3 }, { from: 2, to: 4 }],
+      aiConfig: { ...prev.aiConfig, enabled: true } });
+    assert.ok(state().connectNodes(2, 3));
+    assert.match(state().toast!, /多个主图/);
+    state().setExploreImageRole(2, 3, "reference");
+    const { edges } = state();
+    const current = collectExploreInputs(nodes, edges, nodes[2]!, new Set());
+    const other = collectExploreInputs(nodes, edges, nodes[3]!, new Set());
+    assert.ok(current.ok && other.ok);
+    assert.equal(current.data.img, "private-one");
+    const typedFirst = collectExploreInputs(nodes, [
+      { from: 2, to: 3, dimension: "palette" }, ...edges,
+    ], nodes[2]!, new Set());
+    assert.ok(typedFirst.ok);
+    assert.equal(typedFirst.data.img, "private-one");
+    assert.equal(other.data.img, "private-two");
+    assert.equal(state().nodes[1]?.role, "作为主图");
+    assert.equal(state().nodes[2]?.stale, true);
+    assert.ok(!state().nodes[3]?.stale);
+    const file = JSON.stringify(buildRecipeFile("共享", nodes, edges));
+    assert.doesNotMatch(file, /private-/);
+    assert.deepEqual(parseRecipeJson(file).edges, edges);
+    assert.equal(validGraph(nodes, [{ from: 3, to: 4, imageRole: "main" }]), false);
+  } finally {
+    useCanvasStore.setState(prev);
+  }
+});
+
+test("混搭直连探索只读取当前底图，不穿透来源，不复用过期结果", () => {
+  const mix = makeNode(2, "mix", { artwork: makeArtwork({ image: "combined", mode: "visual" }) });
+  const gen = makeNode(3, "generate", { mode: "visual" });
+  const edges = [{ from: 1, to: 2 }, { from: 2, to: 3 }];
+  const input = (source: CanvasNode) => collectExploreInputs(
+    [makeNode(1, "asset", { image: "unrelated" }), source, gen], edges, gen, new Set());
+  const result = input(mix);
+  assert.ok(result.ok);
+  assert.equal(result.data.img, "combined");
+  assert.equal(result.data.requiresSource, true);
+  assert.deepEqual(result.data.upstream.map((n) => n.id), [2]);
+  assert.equal(input({ ...mix, stale: true }).ok, false);
+  assert.equal(input({ ...mix, artwork: undefined }).ok, false);
+});
+
+test("风格拆解只读取指定的探索方向，过期或已消失的方向不会被其他方向代替", async () => {
+  const { dnaImages, dnaSources, syncDnaNodes } = await import("../src/core/designDeconstruct.ts");
+  const gen = makeNode(1, "generate", { directions: [
+    makeDirection("a", "A", "甲", { image: "one" }),
+    makeDirection("b", "B", "乙", { image: "two", colors: ["#334455", "#558899"] }),
+  ] });
+  const card = makeNode(2, "dna", { upstreamDirectionLabel: "B" });
+  const edges = [{ from: 1, to: 2 }];
+  const read = (source: CanvasNode) => [...dnaImages(dnaSources(2, [source, card], edges)).values()];
+  assert.deepEqual(read(gen), ["two"]);
+  assert.deepEqual(syncDnaNodes([gen, card], edges)[1]?.colors, ["#334455", "#558899"]);
+  assert.deepEqual(read({ ...gen, stale: true }), []);
+  assert.deepEqual(read({ ...gen, directions: gen.directions?.slice(0, 1) }), []);
 });

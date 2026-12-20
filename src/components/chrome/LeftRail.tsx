@@ -1,10 +1,14 @@
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { AnimatePresence, m } from "motion/react";
 import { useState } from "react";
 import { ImportDialog, type ImportSelection } from "./ImportDialog.tsx";
 import { CollectionList } from "./CollectionList.tsx";
 import { NodePreviewCard } from "./NodePreviewCard.tsx";
+import "./rail-motion.css";
 import {
   Bookmark,
+  ChevronDown,
+  Ellipsis,
   Box,
   Orbit,
   Dices,
@@ -31,12 +35,13 @@ import {
   X,
 } from "lucide-react";
 import { useReactFlow } from "@xyflow/react";
-import { AUX_KINDS, CORE_KINDS, NODE_META } from "@core/graph.ts";
+import { ADD_GROUPS, DESKTOP_ADD_GROUPS, DESKTOP_ACTIONS, DESKTOP_TOOLS, compatibleDownstream, addEntryMeta, entryCopy, type AddEntry } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const KIND_ICON: Record<Kind, typeof Image> = {
+const KIND_ICON: Record<AddEntry, typeof Image> = {
+  inspiration: Wand2,
   asset: Image,
   model3d: Box,
   mutation: Dices,
@@ -49,12 +54,17 @@ const KIND_ICON: Record<Kind, typeof Image> = {
   generate: Sparkles,
   mix: Combine,
   edit: SquarePen,
-  series: Layers,
   mockup: Frame,
   export: Layers,
 };
 
 export function LeftRail({ starting = false, revealed = true }: { starting?: boolean; revealed?: boolean }) {
+  const desktop = useDesktopCanvas();
+  const shortcuts = desktop
+    ? (["asset", "brief", "style", "palette", "generate", "mix"] as const)
+    : (["asset", "style", "brief", "palette", "generate", "mix"] as const);
+  const nodeLabel = (kind: AddEntry) => entryCopy(kind, desktop).label;
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [selection, setSelection] = useState<ImportSelection | null>(null);
   const importImages = useCanvasStore((s) => s.importImages);
   const { screenToFlowPosition } = useReactFlow();
@@ -73,28 +83,36 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
   const exportRecipe = useCanvasStore((s) => s.exportRecipe);
   const toolMode = useCanvasStore((s) => s.toolMode);
   const setToolMode = useCanvasStore((s) => s.setToolMode);
-  const [hoveredKind, setHoveredKind] = useState<Kind | null>(null);
+  const [preview, setPreview] = useState<{ kind: Kind; row: HTMLDivElement } | null>(null);
 
   const [query, setQuery] = useState("");
-  const matches = (kind: Kind) =>
-    [kind, NODE_META[kind].label, NODE_META[kind].tip]
+  const searching = Boolean(query.trim());
+  const groups = desktop ? DESKTOP_ADD_GROUPS : ADD_GROUPS;
+  const matches = (kind: AddEntry) =>
+    [kind, nodeLabel(kind), entryCopy(kind, desktop).tip, addEntryMeta(kind).label, addEntryMeta(kind).tip]
       .join(" ")
       .toLowerCase()
       .includes(query.trim().toLowerCase());
-  const renderGroup = (title: string, kinds: Kind[]) =>
+  const renderGroup = (title: string, kinds: AddEntry[]) =>
     kinds.some(matches) && (
-      <div className="mt-3.5">
-        <div className="mb-1.5 px-1.5 text-[11px] font-medium tracking-wider text-muted uppercase">
+      <div key={title} className={desktop ? "mt-2.5" : "mt-3.5"}>
+        {title && <div className="mb-1.5 px-1.5 text-[11px] font-medium tracking-wider text-muted uppercase">
           {title}
-        </div>
+        </div>}
         <div className="flex flex-col gap-0.5">
           {kinds.filter(matches).map((k, idx) => {
-            const meta = NODE_META[k];
+            const meta = entryCopy(k, desktop);
 
             const Icon = KIND_ICON[k];
             return (
               <m.div
                 key={k}
+                onMouseEnter={(event) => setPreview(k === "inspiration" ? null : { kind: k, row: event.currentTarget })}
+                onMouseLeave={() => setPreview(null)}
+                onFocus={(event) => setPreview(k === "inspiration" ? null : { kind: k, row: event.currentTarget })}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setPreview(null);
+                }}
                 initial={{ opacity: 0, x: -8 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{
@@ -102,39 +120,54 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                   delay: Math.min(idx * 0.025, 0.16),
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                className="flex items-center gap-1"
+                className={`flex items-center gap-1 rounded-xl transition-colors ${
+                  preview?.kind === k ? "bg-fill-hover" : ""
+                }`}
               >
                 <button
                   type="button"
                   onClick={() => {
-                    setHoveredKind(null);
+                    setPreview(null);
                     setQuery("");
-                    addNode(k);
+                    setToolsOpen(false);
+                    if (desktop && DESKTOP_ACTIONS.includes(k) && k !== "inspiration") {
+                      const state = useCanvasStore.getState();
+                      const source = !starting && state.selectedIds.length === 1
+                        ? state.nodes.find((n) => n.id === state.selectedIds[0]) : undefined;
+                      if (source && (k === "mutation" || k === "material" || k === "dna") &&
+                          compatibleDownstream(source.kind).includes(k)) {
+                        if (k === "dna") state.addNodeConnected(source.id, k, source.x + source.width + 80, source.y);
+                        else state.createFromSources(k, [source.id]);
+                        return;
+                      }
+                      if (k === "dna") {
+                        addNode("style");
+                        state.showToast("添加参考图后，点击「分析风格」或「提取风格」");
+                        return;
+                      }
+                    }
+                    addNode(k, undefined, undefined, desktop && starting ? "desktop" : starting);
                   }}
-                  onMouseEnter={() => setHoveredKind(k)}
-                  onFocus={() => setHoveredKind(k)}
-                  className={`group/item flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left transition ${
-                    hoveredKind === k ? "bg-fill-hover" : "hover:bg-fill-hover"
-                  }`}
+                  className="group/item flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left lg:py-1.5"
                 >
                   <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-2 group-hover/item:text-ink">
                     <Icon size={18} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-ink">{meta.label}</span>
+                    <span className="block text-sm font-medium text-ink">{nodeLabel(k)}</span>
                     <span className="block truncate text-xs text-muted">{meta.tip}</span>
                   </span>
                 </button>
                 {["asset", "brief", "style", "generate", "palette", "layout"].includes(k) && (
                   <button
                     type="button"
-                    aria-label={"添加并设置" + meta.label}
-                    title={"添加并设置" + meta.label}
+                    aria-label={"添加并设置" + nodeLabel(k)}
+                    title={"添加并设置" + nodeLabel(k)}
                     className="grid size-9 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-hover hover:text-ink"
                     onClick={() => {
-                      setHoveredKind(null);
+                      setPreview(null);
                       setQuery("");
-                      const id = addNode(k);
+                      const id = addNode(k, undefined, undefined, desktop && starting ? "desktop" : starting);
                       useCanvasStore.getState().openEditor(id);
                     }}
                   >
@@ -167,6 +200,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             initial={{ x: -84, opacity: 0 }}
             animate={revealed ? { x: 0, opacity: 1 } : { x: -84, opacity: 0 }}
             transition={{ duration: 0.52, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            aria-label="画布工具"
             className="studio-rail altera-glass pointer-events-auto flex flex-col items-center gap-1 rounded-[20px] border border-line p-1.5"
           >
           <Tooltip label="添加节点" side="right">
@@ -226,14 +260,15 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
 
           <span className="my-0.5 h-px w-5 bg-line" />
 
-          {(["edit", "asset", "style", "brief", "generate"] as const).map((kind) => {
+          {shortcuts.map((kind) => {
             const Icon = KIND_ICON[kind];
             const label = {
-              edit: "新增编辑副本",
-              asset: "新增参考图片",
-              style: "新增情绪板",
+              asset: "新增主图",
+              style: "新增参考",
               brief: "新增需求",
+              palette: "新增配色",
               generate: "新增探索",
+              mix: "新增混搭",
             }[kind];
             return (
               <Tooltip key={kind} label={label} side="right">
@@ -308,15 +343,14 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
       {/* Floating Node & Techniques Picker Popover */}
       <AnimatePresence>
         {drawerOpen && (
-          <div className="pointer-events-none fixed top-1/2 left-[74px] lg:left-[98px] z-30 -translate-y-1/2">
+          <div className="pointer-events-none fixed top-1/2 left-[74px] lg:left-[90px] z-30 -translate-y-1/2">
             <m.aside
               key="left-rail-drawer"
               initial={{ opacity: 0, x: -16, scale: 0.94 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -12, scale: 0.96 }}
               transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-              onMouseLeave={() => setHoveredKind(null)}
-              className={`altera-glass pointer-events-auto max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
+              className={`altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
                 drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
               }`}
             >
@@ -367,19 +401,21 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
 
             {drawerTab === "nodes" ? (
               <>
-                <label className="mt-4 flex items-center gap-2 rounded-xl bg-well border border-line px-4 py-3 text-sm">
+                <div className="lg:mt-3 lg:flex lg:items-center lg:gap-2">
+                <label className="mt-4 flex items-center gap-2 rounded-xl bg-well border border-line px-4 py-3 text-sm lg:mt-0 lg:h-10 lg:min-w-0 lg:flex-1 lg:px-3 lg:focus-within:border-line-strong">
                   <Search size={16} className="text-muted" />
                   <input
                     type="search"
                     className="min-w-0 flex-1 outline-none"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => { setPreview(null); setQuery(e.target.value); }}
                     aria-label="搜索节点"
-                    placeholder="搜索节点…"
+                    placeholder={desktop ? "搜索节点和工具" : "搜索节点…"}
                   />
                 </label>
-                <label className="mt-3 block cursor-pointer rounded-lg border border-dashed border-line-strong p-2 text-center text-xs text-ink-2 hover:border-accent-bright">
-                  ＋ 批量导入参考图
+                <label title="批量导入参考图" className="mt-3 block cursor-pointer rounded-lg border border-dashed border-line-strong p-2 text-center text-xs text-ink-2 hover:border-accent-bright lg:mt-0 lg:flex lg:h-10 lg:items-center lg:gap-1.5 lg:rounded-xl lg:border-solid lg:border-line lg:px-3 lg:hover:bg-fill-hover">
+                  <Upload size={14} className="hidden lg:inline"/><span className="hidden lg:inline">导入参考图</span>
+                  <span className="lg:hidden">＋ 批量导入参考图</span>
                   <input
                     type="file"
                     multiple
@@ -392,14 +428,37 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                     }}
                   />
                 </label>
-                {![...CORE_KINDS, ...AUX_KINDS].some(matches) && (
+                </div>
+                {groups.map(({ title, items }) => renderGroup(title, items))}
+                {desktop && (searching ? (
+                  <>
+                    {renderGroup("更多工具", DESKTOP_TOOLS)}
+                    {renderGroup("快捷操作", DESKTOP_ACTIONS)}
+                  </>
+                ) : (
+                  <div className="mt-2.5 border-t border-line pt-1.5">
+                    <button type="button" aria-expanded={toolsOpen}
+                      onClick={(e) => {
+                        const section = e.currentTarget.parentElement;
+                        setToolsOpen(!toolsOpen);
+                        if (!toolsOpen) requestAnimationFrame(() => section?.scrollIntoView({ block: "nearest" }));
+                      }}
+                      className="flex h-10 w-full items-center gap-2.5 rounded-xl px-2 text-sm text-ink-2 hover:bg-fill-hover hover:text-ink">
+                      <Ellipsis size={18} className="mx-[11px]"/>更多工具
+                      <span className="ml-auto text-xs text-muted">3D 模型 · 样机</span>
+                      <ChevronDown size={15} className={`transition-transform ${toolsOpen ? "rotate-180" : ""}`} />
+                    </button>
+                    {toolsOpen && renderGroup("", DESKTOP_TOOLS)}
+                  </div>
+                ))}
+                {!groups.some((group) => group.items.some(matches)) &&
+                  !(desktop && [...DESKTOP_ACTIONS, ...DESKTOP_TOOLS].some(matches)) && (
                   <p className="py-6 text-center text-sm text-muted">没有匹配的节点</p>
                 )}
-                {renderGroup("核心节点", CORE_KINDS)}
-                {renderGroup("辅助节点", AUX_KINDS)}
-                <div className="mt-3 rounded-xl border border-line bg-well/70 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
-                  提示：画幅与排版骨架已内置在「探索」节点内；从任意节点右侧拖线松手可快捷创建兼容下游。
-                </div>
+                {!searching && <p className="mt-2 px-2 text-[11px] leading-relaxed text-muted">
+                  {desktop ? "选中图片可生成变体、换材质。拖出连线可查看下一步。" :
+                    "选中主图可直接编辑或创建副本。从节点右侧拖线松手，查看可用的下一步。"}
+                </p>}
               </>
             ) : drawerTab === "assets" ? (
               <CollectionList center={center} />
@@ -492,7 +551,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                       </div>
                       <button
                         type="button"
-                        onClick={() => applyTechnique(tech.id)}
+                        onClick={() => applyTechnique(tech.id, starting && desktop)}
                         className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
                       >
                         <Play className="h-2.5 w-2.5 fill-current" />
@@ -504,10 +563,18 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               </div>
             )}
             </m.aside>
+            <AnimatePresence>
+              {desktop && drawerTab === "nodes" && preview && (
+                <NodePreviewCard
+                  {...preview}
+                  label={nodeLabel(preview.kind)}
+                  icon={KIND_ICON[preview.kind]}
+                />
+              )}
+            </AnimatePresence>
           </div>
         )}
       </AnimatePresence>
-      {drawerOpen && drawerTab === "nodes" && hoveredKind && <NodePreviewCard kind={hoveredKind} />}
     </>
   );
 }

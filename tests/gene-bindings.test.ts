@@ -256,6 +256,7 @@ test("P0.2 #3: 固定配色与新连入色板互斥时提示冲突，禁止静�
 
 test("Design DNA 节点：未连入时不给默认配置；单维连线仅同步该维度；断开后清空", () => {
   const { stageA, studioB } = makeFixtureNodes();
+  studioB.decomposition!.source = "vlm";
   const blankDna: CanvasNode = {
     id: 20,
     kind: "dna",

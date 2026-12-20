@@ -330,7 +330,7 @@ export function pickUpstreamDirection(
 }
 export function mainAsset(upstream: CanvasNode[], gen?: CanvasNode) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image && !n.disabled);
-  const edits = upstream.filter((n) => (n.kind === "edit" || n.kind === "model3d") && (n.artwork?.image || n.image) && !n.disabled);
+  const edits = upstream.filter((n) => (n.kind === "edit" || n.kind === "model3d" || n.kind === "mix") && (n.artwork?.image || n.image) && !n.disabled);
   const genMains = upstream.flatMap((n): CanvasNode[] => {
     if (n.kind !== "generate" || n.disabled) return [];
     const picked = pickUpstreamDirection(n, gen?.upstreamDirectionLabel);
@@ -401,7 +401,7 @@ export function visualPlan(gen: CanvasNode, brief: CanvasNode | undefined, upstr
         (n) =>
           !n.disabled &&
           ((n.kind === "asset" && (n.role === "已有原稿" || n.role === "作为主图")) ||
-            ((n.kind === "edit" || n.kind === "model3d") && Boolean(n.artwork?.image || n.image)) ||
+            ((n.kind === "edit" || n.kind === "model3d" || n.kind === "mix") && Boolean(n.artwork?.image || n.image)) ||
             (n.kind === "generate" && Boolean(pickUpstreamDirection(n, gen.upstreamDirectionLabel)?.artwork?.image))),
       ),
   );
@@ -598,6 +598,8 @@ export function isPageStructureChangeRequest(text: string): boolean {
 }
 
 export interface ImageStyleContext {
+  /** Staging instructions for a single smart exploration slot. */
+  scenePrompt?: string;
   styleRefCount?: number;
   styleRefScopes?: string[];
   paletteName?: string;
@@ -768,6 +770,7 @@ export function imageInstruction(
   variant?: number,
   styleContext?: ImageStyleContext,
 ) {
+  const scene = styleContext?.scenePrompt;
   const isModel3d = Boolean(styleContext?.isModel3dSource && hasSource);
   const isPage = !isModel3d && isPageRedesignRequest(text);
   const isStructureChange = !isModel3d && isPageStructureChangeRequest(text);
@@ -784,6 +787,7 @@ export function imageInstruction(
   const paletteOnlyFromRef =
     !isModel3d &&
     !hasNonSwatchStyleRefs &&
+    !scene &&
     hasSource &&
     !isPage &&
     scope !== "background" &&
@@ -795,7 +799,7 @@ export function imageInstruction(
   );
   const area = isModel3d
     ? "CRITICAL — 3D CLAY-TO-RENDER MATERIALIZATION: Image 1 is ONLY an untextured grey/white 3D clay proxy mesh defining the exact 3D silhouette, proportions, and camera angle. COMPLETELY REPLACE the raw flat white/grey clay material and plain neutral viewport background with photorealistic physical materials, realistic surface micro-texture, specular reflections, ambient occlusion, and grounded contact shadows inside a cohesive lit environment inspired by the references and palette. NEVER leave the object as flat white clay and NEVER paste it as a cutout collage."
-    : wantsComposition && hasSource
+    : wantsComposition && hasSource && !scene
       ? "Recompose Image 1's subject into the composition, camera perspective, pose, and spatial framing of the composition reference."
       : paletteOnlyFromRef
         ? "Recolor Image 1 using the target color palette while preserving Image 1's original composition, pose, and rendering style."
@@ -805,7 +809,7 @@ export function imageInstruction(
               : "REPLACE THE BACKGROUND ONLY: Completely remove and replace the entire original background/environment of Image 1 with a brand-new background matching the request. Keep all foreground subjects (silhouette, identity, pose, and surface details) strictly unchanged, with natural relighting and edge blending.",
             subject: "Modify the foreground subject only. Keep the entire background unchanged.",
             region: "Only modify the specified region. Preserve all other details.",
-            both: hasSource
+            both: scene ? "Stage the original subjects of Image 1 in the requested scene." : hasSource
               ? isStructureChange
                 ? "Restructure the page layout and redesign the visual style of Image 1 according to the requested structure and references."
                 : isPage || hasStyleRefs
@@ -840,7 +844,19 @@ export function imageInstruction(
       for (let i = 0; i < refCount; i++) {
         const refLabel = `Image ${i + 2}`;
         const refScope = perRefScopes[i] ?? "";
-        styleLines.push(describeSingleReference(refLabel, refScope, forceTextureTransfer, isModel3d));
+        if (scene && refScope !== SWATCH_SCOPE) {
+          const dims = parseRefDimensions(refScope);
+          const cues = [
+            dims.palette && "environmental palette",
+            dims.mood && "lighting and atmosphere",
+            dims.texture && "surface texture of the surroundings",
+          ].filter(Boolean).join(", ");
+          styleLines.push(
+            `${refLabel} is a style reference only. Borrow its ${cues || "visual mood"} for the setting and reinterpret any requested decorative motifs. Never copy its focal objects, characters, props, text or framing. Keep Image 1's own subject colors and materials.`,
+          );
+        } else {
+          styleLines.push(describeSingleReference(refLabel, refScope, forceTextureTransfer, isModel3d));
+        }
       }
     }
   }
@@ -876,7 +892,7 @@ export function imageInstruction(
     !isPage &&
     !isModel3d &&
     styleContext?.protectProductSubject &&
-    !wantsTextureTransfer
+    (!wantsTextureTransfer || scene)
   ) {
     domainGuardrailLines.push(
       "[PRODUCT SUBJECT LOCK]: Treat the real product in Image 1 as an immutable physical object. Strictly preserve its exact 3D silhouette, proportions, container/bottle geometry, cap/nozzle shape, material finish, and original printed label or brand mark. NEVER warp, redraw, substitute, or hallucinate altered packaging, logos, or text onto the product — only modify the surrounding environment, props, shadows, and natural contact lighting.",
@@ -914,7 +930,7 @@ export function imageInstruction(
     ...styleLines,
     ...domainGuardrailLines,
     variant === undefined ? "" : "Visual variation " + (variant + 1) + ".",
-    hasSource
+    scene || (hasSource
       ? isModel3d
         ? "Strictly lock Image 1's 3D silhouette, proportions, and camera perspective, while 100% replacing the raw clay surface and plain neutral viewport backdrop with photorealistic physical materials, realistic global illumination, specular reflections, and grounded contact shadows."
         : isStructureChange
@@ -930,7 +946,7 @@ export function imageInstruction(
                 : scope === "background"
                   ? "Preserve the foreground subject's exact framing, scale, geometry, and identity while completely replacing the entire background with a new environment."
                   : "Preserve framing, aspect ratio, geometry, identity and all unrelated details."
-      : "",
+      : ""),
     isPage
       ? "Do not add watermarks or unrelated decorative text. Keep all existing UI elements crisp and well-aligned."
       : "Do not add any text, letters, numbers, captions, typography, signs or UI." +

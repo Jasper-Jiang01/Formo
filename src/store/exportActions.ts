@@ -28,7 +28,10 @@ export function createExportActions(context: ActionContext): Actions {
     exportNodeImage: async (nodeId, format, index, draft) => {
       const state = get();
       const node = draft ?? state.nodes.find((n) => n.id === nodeId);
-      const artwork = node?.artwork || node?.directions?.[index ?? node.keepIdx ?? 0]?.artwork;
+      const direction = index === undefined ? undefined : node?.directions?.[index];
+      const artwork = index === undefined
+        ? node?.artwork ?? node?.directions?.[node.keepIdx ?? 0]?.artwork
+        : direction?.artwork;
       if (!artwork) return notify("当前节点暂无可导出的画面");
 
       const upstream = node ? collectUpstreamNodes(state.nodes, state.edges, node.id) : [];
@@ -58,10 +61,11 @@ export function createExportActions(context: ActionContext): Actions {
         }
       }
 
-      const baseName =
+      const title =
         (artwork.title || state.projectName || "formo-design")
           .replace(/[^\w\u4e00-\u9fa5-]+/g, "-")
           .replace(/^-+|-+$/g, "") || "formo-design";
+      const baseName = direction ? title + "-" + direction.label : title;
       try {
         trackEvent("export_click", { meta: { format } });
         if (format === "copy") {

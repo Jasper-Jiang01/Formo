@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { exportReviewPosterPng } from "@core/exportImage.ts";
 import type { DirectionItem } from "@core/types.ts";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -68,7 +70,10 @@ export function ImageApproval({ onOpenAuth }: { onOpenAuth?: () => void } = {}) 
 }
 
 export function MixPanel() {
-  const { layout, color } = useCanvasStore((s) => s.crossMix);
+  const desktop = useDesktopCanvas();
+  const selection = useCanvasStore((s) => s.crossMix);
+  const { layout, color } = selection;
+  const [collapsed, setCollapsed] = useState<typeof selection>();
   const clear = useCanvasStore((s) => s.clearCrossMix);
   const apply = useCanvasStore((s) => s.composeCrossBranchMix);
   const [pct, setPct] = useState(60);
@@ -76,6 +81,15 @@ export function MixPanel() {
   const plan = useMemo(() => layout && color && planArtworkMix(layout, color), [layout, color]);
   const result = plan?.artwork;
   if (!layout && !color) return null;
+  if (desktop && collapsed === selection) {
+    return (
+      <button type="button" className="altera-glass fixed top-[84px] right-4 z-30 flex items-center gap-2 rounded-xl border border-line-strong px-4 py-3 text-xs text-ink"
+        aria-label="展开混搭预览" onClick={() => setCollapsed(undefined)}>
+        混搭预览 · {color ? color.label + " 配色" : "待选配色"} + {layout ? layout.label + " 版式" : "待选版式"}
+        <ChevronDown size={15} />
+      </button>
+    );
+  }
   const valid =
     layout && color && result && !layout.artwork.isAiGeneratedImage && !layout.artwork.nativeSize;
   return (
@@ -87,19 +101,25 @@ export function MixPanel() {
         <div className="flex items-center gap-1.5">
           <b className="text-sm">混搭预览</b>
           <span className="rounded-md border border-jade/30 bg-jade/10 px-1.5 py-0.5 text-[10px] font-medium text-jade">
-            快速换色
+            {desktop && layout && color ? color.label + " 配色 + " + layout.label + " 版式" : "快速换色"}
           </span>
         </div>
+        {desktop && (
+          <button type="button" aria-label="收起混搭预览" onClick={() => setCollapsed(selection)}
+            className="ml-auto rounded-lg p-1 text-ink-2 hover:bg-fill-hover">
+            <ChevronUp size={15} />
+          </button>
+        )}
         <button className="rounded-lg p-1 text-ink-2 hover:bg-fill-hover" onClick={clear}>
           取消
         </button>
       </div>
       <div className="space-y-1">
         <p className="text-jade">
-          留版式　{layout ? sourceLabel(layout) + " · " + layout.concept : "请在方向卡选择版式"}
+          留版式　{layout ? sourceLabel(layout) + " · " + layout.concept : "选中一稿，点击「用此版式」"}
         </p>
         <p className="text-accent-bright">
-          借配色　{color ? sourceLabel(color) + " · " + color.concept : "请在方向卡选择配色"}
+          借配色　{color ? sourceLabel(color) + " · " + color.concept : "选中一稿，点击「用此配色」"}
         </p>
       </div>
       {(layout?.artwork.isAiGeneratedImage || layout?.artwork.nativeSize) && (

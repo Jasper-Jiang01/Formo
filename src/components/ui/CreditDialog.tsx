@@ -103,6 +103,9 @@ export function CreditDialog({
           </DialogClose>
         </div>
 
+        {!missing && photos.length > 0 && (
+          <p className="text-xs leading-5 text-muted">确认后，以下图片和相关指令将发送给模型服务商。请确认你有权使用这些素材。</p>
+        )}
         {photos.length > 0 && (
           <div
             aria-label="发送给模型的图片"
@@ -111,10 +114,10 @@ export function CreditDialog({
           >
             {photos.map(({ image, scope }, index) => {
               const board = scope.startsWith("情绪板");
-              const label = board ? "情绪板" : scope.startsWith("只作参考") ? "风格参考" : scope;
+              const label = board ? "参考" : scope.startsWith("只作参考") ? "风格参考" : scope;
               const caption = scope === "主图" ? "保留主体" : board ? "参考风格" : "";
               return (
-                <figure role="listitem" key={index} className="min-w-0" title={scope}>
+                <figure role="listitem" key={index} className="min-w-0" title={board ? scope.replace("情绪板", "参考") : scope}>
                   <img
                     src={image}
                     alt={`图 ${index + 1} · ${label}`}
@@ -195,7 +198,7 @@ export function CreditDialog({
           >
             {missing ? (
               <span className="inline-flex items-center gap-1.5">
-                去充值 <ArrowRight size={15} aria-hidden />
+                {import.meta.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分"} <ArrowRight size={15} aria-hidden />
               </span>
             ) : (
               confirmLabel

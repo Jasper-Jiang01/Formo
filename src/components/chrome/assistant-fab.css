@@ -1,0 +1,124 @@
+.assistant-fab-ready {
+  position: relative;
+  isolation: isolate;
+}
+
+.assistant-shimmer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Only the icon and light move. The label and the pointer target stay anchored. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .assistant-fab-ready {
+    --aim-x: 0;
+    --aim-y: 0;
+    transition: background-color 220ms, box-shadow 320ms;
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible) {
+    background: var(--al-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--al-assistant-violet) 22%, transparent),
+      0 4px 22px -6px color-mix(in srgb, var(--al-assistant-violet) 42%, transparent);
+  }
+
+  .assistant-fab-ready .assistant-symbol {
+    transition: transform 340ms var(--ease-spring);
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible) .assistant-symbol {
+    transform: translate(calc(5px * var(--aim-x)), calc(6px * var(--aim-y)))
+      rotate(calc(18deg * var(--aim-x)));
+    transition-duration: 180ms;
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible) .assistant-symbol svg {
+    animation: assistant-twirl 680ms var(--ease-ui);
+  }
+
+  .assistant-shimmer::before,
+  .assistant-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .assistant-shimmer::before {
+    inset: -50%;
+    background: radial-gradient(ellipse 23.5% 49% at center, var(--al-assistant-violet), transparent);
+    opacity: 0;
+    transition: transform 220ms var(--ease-ui), opacity 300ms;
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible) .assistant-shimmer::before {
+    opacity: 0.38;
+    transform: translate(calc(50% * var(--aim-x)), calc(50% * var(--aim-y)));
+  }
+
+  .assistant-shimmer::after {
+    background: linear-gradient(110deg, transparent 26%,
+      color-mix(in srgb, var(--al-assistant-violet) 48%, transparent) 42%,
+      var(--al-floating-control-hover) 51%, transparent 68%);
+    transform: translateX(-100%);
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible) .assistant-shimmer::after {
+    animation: assistant-sweep 650ms 80ms cubic-bezier(0.3, 0, 0.2, 1);
+  }
+
+  /* A pair of four-point stars flicks off the rim as the light reaches it. */
+  .assistant-fab-ready::before,
+  .assistant-fab-ready::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    top: 5px;
+    right: 9px;
+    width: 13px;
+    aspect-ratio: 1;
+    clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 64%, 50% 100%, 38% 64%, 0 50%, 38% 36%);
+    background: var(--al-assistant-violet);
+    opacity: 0;
+    --fly-x: 17px;
+    --fly-y: -16px;
+  }
+
+  .assistant-fab-ready::after {
+    width: 8px;
+    top: 10px;
+    right: 4px;
+    background: color-mix(in srgb, var(--al-assistant-violet) 56%, var(--al-primary));
+    --fly-x: 15px;
+    --fly-y: -6px;
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible)::before,
+  .assistant-fab-ready:is(:hover, :focus-visible)::after {
+    animation: assistant-flick 540ms 340ms ease-out;
+  }
+
+  .assistant-fab-ready:is(:hover, :focus-visible)::after {
+    animation-delay: 430ms;
+  }
+}
+
+@keyframes assistant-twirl {
+  0%, 100% { transform: rotate(0) scale(1); }
+  18% { transform: rotate(-18deg) scale(0.85); }
+  54% { transform: rotate(24deg) scale(1.28); }
+  80% { transform: rotate(-6deg) scale(1.08); }
+}
+
+@keyframes assistant-sweep {
+  to { transform: translateX(100%); }
+}
+
+@keyframes assistant-flick {
+  0% { opacity: 0; transform: scale(0.1) rotate(-45deg); }
+  45% { opacity: 1; transform: translate(var(--fly-x), var(--fly-y)) scale(1.12); }
+  100% { opacity: 0; transform: translate(var(--fly-x), calc(var(--fly-y) - 5px)) scale(0) rotate(45deg); }
+}

@@ -4,6 +4,7 @@ import { syncEditInputs } from "./editInputs.ts";
 import type { CanvasEdge, CanvasGroup, CanvasNode, TechniqueItem } from "./types.ts";
 
 export interface Snapshot {
+  creativeTask?: import("./creativeTask.ts").CreativeTask;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   groups?: CanvasGroup[];

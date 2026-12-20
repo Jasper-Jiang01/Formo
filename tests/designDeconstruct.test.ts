@@ -14,7 +14,7 @@ import type { CanvasEdge, CanvasNode } from "../src/core/types.ts";
 const SAMPLE_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-test("buildLocalDecomposition and mergeVlmDecomposition anchor OKLab colors and populate all 5 dimensions", () => {
+test("Local analysis keeps measured features and VLM adds semantics without changing OKLab colors", () => {
   const local = buildLocalDecomposition({
     name: "vintage-poster.png",
     analyzedColors: ["#121420", "#2A355C", "#E06D3B", "#F2C6A0", "#FAF6F0"],
@@ -30,7 +30,8 @@ test("buildLocalDecomposition and mergeVlmDecomposition anchor OKLab colors and 
   assert.equal(local.palette.lockColor, "#E06D3B");
   assert.equal(local.layout.skeleton, "杂志分栏");
   assert.equal(local.layout.ratio, "3:4");
-  assert.match(local.typography.style, /衬线/);
+  assert.equal(local.typography.style, "");
+  assert.equal(local.texture.material, "");
   assert.match(local.texture.lighting, /高对比/);
 
   const merged = mergeVlmDecomposition(local, {
@@ -325,6 +326,15 @@ test("standalone dna node: extractDnaFromAsset creates independent reusable 6-di
   const updatedDna = useCanvasStore.getState().nodes.find((n) => n.id === dnaNode.id)!;
   assert.equal(updatedDna.decomposition?.dnaTraits?.lighting?.summary, "明亮全域柔光");
   assert.equal(updatedDna.decomposition?.dnaTraits?.lighting?.locked, true);
+
+  // An edited source palette also replaces cached analysis, preserving local card edits.
+  useCanvasStore.getState().updateAssetDnaTrait(10, "material", { summary: "磨砂" });
+  useCanvasStore.getState().updateAssetPalette(10, ["#111111", "#eeeeee"], "#eeeeee");
+  const refreshed = useCanvasStore.getState().nodes.find((n) => n.id === dnaNode.id)!;
+  assert.deepEqual(refreshed.decomposition?.palette.colors, ["#111111", "#eeeeee"]);
+  assert.equal(refreshed.decomposition?.palette.lockColor, "#eeeeee");
+  assert.equal(refreshed.decomposition?.dnaTraits?.lighting?.locked, true);
+  assert.equal(refreshed.decomposition?.dnaTraits?.material?.summary, "磨砂");
 
   // Even after original asset is deleted, standalone dna node can transplant lighting gene to a mix node
   const targetProduct: CanvasNode = {

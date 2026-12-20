@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { SUBSCRIPTION_TIERS } from "../src/core/subscriptions.ts";
 import { limit } from "./catalog.ts";
 import type { CloudTask, Usage } from "../src/core/platform.ts";
 import type { BudgetRepository } from "./storage.ts";
@@ -39,7 +40,7 @@ export class Budget implements BudgetRepository {
   constructor(path: string, env: Record<string, string>) {
     this.db = new DatabaseSync(path);
     this.maxTask = limit(env.ALTERA_MAX_TASK_UNITS, 120);
-    this.personal = limit(env.ALTERA_DAILY_GUEST_UNITS, 40);
+    this.personal = limit(env.ALTERA_DAILY_GUEST_UNITS, SUBSCRIPTION_TIERS.free.dailyLimit);
     this.global = limit(env.ALTERA_DAILY_PLATFORM_UNITS, 400);
     this.concurrency = limit(env.ALTERA_MAX_CONCURRENT, 4);
     this.unlimitedUsers = new Set(
@@ -140,7 +141,7 @@ export class Budget implements BudgetRepository {
           previous.hash !== r.hash ? "请求编号与内容不匹配" : "此任务已经受理，请查看用量记录",
         );
       const unlimited = this.isUnlimited(r.user);
-      if ((!unlimited && r.units > this.maxTask) || r.units < 1)
+      if (r.units > this.maxTask || r.units < 1)
         throw new Rejected(429, "超过单次任务上限，请减少方向数");
       // Never retry an interrupted request. Release user holds after the longest possible run.
       this.releaseExpired(now);
@@ -153,7 +154,7 @@ export class Budget implements BudgetRepository {
         .get(r.user)!;
       if (Number(concurrent.total) >= this.concurrency || Number(concurrent.personal) >= 1)
         throw new Rejected(429, "已有任务运行或平台繁忙，请稍后重试");
-      if (!unlimited && Number(global.used) + r.upper > this.global)
+      if (Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
       if (!unlimited) {
         const { available } = this.usage(r.user, now);

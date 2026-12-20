@@ -42,7 +42,7 @@ export function editInputChanged(draft: Partial<CanvasNode>, current: CanvasNode
   );
 }
 
-function assetArtwork(source: CanvasNode, old?: ArtworkSpec): ArtworkSpec | undefined {
+export function assetArtwork(source: CanvasNode, old?: ArtworkSpec): ArtworkSpec | undefined {
   if (!source.image) return;
   const ratio = source.analyzedRatio || "1:1";
   if (
@@ -146,14 +146,18 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
             : dir?.artwork
         : undefined;
     const artwork = art ?? (same || !src ? n.artwork : undefined);
-    const unavailable = !art || src?.stale || src?.status === "running" || src?.status === "error" || !!dir?.error;
-    const stale = !!(artwork && unavailable);
+    const usable = !!art && src?.status !== "running" && src?.status !== "error" && !dir?.error;
+    const stale = !!(artwork && (!usable || src?.stale));
     const reason = previewReason(src, n, dir, label);
+    // Only a direction still present on the connected exploration can be reused.
+    // A disconnected or failed slot can also display n.artwork, but only as history.
+    const retainedDirection = !!(usable && dir && src?.stale);
     const editLink = {
       sourceId: src?.id,
       label: art ? dir?.label : label,
       version: dir && art ? (dir.version ?? 1) : same ? old?.version : undefined,
       directionId: dir && art ? dir.id : same ? old?.directionId : undefined,
+      ...(retainedDirection && { retainedDirection: true }),
     };
     const status = stale ? ("stale" as const) : artwork ? ("ready" as const) : ("idle" as const);
     if (
@@ -162,6 +166,7 @@ export function syncEditInputs(nodes: CanvasNode[], edges: CanvasEdge[]): Canvas
       old.label === editLink.label &&
       old.version === editLink.version &&
       old.directionId === editLink.directionId &&
+      !!old.retainedDirection === retainedDirection &&
       n.artwork === artwork &&
       n.reason === reason &&
       n.status === status &&

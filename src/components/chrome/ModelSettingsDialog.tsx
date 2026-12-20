@@ -12,6 +12,10 @@ export function ModelSettingsDialog() {
   return (
     <CreditCenterDialog
       quality={quality}
+      onSave={(next) => {
+        const state = useCanvasStore.getState();
+        state.setService(state.serviceMode, next);
+      }}
       service={service}
       error={error}
       refresh={refresh}

@@ -30,18 +30,61 @@ async function openMutation(page: Page, example = false) {
   if (example) {
     await page.goto("/#/project/default");
     await page.locator(".react-flow__node-generate").first().hover();
-    await page.getByRole("button", { name: "灵感突变", exact: true }).click();
+    await page.getByRole("button", { name: "生成变体", exact: true }).click();
     return { card, calls };
   }
   await page.goto("/#/workspace");
   await page.getByRole("button", { name: "新建项目" }).first().click();
   await expect(page.getByRole("heading", { name: "从哪里开始？" })).toBeVisible();
 
-  await page.mouse.dblclick(320, 230);
-  await page.getByRole("menuitem", { name: /灵感突变/ }).click();
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.getByRole("searchbox", { name: "搜索节点" }).fill("灵感突变");
+  await page.locator("aside").getByRole("button", { name: /^生成变体/ }).click();
   await expect(card.getByRole("button", { name: "添加图片" })).toBeVisible();
   return { card, calls };
 }
+
+test("灵感突变 · 编辑卡连出后直接预览旧方向，跟随切换且不自动调用模型", async ({ page }) => {
+  const calls: string[] = [];
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/explorations" || path === "/api/ai-proxy") calls.push(path);
+    return route.fulfill({ status: 404, json: { error: "模拟离线" } });
+  });
+  await page.goto("/#/project/default");
+  const edit = page.locator(".react-flow__node-edit").first();
+  await page.locator(".react-flow__node-brief textarea").first().fill("新的探索要求");
+  await page.mouse.click(1350, 190);
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.getByRole("searchbox", { name: "搜索节点" }).fill("生成变体");
+  await page.locator("aside").getByRole("button", { name: /^生成变体/ }).click();
+  await page.keyboard.press("f");
+  const card = page.locator(".react-flow__node-mutation").first();
+  // The fit animation moves both sockets even with reduced motion enabled.
+  await card.evaluate(async (element) => {
+    let last = "", since = performance.now();
+    while (performance.now() - since < 350) {
+      await new Promise(requestAnimationFrame);
+      const position = JSON.stringify(element.getBoundingClientRect());
+      if (position !== last) {
+        last = position;
+        since = performance.now();
+      }
+    }
+  });
+  await edit.locator(".react-flow__handle.source").first().dragTo(
+    card.locator(".react-flow__handle.target").first(), { steps: 14 },
+  );
+  await expect(card).toContainText("编辑 · 方向 A（旧稿）");
+  await expect(card.locator(".mutation-tile .mutation-art")).toHaveCount(3);
+  await card.getByRole("button", { name: /采用 A/ }).click();
+  await expect(card).toContainText("已采用");
+  await edit.getByRole("button", { name: "跟随方向 B" }).click();
+  await expect(card).toContainText("编辑 · 方向 B（旧稿）");
+  await expect(card.locator(".mutation-tile .mutation-art")).toHaveCount(3);
+  await expect(card).toContainText("旧稿暂不输出");
+  expect(calls).toHaveLength(0);
+});
 
 test("灵感突变 · 固定一版换其他，预览不覆盖采用稿，支持撤销和分支", async ({ page }) => {
   const { card, calls } = await openMutation(page);

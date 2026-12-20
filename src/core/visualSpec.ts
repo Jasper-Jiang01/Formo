@@ -365,9 +365,21 @@ export function buildThreeDirectionSpecs(input: {
       : {}),
   };
 
+  // A product plinth can cause a model to invent merchandise in a concert scene.
+  const eventScene = domain === "poster" &&
+    /音乐节|演唱会|音乐会|现场演出|露天舞台|\b(?:music festival|concert|live performance|festival stage)\b/i.test(locks.subject);
   return DIRECTION_PRESETS[domain].map((divergence) => ({
     locks,
-    divergence,
+    divergence: eventScene && divergence.directionId !== "C" ? {
+      ...divergence,
+      directionLabel: divergence.directionId === "A" ? "舞台全景" : "现场视角",
+      composition: divergence.directionId === "A"
+        ? "wide establishing view of the stage, clear silhouette and restrained foreground"
+        : "asymmetric audience-level view, performers framed by distant crowd silhouettes",
+      lighting: "stage beams in atmospheric haze, matching the requested time of day and colors",
+      environment: "live performance venue, only the specified scene and its surroundings",
+      styleMedium: "cinematic live music photography",
+    } : divergence,
   }));
 }
 

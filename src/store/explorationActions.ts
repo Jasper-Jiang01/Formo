@@ -1,3 +1,4 @@
+import { sceneDirection } from "../core/sceneDirections.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import {
   branchVariants,
@@ -17,18 +18,13 @@ import { planLayouts } from "@core/directions.ts";
 import {
   buildPosterHeroPrompt,
   isAmbiguousIntent,
-  visualRequest,
   treatments,
-  imageInstruction,
 } from "@core/imageTask.ts";
 import { analyzeImageComposition, type SmartCompositionAnalysis } from "@core/smartLayout.ts";
 import { classifyIntentWithPlatform, configForTask } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
-import {
-  buildBreedSlotDirective,
-} from "@core/breedEngine.ts";
 import {
   buildEmptyScenePrompt,
   compositeProductOnCanvas,
@@ -42,6 +38,7 @@ import { formatGenerationFailure } from "@core/userErrors.ts";
 import { trackEvent } from "@core/telemetry.ts";
 import {
   buildExploreDirections,
+  explorationImagePrompt,
   canvasRequest,
   collectExploreInputs,
   exploreRequest,
@@ -161,13 +158,26 @@ export function createExplorationActions(context: ActionContext): Actions {
       notify(imageTool?.kind==="mutation" ? "已停止灵感突变" : imageTool ? "已取消材质转换" : "已停止当前探索");
     },
 
-    retryDirectionSlot: async (genNodeId, dirIdx) => {
+    retryDirectionSlot: async (genNodeId, dirIdx, missing = false) => {
       if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
         await get().refreshPlatform();
       const { nodes, edges, aiConfig: base } = get();
       const gen = nodes.find((n) => n.id === genNodeId);
-      const curDir = gen?.directions?.[dirIdx];
+      // A first run can return A and C without a B artwork. Use a transient
+      // scaffold for the prompt only. No placeholder is ever published to the graph.
+      const label = directionLabel(dirIdx);
+      if (missing && (gen?.mode !== "visual" || !gen.lastRunMeta?.missingSlots?.includes(dirIdx)
+        || gen.directions?.some(d => d.label === label))) return;
+      const curDir: DirectionItem | undefined = missing ? {
+        id: "", label, version: 0, concept: "", rationale: "",
+        artwork: { mode: "visual", layout: "hero", ratio: gen?.ratio ?? "1:1",
+          bg: "", fg: "", accent: "", colors: [], title: "", sub: "", badge: "", cta: "" },
+      } : gen?.directions?.[dirIdx];
       if (!gen || !curDir || gen.status === "running") return;
+      // The rendered list is compact after partial failure (A, C). Keep C's
+      // original staging even when its current position in that list is 1.
+      const promptSlot = missing ? dirIdx : (gen.lastRunMeta?.missingSlots ?? [])
+        .slice().sort((a, b) => a - b).reduce((slot, gap) => gap <= slot ? slot + 1 : slot, dirIdx);
       if (gen.disabled) return notify("请先启用该探索节点");
       if (curDir.artwork.mode !== "visual" && gen.mode === "visual")
         return notify("旧稿与当前模式不同，请先按新输入重跑");
@@ -186,7 +196,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                 : {
                     ...n,
                     directions: n.directions?.map((d, i) =>
-                      i === dirIdx ? { ...d, error: message } : d,
+                      !missing && i === dirIdx ? { ...d, error: message } : d,
                     ),
                     lastRunMeta: { engine: "fallback" as const, ...n.lastRunMeta, error: message },
                   },
@@ -199,7 +209,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       const collected = collectExploreInputs(nodes, edges, gen, fileReads);
       if (!collected.ok) return finishRetry(collected.error, false);
       const { upstream, brief, pal, style, isVisual, main, scope, instruction, requiresSource,
-        img, breed, uniqueMoodTags, colorAsset, layoutSequence: allLayouts, isModel3dSource } = collected.data;
+        img, uniqueMoodTags, colorAsset, layoutSequence: allLayouts, isModel3dSource } = collected.data;
       const locked = isVisual ? undefined : collected.data.locked;
       if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图", false);
       let run;
@@ -209,6 +219,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         return finishRetry((e as Error).message);
       }
       const { cfg: aiConfig, directImage } = run;
+      if (missing && !aiConfig.enabled) return finishRetry("平台生图暂不可用，请稍后重试", false);
       const modelRes = resolveVisualModel(aiConfig, gen, isVisual, img, instruction);
       if (!modelRes.ok) return finishRetry(modelRes.error);
       let model = modelRes.model;
@@ -352,37 +363,16 @@ export function createExplorationActions(context: ActionContext): Actions {
           gen,
           pal,
           style,
+          references: collected.data.references,
           colorRef: colorAsset,
           moodTags: uniqueMoodTags,
-          styleDna: style?.styleDna?.sourceHash === retryStyleHash ? style.styleDna : undefined,
+          styleDna: collected.data.styleCache?.styleDna?.sourceHash === retryStyleHash ? collected.data.styleCache.styleDna : undefined,
           multiImageSupported: client!.supportsMultiImageInput(aiConfig),
           isModel3dSource,
           mainAssetNode: main,
         });
-        const retryBreedDirective =
-          breed
-            ? buildBreedSlotDirective({
-                parentA: breed.parentA,
-                parentB: breed.parentB,
-                slotRatioB: breed.ratios[dirIdx] ?? 0.5,
-                weights: gen.breedConfig?.weights,
-                divergence: gen.divergence,
-              })
-            : undefined;
         const image = await client!.generateImageWithAi(
-          imageInstruction(
-            visualRequest(instruction, dirIdx, nextTreat, (curDir.version ?? 1) + 1, {
-              dimension: gen.exploreDimension,
-              divergence: gen.divergence,
-              scope,
-              isModel3dSource,
-              breedDirective: retryBreedDirective,
-            }),
-            scope,
-            !!img,
-            dirIdx,
-            job.styleContext,
-          ),
+          explorationImagePrompt(collected.data, gen, job, promptSlot, nextTreat, (curDir.version ?? 1) + 1),
           aiConfig,
           img,
           signal,
@@ -429,7 +419,8 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
 
       const layKey = planLayouts(retryLayouts, 1, aiPick ? [aiPick] : null)[0]!;
-      const info = isVisual ? VISUAL_TREATMENT_INFO[nextTreat] : CONCEPT_INFO[layKey];
+      const scene = replacement ? sceneDirection(collected.data, gen, promptSlot) : undefined;
+      const info = scene ?? (isVisual ? VISUAL_TREATMENT_INFO[nextTreat] : CONCEPT_INFO[layKey]);
       const baseColors = pal?.colors?.length ? pal.colors : curDir.artwork.colors;
       const proposed: DirectionItem = {
         locks: directionLocks(brief, pal),
@@ -477,6 +468,12 @@ export function createExplorationActions(context: ActionContext): Actions {
         if (scheme.priority === "explicit") proposed.locks = { ...proposed.locks, posterThemes: scheme.themes };
       }
       const nextDir = applyPosterThemes(gen, constrainDirection(gen, proposed, curDir, dirIdx, !aiPick), dirIdx);
+      const remaining = (gen.lastRunMeta?.missingSlots ?? []).filter(i => !missing || i !== dirIdx);
+      const insertAt = dirIdx - remaining.filter(i => i < dirIdx).length;
+      const completed = [...(gen.directions ?? [])];
+      if (missing) completed.splice(insertAt, 0, nextDir);
+      else completed[dirIdx] = nextDir;
+      const remap = (i?: number) => missing && i != null && i >= insertAt ? i + 1 : i;
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>
@@ -486,22 +483,17 @@ export function createExplorationActions(context: ActionContext): Actions {
                 {
                   ...n,
                   status: "ready",
-                  directions: assignLayoutVariants(
-                    n,
-                    (n.directions || []).map((d, i) => (i === dirIdx ? nextDir : d)),
-                    dirIdx,
-                  ),
+                  directions: assignLayoutVariants(n, completed, missing ? insertAt : dirIdx),
+                  keepIdx: remap(n.keepIdx),
+                  borrowIdx: remap(n.borrowIdx),
                   lastRunMeta: n.lastRunMeta && {
                     ...n.lastRunMeta,
                     ...(aiConfig.platform && aiConfig.enabled
                       ? { engine: "ai" as const, model: directImage ? model : aiConfig.model }
                       : {}),
-                    error:
-                      n.directions
-                        ?.filter((_, i) => i !== dirIdx)
-                        .map((d) => d.error)
-                        .filter(Boolean)
-                        .join("，") || undefined,
+                    missingSlots: remaining,
+                    error: [...remaining.map(i => directionLabel(i) + " 未完成"),
+                      ...completed.map(d => d.error).filter(Boolean)].join("，") || undefined,
                     usedImageGen: !!replacement || n.lastRunMeta.usedImageGen,
                     imageModel: isVisual ? model : undefined,
                   },
@@ -522,6 +514,10 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (!gen || gen.kind !== "generate" || (automatic && initialBase.enabled)) return;
       if (gen.disabled) return notify("请先启用该探索节点");
       if (gen.status === "running") return;
+      if (gen.exploreView === "matrix") {
+        if (!automatic) notify("请在变量矩阵中选择要生成的格子");
+        return;
+      }
       if (gen.branchBase) return refreshBranch(gen, automatic);
       if (gen.sourceRef?.kind === "generate")
         return failRun(gen.id, "原始版本不可用，请从具体方向重新创建分支");
@@ -563,7 +559,8 @@ export function createExplorationActions(context: ActionContext): Actions {
         );
         if (rawIntentText && !hasLockedPosterFacts && isAmbiguousIntent(rawIntentText)) {
           const hasUpstreamImage = preUpstream.some(
-            (n) => !n.disabled && ((n.kind === "asset" && n.image) || (n.kind === "style" && n.images?.length)),
+            (n) => !n.disabled && ((n.kind === "asset" && n.image) || (n.kind === "style" && n.images?.length) ||
+              (n.kind === "mix" && n.artwork?.image && !n.stale)),
           );
           const l2 = await classifyIntentWithPlatform(rawIntentText, hasUpstreamImage, signal);
           if (signal.aborted) return;
@@ -878,7 +875,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                   : "已生成本机滤镜预览，未调用图片模型"
               : aiDirs || usedImageGen
                 ? `AI 模型（${usedImageGen ? model : aiConfig.model}）已生成 ${count} 个差异化方向${run.cost ? `（本次上限 ${run.cost} 积分，以用量明细为准）` : ""}`
-                : `已结合上游参考与勾选基因卡，生成 ${count} 个差异方向`,
+                : `已生成 ${count} 个本地排版方向，未调用图片模型`,
         );
       }
     },

@@ -1,3 +1,5 @@
+import { CanvasActions } from "./CanvasActions.tsx";
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { useState } from "react";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { contentNodes } from "@/store/positions.ts";
@@ -11,6 +13,9 @@ interface BottomDockProps {
 }
 
 export function BottomDock({ onFit, starting = false, revealed = true }: BottomDockProps) {
+  const desktop = useDesktopCanvas();
+  const projectId = useCanvasStore((s) => s.projectId);
+  const focusAssistant = useCanvasStore((s) => s.focusPromptBar);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDocked, setAssistantDocked] = useState(false);
   const running = useCanvasStore((s) =>
@@ -19,17 +24,18 @@ export function BottomDock({ onFit, starting = false, revealed = true }: BottomD
 
   return (
     <>
-      {!starting && (
-        <CanvasControls
-          onFit={onFit}
-          revealed={revealed}
-          assistantOpen={assistantOpen}
-          assistantDocked={assistantDocked}
-          assistantRunning={running}
-          onToggleAssistant={() => setAssistantOpen((v) => !v)}
-        />
-      )}
+      <CanvasControls
+        starting={starting}
+        onFit={onFit}
+        revealed={revealed}
+        assistantOpen={assistantOpen}
+        assistantDocked={assistantDocked}
+        assistantRunning={running}
+        onToggleAssistant={assistantOpen ? () => setAssistantOpen(false) : focusAssistant}
+      />
+      {desktop && !starting && revealed && !assistantOpen && <CanvasActions />}
       <AssistantPanel
+        key={projectId}
         open={assistantOpen}
         docked={assistantDocked}
         onOpenChange={setAssistantOpen}

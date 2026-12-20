@@ -49,7 +49,10 @@ function getCachedCompressed(target: string, encoding: "br" | "gzip"): Buffer | 
 }
 
 const apiServer = createAiServer(env);
-const distDir = path.resolve(import.meta.dirname, "../dist");
+// Keep an end-to-end run on one immutable build even if a developer rebuilds dist/.
+const distDir = path.resolve(import.meta.dirname,
+  env.ALTERA_BETA_TEST_BUILD === "1" ? "../runtime/beta-dist" : "../dist",
+);
 
 const server = serveDist
   ? http.createServer((req, res) => {

@@ -367,6 +367,7 @@ export async function capabilities(): Promise<Capabilities> {
     headers: await authHeaders(),
     signal: AbortSignal.timeout(8000),
   });
+  if (res.status === 403) throw new Error("该账号未获内测邀请，仍可使用本机编辑");
   if (!res.ok) throw new Error("无法读取平台能力");
   const data = await res.json();
   if (!data.catalog || !Number.isFinite(data.usage?.available) || !Number.isFinite(data.maxTask))

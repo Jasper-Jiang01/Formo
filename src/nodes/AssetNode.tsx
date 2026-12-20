@@ -1,21 +1,14 @@
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
+import { assetRoleLabel } from "@core/nodeRegistry.ts";
 import { hasDefaultDimensions } from "@core/references.ts";
-import { selectNodes } from "@/store/graphIndex.ts";
+import { exploreEdges, selectNodes } from "@/store/graphIndex.ts";
 import { Check, ImagePlus, Maximize2, Pipette, Upload } from "lucide-react";
 import { lazy, memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import {
-  buildCssFilter,
-  computeAssetCardWidth,
-  computeInitialNormalizedCropRect,
-  DEFAULT_ADJUSTMENTS,
-  DEFAULT_CROP_STATE,
-  renderAdjustedImage,
-  renderCroppedImage,
-  sampleImagePixelHex,
-  type ImageAdjustments,
-  type ImageCropState,
+  computeAssetCardWidth, sampleImagePixelHex,
 } from "@core/assetTransforms.ts";
-import { AssetCropOverlay } from "./AssetCropOverlay.tsx";
+import { useImageTools } from "./ImageTools.tsx";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 import { AssetToolbar } from "./AssetToolbar.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
@@ -24,20 +17,28 @@ import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const AssetAdjustPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetAdjustPanel })));
 const AssetColorPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetColorPanel })));
-const AssetCropPanel = lazy(() => import("./AssetPanels.tsx").then((m) => ({ default: m.AssetCropPanel })));
-
 const FALLBACK_COLORS = ["#101633", "#243272", "#5C65BB", "#A49AE8", "#E5DEFF"];
 
 export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
-  const automaticRole = !node.referenceOnly && hasDefaultDimensions(node);
+  // A per-exploration override belongs to its wire. Never rewrite other branches.
+  const wire = useCanvasStore((s) => {
+    const links = exploreEdges(s.nodes, s.edges, node.id).filter((e) => !e.dimension);
+    return links.length === 1 ? links[0] : undefined;
+  });
+  const multipleUses = useCanvasStore((s) =>
+    exploreEdges(s.nodes, s.edges, node.id).filter((e) => !e.dimension).length > 1);
+  const role = node.role === "Logo" ? node.role
+    : wire?.imageRole === "reference" ? "只作参考"
+    : wire?.imageRole === "main" ? "作为主图" : node.role;
+  const desktop = useDesktopCanvas();
+  const automaticRole = !wire?.imageRole && !node.referenceOnly && hasDefaultDimensions(node);
+  const label = role === "只作参考" && automaticRole ? "图片" : assetRoleLabel(role);
   const openImageEdit = useCanvasStore((s) => s.openImageEdit);
   const uploadAssetImage = useCanvasStore((s) => s.uploadAssetImage);
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
   const updateAssetPalette = useCanvasStore((s) => s.updateAssetPalette);
-  const applyAssetImageTransform = useCanvasStore((s) => s.applyAssetImageTransform);
   const startExploreFromAsset = useCanvasStore((s) => s.startExploreFromAsset);
   const selectNode = useCanvasStore((s) => s.selectNode);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
@@ -48,7 +49,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [panel, setPanel] = useState<AssetPanelMode>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [starred, setStarred] = useState(false);
@@ -56,14 +56,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     src: string;
     size: [number, number];
   } | null>(null);
-
-  // Adjust panel state
-  const [adjustments, setAdjustments] = useState<ImageAdjustments>(DEFAULT_ADJUSTMENTS);
-  const [comparingOriginal, setComparingOriginal] = useState(false);
-  const [applyingTransform, setApplyingTransform] = useState(false);
-
-  // Crop panel state
-  const [crop, setCrop] = useState<ImageCropState>(DEFAULT_CROP_STATE);
 
   // Eyedropper state
   const [eyedropperActive, setEyedropperActive] = useState(false);
@@ -76,9 +68,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
   const [extractingColors, setExtractingColors] = useState(false);
 
   useEffect(() => {
-    setAdjustments(DEFAULT_ADJUSTMENTS);
-    setCrop(DEFAULT_CROP_STATE);
-    setComparingOriginal(false);
     setEyedropperActive(false);
     setEyedropperPreview(null);
     setStarred(false);
@@ -101,6 +90,9 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   ...n,
                   analyzedColors: extracted.colors,
                   analyzedLock: n.analyzedLock ?? extracted.lockColor,
+                  analyzedPaletteName: n.analyzedPaletteName ?? extracted.paletteName,
+                  analyzedMoodTags: n.analyzedMoodTags ?? extracted.moodTags,
+                  analyzedFocus: n.analyzedFocus ?? extracted.focus,
                   analyzedSize: n.analyzedSize ?? [extracted.width, extracted.height],
                 }
               : n,
@@ -132,22 +124,12 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
         : undefined;
   const cardWidth = computeAssetCardWidth(imageSize, node.width);
 
-  const togglePanel = (mode: Exclude<AssetPanelMode, null>) => {
+  const tools = useImageTools(node, imageSize);
+  const { panel } = tools;
+  const togglePanel = (mode: NonNullable<AssetPanelMode>) => {
     setEyedropperActive(false);
     setEyedropperPreview(null);
-    setComparingOriginal(false);
-    setPanel((prev) => {
-      const next = prev === mode ? null : mode;
-      if (next === "crop") {
-        const w = imageSize?.[0] ?? 4;
-        const h = imageSize?.[1] ?? 3;
-        setCrop((cur) => ({
-          ...cur,
-          rect: cur.rect ?? computeInitialNormalizedCropRect(w, h, cur.ratio),
-        }));
-      }
-      return next;
-    });
+    tools.toggle(mode);
   };
 
   const triggerFilePicker = () => {
@@ -179,37 +161,6 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     e.stopPropagation();
     setIsDragging(false);
     void uploadAssetImage(node.id, f);
-  };
-
-  const handleApplyAdjust = async () => {
-    if (!node.image) return;
-    setApplyingTransform(true);
-    try {
-      const nextUrl = await renderAdjustedImage(node.image, adjustments);
-      await applyAssetImageTransform(node.id, nextUrl, "图片调整");
-      setAdjustments(DEFAULT_ADJUSTMENTS);
-      setComparingOriginal(false);
-      setPanel(null);
-    } catch {
-      showToast("图片调整渲染失败，请重试");
-    } finally {
-      setApplyingTransform(false);
-    }
-  };
-
-  const handleApplyCrop = async () => {
-    if (!node.image) return;
-    setApplyingTransform(true);
-    try {
-      const { dataUrl, ratioLabel } = await renderCroppedImage(node.image, crop);
-      await applyAssetImageTransform(node.id, dataUrl, "裁剪与旋转", ratioLabel);
-      setCrop(DEFAULT_CROP_STATE);
-      setPanel(null);
-    } catch {
-      showToast("图片裁剪失败，请重试");
-    } finally {
-      setApplyingTransform(false);
-    }
   };
 
   const handleColorCountChange = (count: number) => {
@@ -305,8 +256,19 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       onMoreOpenChange={setMoreOpen}
       onTogglePanel={togglePanel}
       onStartExplore={() => startExploreFromAsset(node.id)}
-      onMutation={() => useCanvasStore.getState().addNodeConnected(node.id, "mutation", node.x + cardWidth + 80, node.y)}
-      onMaterial={() => useCanvasStore.getState().addNodeConnected(node.id, "material", node.x + cardWidth + 80, node.y)}
+      reference={role === "只作参考"}
+      onSwitchRole={role === "Logo" || isIsolatedMember || multipleUses ? undefined : () => {
+        if (wire) {
+          useCanvasStore.getState().setExploreImageRole(node.id, wire.to, role === "只作参考" ? "main" : "reference");
+        } else {
+          updateNode(node.id, { role: role === "只作参考" ? "作为主图" : "只作参考" });
+        }
+      }}
+      onMockup={() => useCanvasStore.getState().createFromSources("mockup", [node.id])}
+      onMutation={() => desktop ? useCanvasStore.getState().createFromSources("mutation", [node.id])
+        : useCanvasStore.getState().addNodeConnected(node.id, "mutation", node.x + cardWidth + 80, node.y)}
+      onMaterial={() => desktop ? useCanvasStore.getState().createFromSources("material", [node.id])
+        : useCanvasStore.getState().addNodeConnected(node.id, "material", node.x + cardWidth + 80, node.y)}
       onReturnToGroup={() => selectNode(node.groupId!)}
       onStar={() => {
         setStarred(true);
@@ -314,6 +276,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
       }}
       onTriggerFilePicker={triggerFilePicker}
       onOpenImageEdit={() => openImageEdit(node.id)}
+      onCreateCopy={() => useCanvasStore.getState().createEditCopy(node.id)}
       onDuplicate={() => duplicateNode(node.id)}
       onDelete={() => {
         if (!selected) selectNode(node.id);
@@ -322,24 +285,18 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     />
   );
 
-  const imageFilter =
-    panel === "adjust" && !comparingOriginal ? buildCssFilter(adjustments) : undefined;
-  const imageTransform =
-    panel === "crop"
-      ? `rotate(${crop.rotation}deg) scaleX(${crop.flipX ? -1 : 1})`
-      : undefined;
-
   return (
     <div className="relative">
       <NodeFrame
         node={node}
         selected={Boolean(selected)}
+        headerLabel={label}
         customToolbar={customToolbar}
         footer={selectedFooter}
         disableEditDialog
         widthOverride={node.image ? cardWidth : undefined}
         onQuickExtend={() => startExploreFromAsset(node.id)}
-        quickExtendTitle="基于此主图连接探索"
+        quickExtendTitle={`基于此${label}连接探索`}
       >
         <input
           ref={fileInputRef}
@@ -372,7 +329,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
               >
                 <SmoothImage
                   src={node.image}
-                  alt={node.name || "主图"}
+                  alt={node.name || label}
                   draggable={false}
                   onLoad={(e) => {
                     const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -387,7 +344,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                       );
                     }
                   }}
-                  style={{ filter: imageFilter, transform: imageTransform }}
+                  style={tools.style}
                   className="block min-h-[140px] h-auto w-full transition-[filter,transform] duration-150"
                 />
 
@@ -408,19 +365,23 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                 )}
 
                 {/* Minimal resting-state role pill when unselected */}
-                {!selected && (node.role === "作为主图" || node.role === "已有原稿" || node.role === "Logo") && (
+                {!selected && (role === "作为主图" || role === "已有原稿" || role === "Logo") && (
                   <div className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
-                    {node.role === "Logo" ? "Logo" : "主图"}
+                    {label}
                   </div>
                 )}
-                {!selected && node.role === "只作参考" && (
+                {!selected && role === "只作参考" && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      updateNode(node.id, { role: "作为主图" }, "已设为主图");
+                      if (wire?.imageRole) {
+                        useCanvasStore.getState().setExploreImageRole(node.id, wire.to, "main");
+                      } else {
+                        updateNode(node.id, { role: "作为主图" }, "已设为主图");
+                      }
                     }}
-                    title={automaticRole ? "与情绪板直接连接探索时自动作为主图，点击固定用途" : "当前为「只作参考」，点击切换为「作为主图」"}
+                    title={automaticRole ? "与「参考」节点一起直连探索时自动作为主图，点击固定用途" : "当前为「只作参考」，点击切换为「作为主图」"}
                     className="nodrag nopan absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-black/75 px-2 py-0.5 text-[10px] font-medium text-amber-300 backdrop-blur-md transition hover:bg-black/90 hover:text-amber-200"
                   >
                     {automaticRole ? "自动 · 设为主图" : "仅参考 · 设为主图"}
@@ -435,23 +396,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   </div>
                 )}
 
-                {/* 04.02.06 Interactive Draggable & Resizable Crop Overlay */}
-                {panel === "crop" && (
-                  <AssetCropOverlay
-                    rect={
-                      crop.rect ??
-                      computeInitialNormalizedCropRect(
-                        imageSize?.[0] ?? 4,
-                        imageSize?.[1] ?? 3,
-                        crop.ratio,
-                      )
-                    }
-                    ratio={crop.ratio}
-                    naturalSize={imageSize}
-                    onChange={(nextRect) => setCrop((cur) => ({ ...cur, rect: nextRect }))}
-                  />
-                )}
-
+                {tools.overlay}
                 {/* 04.02.07 Interactive Eyedropper Floating Badge */}
                 {eyedropperActive && eyedropperPreview && (
                   <div
@@ -484,7 +429,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   <ImagePlus className="h-5 w-5" />
                 </span>
                 <div className="text-[14px] font-medium text-ink">
-                  {isDragging ? "松开以添加主图" : "拖入图片，或按 ⌘V 粘贴"}
+                  {isDragging ? `松开以添加${label}` : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
                 <div className="mt-1 text-[11.5px] text-muted">
                   JPG、PNG、WebP · 每张图生成一个节点
@@ -503,50 +448,9 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
         </div>
     </NodeFrame>
 
-      {/* 4 Attached Floating Side Panels */}
-      {node.image && panel && (
-        <DeferredPanel key={panel} onClose={() => setPanel(null)}>
-          {panel === "adjust" && (
-            <AssetAdjustPanel
-              adjustments={adjustments}
-              comparingOriginal={comparingOriginal}
-              applying={applyingTransform}
-              onChange={setAdjustments}
-              onToggleCompare={() => setComparingOriginal((v) => !v)}
-              onReset={() => setAdjustments(DEFAULT_ADJUSTMENTS)}
-              onApply={() => void handleApplyAdjust()}
-              onClose={() => {
-                setComparingOriginal(false);
-                setPanel(null);
-              }}
-            />
-          )}
-
-          {panel === "crop" && (
-            <AssetCropPanel
-              crop={crop}
-              applying={applyingTransform}
-              onChange={(next) => {
-                const ratioChanged = next.ratio !== crop.ratio || next.rotation !== crop.rotation;
-                const rotated = next.rotation === 90 || next.rotation === 270;
-                const baseW = imageSize?.[0] ?? 4;
-                const baseH = imageSize?.[1] ?? 3;
-                const effW = rotated ? baseH : baseW;
-                const effH = rotated ? baseW : baseH;
-                setCrop(
-                  ratioChanged || !next.rect
-                    ? { ...next, rect: computeInitialNormalizedCropRect(effW, effH, next.ratio) }
-                    : next,
-                );
-              }}
-              onCancel={() => {
-                setCrop(DEFAULT_CROP_STATE);
-                setPanel(null);
-              }}
-              onApply={() => void handleApplyCrop()}
-            />
-          )}
-
+      {tools.controls}
+      {node.image && panel === "color" && (
+        <DeferredPanel key={panel} onClose={tools.close}>
           {panel === "color" && (
             <AssetColorPanel
               colors={colors}
@@ -564,12 +468,12 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
               onToggleEyedropper={() => setEyedropperActive((v) => !v)}
               onCreatePaletteNode={() => {
                 extractPaletteFromAsset(node.id, colors, node.analyzedLock);
-                setPanel(null);
+                tools.close();
               }}
               onClose={() => {
                 setEyedropperActive(false);
                 setEyedropperPreview(null);
-                setPanel(null);
+                tools.close();
               }}
             />
           )}

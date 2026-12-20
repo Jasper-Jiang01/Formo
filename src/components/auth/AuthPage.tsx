@@ -403,7 +403,9 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
         <footer className="auth-privacy">
           <p>
             <ShieldCheck aria-hidden="true" />
-            <ResponsiveText desktop="项目默认保存在当前浏览器" mobile="项目保存在当前浏览器" />
+            <a href="/beta-terms.html" target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:underline">
+              <ResponsiveText desktop="项目保存在当前浏览器 · 内测与隐私说明" mobile="内测与隐私说明" />
+            </a>
           </p>
           {showHelp && (
             <button

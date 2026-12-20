@@ -1,13 +1,14 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
+import { assetArtwork } from "@core/editInputs.ts";
 import { branchVariants, directionLocks } from "@core/explorationSettings.ts";
 import type { CanvasNode, CrossMixSlot } from "@core/types.ts";
-import { collectUpstreamNodes, editPosition, focusNodePatch, freeSlot } from "./graphHelpers.ts";
+import { buildMatrixFixedBase, inputConflict, collectUpstreamNodes, editPosition, focusNodePatch, freeSlot } from "./graphHelpers.ts";
 import { captureDirection, planArtworkMix, sourceLabel as versionLabel } from "@core/directions.ts";
 import { applyLockedPaletteToArtwork } from "@core/artworkQuality.ts";
 import { recordVersion } from "@core/versions.ts";
 import { extractColorsFromImage } from "@core/imageAnalyzer.ts";
 import { trackEvent } from "@core/telemetry.ts";
-import { compileMatrixCells, createDefaultMatrix, type MatrixFixedBase } from "@core/variationMatrix.ts";
+import { compileMatrixCells, createDefaultMatrix } from "@core/variationMatrix.ts";
 
 type Actions = Pick<CanvasState,
   | "inlineEditDirectionTitle"
@@ -17,6 +18,7 @@ type Actions = Pick<CanvasState,
   | "setMixSelection"
   | "clearCrossMix"
   | "composeCrossBranchMix"
+  | "createEditCopy"
   | "adoptToEdit"
   | "createMatrixFromMix"
   | "adoptMatrixCellToEdit"
@@ -269,6 +271,36 @@ export function createDirectionActions(context: ActionContext): Actions {
       trackEvent("mix_complete", { meta: { cloud: false, crossBranch: true } });
       notify(`已生成组合稿（${reason}）`);
     },
+    createEditCopy: (sourceId) => {
+      const { nodes, edges, selectedDirections, lastAddedNode } = get();
+      const src = nodes.find((n) => n.id === sourceId);
+      if (!src || src.disabled || src.stale || src.status === "running" || src.status === "error" ||
+          (src.kind !== "generate" && src.kind !== "asset")) {
+        notify("请先选择一张有效主图或最新的探索方向");
+        return null;
+      }
+      const selected = selectedDirections.filter((d) => d.nodeId === sourceId);
+      const index = src.directions?.length === 1 ? 0 : selected.length === 1
+        ? src.directions?.findIndex((d) => d.id === selected[0]?.directionId) : undefined;
+      const direction = index !== undefined ? src.directions?.[index] : undefined;
+      const artwork = src.kind === "asset" ? assetArtwork(src) : direction?.artwork;
+      if (!artwork || direction?.error) {
+        notify(src.kind === "asset" ? "请先上传主图" : "请选中一个可用方向，再创建编辑副本");
+        return null;
+      }
+      const id = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const slot = direction && index !== undefined ? captureDirection(src, index) : undefined;
+      const copy: CanvasNode = {
+        id, kind: "edit", ...editPosition(nodes, src, artwork), status: "ready",
+        artwork: structuredClone(artwork), reason: "独立编辑副本",
+        ...(slot && { origins: { layout: slot, color: slot }, ...copyChecks(src, slot) }),
+      };
+      set({ ...pushHistory(), nodes: [...nodes, copy], edges: [...edges, { from: sourceId, to: id }],
+        selectedDirections: [], ...focusNodePatch(lastAddedNode, id) });
+      notify("已创建独立编辑副本，原稿保持不变");
+      return id;
+    },
+
     adoptToEdit: (genNodeId, overrideIdx) => {
       const { nodes } = get();
       const gen = nodes.find((n) => n.id === genNodeId);
@@ -463,25 +495,23 @@ export function createDirectionActions(context: ActionContext): Actions {
       const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
       if (!gen?.matrix) return null;
       const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
-      const mainAsset = upstream.find(
-        (n) => n.kind === "asset" && (n.role === "作为主图" || n.role === "已有原稿"),
-      );
-      const editSrc = upstream.find((n) => n.kind === "edit" && n.artwork);
+      const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
+      if (conflict) {
+        notify(conflict);
+        return null;
+      }
+      const { fixedBase } = buildMatrixFixedBase(gen, upstream);
       const brief = upstream.find((n) => n.kind === "brief");
-      const fixedBase: MatrixFixedBase = {
-        mode: gen.matrix.template === "poster_layout" ? "poster" : "visual",
-        ratio: gen.ratio || editSrc?.artwork?.ratio || (gen.matrix.template === "poster_layout" ? "3:4" : "1:1"),
-        baseImage: mainAsset?.image || editSrc?.artwork?.image,
-        productName: mainAsset?.name || editSrc?.name,
-        productProtectionMode: mainAsset?.productProtectionMode,
-        productMaskVersion: mainAsset?.productMaskVersion,
-        title: brief?.lockedFacts?.title || brief?.title || editSrc?.artwork?.title,
-        sub: brief?.text || editSrc?.artwork?.sub,
-        badge: brief?.lockedFacts?.badge || editSrc?.artwork?.badge,
-        cta: brief?.lockedFacts?.cta || editSrc?.artwork?.cta,
-      };
+      if (gen.matrix.template === "product_scene" && !fixedBase.baseImage) {
+        notify("请先连接一张商品主图或有底图的画稿");
+        return null;
+      }
       const cell = compileMatrixCells(gen.matrix, fixedBase).find((c) => c.cellId === cellId);
       if (!cell) return null;
+      if (gen.status === "running" || (cell.status !== "preview" && cell.status !== "done")) {
+        notify("请先完成或更新此格，再采用结果");
+        return null;
+      }
 
       const editId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const x = gen.x + (gen.width || 720) + 64;
@@ -494,6 +524,10 @@ export function createDirectionActions(context: ActionContext): Actions {
         width: 340,
         name: `矩阵采用 · ${cell.displayCode}`,
         artwork: structuredClone(cell.previewArtwork),
+        ...(cell.previewArtwork.mode === "poster" && brief && {
+          lockedFacts: { ...brief.lockedFacts },
+          lockedSnippets: [...(brief.lockedSnippets ?? [])],
+        }),
         source: `来自矩阵 ${cell.displayCode}（${cell.rowLabel} × ${cell.colLabel}）`,
         status: "ready",
         sourceRef: {

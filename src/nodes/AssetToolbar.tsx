@@ -1,20 +1,22 @@
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUpRight,
   ChevronDown,
   Copy,
-  Crop,
   ImagePlus,
+  Frame,
+  Images,
   LayoutGrid,
   MoreHorizontal,
   Orbit,
   Dices,
   Pipette,
-  SlidersHorizontal,
   Star,
   Trash2,
-  Wand2,
+  SquarePen,
 } from "lucide-react";
+import { ImageToolButtons } from "./ImageTools.tsx";
 import type { AssetPanelMode } from "./AssetPanels.tsx";
 
 export const ASSET_ROLE_OPTIONS = [
@@ -97,6 +99,10 @@ export function AssetToolbar({
   onStar,
   onTriggerFilePicker,
   onOpenImageEdit,
+  onCreateCopy,
+  onMockup,
+  onSwitchRole,
+  reference,
   onMaterial,
   onMutation,
   onDuplicate,
@@ -114,29 +120,21 @@ export function AssetToolbar({
   onStar: () => void;
   onTriggerFilePicker: () => void;
   onOpenImageEdit: () => void;
+  onCreateCopy: () => void;
+  onMockup: () => void;
+  onSwitchRole?: () => void;
+  reference: boolean;
   onMaterial: () => void;
   onMutation: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
+  const desktop = useDesktopCanvas();
   return (
     <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-[12px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink shadow-[0_7px_22px_-3px_rgba(0,0,0,0.45)]">
       {hasImage && (
         <>
-          <button
-            type="button"
-            onClick={() => onTogglePanel("crop")}
-            title="裁剪与旋转"
-            aria-label="裁剪与旋转"
-            className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
-              panel === "crop"
-                ? "bg-white/12 text-ink"
-                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-            }`}
-          >
-            <Crop className="h-4 w-4" />
-          </button>
-
+          <ImageToolButtons panel={panel} toggle={onTogglePanel} repaint={onOpenImageEdit} />
           <button
             type="button"
             onClick={() => onTogglePanel("color")}
@@ -151,30 +149,21 @@ export function AssetToolbar({
             <Pipette className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onTogglePanel("adjust")}
-            title="调色与曝光"
-            aria-label="调色与曝光"
-            className={`grid h-8 w-8 place-items-center rounded-[10px] transition ${
-              panel === "adjust"
-                ? "bg-white/12 text-ink"
-                : "text-ink-2 hover:bg-white/[0.08] hover:text-ink"
-            }`}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
+          <button type="button" title="保留当前主图，创建独立编辑副本" aria-label="创建编辑副本"
+            onClick={onCreateCopy} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-ink hover:bg-fill-hover">
+            <SquarePen size={14} />编辑副本
           </button>
 
-          <button
-            type="button"
-            onClick={onDuplicate}
-            title="复制节点"
-            aria-label="复制节点"
-            className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
-          >
-            <Copy className="h-4 w-4" />
-          </button>
-
+          {desktop && <>
+            <button type="button" title="从原图试出三种变化" onClick={onMutation}
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-ink-2 hover:bg-fill-hover hover:text-ink">
+              <Dices size={15}/>生成变体
+            </button>
+            <button type="button" title="预览和替换材质" onClick={onMaterial}
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-ink-2 hover:bg-fill-hover hover:text-ink">
+              <Orbit size={15}/>换材质
+            </button>
+          </>}
           {isIsolatedMember && (
             <button
               type="button"
@@ -248,31 +237,28 @@ export function AssetToolbar({
             align="end"
             className="altera-glass z-50 w-40 rounded-xl border border-line p-1 text-xs text-ink"
           >
-            {hasImage && (
+            {desktop && hasImage && <>
+              {onSwitchRole && <button type="button" onClick={() => { onMoreOpenChange(false); onSwitchRole(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-fill-hover">
+                <Images size={14}/>{reference ? "设为主图" : "仅作参考"}
+              </button>}
+              <button type="button" onClick={() => { onMoreOpenChange(false); onMockup(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-fill-hover">
+                <Frame size={14}/>制作样机
+              </button>
+            </>}
+            {!desktop && hasImage && (
               <button type="button" onClick={() => { onMoreOpenChange(false); onMutation(); }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover">
                 <Dices className="h-3.5 w-3.5 text-accent-bright" />
                 灵感突变
               </button>
             )}
-            {hasImage && (
+            {!desktop && hasImage && (
               <button type="button" onClick={() => { onMoreOpenChange(false); onMaterial(); }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover">
                 <Orbit className="h-3.5 w-3.5 text-accent-bright" />
                 材质转换
-              </button>
-            )}
-            {hasImage && (
-              <button
-                type="button"
-                onClick={() => {
-                  onMoreOpenChange(false);
-                  onOpenImageEdit();
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-fill-hover"
-              >
-                <Wand2 className="h-3.5 w-3.5 text-accent-bright" />
-                精准修图
               </button>
             )}
             <button

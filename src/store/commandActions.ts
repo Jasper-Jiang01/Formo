@@ -407,8 +407,6 @@ export function createCommandActions(context: ActionContext): Actions {
         (n) =>
           selectedIds.includes(n.id) && !n.disabled && (n.kind === "asset" || n.kind === "style"),
       );
-      if (sources.filter((n) => n.kind === "style").length > 1)
-        return failPrompt("每次探索只连接一张情绪板，请重新选择");
       for (const source of sources) newEdges.push({ from: source.id, to: genId });
       if (sources.length && detectedMode === "poster") {
         delete genNode.layouts;

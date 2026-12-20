@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
 
-test("探索缺少输入时仅手动提示，平台离线时支持重新连接", async ({ page }) => {
+test("探索缺少输入时引导填写需求，平台离线时支持重新连接", async ({ page }) => {
   await page.route("**/api/**", (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto("/#/workspace");
   await page.getByRole("button", { name: "新建项目" }).first().click();
@@ -11,8 +11,9 @@ test("探索缺少输入时仅手动提示，平台离线时支持重新连接",
   const brief = page.locator(".react-flow__node-brief textarea");
   const run = card.getByRole("button", { name: "开始探索", exact: true });
   await expect(card).toContainText("0 积分");
-  await run.click();
-  await expect(page.getByText(/请先输入探索要求或连接有效素材/)).toBeVisible();
+  await expect(run).toBeDisabled();
+  await expect(card.getByText("填写设计需求，或连接一张主图")).toBeVisible();
+  await expect(brief).toBeFocused();
   await expect(card.getByRole("alert")).toHaveCount(0);
   await brief.fill("把杯子改成红色，背景不变");
   await run.click();

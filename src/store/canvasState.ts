@@ -32,6 +32,7 @@ import { type EditScope, type EditSession, type TaskChoice } from "@core/imageTa
 import { type BriefPolishStyle } from "@core/briefDocument.ts";
 import { type DeconstructIntent } from "@core/designDeconstruct.ts";
 import { type QualityReport } from "@core/imageQuality.ts";
+import type { CreativeGraphActions } from "./creativeGraph.ts";
 
 export interface ApprovalOptions {
   title: string;
@@ -44,7 +45,7 @@ export interface ApprovalOptions {
   alreadyConfirmed?: boolean;
 }
 
-export interface CanvasState {
+export interface CanvasState extends CreativeGraphActions {
   viewVersion: (id: number, version: number) => void;
   imageEdit: EditSession | null;
   openImageEdit: (
@@ -68,6 +69,7 @@ export interface CanvasState {
     estimate?: number;
     resolve: (allow: boolean, chosen?: number[]) => void;
   }) | null;
+  creativeTask?: import("../core/creativeTask.ts").CreativeTask;
   projectId: string;
   projectName: string;
   nodes: CanvasNode[];
@@ -96,10 +98,11 @@ export interface CanvasState {
   hydrated: boolean;
   loading: boolean;
   promptFocusTick: number;
-  lastAddedNode: { id: number; seq: number } | null;
+  lastAddedNode: { id: number; seq: number; assistant?: boolean } | null;
   editingNodeId: number | null;
   pendingEdit: (CanvasNode & { parentId: number }) | null;
   saveError: string | null;
+  saving: boolean;
   /** Transient map of arrived direction images while a generate node is running (never persisted). */
   streamingImages: Record<number, Record<number, string>>;
   settingsOpen: boolean;
@@ -177,6 +180,7 @@ export interface CanvasState {
   connectNodes: (fromId: number, toId: number, dimension?: DnaDimension) => boolean;
   transplantDnaToAsset: (fromId: number, targetAssetId: number, dimension: DnaDimension) => number | null;
   selectEditDirection: (id: number, label: string) => void;
+  setExploreImageRole: (from: number, to: number, role: "main" | "reference") => void;
   removeEdge: (fromId: number, toId: number, dimension?: DnaDimension) => void;
   setPan: (pan: [number, number]) => void;
   setViewportState: (pan: [number, number], scale: number) => void;
@@ -231,7 +235,7 @@ export interface CanvasState {
   setMixSelection: (id: number, kind: "borrow" | "keep", idx: number) => void;
   clearCrossMix: () => void;
   composeCrossBranchMix: () => void;
-  retryDirectionSlot: (genNodeId: number, dirIdx: number) => Promise<void>;
+  retryDirectionSlot: (genNodeId: number, dirIdx: number, missing?: boolean) => Promise<void>;
   inlineEditDirectionTitle: (genNodeId: number, dirIdx: number, nextTitle: string) => void;
   snapDirectionToLockedPalette: (genNodeId: number, dirIdx: number) => void;
   updateGenerateConstraint: (
@@ -256,6 +260,7 @@ export interface CanvasState {
   runMix: (nodeId: number) => Promise<void>;
   extractPaletteFromDirection: (genNodeId: number, dirIdx: number) => void;
   promoteDirectionToAsset: (genNodeId: number, dirIdx: number) => void;
+  analyzeDna: (id: number) => Promise<void>;
   decomposeAsset: (id: number | number[], options?: { spawnNodes?: boolean; auto?: boolean }) => Promise<void>;
   cutoutAssetSubject: (id: number, options?: { spawnNode?: boolean }) => Promise<string | null>;
   applyDeconstructIntent: (id: number, intent: DeconstructIntent) => Promise<void>;
@@ -269,6 +274,7 @@ export interface CanvasState {
     },
     localPreview?: boolean,
   ) => Promise<void>;
+  createEditCopy: (sourceId: number) => number | null;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;
   createMatrixFromMix: (mixNodeId: number) => number | null;
   adoptMatrixCellToEdit: (genNodeId: number, cellId: string) => number | null;
@@ -290,9 +296,10 @@ export interface CanvasState {
   ) => Promise<void>;
   exportReviewBoard: (genNodeId?: number) => Promise<void>;
   exportPalette: (nodeId?: number) => void;
-  addNode: (kind: Kind, x?: number, y?: number) => number;
+  addNode: (kind: import("@core/graph.ts").AddEntry, x?: number, y?: number, fromStart?: boolean | "desktop") => number;
+  createFromSources: (kind: "mutation" | "material" | "mix" | "mockup", sourceIds: number[]) => number | undefined;
   addNodeConnected: (fromId: number, kind: Kind, x: number, y: number, dimension?: DnaDimension) => number;
-  applyTechnique: (techniqueId: string) => void;
+  applyTechnique: (techniqueId: string, fromStart?: boolean) => void;
   saveCurrentAsTechnique: (genNodeId?: number) => void;
   importRecipeFile: (file: File) => Promise<void>;
   hydrateFromStorage: () => Promise<void>;

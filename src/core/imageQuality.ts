@@ -309,8 +309,8 @@ export async function checkQuality(
           ) {
             report.warnings.push(
               options?.isPage
-                ? "疑似直接复制了情绪板内容，请检查原页面结构"
-                : "疑似带入了情绪板原图元素，建议取消情绪板的「构图」勾选后重试",
+                ? "疑似直接复制了参考图内容，请检查原页面结构"
+                : "疑似带入了参考图中的元素，建议取消参考图的「构图」勾选后重试",
             );
             break;
           }

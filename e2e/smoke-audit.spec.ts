@@ -12,7 +12,7 @@ test.describe("Altera Studio Full-Site Smoke Audit", () => {
     await page.getByRole("button", { name: "新建项目" }).first().click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
 
-    // 2. 打开「积分与生成设置」弹窗，测试充值入口与画质档位保存
+    // 2. 打开「积分与生成设置」弹窗，测试积分明细与画质档位保存
     const settingsBtn = page.getByRole("button", { name: /积分|模型|智能选择|生成设置/ }).first();
     await expect(settingsBtn).toBeVisible({ timeout: 5_000 });
     await settingsBtn.click();
@@ -35,7 +35,7 @@ test.describe("Altera Studio Full-Site Smoke Audit", () => {
     await expect(shareDialog).toBeHidden();
 
     // 4. 切换深浅主题
-    const themeBtn = page.getByRole("button", { name: /切换(?:浅色|深色)主题|主题/ }).first();
+    const themeBtn = page.getByRole("button", { name: /^(?:切换(?:浅色|深色)主题|主题)$/ }).first();
     if (await themeBtn.isVisible()) {
       const beforeTheme = await page.evaluate(
         () => document.documentElement.getAttribute("data-theme") || "dark",

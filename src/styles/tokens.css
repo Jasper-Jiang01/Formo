@@ -51,6 +51,7 @@
   --al-accent-tint: rgba(250, 250, 242, 0.08);
   --al-brand: #46a758;
   --al-jade: #1fd8a4;
+  --al-assistant-violet: #9b68ff;
 
   /* Subtle translucent interaction fills */
   --al-fill-hover: rgba(250, 250, 242, 0.08);
@@ -99,6 +100,7 @@
   --al-accent-tint: rgba(25, 25, 24, 0.06);
   --al-brand: #388e49;
   --al-jade: #12a57d;
+  --al-assistant-violet: #8245ef;
 
   --al-fill-hover: rgba(25, 25, 24, 0.05);
   --al-fill-selected: rgba(25, 25, 24, 0.09);

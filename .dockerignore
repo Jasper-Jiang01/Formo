@@ -5,7 +5,15 @@ eval-out
 .git
 .env
 .env.local
-.env.*.local
+.env.*
+*.sqlite*
+*.pem
+*.key
+archive
+design
+models
+playwright-report
+test-results
 legacy
 tests
 docs

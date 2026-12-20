@@ -135,7 +135,7 @@ export function MoodboardAnalyzePanel({
     try {
       const analyzed = await analyzeImageSource(
         activeImage,
-        activeRefItem?.name || node.name || "情绪板参考图.png",
+        activeRefItem?.name || node.name || "参考图.png",
       );
       if (useCanvasStore.getState().projectId !== startProjectId) return;
       let finalDecomp = buildLocalDecomposition({
@@ -144,6 +144,8 @@ export function MoodboardAnalyzePanel({
         analyzedLock: analyzed.lockColor,
         analyzedPaletteName: analyzed.paletteName,
         analyzedRatio: analyzed.ratio,
+        analyzedSize: [analyzed.width, analyzed.height],
+        analyzedFocus: analyzed.focus,
         analyzedLayouts: analyzed.layouts,
         analyzedMoodTags: analyzed.moodTags,
       });
@@ -153,7 +155,7 @@ export function MoodboardAnalyzePanel({
       if (!state.service) await state.refreshPlatform();
       if (useCanvasStore.getState().projectId !== startProjectId) return;
       if (useCanvasStore.getState().aiConfig.platform) {
-        const aiCfg = await state.requestAi("vision", "情绪板分析", ctrl.signal, activeImage);
+        const aiCfg = await state.requestAi("vision", "参考图分析", ctrl.signal, activeImage);
         if (!aiCfg) return;
         const client = await import("@core/aiClient.ts");
         const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
@@ -179,12 +181,12 @@ export function MoodboardAnalyzePanel({
           tags: nextTags,
           decomposition: finalDecomp,
         },
-        finalDecomp.source === "vlm" ? "已完成情绪板 AI 画面维度分析" : "已完成情绪板本机画面维度分析",
+        finalDecomp.source === "vlm" ? "已完成参考图 AI 画面维度分析" : "已完成参考图本机画面维度分析",
       );
       setLocalColors(analyzed.colors);
     } catch (err) {
       if (useCanvasStore.getState().projectId === startProjectId) {
-        showToast(err instanceof Error ? err.message : "情绪板画面分析失败");
+        showToast(err instanceof Error ? err.message : "参考图画面分析失败");
       }
     } finally {
       setAnalyzing(false);
@@ -221,7 +223,7 @@ export function MoodboardAnalyzePanel({
             type="button"
             disabled={analyzing || !activeImage}
             onClick={() => void handleDeepAnalyze()}
-            title="调用视觉模型深度分析情绪板的配色、构图、质感与氛围"
+            title="调用视觉模型深度分析参考图的配色、构图、质感与氛围"
             className="inline-flex h-6 items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 text-[10.5px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-50"
           >
             {analyzing ? (
@@ -344,7 +346,7 @@ export function MoodboardAnalyzePanel({
             </span>
           </div>
           <div className="mt-1 pl-6 text-[11px] text-muted">
-            {decomp.layout.focalPoint} · {decomp.layout.whitespace}
+            {decomp.layout.summary || "构图未识别"}
           </div>
         </button>
 
@@ -369,7 +371,7 @@ export function MoodboardAnalyzePanel({
               >
                 {textureChecked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
               </span>
-              {BORROW_DIMENSION_META.texture.short} · {decomp.texture.material}
+              {BORROW_DIMENSION_META.texture.short} · {decomp.texture.material || "未识别"}
             </span>
             <Type className="h-3 w-3 text-muted" />
           </div>
@@ -397,7 +399,7 @@ export function MoodboardAnalyzePanel({
               >
                 {moodChecked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
               </span>
-              {BORROW_DIMENSION_META.mood.short} · {decomp.texture.lighting}
+              {BORROW_DIMENSION_META.mood.short}{decomp.texture.lighting && ` · ${decomp.texture.lighting}`}
             </span>
             <Sun className="h-3 w-3 text-muted" />
           </div>

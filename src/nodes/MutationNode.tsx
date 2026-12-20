@@ -138,13 +138,18 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
   };
   const error = node.status === "error" ? node.runMessage : preview?.error;
   const directions = source?.kind === "generate" ? source.directions : undefined;
+  const editLink = source?.kind === "edit" ? source.editLink : undefined;
+  const retained = input && source?.stale && editLink?.retainedDirection;
+  const origin = editLink?.label
+    ? "编辑 · 方向 " + editLink.label + (retained ? "（旧稿）" : "")
+    : source?.name || input?.artwork.title || "图片 #" + source?.id;
   const selectedStamp = quote?.token;
   const title = busy
     ? "处理中"
     : node.stale
       ? "原稿已变 · 待采用"
       : compact
-        ? "已采用"
+        ? (retained ? "已采用 · 基于旧稿" : "已采用")
         : input
           ? "第 " + settings.round + " 组 · 本机预览"
           : "一稿三变";
@@ -229,7 +234,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                   ? source.disabled
                     ? "输入已暂停"
                     : source.stale
-                      ? "请先更新上游结果"
+                      ? (editLink && source.reason) || "请先更新上游结果"
                       : source.status === "running"
                         ? "等待上游完成"
                         : source.status === "error"
@@ -239,7 +244,9 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
               </span>
               <span className="mt-1.5 text-[11px] text-muted">
                 {source
-                  ? "连接一张主图或选择有效的探索方向"
+                  ? editLink
+                    ? "请在编辑卡中检查连线或切换到可用方向"
+                    : "连接一张主图或选择有效的探索方向"
                   : "拖入图片或连接上游，免费预览三种变化"}
               </span>
             </div>
@@ -325,7 +332,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                   </select>
                 ) : (
                   <div className="truncate text-xs text-ink-2">
-                    原稿 · {source?.name || input.artwork.title || "图片 #" + source?.id}
+                    原稿 · {origin}
                   </div>
                 )}
               </div>
@@ -561,6 +568,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                       : (published ? "改用 " : node.stale ? "重新采用 " : "采用 ") +
                         letters[chosen] +
                         " · 免费"}
+                    {retained && "（基于旧稿）"}
                   </button>
                   {quote && (
                     <button
@@ -570,7 +578,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                       onClick={() => setConfirm(selectedStamp ?? "unavailable")}
                     >
                       <Sparkles size={14} />
-                      AI 演绎{quote.cost !== undefined && " · " + quote.cost + " 积分"}
+                      AI 演绎{retained && "旧稿"}{quote.cost !== undefined && " · " + quote.cost + " 积分"}
                     </button>
                   )}
                 </>
@@ -599,7 +607,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
       {confirm && (
         <CreditDialog
           title={`AI 演绎 · ${theme.name}`}
-          description="发送原图，生成并采用 1 张新稿"
+          description={retained ? `发送${origin}，生成并采用 1 张新稿` : "发送原图，生成并采用 1 张新稿"}
           detail={input && `${MUTATION_LEVELS[slot.level]} · ${mutationDescription(slot, input.poster)}。结果可能与预览不同，原稿保留。`}
           preview={input?.artwork.image}
           model={quote?.model}

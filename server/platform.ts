@@ -1,6 +1,6 @@
 import { ShareRepository } from "./shares.ts";
 import { prepareChat, responseFormat, validatedContent, type ChatPlan } from "./prompts/v1.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RequestListener } from "node:http";
@@ -182,7 +182,13 @@ export function createPlatform(
 ): RequestListener {
   const { catalog, plans } = buildCatalog(env);
   const defaultTierId = parseSubscriptionTier(env.ALTERA_DEFAULT_TIER);
-  const authRequired = env.ALTERA_AUTH_REQUIRED === "1";
+  // Membership is tied to the case-sensitive OIDC subject, never a display name.
+  const invited = new Set((env.ALTERA_INVITED_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  const inviteOnly = env.ALTERA_INVITE_ONLY === "1" || invited.size > 0;
+  const authRequired = inviteOnly || env.ALTERA_AUTH_REQUIRED === "1";
+  const metricsToken = env.ALTERA_METRICS_TOKEN?.trim();
+  let eventsWindow = 0;
+  let eventCount = 0;
   const parseUserList = (raw?: string) =>
     new Set(
       (raw || "")
@@ -234,6 +240,13 @@ export function createPlatform(
       )
         throw new Rejected(403, "请从画布发起请求");
       if (post && url === "/events") {
+        // Bounded per-process ceiling, including anonymous clients behind a proxy.
+        const minute = Math.floor(Date.now() / 60_000);
+        if (eventsWindow !== minute) {
+          eventsWindow = minute;
+          eventCount = 0;
+        }
+        if (++eventCount > 600) throw new Rejected(429, "事件上报过于频繁");
         const chunks: Buffer[] = [];
         let total = 0;
         for await (const chunk of req) {
@@ -248,7 +261,7 @@ export function createPlatform(
         } catch {
           throw new Rejected(400, "埋点请求格式无效");
         }
-        if (!isProductEventName(parsed.event)) {
+        if (!parsed || !isProductEventName(parsed.event)) {
           throw new Rejected(400, "未知埋点事件");
         }
         const sessionId =
@@ -264,10 +277,12 @@ export function createPlatform(
         return send(202, { ok: true });
       }
       if (!post && url === "/metrics/daily") {
+        if (!metricsToken || req.headers.authorization !== "Bearer " + metricsToken)
+          throw new Rejected(403, "仅管理员可以查看统计");
         const queryStr = req.url?.split("?")[1] ?? "";
         const params = new URLSearchParams(queryStr);
         const daysParam = Number(params.get("days") || "7");
-        const days = Number.isFinite(daysParam) ? daysParam : 7;
+        const days = Number.isInteger(daysParam) ? Math.max(1, Math.min(90, daysParam)) : 7;
         return send(200, getMetrics().dailySummary(days));
       }
       const sharing = url === "/shares" || url.startsWith("/shares/");
@@ -282,6 +297,7 @@ export function createPlatform(
       let user: string;
       let cookie: string | undefined;
       let authenticated = false;
+      let admitted = !inviteOnly;
       let userTierId = defaultTierId;
       if (bearer) {
         if (!oidcVerifier) {
@@ -289,6 +305,7 @@ export function createPlatform(
         }
         try {
           const verified = await oidcVerifier.verifyBearer(bearer);
+          admitted = !inviteOnly || invited.has(verified.sub);
           user = `oidc:${verified.sub}`;
           authenticated = true;
           const candidates = [
@@ -331,6 +348,11 @@ export function createPlatform(
           userTierId = "pro";
         }
       }
+      const publicShare = !post && /^\/shares\/[a-f0-9]{32}$/.test(url);
+      if (inviteOnly && !publicShare && (sharing || post || authenticated && !admitted)) {
+        if (!authenticated) throw new Rejected(401, "请先登录内测账号");
+        if (!admitted) throw new Rejected(403, "该账号未获内测邀请，仍可使用本机编辑");
+      }
       const tierId = userTierId;
       const tierMeta = buildTierMeta(tierId);
       if (sharing) {
@@ -340,12 +362,11 @@ export function createPlatform(
         return send(post && url === "/shares" ? 201 : 200, await shares.handle(req, url, user));
       }
       if (!post) {
-        const isUnlimited = budget instanceof Budget && budget.isUnlimited(user);
         if (url === "/capabilities")
           return send(200, {
             catalog,
             usage: await budget.usage(user),
-            maxTask: isUnlimited ? 999999 : budget.maxTask,
+            maxTask: budget.maxTask,
             agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
             authRequired,
             authenticated,
@@ -361,6 +382,23 @@ export function createPlatform(
         throw new Rejected(401, "请先登录后使用云端 AI 服务");
       }
       if (!authenticated && cookie) throw new Rejected(401, "试用会话已过期，请刷新后重试");
+      // Router and assistant calls are free to the user, but must still reserve
+      // provider exposure and honour platform concurrency before sending anything.
+      const reserveHelper = async (primary: Candidate, backup?: Candidate) => {
+        const record: Reservation = {
+          id: randomUUID(), user, task: "plan", hash: url, units: 1,
+          upper: primary.units + (backup?.units ?? 0), model: primary.model,
+        };
+        await budget.reserve(record);
+        let exposure = primary.units;
+        return {
+          backup() { exposure = record.upper; },
+          finish() {
+            return budget.finish(record, res.destroyed ? "cancelled" : res.statusCode >= 400 ? "failed" : "ready",
+              0, exposure, primary.model, exposure > primary.units);
+          },
+        };
+      };
       if (url === "/command-route") {
         let routeSize = 0;
         const routeChunks: Buffer[] = [];
@@ -444,17 +482,21 @@ export function createPlatform(
           return { decision, model: cand.model };
         };
 
+        const helper = await reserveHelper(planRoute.primary, planRoute.backup);
         try {
           const primaryRes = await tryRouteCandidate(planRoute.primary);
           if (primaryRes) return send(200, primaryRes);
           if (!ctrl.signal.aborted && planRoute.backup) {
+            helper.backup();
             const backupRes = await tryRouteCandidate(planRoute.backup);
             if (backupRes) return send(200, backupRes);
           }
+          return send(200, { fallback: true, reason: "模型未返回有效指令，改用本机解析" });
         } catch {
-          // Graceful fallback to local deterministic router
+          return send(200, { fallback: true, reason: "云端路由失败，改用本机解析" });
+        } finally {
+          await helper.finish();
         }
-        return send(200, { fallback: true });
       }
       if (url === "/intent") {
         let intentSize = 0;
@@ -543,16 +585,20 @@ export function createPlatform(
         };
         const ctrl = new AbortController();
         res.once("close", () => ctrl.abort());
+        const helper = await reserveHelper(planRoute.primary, planRoute.backup);
         try {
           const primaryRes = await tryIntentCandidate(planRoute.primary);
           if (primaryRes) return send(200, primaryRes);
           if (!ctrl.signal.aborted && planRoute.backup) {
+            helper.backup();
             const backupRes = await tryIntentCandidate(planRoute.backup);
             if (backupRes) return send(200, backupRes);
           }
           return send(200, { fallback: true });
         } catch {
-          return send(200, { fallback: true });
+          return send(200, { fallback: true, reason: "意图识别失败，改用本机解析" });
+        } finally {
+          await helper.finish();
         }
       }
       if (url === "/assistant") {
@@ -580,6 +626,7 @@ export function createPlatform(
 
         const ctrl = new AbortController();
         res.once("close", () => ctrl.abort());
+        const helper = await reserveHelper(planRoute.primary, planRoute.backup);
         try {
           const primaryRes = await runChatAgent({
             candidate: planRoute.primary,
@@ -591,6 +638,7 @@ export function createPlatform(
         } catch (primaryErr) {
           if (!ctrl.signal.aborted && planRoute.backup) {
             try {
+              helper.backup();
               const backupRes = await runChatAgent({
                 candidate: planRoute.backup,
                 input: body,
@@ -605,6 +653,8 @@ export function createPlatform(
           }
           const msg = primaryErr instanceof Error ? primaryErr.message : "对话模型调用失败";
           return send(502, { error: `AI 助手暂时不可用：${msg}` });
+        } finally {
+          await helper.finish();
         }
       }
       if (url === "/agent/plan") {
@@ -682,7 +732,7 @@ export function createPlatform(
         if (!tierAllowsQuality(tierId, quality)) {
           throw new Rejected(
             403,
-            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请升级订阅或切换为可用档位`,
+            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请切换为可用档位`,
           );
         }
         const agentDirectionCount =
@@ -690,7 +740,7 @@ export function createPlatform(
         if (!tierAllowsDirectionCount(tierId, agentDirectionCount)) {
           throw new Rejected(
             403,
-            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数或升级 Pro 专业版`,
+            `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数`,
           );
         }
         const maxSteps = Math.min(5, Math.max(1, Math.round(input.maxSteps ?? 3)));
@@ -869,7 +919,7 @@ export function createPlatform(
       if (!tierAllowsQuality(tierId, quality)) {
         throw new Rejected(
           403,
-          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请升级订阅或切换为可用档位`,
+          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）暂不支持「${qualityNames[quality]}」档位，请切换为可用档位`,
         );
       }
       const work = prepare(task, body, quality);
@@ -882,7 +932,7 @@ export function createPlatform(
       if (!tierAllowsDirectionCount(tierId, requestedDirections)) {
         throw new Rejected(
           403,
-          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数或升级 Pro 专业版`,
+          `当前订阅方案（${tierMeta?.label ?? "免费体验"}）单次最多支持 ${tierMaxDirections(tierId)} 个方向，请减少方向数`,
         );
       }
       let routed = task === "edit"
@@ -1126,7 +1176,7 @@ export function createPlatform(
           backup: usedBackup,
           status: state,
           latencyMs: Date.now() - runStart,
-          units: ctrl.signal.aborted ? 0 : charge,
+          units: ctrl.signal.aborted ? 0 : cappedCharge,
           input: { task, count, intent: body.intent, hasImage: Boolean(body.image) },
           output: { successful, count },
           error: !successful ? (items[0] as { error?: string })?.error ?? "没有有效结果" : undefined,

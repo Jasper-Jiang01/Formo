@@ -33,6 +33,7 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
   const updateNode = useCanvasStore((s) => s.updateNode);
+  const extractStyle = useCanvasStore((s) => s.extractDnaFromAsset);
   const saveCollection = useCanvasStore((s) => s.saveCollection);
   const isRenaming = useCanvasStore((s) => s.renamingNodeId === node.id);
   const setRenamingNodeId = useCanvasStore((s) => s.setRenamingNodeId);
@@ -58,7 +59,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     [connectedDnaKey],
   );
 
-  const [draftName, setDraftName] = useState(node.name || "情绪板");
+  const [draftName, setDraftName] = useState(node.name || "参考");
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -91,7 +92,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     try {
       const analyzed = await analyzeImageSource(
         activeImage,
-        primary?.name || node.name || "情绪板参考图.png",
+        primary?.name || node.name || "参考图.png",
       );
       if (useCanvasStore.getState().projectId !== startProjectId) return;
       let finalDecomp = buildLocalDecomposition({
@@ -100,6 +101,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         analyzedLock: analyzed.lockColor,
         analyzedPaletteName: analyzed.paletteName,
         analyzedRatio: analyzed.ratio,
+        analyzedSize: [analyzed.width, analyzed.height],
+        analyzedFocus: analyzed.focus,
         analyzedLayouts: analyzed.layouts,
         analyzedMoodTags: analyzed.moodTags,
       });
@@ -109,7 +112,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       if (!state.service) await state.refreshPlatform();
       if (useCanvasStore.getState().projectId !== startProjectId) return;
       if (useCanvasStore.getState().aiConfig.platform) {
-        const aiCfg = await state.requestAi("vision", "情绪板分析", ctrl.signal, activeImage);
+        const aiCfg = await state.requestAi("vision", "参考图分析", ctrl.signal, activeImage);
         if (!aiCfg) return;
         const client = await import("@core/aiClient.ts");
         const outcome = await client.analyzeImageWithVlm(activeImage, aiCfg, ctrl.signal);
@@ -136,12 +139,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           decomposition: finalDecomp,
         },
         finalDecomp.source === "vlm"
-          ? "已完成情绪板 AI 维度分析"
-          : "已完成情绪板本机维度分析",
+          ? "已完成参考图 AI 维度分析"
+          : "已完成参考图本机维度分析",
       );
     } catch (err) {
       if (useCanvasStore.getState().projectId === startProjectId) {
-        showToast(err instanceof Error ? err.message : "情绪板维度分析失败");
+        showToast(err instanceof Error ? err.message : "参考图维度分析失败");
       }
     } finally {
       setAnalyzing(false);
@@ -149,12 +152,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   };
 
   useEffect(() => {
-    setDraftName(node.name || "情绪板");
+    setDraftName(node.name || "参考");
   }, [node.name]);
 
   useEffect(() => {
     if (isRenaming) {
-      setDraftName(node.name || "情绪板");
+      setDraftName(node.name || "参考");
       requestAnimationFrame(() => {
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -163,7 +166,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   }, [isRenaming, node.name]);
 
   const commitRename = () => {
-    const trimmed = draftName.trim() || "情绪板";
+    const trimmed = draftName.trim() || "参考";
     if (trimmed !== node.name) {
       updateNode(node.id, { name: trimmed }, `已命名为「${trimmed}」`);
     }
@@ -171,7 +174,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
   };
 
   const cancelRename = () => {
-    setDraftName(node.name || "情绪板");
+    setDraftName(node.name || "参考");
     setRenamingNodeId(null);
   };
 
@@ -180,6 +183,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     const primaryItem = boardItems(node)[0];
     const activeSrc = primaryItem?.image || node.images?.[0] || "";
     const hasImage = Boolean(activeSrc);
+    const sampled = primaryItem?.analyzedColors?.length ? primaryItem.analyzedColors : node.analyzedColors;
 
     const replaceSingleImage = async (file: File | undefined) => {
       if (!file) return;
@@ -193,9 +197,17 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           node.id,
           {
             ...replaceBoardImage(item),
+            tags: [],
+            styleDna: undefined,
+            analyzedColors: undefined,
+            analyzedLock: undefined,
+            analyzedPaletteName: undefined,
+            analyzedRatio: undefined,
+            analyzedLayouts: undefined,
+            analyzedMoodTags: undefined,
             decomposition: undefined,
           },
-          hasImage ? "已替换情绪板参考图" : "已上传情绪板参考图",
+          hasImage ? "已替换参考图" : "已上传参考图",
         );
       } catch {
         if (useCanvasStore.getState().projectId === startProjectId) {
@@ -251,8 +263,22 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   ) : (
                     <Wand2 className="h-3.5 w-3.5" />
                   )}
-                  {analyzing ? "分析中…" : "智能分析"}
+                  {analyzing ? "分析中…" : <><span className="hidden lg:inline">分析风格</span><span className="lg:hidden">智能分析</span></>}
                 </button>
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  title="创建独立的风格拆解卡，可编辑特征并连入多个方案"
+                  onClick={() => extractStyle(node.id)}
+                  className="inline-flex h-7 items-center rounded-full px-2 text-ink-2 hover:bg-fill-hover"
+                >
+                  提取风格
+                </button>
+                {sampled?.length ? <button type="button"
+                  onClick={() => useCanvasStore.getState().extractPaletteFromAsset(node.id, sampled, primaryItem?.analyzedLock)}
+                  title="将参考图的颜色存为独立色板" className="hidden h-7 items-center rounded-full px-2 text-ink-2 hover:bg-fill-hover lg:inline-flex">
+                  提取配色
+                </button> : null}
                 <button
                   type="button"
                   onClick={triggerFilePicker}
@@ -277,7 +303,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           disableEditDialog
           widthOverride={Math.max(node.width, 300)}
           onQuickExtend={() => connectMoodboardToExplore(node.id)}
-          quickExtendTitle="将情绪板连接到探索"
+          quickExtendTitle="将「参考」连接到探索"
         >
         <div
           data-board-id={node.id}
@@ -312,7 +338,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   {isDragging ? "松开以添加参考图" : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
                 <div className="mt-1 text-[11.5px] text-muted">
-                  JPG、PNG、WebP · 单张风格参考图
+                  仅借用风格，可将多张参考连入同一探索
                 </div>
                 <button
                   type="button"
@@ -340,7 +366,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   </div>
                 )}
               </div>
-              {node.decomposition || analyzing ? (
+              {(node.decomposition || analyzing) && (
                 <MoodboardDnaStrip
                   decomposition={node.decomposition}
                   analyzing={analyzing}
@@ -352,13 +378,22 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                     updateNode(node.id, { decomposition: nextDecomp }, "已更新维度关键词");
                   }}
                 />
-              ) : (
-                selected && (
+              )}
+              {selected && (
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                     className="nodrag nopan border-t border-line bg-surface/60 px-3 py-2.5"
                   >
+                    <div className="mb-2 flex items-center justify-between text-[11px] text-muted">
+                      借用这些特征，保留主图主体
+                      {primaryItem && <button type="button" title="创建一张独立主图，保留当前参考和连线"
+                        className="hidden rounded-lg bg-well px-2 py-1 text-ink-2 hover:bg-fill-hover hover:text-ink lg:block"
+                        onClick={() => useCanvasStore.getState().insertImages(
+                          [{ ...primaryItem, role: "作为主图", dimensions: [] }],
+                          { x: node.x + Math.max(380, node.width) + 80, y: node.y },
+                        )}>另作主图</button>}
+                    </div>
                     <BoardImages
                       compact
                       hideSingleThumbnail
@@ -366,7 +401,6 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                       update={(patch) => updateNode(node.id, patch)}
                     />
                   </div>
-                )
               )}
             </div>
           )}
@@ -376,7 +410,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
     );
   }
 
-  const boardTitle = node.name || "情绪板";
+  const boardTitle = node.name || "参考";
 
   const closeMenus = () => {
     setToolbarMenuOpen(false);
@@ -419,12 +453,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         {node.collapsed ? (
           <>
             <ChevronsUpDown className="h-3.5 w-3.5 text-ink-2" />
-            展开情绪板
+            展开参考组
           </>
         ) : (
           <>
             <ChevronsDownUp className="h-3.5 w-3.5 text-ink-2" />
-            折叠情绪板
+            折叠参考组
           </>
         )}
       </button>
@@ -448,7 +482,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-ink transition hover:bg-fill-hover"
       >
         <Ungroup className="h-3.5 w-3.5 text-ink-2" />
-        解散情绪板
+        解散参考组
       </button>
       <div className="my-1 h-px bg-line" />
       <button
@@ -543,7 +577,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 <Popover.Trigger asChild>
                   <button
                     type="button"
-                    aria-label="情绪板操作"
+                    aria-label="参考操作"
                     className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" />
@@ -660,7 +694,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             <Popover.Trigger asChild>
               <button
                 type="button"
-                aria-label="情绪板操作"
+                aria-label="参考操作"
                 className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
@@ -695,7 +729,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   else if (e.key === "Escape") cancelRename();
                 }}
                 className="w-full bg-transparent text-[14px] font-medium text-ink outline-none"
-                placeholder="输入情绪板名称"
+                placeholder="输入参考名称"
               />
             </div>
             <button
@@ -717,7 +751,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   e.stopPropagation();
                   setRenamingNodeId(node.id);
                 }}
-                title="点击修改情绪板名称"
+                title="点击修改参考名称"
                 className="nodrag nopan flex min-w-0 items-center gap-2 text-left transition hover:opacity-85"
               >
                 <LayoutGrid className="h-[18px] w-[18px] shrink-0 text-ink-2" />
@@ -743,7 +777,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   <button
                     type="button"
                     onClick={(e) => e.stopPropagation()}
-                    aria-label="情绪板操作"
+                    aria-label="参考操作"
                     className="grid h-[34px] w-[34px] place-items-center rounded-[9px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
                   >
                     <MoreHorizontal className="h-4 w-4" />

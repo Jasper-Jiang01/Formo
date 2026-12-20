@@ -14,6 +14,7 @@ export interface AnalyzedImage {
   moodTags: string[];
   smartCrop?: ImageCropStrategy;
   quietZone?: QuietZone;
+  focus?: string;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -36,6 +37,44 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Measure the visible area, not a uniformly weighted list of palette accents. */
+export function measureImageTone(rgba: Uint8ClampedArray) {
+  const levels: number[] = [];
+  let total = 0;
+  let warmth = 0;
+  let chroma = 0;
+  for (let i = 0; i + 3 < rgba.length; i += 4) {
+    if (rgba[i + 3]! < 180) continue; // Same alpha cutoff as OKLab sampling.
+    const r = rgba[i]!, g = rgba[i + 1]!, b = rgba[i + 2]!;
+    const light = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    levels.push(light);
+    total += light;
+    warmth += r - b;
+    chroma += Math.max(r, g, b) - Math.min(r, g, b);
+  }
+  const n = levels.length;
+  if (!n) return { paletteName: "", moodTags: [], contrast: 0 };
+  levels.sort((a, b) => a - b);
+  // Trim isolated highlights and shadows.
+  const contrast = levels[Math.floor(n * 0.95)]! - levels[Math.floor(n * 0.05)]!;
+  const brightness = total / n < 0.38 ? "暗调" : total / n > 0.68 ? "明调" : "中间调";
+  const range = contrast > 0.48 ? "高对比" : contrast < 0.24 ? "低对比" : "中等对比";
+  const temperature = warmth / n > 18 ? "偏暖" : warmth / n < -18 ? "偏冷" : "中性";
+  const color = chroma / n < 12 ? "近灰阶" : chroma / n < 55 ? "低彩度" : chroma / n < 115 ? "中彩度" : "高彩度";
+  const paletteName = color === "近灰阶" ? "灰阶为主" : temperature + "色调";
+  return { paletteName, moodTags: [brightness, range, color], contrast };
+}
+
+function measureComposition(rgba: Uint8ClampedArray, contrast: number) {
+  const smart = analyzeImageCompositionFromRgba(rgba, 88, 88);
+  const { x, y } = smart.focalPoint;
+  const horizontal = x < 0.4 ? "左" : x > 0.6 ? "右" : "";
+  const vertical = y < 0.4 ? "上" : y > 0.6 ? "下" : "";
+  const focus = contrast < 0.08 ? undefined
+    : horizontal || vertical ? `重心偏${horizontal}${vertical}` : "重心居中";
+  return { smart, focus };
+}
+
 /**
  * 轻量级纯前端取色：直接从图片 URL / dataUrl 采样 88x88 缩略像素并通过 OKLab 提取真实 5 色板，
  * 不重编码大图 PNG，适合为模板图或历史未分析节点自动补全真实色板。
@@ -43,7 +82,7 @@ function fileToDataUrl(file: File): Promise<string> {
 export async function extractColorsFromImage(
   src: string,
   count = 5,
-): Promise<{ colors: string[]; lockColor: string; width: number; height: number }> {
+): Promise<{ colors: string[]; lockColor: string; width: number; height: number; focus?: string; paletteName: string; moodTags: string[] }> {
   const [img, { quantizeRgbaToSwatches }] = await Promise.all([
     loadImage(src),
     import("../features/exploration/imagePalette.ts"),
@@ -54,11 +93,15 @@ export async function extractColorsFromImage(
   const sctx = sample.getContext("2d")!;
   sctx.drawImage(img, 0, 0, 88, 88);
   const rgba = sctx.getImageData(0, 0, 88, 88).data;
+  const tone = measureImageTone(rgba);
   const swatches = quantizeRgbaToSwatches(rgba, count);
   const colors = swatches.map((sw) => sw.hex);
   const lockColor = colors[Math.min(2, colors.length - 1)] || colors[0] || "#8C5A3C";
   return {
     colors,
+    paletteName: tone.paletteName,
+    moodTags: tone.moodTags,
+    focus: measureComposition(rgba, tone.contrast).focus,
     lockColor,
     width: img.naturalWidth || 800,
     height: img.naturalHeight || 800,
@@ -103,12 +146,8 @@ export async function analyzeImageSource(
   sctx.drawImage(mainCanvas, 0, 0, 88, 88);
   const rgba = sctx.getImageData(0, 0, 88, 88).data;
 
-  let colors: string[];
-  try {
-    colors = quantizeRgbaToSwatches(rgba, 5).map((sw) => sw.hex);
-  } catch {
-    colors = ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"];
-  }
+  const { paletteName, moodTags, contrast } = measureImageTone(rgba);
+  const colors = moodTags.length ? quantizeRgbaToSwatches(rgba, 5).map((sw) => sw.hex) : [];
 
   const rgb = colors.map(
     (hex) =>
@@ -126,12 +165,6 @@ export async function analyzeImageSource(
     return mx ? (mx - mn) / mx : 0;
   });
 
-  const avgLum = lums.reduce((a, b) => a + b, 0) / Math.max(1, lums.length);
-  const avgSat = sats.reduce((a, b) => a + b, 0) / Math.max(1, sats.length);
-  const contrast = Math.max(...lums) - Math.min(...lums);
-  const warmCount = rgb.filter(([r, , b]) => r > b + 18).length;
-  const coolCount = rgb.filter(([r, , b]) => b > r + 18).length;
-
   let bestIdx = Math.min(2, colors.length - 1);
   let bestScore = -1;
   sats.forEach((sat, i) => {
@@ -143,18 +176,7 @@ export async function analyzeImageSource(
     }
   });
 
-  const paletteName =
-    avgLum < 0.36
-      ? coolCount >= warmCount
-        ? "深邃夜色"
-        : "暗调暖光"
-      : avgSat > 0.42
-        ? warmCount >= coolCount
-          ? "炽热撞色"
-          : "霓虹冷调"
-        : "柔和克制";
-
-  const smart = analyzeImageCompositionFromRgba(rgba, 88, 88);
+  const { smart, focus } = measureComposition(rgba, contrast);
   const ar = w / h;
   const ratio = ar > 1.25 ? "16:9" : ar > 0.88 ? "1:1" : ar < 0.65 ? "9:16" : "3:4";
   const layoutNameMap = {
@@ -172,23 +194,18 @@ export async function analyzeImageSource(
         : ["票面分区", "模块网格"];
   const layouts = [smartFirst, ...baseLayouts.filter((l) => l !== smartFirst)];
 
-  const moodTags = [
-    avgLum < 0.38 ? "暗调氛围" : avgLum > 0.68 ? "明亮通透" : "中性平衡",
-    contrast > 0.48 ? "高对比光影" : "柔和过渡",
-    coolCount > warmCount ? "冷调情绪" : warmCount > coolCount ? "暖色质感" : "极简留白",
-  ];
-
   return {
     dataUrl,
     name,
     width: w,
     height: h,
     colors,
-    lockColor: colors[bestIdx] || colors[0] || "#7c62ff",
+    lockColor: colors[bestIdx] || colors[0] || "",
     paletteName,
     ratio,
     layouts,
     moodTags,
+    focus,
     smartCrop: smart.recommendedCrop,
     quietZone: smart.quietZone,
   };

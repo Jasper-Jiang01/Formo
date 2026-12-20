@@ -46,7 +46,7 @@ function sourceBadge(item: Collection): { label: string; tone: string } {
   }
   if (type === "moodboard" || item.board) {
     return {
-      label: `情绪板·${item.items.length}`,
+      label: `参考·${item.items.length}`,
       tone: neutralTone,
     };
   }

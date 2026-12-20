@@ -1,3 +1,4 @@
+import { workspaceKey } from "@core/workspaceScope.ts";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import {
   Dialog,
@@ -76,7 +77,8 @@ export function FocusWorkspace({
   onOpenInCanvas,
 }: FocusWorkspaceProps) {
   const isDemo = Boolean(demoSession?.isDemo);
-  const storageKey = isDemo ? "formo_focus_demo_decision_v1" : "formo_focus_decision_v1";
+  const storageKey = workspaceKey(isDemo ? "formo_focus_demo_decision_v1" : "formo_focus_decision_v1");
+  const [saveFailed, setSaveFailed] = useState(false);
   const restored = useMemo(() => {
     if (typeof sessionStorage === "undefined") return null;
     try {
@@ -162,8 +164,9 @@ export function FocusWorkspace({
           seriesItems,
         }),
       );
+      setSaveFailed(false);
     } catch {
-      // ignore storage quota
+      setSaveFailed(true);
     }
   }, [
     storageKey,
@@ -299,12 +302,12 @@ export function FocusWorkspace({
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(summary);
-        setExportNotice("已确认选稿并复制「给设计师的决策说明」，刷新页面也会保留当前选择。");
+        setExportNotice("已确认选稿并复制「给设计师的决策说明」。");
       } else {
-        setExportNotice("已确认并保存当前选稿决策（刷新不丢失），可直接截图或进入画布继续深化。");
+        setExportNotice("已确认当前选稿决策，可直接截图或进入画布继续深化。");
       }
     } catch {
-      setExportNotice("已确认并保存当前选稿决策（刷新不丢失），可直接发给设计师或进入画布深化。");
+      setExportNotice("已确认当前选稿决策，可直接发给设计师或进入画布深化。");
     }
     setSentToDesigner(true);
   };
@@ -317,7 +320,6 @@ export function FocusWorkspace({
         currentInput,
         directions,
         mixResult,
-        seriesItems ?? undefined,
       );
       const projectName = isDemo
         ? "我的第一次混搭"
@@ -326,7 +328,7 @@ export function FocusWorkspace({
         name: projectName,
         nodes: graph.nodes,
         edges: graph.edges,
-        focusNodeId: graph.seriesNodeId ?? graph.mixNodeId,
+        focusNodeId: graph.mixNodeId,
         accent: mixResult.artwork.accent,
       });
     } finally {
@@ -379,6 +381,9 @@ export function FocusWorkspace({
       </header>
 
       <main className="mx-auto max-w-[1536px] px-5 py-8 sm:px-12 xl:py-14">
+        <p className="mb-4 text-xs leading-5 text-muted" role={saveFailed ? "alert" : "status"}>
+          {saveFailed ? "浏览器无法暂存这份草稿，请先导出作品或带入画布保存。" : "草稿暂存在当前标签页，关闭前请导出作品或带入画布保存。"}
+        </p>
         {/* 1.1 Isolated Demo Notice */}
         {isDemo && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3.5 py-2.5 text-xs text-ink">
@@ -939,7 +944,7 @@ export function FocusWorkspace({
                     }}
                   >
                     <Sparkles size={16} />
-                    一键延展整套物料
+                    导出其他尺寸
                   </button>
                 )}
                 <div className="flex justify-between">

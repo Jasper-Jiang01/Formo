@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可编辑 SVG 与系列延展", async ({
+test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可编辑 SVG 与其他尺寸", async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -49,12 +49,12 @@ test("3 步引导流：结构化填需求 -> 选基因生成 D 稿 -> 导出可�
     expect(svg).toContain(text);
   }
 
-  await page.getByRole("button", { name: /一键延展整套物料/ }).click();
+  await page.getByRole("button", { name: /导出其他尺寸/ }).click();
   await expect(page.getByText(/主海报|社媒方图|活动横幅/).first()).toBeVisible({ timeout: 10_000 });
   expect(pageErrors).toEqual([]);
 });
 
-test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常，返回首页可见已保存项目", async ({
+test("模板库和节点菜单不再提供延展节点", async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -62,41 +62,16 @@ test("首页四尺寸物料标题一致且可带入画布、刷新恢复正常�
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/workspace");
-  await page.getByRole("button", { name: "首页", exact: true }).click();
-  await page.getByRole("tab", { name: /生成一整套物料/ }).click();
-
-  // Initial input and SVG previews must share the same title ("月球漫游")
-  const titleInput = page.getByPlaceholder("输入你的活动名称…");
-  await expect(titleInput).toHaveValue("月球漫游");
-
-  await page.getByRole("button", { name: "带这套 4 尺寸进画布" }).click();
-  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
-  const seriesNode = page.locator(".react-flow__node-series").first();
-  await expect(seriesNode).toBeVisible({ timeout: 10_000 });
-  await expect(seriesNode).toContainText("月球漫游");
-  await seriesNode.getByRole("button", { name: /展开.*设置/ }).click();
-  const detail = page.getByRole("dialog");
-  await expect(detail).toContainText("4 种尺寸");
-  await detail.getByLabel("包含竖版快拍").uncheck();
-  await expect(detail).toContainText("3 种尺寸");
-  await detail.getByLabel("包含竖版快拍").check();
-  await detail.getByRole("button", { name: "返回画布" }).click();
-  await expect(detail).toBeHidden();
-
-  // Reload to verify IndexedDB persistence & recovery
-  await page.reload();
-  await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator(".react-flow__node-series").first()).toContainText("月球漫游", {
-    timeout: 10_000,
-  });
-
-  await page
-    .getByRole("button", { name: /工作台/ })
-    .first()
-    .click();
-  await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible({
-    timeout: 10_000,
-  });
-  await expect(page.getByText(/月球漫游 · 整套物料/).first()).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "画布模板", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "搭建产品摄影棚" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /生成一整套物料/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "新建项目" }).first().click();
+  await page.getByRole("button", { name: "添加节点" }).click();
+  const drawer = page.locator("aside").filter({ hasText: "更多工具" });
+  await expect(drawer.getByRole("button", { name: /^样机/ })).toHaveCount(0);
+  await drawer.getByRole("button", { name: /^更多工具/ }).click();
+  await expect(drawer.getByRole("button", { name: /^样机/ })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /^(尺寸)?延展/ })).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

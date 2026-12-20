@@ -1,10 +1,11 @@
 import "@xyflow/react/dist/style.css";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { AnimatePresence, m } from "motion/react";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, X } from "lucide-react";
 import type { AuthUser } from "@core/auth.ts";
 import { CanvasStart } from "@/components/chrome/CanvasStart.tsx";
+import { isDesktopCanvas } from "./useDesktopCanvas.ts";
 import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
@@ -92,6 +93,7 @@ function WorkspaceShell({
     return () => window.clearTimeout(timer);
   }, [projectId]);
 
+  const startedHere = useRef(false);
   const runSafeFit = useCallback(
     (duration: number) => {
       const stateNodes = useCanvasStore.getState().nodes;
@@ -106,6 +108,14 @@ function WorkspaceShell({
         const w = rfNode.measured?.width ?? 0;
         const h = rfNode.measured?.height ?? 0;
         if (w > 0 && h > 0) measured.set(numId, { width: w, height: h });
+      }
+      if (isDesktopCanvas()) {
+        for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]")) {
+          const id = Number(el.dataset.id);
+          if (el.offsetWidth && el.offsetHeight && !measured.has(id)) {
+            measured.set(id, { width: el.offsetWidth, height: el.offsetHeight });
+          }
+        }
       }
       const vp = computeSafeFitViewport(
         stateNodes,
@@ -124,10 +134,23 @@ function WorkspaceShell({
   );
 
   useEffect(() => {
+    if (showStart) startedHere.current = true;
     if (!hydrated || showStart) return;
     const reduced = prefersReducedMotion();
     const frame = requestAnimationFrame(() => runSafeFit(reduced ? 0 : 180));
-    const settleTimer = window.setTimeout(() => runSafeFit(reduced ? 0 : 200), 180);
+    const settleTimer = window.setTimeout(() => {
+      runSafeFit(reduced ? 0 : 200);
+      if (!startedHere.current) return;
+      startedHere.current = false;
+      // Only focus the chosen starting card once React Flow has measured it.
+      if (!isDesktopCanvas() || document.activeElement !== document.body) return;
+      const { selectedIds } = useCanvasStore.getState();
+      if (selectedIds.length === 1) {
+        document.querySelector<HTMLTextAreaElement>(
+          `.react-flow__node-brief[data-id="${selectedIds[0]}"] textarea`,
+        )?.focus({ preventScroll: true });
+      }
+    }, 180);
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(settleTimer);
@@ -348,7 +371,6 @@ function WorkspaceShell({
             {showStart && (
               <CanvasStart
                 onDismiss={onDismissStart}
-                onFit={handleFit}
                 revealed={!showLaunchLoader}
               />
             )}
@@ -384,7 +406,7 @@ function WorkspaceShell({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -8, scale: 0.96 }}
                 transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.7 }}
-                className="fixed top-[66px] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 max-w-[92vw] rounded-2xl border border-line-strong bg-surface px-4 py-3 text-sm font-medium text-ink shadow-2xl backdrop-blur-xl"
+                className="fixed top-[66px] lg:top-auto lg:bottom-[96px] lg:max-w-[46vw] left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2.5 max-w-[92vw] rounded-2xl border border-line-strong bg-surface px-4 py-3 text-sm font-medium text-ink shadow-2xl backdrop-blur-xl"
               >
                 {/^已(导出|保存|导入|复制|添加)/.test(toast) && (
                   <CircleCheck className="shrink-0 text-jade" size={18} />

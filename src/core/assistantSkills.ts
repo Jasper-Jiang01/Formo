@@ -1,4 +1,4 @@
-import { NODE_REGISTRY } from "./nodeRegistry.ts";
+import { assetRoleLabel, NODE_REGISTRY } from "./nodeRegistry.ts";
 import type { TaskChoice } from "./imageTask.ts";
 import type { CanvasNode, TechniqueItem } from "./types.ts";
 
@@ -14,7 +14,6 @@ export interface AssistantTriggerMatch {
 }
 
 export type AssistantSkillId =
-  | "series"
   | "edit"
   | "palette"
   | "moodboard"
@@ -86,16 +85,6 @@ export const ASSISTANT_SKILLS: readonly AssistantSkill[] = [
     taskChoice: "poster",
   },
   {
-    id: "series",
-    slash: "/延展尺寸",
-    label: "系列尺寸延展",
-    subtitle: "一张定稿延展社媒、横版、竖版多尺寸",
-    description: "基于选中或 @ 引用的稿件/探索结果，在画布创建「系列延展」节点并保持构图与视觉统一。",
-    badge: "延展",
-    keywords: ["series", "resize", "尺寸", "延展", "系列", "社媒", "横版", "竖版"],
-    execution: "immediate",
-  },
-  {
     id: "palette",
     slash: "/提取色板",
     label: "提取可复用色板",
@@ -107,12 +96,12 @@ export const ASSISTANT_SKILLS: readonly AssistantSkill[] = [
   },
   {
     id: "moodboard",
-    slash: "/建情绪板",
-    label: "合并参考图为情绪板",
+    slash: "/建参考组",
+    label: "创建参考组",
     subtitle: "收纳多张参考图并提炼风格基因",
-    description: "将多选或 @ 引用的参考图合并为情绪板容器，统一驱动风格探索。",
+    description: "将多选或 @ 引用的参考图合并为参考组，统一驱动风格探索。",
     badge: "风格",
-    keywords: ["moodboard", "style", "情绪板", "风格", "合并", "参考组"],
+    keywords: ["moodboard", "style", "情绪板", "情绪版", "建情绪板", "风格", "合并", "参考组"],
     execution: "immediate",
   },
   {
@@ -164,14 +153,6 @@ export const ASSISTANT_STARTER_CARDS: readonly AssistantStarterCard[] = [
     action: "prefill",
     taskChoice: "poster",
     prompt: "设计一张「秋季咖啡市集」活动海报，时间 10.18–10.20，地点上海安福路，按钮「预约入场」",
-  },
-  {
-    id: "starter-series",
-    title: "系列尺寸延展",
-    subtitle: "基于定稿一键适配社媒与横竖版",
-    badge: "延展",
-    action: "skill",
-    skillId: "series",
   },
 ] as const;
 
@@ -225,7 +206,7 @@ export function applyTriggerReplacement(
 
 export function formatNodeMentionLabel(node: CanvasNode): string {
   const meta = NODE_REGISTRY[node.kind];
-  const kindLabel = meta?.label ?? node.kind;
+  const kindLabel = node.kind === "asset" ? assetRoleLabel(node.role) : meta?.label ?? node.kind;
   const rawName =
     node.name?.trim() ||
     node.title?.trim() ||

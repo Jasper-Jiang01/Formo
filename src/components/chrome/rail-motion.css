@@ -1,0 +1,149 @@
+/* Both rails use Lucide. Animate the artwork, leaving the button, badge and
+   the add button's open/close rotation on its parent untouched. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.studio-rail, .start-rail) button {
+    & .lucide {
+      overflow: visible;
+      transition: scale 220ms var(--ease-spring);
+    }
+
+    &:is(:hover, :focus-visible) {
+      & .lucide {
+        scale: 1.12;
+      }
+
+      & .lucide > * {
+        transform-box: fill-box;
+        transform-origin: center;
+      }
+
+      & .lucide-plus {
+        animation: rail-turn 480ms var(--ease-spring);
+      }
+
+      & .lucide-mouse-pointer-2 {
+        animation: rail-click 460ms ease-out;
+      }
+
+      & .lucide-hand {
+        transform-origin: 50% 90%;
+        animation: rail-wave 610ms ease-in-out;
+      }
+
+      & .lucide-type path {
+        animation: rail-write 480ms ease-out;
+      }
+
+      /* The sun rises while the mountain line draws into the frame. */
+      & .lucide-image circle {
+        animation: rail-rise 540ms var(--ease-ui);
+      }
+
+      & .lucide-image path {
+        animation: rail-write 490ms ease-out;
+      }
+
+      & .lucide-images,
+      & .lucide-layers {
+        --spread: translate(2px, -2px) rotate(6deg);
+        animation: rail-spread 560ms ease-in-out;
+      }
+
+      & .lucide-images path:nth-of-type(2),
+      & .lucide-layers path:last-child {
+        --spread: translate(-5px, 5px) rotate(-12deg);
+        animation: rail-spread 560ms ease-in-out;
+      }
+
+      & .lucide-palette {
+        animation: rail-swirl 660ms var(--ease-ui);
+      }
+
+      & .lucide-palette circle,
+      & .lucide-layout-grid rect {
+        animation: rail-pop 390ms ease-in-out;
+      }
+
+      & :is(.lucide-palette circle, .lucide-layout-grid rect):nth-of-type(2) { animation-delay: 60ms; }
+      & :is(.lucide-palette circle, .lucide-layout-grid rect):nth-of-type(3) { animation-delay: 120ms; }
+      & :is(.lucide-palette circle, .lucide-layout-grid rect):nth-of-type(4) { animation-delay: 180ms; }
+
+      & .lucide-sparkles path:first-child {
+        animation: rail-turn 580ms var(--ease-spring);
+      }
+
+      & .lucide-sparkles :not(:first-child) {
+        animation: rail-pop 420ms 100ms ease-out;
+      }
+
+      & .lucide-combine rect {
+        transform-box: view-box;
+        animation: rail-swap 600ms var(--ease-ui);
+      }
+
+      & .lucide-wand-sparkles {
+        transform-origin: 15% 85%;
+        animation: rail-wave 520ms ease-in-out;
+      }
+
+      & .lucide-wand-sparkles path:nth-child(n+3) {
+        animation: rail-pop 410ms 140ms ease-out;
+      }
+
+      & .lucide-bookmark {
+        animation: rail-save 550ms ease-out;
+      }
+    }
+  }
+}
+
+@keyframes rail-turn {
+  from { transform: rotate(0) scale(0.85); }
+  to { transform: rotate(90deg); }
+}
+
+@keyframes rail-click {
+  28% { transform: translate(-3px, -3px); }
+  48% { transform: translate(-2px, -2px) scale(0.8); fill: currentColor; }
+  75% { transform: scale(1.08); }
+}
+
+@keyframes rail-wave {
+  20%, 65% { transform: rotate(-18deg); }
+  43%, 82% { transform: rotate(13deg); }
+}
+
+@keyframes rail-write {
+  from { stroke-dasharray: 24; stroke-dashoffset: 24; }
+  to { stroke-dasharray: 24; stroke-dashoffset: 0; }
+}
+
+@keyframes rail-rise {
+  0% { transform: translateY(6px) scale(0.3); opacity: 0; }
+  55% { transform: translateY(-1px) scale(1.15); opacity: 1; }
+}
+
+@keyframes rail-spread {
+  45% { transform: var(--spread); }
+}
+
+@keyframes rail-swirl {
+  32% { transform: rotate(-38deg); }
+  68% { transform: rotate(12deg); }
+}
+
+@keyframes rail-pop {
+  25% { transform: scale(0.55); opacity: 0.5; }
+  60% { transform: scale(1.25); opacity: 1; }
+}
+
+@keyframes rail-swap {
+  35% { transform: scale(0.66) rotate(55deg); }
+  to { transform: rotate(180deg); }
+}
+
+@keyframes rail-save {
+  32% { transform: translateY(-3px); }
+  59% { transform: translateY(2px) scaleY(0.84); fill: currentColor; }
+  82% { transform: translateY(-1px); }
+}

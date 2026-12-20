@@ -11,7 +11,7 @@
  */
 
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
+import { buildMatrixFixedBase, collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
 import { canvasRequest, resolveVisualModel } from "./explorationPipeline.ts";
 import { loadModelClient } from "./loadModelClient.ts";
 import { buildSwatchReference, describePalette } from "@core/paletteSwatch.ts";
@@ -155,37 +155,6 @@ export async function runMatrixQueue<T>(
   return { started, aborted: Boolean(signal?.aborted) };
 }
 
-function buildMatrixFixedBase(
-  gen: CanvasNode,
-  upstream: CanvasNode[],
-): { fixedBase: MatrixFixedBase; mainAsset?: CanvasNode } {
-  const mainAsset = upstream.find(
-    (n) => n.kind === "asset" && (n.role === "作为主图" || n.role === "已有原稿"),
-  );
-  const editSrc = upstream.find((n) => n.kind === "edit" && n.artwork);
-  const brief = upstream.find((n) => n.kind === "brief");
-  const template = gen.matrix?.template ?? "product_scene";
-
-  return {
-    mainAsset,
-    fixedBase: {
-      mode: template === "poster_layout" ? "poster" : "visual",
-      ratio:
-        gen.ratio ||
-        editSrc?.artwork?.ratio ||
-        (template === "poster_layout" ? "3:4" : "1:1"),
-      baseImage: mainAsset?.image || editSrc?.artwork?.image,
-      productName: mainAsset?.name || editSrc?.name,
-      productProtectionMode: mainAsset?.productProtectionMode,
-      productMaskVersion: mainAsset?.productMaskVersion,
-      title: brief?.lockedFacts?.title || brief?.title || editSrc?.artwork?.title,
-      sub: brief?.text || editSrc?.artwork?.sub,
-      badge: brief?.lockedFacts?.badge || editSrc?.artwork?.badge,
-      cta: brief?.lockedFacts?.cta || editSrc?.artwork?.cta,
-    },
-  };
-}
-
 type MatrixActions = Pick<
   CanvasState,
   "runMatrixCells" | "retryMatrixCell" | "reconcileMatrixPendingCells"
@@ -223,13 +192,15 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       }
       const { nodes, edges, aiConfig: base } = get();
       const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
-      if (!gen?.matrix) return;
+      if (!gen?.matrix || gen.status === "running" || jobs.has(genNodeId)) return;
+      if (gen.matrix.template !== "product_scene") return notify("海报排版使用本机预览，无需生成");
       if (gen.disabled) return notify("请先启用该探索节点");
 
       const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
       const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
       if (conflict) return notify(conflict);
       const { fixedBase, mainAsset } = buildMatrixFixedBase(gen, upstream);
+      if (!fixedBase.baseImage) return notify("请先连接一张商品主图或有底图的画稿");
       const plan = planMatrixRun(gen.matrix, fixedBase, cellIds, options);
 
       if (plan.selectedCells.length === 0) {

@@ -140,6 +140,7 @@ export type ReferenceSettings = Pick<
   | "analyzedPaletteName"
   | "analyzedRatio"
   | "analyzedSize"
+  | "analyzedFocus"
   | "analyzedLayouts"
   | "analyzedMoodTags"
 >;
@@ -225,8 +226,6 @@ export interface CanvasNode {
   currentVersion?: number;
   frameMode?: import("./imageFrame.ts").FrameMode;
   styleDna?: StyleDna;
-  seriesSourceStamp?: string;
-  seriesItems?: import("./seriesEngine.ts").SeriesItem[];
   mutation?: import("./mutation.ts").MutationState;
   mutationResult?: import("./mutation.ts").MutationResult;
   materialSettings?: import("./material.ts").MaterialSettings;
@@ -257,6 +256,7 @@ export interface CanvasNode {
   analyzedPaletteName?: string;
   analyzedRatio?: string;
   analyzedSize?: [number, number];
+  analyzedFocus?: string;
   analyzedLayouts?: string[];
   analyzedMoodTags?: string[];
   analyzedCrop?: import("./posterSvg.ts").ImageCropStrategy;
@@ -273,10 +273,15 @@ export interface CanvasNode {
   geneBindings?: import("./geneBindings.ts").GeneBinding[];
   /** Active populated dimensions on a standalone `dna` node (empty = blank waiting for connection) */
   dnaActiveDims?: DnaDimension[];
+  /** Only edits made on this card. Inherited traits continue to follow their wires. */
+  dnaOverrides?: DesignDecomposition["dnaTraits"];
+  /** Model fields keyed by the current source image. Never store image bytes on the card. */
+  dnaAnalysis?: Record<string, import("./designDeconstruct.ts").VlmDeconstructFields>;
   decomposition?: DesignDecomposition;
   // Brief
   title?: string;
   text?: string;
+  inspiration?: import("./inspiration.ts").Inspiration;
   lockedCount?: number;
   lockedFacts?: LockedFacts;
   lockedSnippets?: string[];
@@ -331,6 +336,7 @@ export interface CanvasNode {
     model?: string;
     imageModel?: string;
     usedImageGen?: boolean;
+    missingSlots?: number[];
     latencyMs?: number;
     error?: string;
   };
@@ -351,7 +357,14 @@ export interface CanvasNode {
   /** Fingerprint of the exact upstream inputs used to produce the last AI result. */
   lastRunInputSignature?: string;
   // Edit
-  editLink?: { sourceId?: number; label?: string; version?: number; directionId?: string };
+  editLink?: {
+    sourceId?: number;
+    label?: string;
+    version?: number;
+    directionId?: string;
+    /** The selected direction still exists, but its exploration inputs have changed. */
+    retainedDirection?: boolean;
+  };
   origins?: Required<CrossMixState>;
   reason?: string;
   verifiedCount?: number;
@@ -359,6 +372,8 @@ export interface CanvasNode {
 }
 
 export interface CanvasEdge {
+  /** Explicit role for this asset → exploration only. */
+  imageRole?: "main" | "reference";
   from: number;
   to: number;
   /** Optional Design DNA dimension transplanted along this edge (e.g. "lighting", "palette") */

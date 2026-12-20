@@ -21,7 +21,7 @@ export const defaultStyleBoardDimensions: BorrowDimension[] = [
 export const dimensionKeys = Object.keys(BORROW_DIMENSION_META) as BorrowDimension[];
 export type ImageInput = ReferenceSettings & { image: string; role?: string };
 export type ReferencePhoto = { image: string; scope: string; required: boolean };
-export type DropTarget = { boardId: number } | { x: number; y: number };
+export type DropTarget = { boardId: number } | { x: number; y: number; startWithImage?: boolean };
 
 export function asReference(a: AnalyzedImage): ImageInput {
   return {
@@ -33,6 +33,7 @@ export function asReference(a: AnalyzedImage): ImageInput {
     analyzedPaletteName: a.paletteName,
     analyzedRatio: a.ratio,
     analyzedSize: [a.width, a.height],
+    analyzedFocus: a.focus,
     analyzedLayouts: a.layouts,
     analyzedMoodTags: a.moodTags,
   };
@@ -127,7 +128,7 @@ export function referencePlan(upstream: CanvasNode[], preferredDirectionLabel?: 
   const styles = upstream.filter((n) => n.kind === "style");
   const candidates: ImageInput[] = upstream.flatMap((n) => {
     if (n.kind === "asset" && n.image) return [{ ...n, image: n.image }];
-    if (n.kind === "edit" && (n.artwork?.image || n.image)) {
+    if ((n.kind === "edit" || n.kind === "mix") && (n.artwork?.image || n.image)) {
       return [
         {
           ...n,
@@ -202,7 +203,7 @@ export interface GeneRecipeSlot {
   label: string;
   sourceName: string;
   sourceNodeId?: number;
-  sourceKind: "asset" | "palette" | "style" | "edit";
+  sourceKind: "asset" | "palette" | "style" | "edit" | "mix";
   conflictCount: number;
   colors?: string[];
 }
@@ -222,13 +223,13 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
   const assets = upstream.filter(
     (n) => n.kind === "asset" && Boolean(n.image) && n.role !== "Logo",
   );
-  const editNode = upstream.find((n) => n.kind === "edit" && Boolean(n.artwork?.image || n.image));
-  const styleNode = upstream.find((n) => n.kind === "style" && n.images?.length);
+  const editNode = upstream.find((n) => (n.kind === "edit" || n.kind === "mix") && Boolean(n.artwork?.image || n.image));
+  const styles = upstream.filter((n) => n.kind === "style" && n.images?.length);
 
   // Build unified candidate list preserving node attribution
   type Candidate = {
     nodeId: number;
-    kind: "asset" | "style" | "edit";
+    kind: "asset" | "style" | "edit" | "mix";
     name: string;
     role?: string;
     dimensions: BorrowDimension[];
@@ -245,24 +246,25 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
   if (editNode) {
     const editName = editNode.editLink?.label
       ? `编辑 · ${editNode.editLink.label}`
-      : `编辑 #${editNode.id}`;
+      : `${editNode.kind === "mix" ? "混搭" : "编辑"} #${editNode.id}`;
     candidates.push({
       nodeId: editNode.id,
-      kind: "edit",
+      kind: editNode.kind === "mix" ? "mix" : "edit",
       name: editName,
       role: "作为主图",
       dimensions: [],
     });
   }
-  if (styleNode) {
+  const seenImgs = new Set(assets.map((a) => a.image));
+  for (const styleNode of styles) {
     const items = boardItems(styleNode);
-    const seenImgs = new Set(assets.map((a) => a.image));
     for (const item of items) {
       if (seenImgs.has(item.image)) continue;
+      seenImgs.add(item.image);
       candidates.push({
         nodeId: styleNode.id,
         kind: "style",
-        name: shortNodeName(item.name || styleNode.name, "情绪板"),
+        name: shortNodeName(item.name || styleNode.name, "参考"),
         role: item.role,
         dimensions: item.dimensions ?? defaultDimensions,
         colors: item.analyzedColors,
@@ -285,6 +287,8 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
     });
   }
 
+  // Match referencePlan: a dedicated reference takes priority over the subject.
+  const borrowers = subject ? [...candidates.filter((c) => c !== subject), subject] : candidates;
   // 2. Palette slot (explicit palette node takes precedence over asset palette)
   if (paletteNode) {
     slots.push({
@@ -297,7 +301,7 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
       colors: paletteNode.colors?.slice(0, 4),
     });
   } else {
-    const palMatches = candidates.filter((c) => c.dimensions.includes("palette"));
+    const palMatches = borrowers.filter((c) => c.dimensions.includes("palette"));
     if (palMatches.length > 0) {
       const first = palMatches[0]!;
       slots.push({
@@ -315,7 +319,7 @@ export function buildGeneRecipe(upstream: CanvasNode[]): GeneRecipeSlot[] {
   // 3. Remaining borrow dimensions: composition, texture, mood
   const restDims: BorrowDimension[] = ["composition", "texture", "mood"];
   for (const dim of restDims) {
-    const matches = candidates.filter((c) => c.dimensions.includes(dim));
+    const matches = borrowers.filter((c) => c.dimensions.includes(dim));
     if (matches.length === 0) continue;
     const first = matches[0]!;
     slots.push({

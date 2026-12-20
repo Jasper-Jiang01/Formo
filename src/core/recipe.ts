@@ -42,6 +42,71 @@ export function decodeConfiguration(n: AlteraRecipeFile["nodes"][number]): Parti
 }
 
 type GraphNode = Pick<CanvasNode, "id" | "kind" | "x" | "y">;
+// Only the decoder knows about the retired node. Recipes carry no rendered
+// artwork, so route its downstream mockup directly to the original source.
+function isRetiredSeries(node: { kind: string }) {
+  return node.kind === "series";
+}
+
+function withoutSeries<T extends GraphNode>(nodes: T[], edges: CanvasEdge[], keep = new Set<number>()) {
+  const retired = new Set(nodes.filter(isRetiredSeries).map((n) => n.id));
+  if (!retired.size) return { nodes, edges };
+  const sources = new Map(edges.filter((e) => retired.has(e.to)).map((e) => [e.to, e.from]));
+  return {
+    nodes: nodes.filter((n) => !retired.has(n.id) || keep.has(n.id)),
+    edges: edges.flatMap((edge) => {
+      if (retired.has(edge.to)) return [];
+      if (!retired.has(edge.from) || keep.has(edge.from)) return [edge];
+      const from = sources.get(edge.from);
+      return from == null ? [] : [{ ...edge, from }];
+    }),
+  };
+}
+
+export function restoreSeriesArtwork(nodes: CanvasNode[], edges: CanvasEdge[]) {
+  if (!nodes.some(isRetiredSeries)) return { nodes, edges };
+  const restored = new Map<number, CanvasNode>();
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const sourceOf = new Map(edges.map((edge) => [edge.to, byId.get(edge.from)]));
+  const extra: CanvasNode[] = [];
+  let nextId = Math.max(...nodes.map((node) => node.id)) + 1;
+  const right = Math.max(...nodes.map((node) => node.x + (node.width || 320))) + 96;
+  const top = Math.min(...nodes.map((node) => node.y));
+  for (const node of nodes) {
+    if (!isRetiredSeries(node)) continue;
+    const { seriesItems } = node as CanvasNode & { seriesItems?: import("./seriesEngine.ts").SeriesItem[] };
+    if (!Array.isArray(seriesItems)) continue;
+    const items = seriesItems.filter((item) => item?.artwork);
+    const source = sourceOf.get(node.id);
+    const locks = source?.directions?.[source.keepIdx ?? 0]?.locks;
+    const lockedFacts = node.lockedFacts ?? source?.lockedFacts ?? locks?.lockedFacts ?? locks?.reviewFacts;
+    const lockedSnippets = node.lockedSnippets ?? source?.lockedSnippets ?? locks?.lockedSnippets;
+    const lead = items.find((item) => item.id === "poster") ?? items[0];
+    // Keep the lead ID so downstream mockups and selection references survive.
+    for (const item of items) {
+      const primary = item === lead;
+      const draft: CanvasNode = {
+        id: primary ? node.id : nextId++,
+        kind: "edit",
+        width: 320,
+        x: primary ? node.x : right + extra.length * 400,
+        y: primary ? node.y : top,
+        artwork: item.artwork,
+        name: item.label + " · " + item.ratio,
+        reason: "独立稿 · " + item.label,
+        status: "ready",
+        ...(node.disabled && { disabled: true }),
+        ...(lockedFacts && { lockedFacts }),
+        ...(lockedSnippets && { lockedSnippets }),
+      };
+      if (primary) restored.set(node.id, draft);
+      else extra.push(draft);
+    }
+  }
+  const graph = withoutSeries(nodes, edges, new Set(restored.keys()));
+  return { nodes: [...graph.nodes.map((n) => restored.get(n.id) ?? n), ...extra], edges: graph.edges };
+}
+
 export function validGraph(nodes: GraphNode[], edges: CanvasEdge[], workspace = false): boolean {
   return checkGraph(nodes, edges, workspace);
 }
@@ -82,7 +147,7 @@ function checkGraph(
       n.id < 0 ||
       ids.has(n.id) ||
       typeof n.kind !== "string" ||
-      !Object.hasOwn(inputs, n.kind) ||
+      (!Object.hasOwn(inputs, n.kind) && !((workspace || origins) && isRetiredSeries(n))) ||
       !Number.isFinite(n.x) ||
       !Number.isFinite(n.y)
     )
@@ -107,9 +172,19 @@ function checkGraph(
       target = ids.get(to);
     if (!source || !target) return false;
     if (from === to) return false;
-    if (!inputs[target.kind].includes(source.kind)) {
+    if (edge.imageRole !== undefined && (dimension || source.kind !== "asset" || target.kind !== "generate" ||
+        (edge.imageRole !== "main" && edge.imageRole !== "reference"))) return false;
+    if (isRetiredSeries(target) || isRetiredSeries(source)) {
+      // Accept only the original wire shapes when decoding a saved graph.
+      if (dimension || (isRetiredSeries(target)
+        ? !["generate", "edit", "mix"].includes(source.kind)
+        : target.kind !== "mockup")) return false;
+    } else if (!inputs[target.kind].includes(source.kind)) {
       const legacyGenBranch = workspace && source.kind === "generate" && target.kind === "generate";
-      if (!legacyGenBranch) {
+      // Older canvases linked keywords to a reference. Keep the wire readable
+      // without allowing new indirect instructions in the canvas.
+      const legacyBrief = source.kind === "brief" && target.kind === "style" && !dimension;
+      if (!legacyGenBranch && !legacyBrief) {
         if (!origins || target.kind !== "palette" || origins.has(to) ||
             (source.kind !== "generate" && source.kind !== "palette" && source.kind !== "style")) return false;
         origins.set(to, { nodeId: from, kind: source.kind });
@@ -141,7 +216,7 @@ function checkGraph(
     if ((target.kind === "material" || target.kind === "mutation") && incomingCount > 1) return false;
     if (dimension && (target.kind === "mutation" || source.kind === "mutation")) return false;
     if (dimension && (target.kind === "material" || source.kind === "material")) return false;
-    if (!workspace && (target.kind === "series" || target.kind === "mockup") && incomingCount > 1)
+    if ((isRetiredSeries(target) || (!workspace && target.kind === "mockup")) && incomingCount > 1)
       return false;
     if (target.kind === "edit" || target.kind === "export") {
       // Only v1 imports may retain two generated parents for manual resolution.
@@ -257,6 +332,7 @@ const recipeFileSchema = z.object({
         from: z.int(),
         to: z.int(),
         dimension: z.optional(z.string()),
+        imageRole: z.optional(z.enum(["main", "reference"])),
       }),
     )
     .check(z.maxLength(4000)),
@@ -275,6 +351,6 @@ export function parseRecipeJson(rawText: string): AlteraRecipeFile {
     schema: "altera.recipe.v1",
     name: result.data.name?.trim() || "导入配方",
     exportedAt: result.data.exportedAt || new Date().toISOString(),
-    ...graph,
+    ...withoutSeries(graph.nodes, graph.edges),
   };
 }

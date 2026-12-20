@@ -8,7 +8,7 @@ import {
   toggleSeriesItemLock,
   toggleSeriesItemPaletteLock,
 } from "../src/core/seriesEngine.ts";
-import { connection } from "../src/features/exploration/graph.ts";
+import { inputs } from "../src/features/exploration/graph.ts";
 import type { ArtworkSpec } from "../src/core/types.ts";
 
 const sampleArt: ArtworkSpec = {
@@ -66,7 +66,7 @@ test("seriesEngine live-syncs unlocked items while keeping locked banner frozen"
   assert.equal(banner.artwork.bg, "#261421");
 });
 
-test("seriesEngine syncSeriesFromUpstream preserves locked items and graph allows mix/edit/generate -> series", () => {
+test("seriesEngine syncSeriesFromUpstream preserves locked items without exposing a canvas node", () => {
   const initial = toggleSeriesItemLock(generateSeriesFromArtwork(sampleArt), "square");
   const updatedUpstream: ArtworkSpec = { ...sampleArt, title: "秋日爵士之夜" };
   const resynced = syncSeriesFromUpstream(initial, updatedUpstream);
@@ -74,27 +74,7 @@ test("seriesEngine syncSeriesFromUpstream preserves locked items and graph allow
   assert.equal(resynced.find((i) => i.id === "poster")!.artwork.title, "秋日爵士之夜");
   assert.equal(resynced.find((i) => i.id === "square")!.artwork.title, "夏日音乐节");
 
-  const ok = connection(
-    [
-      { id: 1, kind: "mix" },
-      { id: 2, kind: "series" },
-    ],
-    [],
-    1,
-    2,
-  );
-  assert.equal(ok.error, undefined);
-
-  const bad = connection(
-    [
-      { id: 1, kind: "brief" },
-      { id: 2, kind: "series" },
-    ],
-    [],
-    1,
-    2,
-  );
-  assert.ok(bad.error, "brief should not connect directly to series");
+  assert.equal(Object.hasOwn(inputs, "series"), false);
 });
 
 test("seriesEngine promotes visual upstream to structured poster series and supports palette-only lock + layout priority", () => {

@@ -28,16 +28,24 @@ export interface NodePluginDefinition {
   toPromptContext?(node: CanvasNode): NodePromptContext;
 }
 
+export function assetRoleLabel(role?: string) {
+  if (role === "Logo") return "Logo";
+  return role === "只作参考" ? "风格参考" : "主图";
+}
+
 export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   asset: {
     kind: "asset",
     label: "主图",
     color: "#14b8a6",
-    tip: "上传主图素材，支持裁剪、调色、取色与主体保护",
+    tip: "放入要修改或保留的主体，支持裁剪、调色和主体保护",
     group: "core",
     inputs: inputs.asset,
     hasExploreContent: (n) => Boolean(n.image),
-    describeUpstream: (n) => (n.image ? `主图:${n.name || "主图"}` : null),
+    describeUpstream: (n) => {
+      const label = assetRoleLabel(n.role);
+      return n.image ? `${label}:${n.name || label}` : null;
+    },
     toPromptContext: (n) => ({
       hasMedia: Boolean(n.image),
       paletteName: n.analyzedPaletteName,
@@ -72,7 +80,7 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   },
   model3d: {
     kind: "model3d",
-    label: "3D",
+    label: "3D 模型",
     color: "#38bdf8",
     tip: "导入 .glb/.obj 或选用内置 3D 白模，旋转锁定机位与布光连入探索渲染",
     group: "aux",
@@ -105,14 +113,14 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   },
   style: {
     kind: "style",
-    label: "情绪板",
+    label: "参考",
     color: "#22d3ee",
-    tip: "直接上传单张参考图，多张图片可框选分组",
+    tip: "借用图片的配色、构图或质感，可将多张参考分别连入探索",
     group: "core",
     inputs: inputs.style,
     isGene: true,
     hasExploreContent: (n) => Boolean(n.images?.length || n.tags?.length),
-    describeUpstream: (n) => `情绪板:${n.name || "风格"}`,
+    describeUpstream: (n) => `参考:${n.name || "风格"}`,
     toPromptContext: (n) => ({
       hasMedia: Boolean(n.images?.length),
       moodTags: n.tags,
@@ -122,7 +130,7 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
     kind: "generate",
     label: "探索",
     color: "#8b74ff",
-    tip: "内置画幅与骨架锁定，产出 3 张可独立操作的方向卡",
+    tip: "结合主图、参考和关键词，生成多个设计方向",
     group: "core",
     inputs: inputs.generate,
     hasExploreContent: (n) => Boolean(n.note?.trim() || n.directions?.length),
@@ -131,8 +139,8 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
     kind: "mix",
     label: "混搭",
     color: "#eeeeec",
-    tip: "从多个探索方向按维度（配色 / 版式 / 画面 / 文案）显式合成新稿",
-    group: "legacy",
+    tip: "从不同来源选择画面、配色、版式和文案，组合成一份新稿",
+    group: "core",
     inputs: inputs.mix,
     hasExploreContent: (n) => Boolean(n.artwork),
     describeUpstream: (n) => (n.artwork ? `混搭:${n.reason || "跨稿合成"}` : null),
@@ -160,14 +168,14 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
   },
   dna: {
     kind: "dna",
-    label: "设计基因",
+    label: "风格拆解",
     color: "#a78bfa",
-    tip: "独立可复用的 6 维 Design DNA 资产卡（配色 / 构图 / 光影 / 材质 / 字体 / 氛围），支持单维拖线移植与 1 对多复用",
+    tip: "把图片拆成可编辑、可复用的风格特征，单独拖线借用",
     group: "aux",
     inputs: inputs.dna,
     isGene: true,
     hasExploreContent: (n) => Boolean(n.decomposition || n.analyzedColors?.length || n.colors?.length),
-    describeUpstream: (n) => `基因:${n.name || n.decomposition?.palette.name || "6 维 DNA"}`,
+    describeUpstream: (n) => `风格拆解 · ${n.name || n.decomposition?.palette.name || "参考图"}`,
     toPromptContext: (n) => ({
       paletteName: n.decomposition?.palette.name || n.name,
       paletteColors: n.colors?.length ? n.colors : n.analyzedColors,
@@ -200,21 +208,11 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
       hasMedia: Boolean(n.artwork?.image || n.image),
     }),
   },
-  series: {
-    kind: "series",
-    label: "延展",
-    color: "#f59e0b",
-    tip: "从一张定稿实时延展 4 种联动尺寸（主海报 / 方图 / 横幅 / 快拍），支持单张锁定与批量导出",
-    group: "aux",
-    inputs: inputs.series,
-    hasExploreContent: (n) => Boolean(n.seriesItems?.length),
-    describeUpstream: (n) => (n.seriesItems?.length ? `延展:${n.seriesItems.length}种尺寸` : null),
-  },
   mockup: {
     kind: "mockup",
-    label: "实景样机",
+    label: "样机",
     color: "#10b981",
-    tip: "将定稿一键贴合地铁灯箱、海报墙、手提袋、杂志、手机、咖啡杯等商业样机，支持 AI 实景精修与批量提案导出",
+    tip: "实景样机可将定稿一键贴合地铁灯箱、海报墙、手提袋、杂志、手机、咖啡杯等商业样机，支持 AI 实景精修与批量提案导出",
     group: "aux",
     inputs: inputs.mockup,
     hasExploreContent: (n) => Boolean(n.mockup),

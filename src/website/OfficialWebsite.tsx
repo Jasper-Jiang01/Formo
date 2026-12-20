@@ -22,6 +22,10 @@ const FAQ_ITEMS = [
     a: "本机排版、提取配色和导出都不消耗云端积分。使用平台云端模型前，可以在确认窗口查看预计消耗。",
   },
   {
+    q: "内测时，哪些内容会发送到云端？",
+    a: "请只使用有权处理的素材。使用云端创作或助手时，相关指令、画布上下文和选定图片会交由模型服务商处理。平台记录用量和匿名操作事件。只读分享会生成持链接可访问的脱敏示例，可在分享面板撤销。请勿上传未获授权的客户资料。",
+  },
+  {
     q: "可以导出哪些格式？",
     a: "支持高清 PNG、SVG 和多方向评审长图。也可以保存脱敏配方，复用设计参数和画布结构。",
   },
@@ -37,7 +41,8 @@ export interface OfficialWebsiteProps {
   onOpenLunarProject?: () => void;
 }
 
-function ExampleCanvases() {
+function ExampleCanvases({ openLunar }: { openLunar: () => void }) {
+  const preview = useRef<HTMLDialogElement>(null);
   return (
     <section id="examples" className="site-column">
       <span className="example-label">示例画布</span>
@@ -48,7 +53,7 @@ function ExampleCanvases() {
         看看定稿怎样用在海报和周边上。
       </p>
       <div className="example-grid">
-        <div className="example-card">
+        <button type="button" className="example-card" onClick={openLunar}>
           <span className="example-heading">同一个月亮，三种气质</span>
           <span>月球漫游　/　方向对比</span>
           <span className="example-fan" aria-hidden="true">
@@ -62,16 +67,23 @@ function ExampleCanvases() {
             </span>
             <MoonLive />
           </span>
-        </div>
-        <div className="example-card">
+        </button>
+        <button type="button" className="example-card" onClick={() => preview.current?.showModal()}>
           <span className="example-heading">从一张海报到一只帆布袋</span>
           <span>高山花卉展　/　场景延展</span>
           <span className="example-fan">
             <img loading="lazy" decoding="async" src={photos.streetPoster} alt="户外海报" />
             <img loading="lazy" decoding="async" src={photos.toteBag} alt="帆布袋" />
           </span>
-        </div>
+        </button>
       </div>
+      <dialog ref={preview} className="example-preview" aria-label="高山花卉展场景延展">
+        <div>
+          <img src={photos.streetPoster} alt="高山花卉展户外海报" />
+          <img src={photos.toteBag} alt="高山花卉展帆布袋" />
+        </div>
+        <button type="button" className="site-pill" onClick={() => preview.current?.close()}>返回示例</button>
+      </dialog>
     </section>
   );
 }
@@ -259,7 +271,7 @@ export function OfficialWebsite({
             在画布里试试 <ArrowRight />
           </button>
         </section>
-        <ExampleCanvases />
+        <ExampleCanvases openLunar={goLunar} />
         <section id="faq" className="site-column site-faq">
           <h2>常见问题</h2>
           {FAQ_ITEMS.map(({ q, a }, i) => (

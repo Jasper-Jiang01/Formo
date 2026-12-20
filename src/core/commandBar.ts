@@ -301,7 +301,7 @@ export function resolveCommandScope(state: {
       return {
         kind: "style",
         nodeId: node.id,
-        label: node.name || "情绪板",
+        label: node.name || "参考",
         isGrouped,
       };
     }
@@ -382,7 +382,7 @@ export function getScopePresentation(scope: CommandScope): ScopePresentation {
         placeholder: "想如何使用这组参考？",
         variant: "default",
         chips: [
-          { id: "assets.createMoodboard", label: "创建情绪板", icon: "grid" },
+          { id: "assets.createMoodboard", label: "创建参考组", icon: "grid" },
           { id: "assets.clear", label: "取消选择", icon: "x" },
         ],
       };
@@ -391,7 +391,7 @@ export function getScopePresentation(scope: CommandScope): ScopePresentation {
       return {
         pillLabel: scope.label,
         pillIcon: "style",
-        placeholder: "想如何使用这张情绪板？",
+        placeholder: "想如何使用这份参考？",
         variant: "default",
         chips: [
           { id: "style.pickImageColor", label: "单图取色", icon: "pipette" },
@@ -610,8 +610,8 @@ export function buildCostConfirmation(
   }
   if (scope.kind === "style") {
     return {
-      title: `使用情绪板「${scope.label}」探索 ${count} 个方向`,
-      description: `仅连接这张情绪板与这句话。${costNote}`,
+      title: `使用参考「${scope.label}」探索 ${count} 个方向`,
+      description: `仅连接这份参考与这句话。${costNote}`,
       credits,
       confirmLabel: "确认探索",
       phrase: clean,

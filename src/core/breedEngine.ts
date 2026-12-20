@@ -338,7 +338,7 @@ function nodeToBreedParent(
     return {
       nodeId: node.id,
       kind: node.kind,
-      label: node.name?.trim() || `情绪板 #${node.id}`,
+      label: node.name?.trim() || `参考 #${node.id}`,
       image: firstImg,
       colors,
       accent:
@@ -368,13 +368,14 @@ export function collectBreedParents(
   const seen = new Set<number>();
   const candidates: BreedParent[] = [];
   for (const node of upstream) {
-    if (seen.has(node.id)) continue;
+    if (seen.has(node.id) || node.role === "Logo" || node.stale || node.status === "stale" ||
+        node.status === "error" || node.status === "running") continue;
     // A single-dimension wire must never become a full-image parent.
     if ((node.kind === "asset" || node.kind === "style") && node.dnaActiveDims?.length) continue;
     // Avoid duplicating child assets that already belong to a connected style moodboard container
     if (node.kind === "asset" && node.groupId && styleIds.has(node.groupId)) continue;
     const parent = nodeToBreedParent(node, upstream, upstreamDirectionLabel);
-    if (parent) {
+    if (parent && !(parent.image && candidates.some((c) => c.image === parent.image))) {
       seen.add(node.id);
       candidates.push(parent);
     }

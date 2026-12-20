@@ -1,3 +1,5 @@
+import { resolvedBriefLocks } from "@core/briefFacts.ts";
+import type { MatrixFixedBase } from "@core/variationMatrix.ts";
 import { MUTATION_WIDTH, mutationAsset } from "@core/mutation.ts";
 import { defaultDimensions } from "@core/references.ts";
 import { materialAsset } from "@core/material.ts";
@@ -25,7 +27,7 @@ function mapDnaToBorrowDimension(dim: Exclude<DnaDimension, "typography">): Borr
 }
 
 /**
- * 仅收集直接输入和情绪板中的素材。历史来源、间接需求和取样图不参与生成。
+ * 仅收集直接输入和参考组中的素材。历史来源、间接需求和取样图不参与生成。
  */
 export function collectUpstreamNodes(
   nodes: CanvasNode[],
@@ -42,14 +44,14 @@ export function collectUpstreamNodes(
   // strictly narrow the upstream asset to that dimension and never hijack the primary subject slot.
   const directIncoming = incoming.get(targetId) ?? [];
   const directTypedDims = new Map<number, DnaDimension[]>();
-  const directHasUntyped = new Set<number>();
+  const fullInputs = new Map<number, CanvasEdge>();
   for (const edge of directIncoming) {
     if (edge.dimension) {
       const list = directTypedDims.get(edge.from) ?? [];
       list.push(edge.dimension);
       directTypedDims.set(edge.from, list);
     } else {
-      directHasUntyped.add(edge.from);
+      fullInputs.set(edge.from, edge);
     }
   }
 
@@ -64,6 +66,12 @@ export function collectUpstreamNodes(
       ? { ...reference, role: "只作参考", dimensions: reference.dimensions ?? [...defaultDimensions] }
       : reference;
     if (!dims?.length) {
+      // An analysed reference must still respect the user's per-image switches.
+      if (base.kind === "style" && base.images?.length && base.imageSettings?.[0]?.dimensions &&
+          !base.imageSettings[0].dimensions.includes("mood")) {
+        result.push({ ...base, tags: undefined, analyzedMoodTags: undefined });
+        return;
+      }
       result.push(base.kind === "mutation" ? mutationAsset(base) : materialAsset(base));
       return;
     }
@@ -91,16 +99,25 @@ export function collectUpstreamNodes(
       tags: mood ? base.tags : undefined,
       dnaActiveDims: dims,
       decomposition: undefined,
+      dnaOverrides: undefined,
+      dnaAnalysis: undefined,
       styleDna: undefined,
       imageSettings: base.kind === "style" ? [{ ...settings, ...scoped }] : undefined,
     });
   }
-  const dimensionsFor = (id: number) => directHasUntyped.has(id) ? undefined : directTypedDims.get(id);
+  const dimensionsFor = (id: number) => fullInputs.has(id) ? undefined : directTypedDims.get(id);
   // Explicit connections take priority over membership, regardless of wire order.
   for (const { from } of directIncoming) {
     const src = byId.get(from);
     if (!src || src.disabled || visited.has(from)) continue;
-    append(src, dimensionsFor(from));
+    const imageRole = fullInputs.get(from)?.imageRole;
+    const override = imageRole && src.kind === "asset" && src.role !== "Logo";
+    append(override ? {
+      ...src,
+      role: imageRole === "main" ? "作为主图" : "只作参考",
+      referenceOnly: imageRole === "reference",
+      dimensions: src.dimensions ?? [...defaultDimensions],
+    } : src, dimensionsFor(from));
     if (src.kind === "style") boards.push(src);
   }
   for (const board of boards) {
@@ -138,9 +155,11 @@ export function inputConflict(
   if (upstream.some((n) => n.kind === "mutation")) return "请先在灵感突变节点采用一个有效方向";
   if (upstream.some((n) => n.kind === "material"))
     return "请先在上游材质转换节点应用最新效果";
+  if (upstream.some((n) => n.kind === "mix" && !n.artwork?.image))
+    return "混搭尚无可用底图，请先融合生成图片";
   const emptyGen = upstream.find((n) => n.kind === "generate" && !n.directions?.length);
   if (emptyGen) return "上游探索节点还没有生成结果，请先运行上游探索";
-  if (upstream.some((n) => (n.kind === "edit" || n.kind === "generate" || n.kind === "asset") &&
+  if (upstream.some((n) => (n.kind === "edit" || n.kind === "mix" || n.kind === "generate" || n.kind === "asset") &&
       (n.stale || n.status === "stale" || n.status === "error" || n.status === "running")))
     return "上游预览已过期或尚未就绪，请先更新上游或保存独立稿";
   if (upstream.some((n) => n.kind === "generate" &&
@@ -150,16 +169,45 @@ export function inputConflict(
   if (upstream.some((n) => n.kind === "generate" && !pickUpstreamDirection(n, preferredDirectionLabel)?.artwork?.image))
     return "所选上游方向没有可用底图，请选择带图方向，或从该方向创建分支";
   if (allowMultiplePrimary && !upstream.some((n) => n.kind === "model3d" && n.image)) return undefined;
-  const targets = upstream.filter(
+  const targets = primaryInputs(upstream, preferredDirectionLabel);
+  if (targets.length > 1)
+    return "有多个主图或原稿，请在探索输入中将其他图片设为参考，或断开多余的主图连线";
+  return undefined;
+}
+
+export function primaryInputs(upstream: CanvasNode[], preferredDirectionLabel?: string) {
+  return upstream.filter(
     (n) =>
       (n.kind === "asset" && n.image && (n.role === "已有原稿" || n.role === "作为主图")) ||
       (n.kind === "model3d" && !!n.image) ||
-      (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
+      ((n.kind === "edit" || n.kind === "mix") && Boolean(n.artwork?.image || n.image)) ||
       (n.kind === "generate" && Boolean(pickUpstreamDirection(n, preferredDirectionLabel)?.artwork?.image)),
   );
-  if (targets.length > 1)
-    return "有多个主图或原稿，请仅保留一张作为主图（编辑/上游探索节点默认作为主图，其他参考图可改为只作参考）";
-  return undefined;
+}
+
+/** Preview, cloud scheduling and adoption must sign exactly the same artwork and copy. */
+export function buildMatrixFixedBase(gen: CanvasNode, upstream: CanvasNode[]) {
+  const primary = primaryInputs(upstream, gen.upstreamDirectionLabel)[0];
+  const mainAsset = primary?.kind === "asset" ? primary : undefined;
+  const artwork = primary?.kind === "generate"
+    ? pickUpstreamDirection(primary, gen.upstreamDirectionLabel)?.artwork
+    : primary?.artwork ?? upstream.find((n) => n.kind === "edit")?.artwork;
+  const brief = upstream.find((n) => n.kind === "brief");
+  const locks = resolvedBriefLocks(brief);
+  const poster = gen.matrix?.template === "poster_layout";
+  const fixedBase: MatrixFixedBase = {
+    mode: poster ? "poster" : "visual",
+    ratio: gen.ratio || artwork?.ratio || (poster ? "3:4" : "1:1"),
+    baseImage: primary?.kind === "asset" ? primary.image : artwork?.image || primary?.image,
+    productName: primary?.name,
+    productProtectionMode: mainAsset?.productProtectionMode,
+    productMaskVersion: mainAsset?.productMaskVersion,
+    title: locks?.title || brief?.title || artwork?.title,
+    sub: locks?.sub || brief?.text || artwork?.sub,
+    badge: locks?.badge || artwork?.badge,
+    cta: locks?.cta || artwork?.cta,
+  };
+  return { fixedBase, mainAsset };
 }
 
 export function isIconColorRepairIntent(brief?: CanvasNode, gen?: CanvasNode): boolean {
@@ -176,7 +224,7 @@ export function inferExploreMode(brief?: CanvasNode, gen?: CanvasNode): ExploreM
 export function sourceImage(upstream: CanvasNode[], preferredDirectionLabel?: string) {
   const assets = upstream.filter((n) => n.kind === "asset" && n.image);
   const model3d = upstream.find((n) => n.kind === "model3d" && n.image);
-  const edit = upstream.find((n) => n.kind === "edit" && (n.artwork?.image || n.image));
+  const edit = upstream.find((n) => (n.kind === "edit" || n.kind === "mix") && (n.artwork?.image || n.image));
   const upstreamGen = upstream.find((n) => n.kind === "generate" && n.directions?.length);
   const genImg = upstreamGen
     ? pickUpstreamDirection(upstreamGen, preferredDirectionLabel)?.artwork?.image
@@ -209,7 +257,7 @@ export function chooseNode(
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-// Rendered on-canvas card width matching NodeFrame / GenerateNode / SeriesNode overrides.
+// Rendered on-canvas card width matching NodeFrame / GenerateNode overrides.
 export function estimatedWidth(
   n: Pick<CanvasNode, "kind" | "width" | "analyzedSize" | "directions" | "collapsed">,
 ): number {
@@ -217,7 +265,6 @@ export function estimatedWidth(
   if (n.kind === "brief") return 320;
   if (n.kind === "palette") return Math.max(base, 428);
   if (n.kind === "asset") return computeAssetCardWidth(n.analyzedSize, n.width);
-  if (n.kind === "series") return Math.max(base, 660);
   if (n.kind === "mutation") return MUTATION_WIDTH;
   if (n.kind === "material") return 380;
   if (n.kind === "mockup") return Math.max(base, 480);
@@ -238,7 +285,7 @@ export function estimatedWidth(
 export function estimatedHeight(
   n: Pick<
     CanvasNode,
-    "kind" | "height" | "artwork" | "analyzedRatio" | "analyzedSize" | "width" | "directions" | "seriesItems" | "collapsed"
+    "kind" | "height" | "artwork" | "analyzedRatio" | "analyzedSize" | "width" | "directions" | "collapsed"
   >,
 ) {
   if (n.kind === "generate") {
@@ -250,9 +297,6 @@ export function estimatedHeight(
       return hasPortrait ? 740 : 660;
     }
     return 540;
-  }
-  if (n.kind === "series") {
-    return (n.seriesItems?.length ?? 0) > 0 ? 720 : 340;
   }
   if (n.kind === "mutation") return 540;
   if (n.kind === "material") return 510;
@@ -418,10 +462,10 @@ export function isNodeOutsideViewport(
   const top = node.y * safeScale + pan[1];
   const right = (node.x + node.width) * safeScale + pan[0];
   const bottom = (node.y + h) * safeScale + pan[1];
-  const marginLeft = 80;
+  const marginLeft = viewportW >= 1024 ? 136 : 80;
   const marginRight = 32;
   const marginTop = 68;
-  const clippedBottom = Math.max(0, bottom - (viewportH - 32));
+  const clippedBottom = Math.max(0, bottom - (viewportH - (viewportW >= 1024 ? 96 : 32)));
   return (
     left < marginLeft ||
     right > viewportW - marginRight ||
@@ -443,10 +487,11 @@ export function computeSafeFitViewport(
   const visible = nodes.filter((n) => n.groupId == null);
   if (!visible.length || viewportW <= 0 || viewportH <= 0) return null;
 
-  const insetLeft = 88;
+  const desktop = viewportW >= 1024;
+  const insetLeft = desktop ? 154 : 88;
   const insetRight = 40;
   const insetTop = 112;
-  const insetBottom = 172;
+  const insetBottom = desktop ? 136 : 172;
   const availW = Math.max(240, viewportW - insetLeft - insetRight);
   const availH = Math.max(200, viewportH - insetTop - insetBottom);
 
@@ -456,8 +501,13 @@ export function computeSafeFitViewport(
   let maxY = -Infinity;
   for (const n of visible) {
     const m = measuredSizes?.get(n.id);
-    const w = Math.max(n.width, m?.width ?? 0);
-    const h = Math.max(estimatedHeight(n), m?.height ?? 0);
+    // Once measured, center the actual cards. Tall placeholder estimates
+    // otherwise push the whole desktop graph toward the upper edge.
+    const w = desktop && m ? m.width : Math.max(n.width, m?.width ?? 0);
+    // Output nodes expand as soon as they are wired. Leave room for the
+    // resulting preview and its controls above the bottom toolbar.
+    const expandable = n.kind === "mutation" || n.kind === "material" || n.kind === "mockup" || n.kind === "mix";
+    const h = desktop && m && !expandable ? m.height : Math.max(estimatedHeight(n), m?.height ?? 0);
     minX = Math.min(minX, n.x);
     minY = Math.min(minY, n.y);
     maxX = Math.max(maxX, n.x + w);

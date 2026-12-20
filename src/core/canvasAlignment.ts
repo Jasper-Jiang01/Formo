@@ -186,9 +186,7 @@ export function computeAutoLayout(
   // Assign column depth via longest-path BFS with cycle protection
   const col = new Map<number, number>();
   const kindBaseCol = (kind: CanvasNode["kind"]) =>
-    kind === "series"
-      ? 3
-      : kind === "edit" || kind === "export" || kind === "mix"
+    kind === "edit" || kind === "export" || kind === "mix"
         ? 2
         : kind === "generate"
           ? 1

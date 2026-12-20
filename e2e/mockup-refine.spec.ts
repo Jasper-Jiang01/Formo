@@ -62,11 +62,11 @@ async function openMockup(page: Page) {
   await expect(page.getByRole("button", { name: "返回工作台" })).toBeVisible();
   await expect(page.locator(".react-flow")).toBeVisible();
   const picker = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /添加参考图/ }).click();
+  await page.getByRole("button", { name: /添加主图/ }).click();
   await (await picker).setFiles("public-assets/website/previews/poppy.jpg");
   await expect(page.locator(".react-flow__node-asset img").first()).toBeVisible();
   await dragOutput(page, "asset", 1440, 880);
-  await page.getByRole("button", { name: "实景样机", exact: true }).click();
+  await page.getByRole("button", { name: "样机", exact: true }).click();
   const card = page.locator(".react-flow__node-mockup");
   const button = card.getByRole("button", { name: /AI 实景/ }).last();
   await expect(button).toBeEnabled();
@@ -129,7 +129,7 @@ test("AI 实景报价变化需重新确认，余额不足不发送", async ({ pa
   await button.click();
   const unavailable = page.getByRole("dialog", { name: "积分不足" });
   await expect(unavailable).toContainText("还差 4 积分");
-  await expect(unavailable.getByRole("button", { name: "去充值" })).toBeVisible();
+  await expect(unavailable.getByRole("button", { name: process.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(unavailable).toHaveCount(0);
   expect(requests).toHaveLength(0);
@@ -150,41 +150,172 @@ test("AI 实景在平台暂时断开后可重新获取报价，无需切换服�
   expect(requests).toHaveLength(0);
 });
 
-test("新延展立即提供画稿给样机，SVG 和刷新后的画稿保留标题", async ({ page }) => {
+test("探索可直接连入样机，SVG 和刷新后的画稿保留标题", async ({ page }) => {
   await page.route("**/api/**", (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto("/#/workspace");
   await page.getByRole("button", { name: "新建项目" }).first().click();
   await page.getByRole("button", { name: /写下需求/ }).click();
-  await page.locator(".react-flow__node-brief textarea").fill("音乐节海报，标题：星光节，按钮：马上抢票");
+  await page
+    .locator(".react-flow__node-brief textarea")
+    .fill("音乐节海报，标题：星光节，按钮：马上抢票");
   const gen = page.locator(".react-flow__node-generate");
   await gen.getByRole("button", { name: "开始探索", exact: true }).click();
   await expect(gen.locator(".group\\/tile").first()).toBeVisible();
-  async function connect(kind: string, name: string, x: number, y: number) {
-    await dragOutput(page, kind, x, y);
-    await page.getByRole("button", { name, exact: true }).click();
-  }
-  await connect("generate", "延展", 1730, 200);
-  const series = page.locator(".react-flow__node-series");
-  await expect(series).toContainText("星光节");
-  await page.getByRole("button", { name: "适应视野", exact: true }).first().click();
-  await expect(series).toBeInViewport();
-  await series.getByRole("button", { name: "展开延展设置" }).click();
-  const detail = page.getByRole("dialog");
-  await expect(detail).toContainText("4 种尺寸");
-  await detail.getByLabel("包含竖版快拍").uncheck();
-  await expect(detail).toContainText("3 种尺寸");
-  await detail.getByLabel("包含竖版快拍").check();
+  await gen.getByLabel("选中方向 A", { exact: true }).first().click();
+  await page.getByRole("button", { name: "导出作品" }).click();
   const pending = page.waitForEvent("download");
-  await detail.getByRole("button", { name: "SVG", exact: true }).first().click();
+  await page.getByRole("button", { name: "导出 SVG", exact: true }).click();
   const svg = await readFile(await (await pending).path(), "utf8");
   expect(svg).toContain("星光节");
-  await detail.getByRole("button", { name: "返回画布" }).click();
-  await expect(detail).toBeHidden();
-  await connect("series", "实景样机", 1740, 1030);
+  await dragOutput(page, "generate", 1730, 200);
+  const addMockup = page.getByRole("button", { name: "样机", exact: true });
+  await expect(addMockup).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(尺寸)?延展$/ })).toHaveCount(0);
+  await addMockup.click();
   const mockup = page.locator(".react-flow__node-mockup");
   await expect(mockup.locator("img").first()).toBeVisible();
   await expect(mockup.getByRole("button", { name: "导出", exact: true })).toBeEnabled();
   await page.reload();
-  await expect(series).toContainText("星光节");
+  await expect(gen).toContainText("星光节");
   await expect(mockup.locator("img").first()).toBeVisible();
+});
+
+test("探索待更新时，样机连接编辑卡后立即贴图，跟随 A/B/C 并在刷新后恢复", async ({ page }) => {
+  let submissions = 0;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/capabilities") {
+      const edit = { provider: "Test", model: "studio-edit", version: "v1", units: 5 };
+      return route.fulfill({
+        json: {
+          catalog: { fast: {}, balanced: { edit }, high: {} },
+          usage: { available: 30, limit: 30, held: 0, recent: [] },
+          maxTask: 30,
+        },
+      });
+    }
+    if (path === "/api/v1/explorations") submissions++;
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/#/workspace");
+  await page.getByRole("button", { name: "新建项目" }).first().click();
+  await expect(page.getByRole("button", { name: /写下需求/ })).toBeVisible();
+  const url = page.url();
+  await page.getByRole("button", { name: "返回工作台" }).click();
+  await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible();
+  await page.reload();
+  await page.evaluate(async (id) => {
+    // Seed a real recovery record without depending on Vite serving TypeScript sources.
+    const directions = ["poppy", "alps", "bloom"].map((name, i) => ({
+      concept: name,
+      id: name,
+      label: "ABC"[i],
+      version: 1,
+      rationale: "",
+      artwork: {
+        mode: "visual",
+        layout: "hero",
+        ratio: "1:1",
+        isAiGeneratedImage: true,
+        image: "/website/previews/" + name + ".jpg",
+        colors: [],
+        title: "",
+        sub: "",
+        badge: "",
+        cta: "",
+        bg: "#111111",
+        fg: "#FFFFFF",
+        accent: "#FFFFFF",
+      },
+    }));
+    const gen = {
+      id: 71,
+      kind: "generate",
+      x: 50,
+      y: 90,
+      width: 560,
+      mode: "visual",
+      stale: true,
+      status: "stale",
+      directions,
+      directionCount: 3,
+    };
+    const edit = {
+      id: 72,
+      kind: "edit",
+      x: 930,
+      y: 120,
+      width: 310,
+      editLink: { sourceId: 71, label: "A" },
+    };
+    localStorage.setItem("altera_workspace_fallback_v1:" + id, JSON.stringify({
+        schema: "altera.workspace.v1",
+        graphVersion: 2,
+        savedAt: Date.now(),
+        projectName: "跟随编辑方向",
+        techniques: [],
+        nodes: [
+          gen,
+          edit,
+          {
+            id: 73,
+            kind: "mockup",
+            x: 1390,
+            y: 90,
+            width: 540,
+            mockup: {
+              sceneId: "tote_bag",
+              lighting: "natural",
+              fitMode: "cover",
+              viewMode: "single",
+            },
+          },
+        ],
+        edges: [{ from: 71, to: 72 }],
+    }));
+  }, new URL(url).hash.split("/")[2]!);
+  await page.goto(url);
+  const edit = page.locator(".react-flow__node-edit");
+  await expect(edit.locator("img").first()).toHaveAttribute("src", /poppy/);
+  const mockup = page.locator(".react-flow__node-mockup");
+  await expect(mockup).toBeVisible();
+  await expect(mockup).toContainText("等待上游画稿连入");
+  const handle = edit.locator(".react-flow__handle.source").first();
+  await expect(page.getByRole("button", { name: "适应视野", exact: true }).first()).toBeVisible();
+  await handle.hover();
+  const target = await mockup.locator(".react-flow__handle.target").first().boundingBox();
+  if (!target) throw new Error("未找到样机输入端口");
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 20 });
+  await page.mouse.up();
+  const preview = mockup.getByAltText("帆布手提袋");
+  await expect(preview).toBeVisible();
+  await expect(mockup.getByRole("button", { name: "导出", exact: true })).toBeEnabled();
+  await expect(mockup.getByRole("button", { name: /AI 实景/ })).toBeEnabled();
+  const urls = new Set<string>();
+  for (const label of ["A", "B", "C"]) {
+    await edit.getByRole("button", { name: "跟随方向 " + label }).click();
+    await expect(mockup).toContainText("方向 " + label + " · 上游待更新");
+    await expect
+      .poll(async () => {
+        const src = await preview.getAttribute("src", { timeout: 1000 });
+        return !!src && !urls.has(src);
+      })
+      .toBe(true);
+    urls.add((await preview.getAttribute("src"))!);
+  }
+  const last = await preview.getAttribute("src");
+  await mockup.getByRole("button", { name: /AI 实景/ }).click();
+  const dialog = page.getByRole("dialog", { name: /AI 实景 · 帆布手提袋/ });
+  await expect(dialog).toContainText("上游保留稿");
+  expect(await dialog.getByRole("img").getAttribute("src")).toBe(last);
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await page.reload();
+  await expect(edit.getByRole("button", { name: "跟随方向 C" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(preview).toBeVisible();
+  expect((await preview.getAttribute("src")) === last).toBe(true);
+  expect(submissions).toBe(0);
 });

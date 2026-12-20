@@ -63,6 +63,52 @@ const edges = [
   { from: 2, to: 5 },
 ];
 
+test("灵感突变 · 编辑卡可使用仍连线的旧方向，切换方向和重新生成均需重新采用", () => {
+  const parent = node(6, "generate", {
+    mode: "visual",
+    status: "ready",
+    directions: ["A", "B", "C"].map((label) => ({
+      id: "direction-" + label, label, concept: label, rationale: "",
+      artwork: { ...input.artwork, image: "image-" + label, isAiGeneratedImage: true },
+    })),
+  });
+  const links = [{ from: parent.id, to: edit.id }, { from: edit.id, to: draft.id }];
+  const pending: CanvasNode = { ...parent, stale: true, status: "stale" };
+  const card = syncEditInputs([pending, edit], links)[1]!;
+  assert.equal(card.stale, true);
+  assert.equal(mutationInput(draft, pending), undefined);
+  const first = mutationInput(draft, card)!;
+  assert.equal(first.poster, false);
+  assert.equal(first.artwork, parent.directions![0]!.artwork);
+  const adopted = {
+    ...selected,
+    mutationResult: { ...selected.mutationResult, sourceStamp: first.sourceStamp },
+  };
+  assert.ok(!syncMutationInputs([card, adopted], links)[1]!.stale);
+  const switched = syncEditInputs([pending, {
+    ...card, editLink: { ...card.editLink, label: "B" },
+  }], links)[1]!;
+  assert.equal(mutationInput(draft, switched)!.artwork, parent.directions![1]!.artwork);
+  const fresh = syncEditInputs([parent, card], links)[1]!;
+  for (const other of [switched, fresh]) {
+    assert.notEqual(mutationInput(draft, other)!.sourceStamp, first.sourceStamp);
+    assert.equal(syncMutationInputs([other, adopted], links)[1]!.stale, true);
+  }
+  const unavailable: Partial<CanvasNode>[] = [
+    { disabled: true }, { status: "running" }, { status: "error" },
+    { directions: parent.directions!.slice(1) },
+    { directions: [{ ...parent.directions![0]!, error: "失败" }] },
+  ];
+  for (const patch of unavailable) {
+    const blocked = syncEditInputs([{ ...pending, ...patch }, card], links)[1]!;
+    assert.ok(blocked.artwork);
+    assert.equal(mutationInput(draft, blocked), undefined);
+  }
+  const disconnected = syncEditInputs([pending, card], [links[1]!])[1]!;
+  assert.ok(disconnected.artwork);
+  assert.equal(mutationInput(draft, disconnected), undefined);
+});
+
 test("灵感突变 · 换一组和单换均不覆盖固定版本，取消固定前保留原参数", () => {
   const initial = mutationState();
   const pinned = { ...initial.slots[0]!, pinned: true };

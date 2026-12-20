@@ -107,7 +107,7 @@ export function SeriesExtensionPanel({ items, onChange }: SeriesExtensionPanelPr
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-accent-bright" />
-            <h2 className="text-sm font-semibold text-ink">系列延展 · 一键生成 4 种联动尺寸</h2>
+            <h2 className="text-sm font-semibold text-ink">其他尺寸 · 仅在此处导出</h2>
             <span className="rounded-full border border-jade/35 bg-jade/12 px-2 py-0.5 text-[10.5px] font-medium text-jade">
               实时联动 · 0 积分
             </span>

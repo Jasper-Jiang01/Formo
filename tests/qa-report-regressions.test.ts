@@ -130,11 +130,11 @@ test("P1 regression: validGraph allows multi-dimension edges between same nodes 
   assert.equal(validGraph(cycleNodes, cycleEdges, true), false);
 });
 
-test("P1 regression: hero series graph brief -> generate -> series is valid while brief -> edit is rejected", () => {
+test("P1 regression: brief -> generate -> mockup is valid while brief -> edit is rejected", () => {
   const invalidNodes: Pick<CanvasNode, "id" | "kind" | "x" | "y">[] = [
     { id: 1, kind: "brief", x: 60, y: 120 },
     { id: 2, kind: "edit", x: 410, y: 80 },
-    { id: 3, kind: "series", x: 790, y: 60 },
+    { id: 3, kind: "mockup", x: 790, y: 60 },
   ];
   assert.equal(
     validGraph(
@@ -151,7 +151,7 @@ test("P1 regression: hero series graph brief -> generate -> series is valid whil
   const validNodes: Pick<CanvasNode, "id" | "kind" | "x" | "y">[] = [
     { id: 1, kind: "brief", x: 60, y: 120 },
     { id: 2, kind: "generate", x: 410, y: 80 },
-    { id: 3, kind: "series", x: 840, y: 60 },
+    { id: 3, kind: "mockup", x: 840, y: 60 },
   ];
   assert.equal(
     validGraph(

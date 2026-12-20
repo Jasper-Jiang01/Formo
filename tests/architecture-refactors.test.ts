@@ -77,8 +77,11 @@ test("mediaAssets dehydrates large images to deduplicated media: pointers and re
 });
 
 test("nodeRegistry serves as single source of truth for graph metadata and upstream context", () => {
-  assert.deepEqual(CORE_KINDS, ["asset", "brief", "style", "generate"]);
-  assert.deepEqual(AUX_KINDS, ["mutation", "material", "model3d", "palette", "dna", "edit", "series", "mockup"]);
+  assert.deepEqual(CORE_KINDS, ["asset", "brief", "style", "generate", "mix"]);
+  assert.deepEqual(AUX_KINDS, ["mutation", "material", "model3d", "palette", "dna", "edit", "mockup"]);
+  assert.equal(Object.hasOwn(NODE_REGISTRY, "series"), false);
+  assert.equal(NODE_META.asset.label, "主图");
+  assert.equal(NODE_META.style.label, "参考");
   assert.ok(GENE_KINDS.has("palette") && GENE_KINDS.has("style"));
   for (const kind of Object.keys(NODE_REGISTRY) as Array<keyof typeof NODE_REGISTRY>) {
     assert.equal(NODE_META[kind].label, getNodePlugin(kind).label);
@@ -95,7 +98,7 @@ test("nodeRegistry serves as single source of truth for graph metadata and upstr
   const summary = summarizeUpstreamContext(nodes);
   assert.equal(summary.paletteName, "暖砂");
   assert.deepEqual(summary.moodTags, ["高对比", "网格"]);
-  assert.deepEqual(summary.descriptions, ["配色:暖砂", "情绪板:杂志感"]);
+  assert.deepEqual(summary.descriptions, ["配色:暖砂", "参考:杂志感"]);
 });
 
 test("explorationPipeline collectExploreInputs, resolveVisualModel, and styleTransferJob enforce invariants", async () => {

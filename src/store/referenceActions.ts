@@ -1,10 +1,11 @@
+import { canvasStarter } from "./canvasStarter.ts";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { placeNonOverlappingBatch } from "@core/canvasAlignment.ts";
 import { collectAsset, createLocalAssetRepository } from "@core/assetRepository.ts";
 import { rasterizeArtworkToDataUrl } from "@core/exportImage.ts";
 import { fetchExternalWebAsset } from "@core/webAssetImport.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
-import { configForTask, quote } from "@core/platform.ts";
+import { configForTask, creditShortfall, quote } from "@core/platform.ts";
 import type { AiConfig } from "@core/aiConfig.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import { connection } from "@core/graph.ts";
@@ -23,6 +24,9 @@ import {
   buildBrandTechniqueFromDecomposition,
   buildIntentNote,
   buildLocalDecomposition,
+  dnaImages,
+  dnaSources,
+  isLegacyPalette,
   mergeVlmDecomposition,
   updateDnaTrait,
   type VlmDeconstructFields,
@@ -59,6 +63,7 @@ type Actions = Pick<CanvasState,
   | "uploadAssetImage"
   | "toggleGene"
   | "decomposeAsset"
+  | "analyzeDna"
   | "cutoutAssetSubject"
   | "applyDeconstructIntent"
 >;
@@ -72,6 +77,24 @@ export function createReferenceActions(context: ActionContext): Actions {
     () => get().collections,
     (collections) => set({ collections }),
   );
+  const visionConfig = (): AiConfig => {
+    const base = configForTask(get().aiConfig, "vision");
+    if (!base.platform) return base;
+    return {
+      ...base,
+      enabled: !!base.platform.routes.vision,
+      platform: { ...base.platform, planTask: "vision" },
+      model: base.platform.routes.vision?.model ?? "",
+    };
+  };
+  const confirmVision = (cfg: AiConfig, images: string[], signal: AbortSignal) => {
+    const price = cfg.platform ? quote(cfg.platform, "vision", images.length) : undefined;
+    return approve(
+      images.map((image) => ({ image, scope: "风格拆解参考图", required: true })),
+      signal, price?.label ?? cfg.model, price?.cost,
+      { title: "画面分析", description: `发送 ${images.length} 张缩略图，分析画面风格`, confirmLabel: "确认分析" },
+    );
+  };
   const decomposeOne = async (id: number, cfg: AiConfig, spawnNodes: boolean) => {
     const asset = get().nodes.find((n) => n.id === id && n.kind === "asset");
     if (!asset?.image) return notify("请先上传一张参考图");
@@ -83,16 +106,23 @@ export function createReferenceActions(context: ActionContext): Actions {
     let ratio = asset.analyzedRatio;
     let layouts = asset.analyzedLayouts;
     let moodTags = asset.analyzedMoodTags;
+    let focus = asset.analyzedFocus;
+    let size = asset.analyzedSize;
 
-    if (!colors?.length) {
+    const refreshLegacy = asset.decomposition?.source !== "vlm" && isLegacyPalette(paletteName);
+    if (!colors?.length || (refreshLegacy && typeof document !== "undefined")) {
       try {
         const analyzed = await analyzeImageSource(asset.image, asset.name || "参考图.png");
-        colors = analyzed.colors;
-        lockColor = analyzed.lockColor;
+        if (!colors?.length) {
+          colors = analyzed.colors;
+          lockColor = analyzed.lockColor;
+        }
         paletteName = analyzed.paletteName;
         ratio = analyzed.ratio;
         layouts = analyzed.layouts;
         moodTags = analyzed.moodTags;
+        focus = analyzed.focus;
+        size = [analyzed.width, analyzed.height];
       } catch {
         if (!signal.aborted) {
           jobs.delete(id);
@@ -109,6 +139,8 @@ export function createReferenceActions(context: ActionContext): Actions {
       analyzedLock: lockColor,
       analyzedPaletteName: paletteName,
       analyzedRatio: ratio,
+      analyzedSize: size,
+      analyzedFocus: focus,
       analyzedLayouts: layouts,
       analyzedMoodTags: moodTags,
       decomposition: asset.decomposition,
@@ -121,7 +153,7 @@ export function createReferenceActions(context: ActionContext): Actions {
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, status: "running" } : n)),
       }));
-      notify(`正在调用 ${cfg.model} 识别 6 维 Design DNA…`);
+      notify(`正在调用 ${cfg.model} 分析画面风格…`);
       let client;
       try {
         client = loadedModelClient ?? await loadModelClient();
@@ -149,7 +181,13 @@ export function createReferenceActions(context: ActionContext): Actions {
       }
     }
 
-    const finalDecomp = vlmFields ? mergeVlmDecomposition(baseDecomp, vlmFields) : baseDecomp;
+    let finalDecomp = vlmFields
+      ? mergeVlmDecomposition(baseDecomp, vlmFields)
+      : asset.decomposition?.source === "vlm" ? asset.decomposition : baseDecomp;
+    if (asset.analyzedPaletteName?.startsWith("自定 ")) {
+      paletteName = asset.analyzedPaletteName;
+      finalDecomp = { ...finalDecomp, palette: { ...finalDecomp.palette, name: paletteName } };
+    }
 
     const { nodes, edges } = get();
     jobs.delete(id);
@@ -164,9 +202,11 @@ export function createReferenceActions(context: ActionContext): Actions {
             analyzedLock: lockColor,
             analyzedPaletteName: paletteName,
             analyzedRatio: ratio,
+            analyzedSize: size,
+            analyzedFocus: focus,
             analyzedLayouts: layouts,
             analyzedMoodTags: moodTags,
-            decomposition: finalDecomp,
+            decomposition: { ...finalDecomp, dnaTraits: n.decomposition?.dnaTraits },
           }
         : n,
     );
@@ -204,7 +244,7 @@ export function createReferenceActions(context: ActionContext): Actions {
 
       const id1 = upsert("palette", asset.x + 20, { name: paletteName, colors, lockColor });
       const id2 = upsert("style", asset.x + 296, {
-        name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 情绪板`,
+        name: `${(asset.name || "参考图").replace(/\.[^.]+$/, "")} · 参考`,
         images: [asset.image],
         tags: moodTags,
         strength: "适中融合",
@@ -216,6 +256,10 @@ export function createReferenceActions(context: ActionContext): Actions {
         const gnode = nextNodes.find((n) => n.id === gid);
         if (gnode?.kind !== "generate") continue;
         for (const from of [id1, id2]) {
+          // Explicitly connected references can stack. Automatic decomposition must
+          // not change a design that already has a reference.
+          if (from === id2 && nextEdges.some((e) => e.to === gid &&
+              nextNodes.some((n) => n.id === e.from && n.kind === "style"))) continue;
           const check = connection(nextNodes, nextEdges, from, gid);
           if (!check.error && !check.replace) nextEdges.push({ from, to: gid });
         }
@@ -231,12 +275,12 @@ export function createReferenceActions(context: ActionContext): Actions {
     });
     notify(
       usedVlm
-        ? `视觉模型（${cfg.model}）已完成 5 维度设计解构`
+        ? `视觉模型（${cfg.model}）已完成风格拆解`
         : vlmError
-          ? `视觉模型调用失败（${vlmError}），已降级为本地 5 维度解构`
+          ? `视觉模型调用失败（${vlmError}），已保留可用的分析结果`
           : spawnNodes
-            ? "已基于本地算法拆解：配色资产块 + 容器情绪板"
-            : "已完成本机设计解构，未消耗积分",
+            ? "已在本机拆解为「配色」和「参考」节点"
+            : "已使用本机分析，未消耗积分",
     );
     scheduleDownstreamExplore([id]);
   };
@@ -420,7 +464,7 @@ export function createReferenceActions(context: ActionContext): Actions {
       const newId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const bounds = computeGroupBounds(members);
       const existingStyleCount = nodes.filter((n) => n.kind === "style").length;
-      const name = defaultName?.trim() || `情绪板 ${existingStyleCount + 1}`;
+      const name = defaultName?.trim() || `参考 ${existingStyleCount + 1}`;
       const styleNode: CanvasNode = {
         id: newId,
         kind: "style",
@@ -518,7 +562,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         renamingNodeId: null,
       });
       scheduleDownstreamExplore([...affected]);
-      notify(`已解散情绪板，${members.length} 张参考图已保留`, {
+      notify(`已解散参考组，${members.length} 张参考图已保留`, {
         label: "撤销解散",
         onClick: () => {
           get().undo();
@@ -562,10 +606,10 @@ export function createReferenceActions(context: ActionContext): Actions {
         selectedIds: [genId],
       }));
       if (directBrief) {
-        notify(`已将「${board.name || "情绪板"}」整组连接到创意探索`);
+        notify(`已将「${board.name || "参考"}」整组连接到创意探索`);
         afterQuickConnect(genId);
       } else {
-        notify(`已将「${board.name || "情绪板"}」整组连接到创意探索，点击「开始探索」即可生成`);
+        notify(`已将「${board.name || "参考"}」整组连接到创意探索，点击「开始探索」即可生成`);
       }
     },
     toggleAssetDimension: (nodeId, dim) => {
@@ -588,6 +632,9 @@ export function createReferenceActions(context: ActionContext): Actions {
     updateAssetPalette: (assetId, colors, lockColor) => {
       const target = get().nodes.find((n) => n.id === assetId && n.kind === "asset");
       if (!target) return;
+      const requested = lockColor ?? target.analyzedLock;
+      const accent = requested && colors.includes(requested) ? requested : colors[2] ?? colors[0];
+      const name = colors.length ? `自定 ${colors.length} 色` : "";
       set((s) => ({
         ...pushHistory(),
         nodes: s.nodes.map((n) =>
@@ -595,7 +642,13 @@ export function createReferenceActions(context: ActionContext): Actions {
             ? {
                 ...n,
                 analyzedColors: colors,
-                analyzedLock: lockColor !== undefined ? lockColor : n.analyzedLock,
+                analyzedPaletteName: name,
+                analyzedLock: accent,
+                decomposition: n.decomposition && {
+                  ...n.decomposition,
+                  palette: { ...n.decomposition.palette, name, colors, lockColor: accent },
+                  updatedAt: Date.now(),
+                },
               }
             : n,
         ),
@@ -687,8 +740,8 @@ export function createReferenceActions(context: ActionContext): Actions {
       const rawBaseName = (target.name || "").replace(/\.[^.]+$/, "");
       const friendlyName =
         /^[0-9a-f_-]{20,}$/i.test(rawBaseName) || !rawBaseName
-          ? decomp.palette.name || "Design DNA"
-          : `${rawBaseName} · DNA`;
+          ? decomp.palette.name || "风格拆解"
+          : `${rawBaseName} · 风格`;
       const dnaNode: CanvasNode = {
         id: dnaId,
         kind: "dna",
@@ -714,7 +767,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         edges: [...s.edges, { from: assetId, to: dnaId }],
         selectedIds: [dnaId],
       }));
-      notify("已拆出独立 Design DNA 节点，可 1 对多连线或单维拖线移植");
+      notify("已创建「风格拆解」，可从每一项右侧拖线借用");
     },
 
     applyAssetImageTransform: async (assetId, nextDataUrl, label, ratioLabel) => {
@@ -727,18 +780,24 @@ export function createReferenceActions(context: ActionContext): Actions {
       let analyzedPaletteName = target.analyzedPaletteName;
       let analyzedRatio = ratioLabel || target.analyzedRatio;
       let analyzedSize = target.analyzedSize;
+      let analyzedFocus: CanvasNode["analyzedFocus"];
+      let analyzedLayouts: CanvasNode["analyzedLayouts"];
+      let analyzedMoodTags: CanvasNode["analyzedMoodTags"];
       try {
         const res = await analyzeImageSource(nextDataUrl);
         if (signal.aborted || get().projectId !== startProjectId) return;
-        if (res.colors?.length) {
-          analyzedColors = res.colors;
-          analyzedLock = res.lockColor || res.colors[2] || res.colors[0];
-          analyzedPaletteName = res.paletteName || analyzedPaletteName;
-        }
+        analyzedFocus = res.focus;
+        analyzedLayouts = res.layouts;
+        analyzedMoodTags = res.moodTags;
+        analyzedColors = res.colors;
+        analyzedLock = res.lockColor;
+        analyzedPaletteName = res.paletteName;
         if (!ratioLabel && res.ratio) analyzedRatio = res.ratio;
         if (res.width > 0 && res.height > 0) analyzedSize = [res.width, res.height];
       } catch {
-        // Keep existing colors if re-analysis fails
+        analyzedColors = undefined;
+        analyzedLock = undefined;
+        analyzedPaletteName = undefined;
       }
       if (signal.aborted || get().projectId !== startProjectId) return;
       jobs.delete(assetId);
@@ -756,6 +815,9 @@ export function createReferenceActions(context: ActionContext): Actions {
                 analyzedPaletteName,
                 analyzedRatio,
                 analyzedSize,
+                analyzedFocus,
+                analyzedLayouts,
+                analyzedMoodTags,
                 decomposition: undefined,
                 productMask: undefined,
                 productMaskVersion: undefined,
@@ -764,7 +826,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         ),
       }));
       scheduleDownstreamExplore([assetId]);
-      notify(`已完成${label}，已同步更新参考色板`);
+      notify(analyzedColors?.length ? `已完成${label}，已同步更新参考色板` : `已完成${label}，未能提取新配色`);
     },
 
     startExploreFromAsset: (assetId) => {
@@ -958,24 +1020,28 @@ export function createReferenceActions(context: ActionContext): Actions {
     importImages: async (files, target) => {
       if (!files.length) return;
       const start = getRevision();
-      notify("正在本机提取参考图色板…");
+      notify("正在本机提取图片配色…");
       const { images, failed } = await readImages(files);
       if (start !== getRevision()) return notify("画布已切换，已取消导入");
       get().insertImages(images, target, failed);
     },
     insertImages: (images, target, failed = []) => {
-      const { nodes } = get();
+      const { nodes, edges } = get();
+      const starter = "startWithImage" in target && target.startWithImage
+        ? canvasStarter(get()) : undefined;
       const board =
         "boardId" in target
           ? nodes.find((n) => n.id === target.boardId && n.kind === "style")
           : undefined;
-      if ("boardId" in target && !board) return notify("目标情绪板已删除，请重新选择");
+      if ("boardId" in target && !board) return notify("目标参考节点已删除，请重新选择");
       const result = board ? appendToBoard(board, images) : undefined;
       const loose = result?.overflow ?? images;
       const count = (result?.added ?? 0) + loose.length;
       const duplicates = images.length - count;
       const message = [
-        count ? "已导入 " + count + " 张参考图" : "",
+        count && starter
+          ? count === 1 ? "主图已接入探索，可补充设计需求" : "第一张已接为主图，其余作为参考，可在探索输入中切换"
+          : count ? "已导入 " + count + " 张参考图" : "",
         board && loose.length ? "超出容量的 " + loose.length + " 张已放到板旁" : "",
         duplicates ? "已跳过 " + duplicates + " 张重复图" : "",
         failed.length ? "读取失败：" + failed.join("、") : "",
@@ -1011,6 +1077,11 @@ export function createReferenceActions(context: ActionContext): Actions {
           ...nodes.map((n) => (n === board && result ? { ...n, ...result.patch } : n)),
           ...additions,
         ],
+        ...(starter && {
+          edges: [...edges, ...additions.map((n, i) => ({
+            from: n.id, to: starter.explore.id, imageRole: i === 0 ? "main" as const : "reference" as const,
+          }))],
+        }),
         selectedIds: board ? [board.id] : additions.map((n) => n.id),
         ...(!board && additions[0] && {
           lastAddedNode: { id: additions[0].id, seq: (get().lastAddedNode?.seq ?? 0) + 1 },
@@ -1042,6 +1113,7 @@ export function createReferenceActions(context: ActionContext): Actions {
                   analyzedPaletteName: analyzed.paletteName,
                   analyzedRatio: analyzed.ratio,
                   analyzedSize,
+                  analyzedFocus: analyzed.focus,
                   analyzedLayouts: analyzed.layouts,
                   analyzedMoodTags: analyzed.moodTags,
                   decomposition: undefined,
@@ -1077,6 +1149,70 @@ export function createReferenceActions(context: ActionContext): Actions {
       });
       scheduleDownstreamExplore([id]);
     },
+    analyzeDna: async (id) => {
+      const initial = get();
+      const card = initial.nodes.find((n) => n.id === id && n.kind === "dna");
+      if (!card || card.disabled || jobs.has(id)) return;
+      const sources = dnaSources(id, initial.nodes, initial.edges);
+      const images = dnaImages(sources);
+      if (!images.size) return notify("请先连入可分析的图片");
+      const signal = begin(id);
+      const current = () => {
+        const state = get();
+        if (signal.aborted || state.projectId !== initial.projectId ||
+            !state.nodes.some((n) => n.kind === "dna" && n.id === id && !n.disabled)) return false;
+        const inputs = dnaSources(id, state.nodes, state.edges);
+        const photos = dnaImages(inputs);
+        return sources.size === inputs.size && photos.size === images.size &&
+          [...sources].every(([dim, src]) => inputs.get(dim)?.id === src.id) &&
+          [...images].every(([key, image]) => photos.get(key) === image);
+      };
+      try {
+        if (!initial.service && !initial.aiConfig.enabled) await get().refreshPlatform();
+        if (!current()) return;
+        const cfg = visionConfig();
+        if (!cfg.enabled) {
+          notify(get().serviceError || "暂时没有可用的 AI 读图模型，已保留取色和手动填写的内容");
+          return;
+        }
+        // The card button starts analysis directly. Check the full batch before sending any image.
+        const client = loadedModelClient ?? await loadModelClient();
+        if (!current()) return;
+        if (cfg.platform) {
+          const { cost } = quote(cfg.platform, "vision", images.size);
+          if (creditShortfall(cost, get().service?.usage.available)) {
+            notify("积分不足，未能分析图片");
+            return;
+          }
+        }
+        const results: Record<string, VlmDeconstructFields> = {};
+        const errors: string[] = [];
+        for (const [key, image] of images) {
+          if (!current()) return;
+          const outcome = await client.analyzeImageWithVlm(image, cfg, signal);
+          if (!current()) return;
+          if (outcome.data) results[key] = outcome.data;
+          else errors.push(outcome.error || "视觉模型没有返回分析结果");
+        }
+        if (Object.keys(results).length) {
+          set((s) => ({
+            ...pushHistory(),
+            nodes: s.nodes.map((n) => n.id === id
+              ? { ...n, dnaAnalysis: { ...n.dnaAnalysis, ...results } }
+              : n),
+          }));
+          scheduleDownstreamExplore([id]);
+        }
+        notify(errors.length
+          ? `${errors.length} 张图分析失败，已保留原有内容。原因是${errors[0]}`
+          : "已完成 AI 风格拆解");
+      } catch (error) {
+        if (current()) notify(`AI 分析失败，已保留原有内容。${(error as Error).message}`);
+      } finally {
+        if (jobs.get(id)?.signal === signal) jobs.delete(id);
+      }
+    },
+
     decomposeAsset: async (ids, options) => {
       if (options?.auto) return;
       const spawnNodes = options?.spawnNodes !== false;
@@ -1089,24 +1225,11 @@ export function createReferenceActions(context: ActionContext): Actions {
       if (typeof document !== "undefined" && !get().service && !get().aiConfig.enabled)
         await get().refreshPlatform();
       if (get().projectId !== project) return;
-      const base = configForTask(get().aiConfig, "vision");
-      const cfg: AiConfig = base.platform
-        ? {
-            ...base,
-            enabled: !!base.platform.routes.vision,
-            platform: { ...base.platform, planTask: "vision" },
-            model: base.platform.routes.vision?.model ?? "",
-          }
-        : base;
+      const cfg = visionConfig();
       if (cfg.enabled && typeof document !== "undefined") {
         const signal = begin(targets[0]!.id);
         try {
-          const price = cfg.platform ? quote(cfg.platform, "vision", targets.length) : undefined;
-          const approved = await approve(
-            targets.map(({ image }) => ({ image, scope: "设计解构参考图", required: true })),
-            signal, price?.label ?? cfg.model, price?.cost,
-            { title: "画面分析", description: `发送 ${targets.length} 张缩略图，分析画面风格`, confirmLabel: "确认分析" },
-          );
+          const approved = await confirmVision(cfg, targets.map(({ image }) => image), signal);
           if (!approved || signal.aborted) return;
         } catch (error) {
           if (!signal.aborted) notify((error as Error).message);
@@ -1417,13 +1540,19 @@ export function createReferenceActions(context: ActionContext): Actions {
       const nextDecomp = updateDnaTrait(baseDecomp, dim, patch);
       set({
         ...pushHistory(),
-        nodes: nodes.map((n) => (n.id === nodeId ? { ...n, decomposition: nextDecomp } : n)),
+        nodes: nodes.map((n) => {
+          if (n.id !== nodeId) return n;
+          if (n.kind !== "dna") return { ...n, decomposition: nextDecomp };
+          const overrides = n.dnaOverrides ?? n.decomposition?.dnaTraits;
+          const dnaOverrides = { ...overrides, [dim]: { ...overrides?.[dim], ...patch } };
+          return { ...n, decomposition: nextDecomp, dnaOverrides };
+        }),
       });
       const label = DNA_DIMENSION_META[dim].label;
       if (patch.locked !== undefined) {
-        notify(patch.locked ? `已锁定「${label}」设计基因` : `已解锁「${label}」设计基因`);
+        notify(patch.locked ? `已锁定「${label}」特征` : `已解锁「${label}」特征`);
       } else if (patch.summary !== undefined) {
-        notify(`已更新「${label}」设计基因`);
+        notify(`已更新「${label}」特征`);
       }
       scheduleDownstreamExplore([nodeId]);
     },

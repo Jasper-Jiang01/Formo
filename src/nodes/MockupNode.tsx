@@ -8,7 +8,8 @@ import {
   Square,
   Sun,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { registerMockupPreview } from "@/store/mockupPreview.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { loadModelClient } from "@/store/loadModelClient.ts";
 import {
@@ -17,17 +18,18 @@ import {
   downloadMockupDataUrl,
   getMockupScene,
   loadMockupSourceImage,
+  loadTotePlate,
   MOCKUP_LIGHTING_PRESETS,
   MOCKUP_SCENES,
   mockupEditQuality,
   quoteMockupEdit,
   renderMockupCanvas,
+  resolveMockupInput,
   type MockupFitMode,
   type MockupLightingId,
   type MockupSceneId,
   type MockupState,
 } from "@core/mockupEngine.ts";
-import type { ArtworkSpec } from "@core/posterSvg.ts";
 import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -36,13 +38,6 @@ import { openCreditPacks, useCanvasStore } from "@/store/canvasStore.ts";
 import { artworkStamp } from "@core/seriesEngine.ts";
 import { fingerprintParts, fnv1aHash } from "@core/inputSignature.ts";
 import { collectUpstreamNodes } from "@/store/graphHelpers.ts";
-
-interface UpstreamVisual {
-  sourceId: number;
-  label: string;
-  image?: string;
-  artwork?: ArtworkSpec;
-}
 
 export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
@@ -59,7 +54,12 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
   if (!fallbackRef.current) fallbackRef.current = createDefaultMockupState("lightbox");
   const mockup: MockupState = node.mockup ?? fallbackRef.current;
 
-  const [loaded, setLoaded] = useState<{ stamp: string; image: HTMLImageElement } | null>(null);
+  const needsTote = mockup.sceneId === "tote_bag" || mockup.viewMode === "grid";
+  const [loaded, setLoaded] = useState<{
+    stamp: string;
+    image: HTMLImageElement;
+    plate?: HTMLImageElement;
+  } | null>(null);
   const [previewMap, setPreviewMap] = useState<Partial<Record<MockupSceneId, string>>>({});
   const [checking, setChecking] = useState(false);
   const [refining, setRefining] = useState(false);
@@ -86,58 +86,23 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
     setRefining(false);
   };
 
-  // Strict WYSIWYG: read ONLY directly connected upstream node via collectUpstreamNodes()
-  const upstreamVisual = useMemo<UpstreamVisual | null>(() => {
-    const upstream = collectUpstreamNodes(nodes, edges, node.id);
-    for (const src of upstream.slice().reverse()) {
-      if (src.stale || src.status === "running" || src.status === "error") continue;
-      if (src.artwork) {
-        return {
-          sourceId: src.id,
-          label: src.name || src.artwork.title || "上游画稿",
-          image: src.artwork.image,
-          artwork: src.artwork,
-        };
-      }
-      if (src.directions?.length) {
-        const picked = src.directions[src.keepIdx ?? 0] ?? src.directions[0];
-        if (picked?.artwork && !picked.error) {
-          return {
-            sourceId: src.id,
-            label: picked.label || "探索方向",
-            image: picked.artwork.image,
-            artwork: picked.artwork,
-          };
-        }
-      }
-      if (src.seriesItems?.length) {
-        const lead = src.seriesItems.find((item) => item.id === "poster") ?? src.seriesItems[0];
-        if (lead?.artwork) {
-          return {
-            sourceId: src.id,
-            label: lead.label || "延展稿",
-            image: lead.artwork.image,
-            artwork: lead.artwork,
-          };
-        }
-      }
-      if (src.image) {
-        return {
-          sourceId: src.id,
-          label: src.name || "主图",
-          image: src.image,
-        };
-      }
-    }
-    return null;
-  }, [edges, node.id, nodes]);
+  const input = useMemo(() => {
+    const [source] = collectUpstreamNodes(nodes, edges, node.id);
+    if (source) return resolveMockupInput(source, node.upstreamDirectionLabel);
+    if (edges.some((edge) => edge.to === node.id)) return { message: "上游已暂停，请先启用上游节点" };
+    return undefined;
+  }, [edges, node.id, node.upstreamDirectionLabel, nodes]);
 
+  const upstreamVisual = input?.visual;
+  const sourceLabel = upstreamVisual?.retained
+    ? [upstreamVisual.label, "上游待更新 · 旧稿"].filter(Boolean).join(" · ")
+    : upstreamVisual?.label;
   const sourceImage = upstreamVisual?.image;
   const sourceArtwork = upstreamVisual?.artwork;
   const sourceStamp = useMemo(() => fingerprintParts([upstreamVisual?.sourceId,
     sourceArtwork ? artworkStamp(sourceArtwork) : fnv1aHash(sourceImage ?? "")]),
     [upstreamVisual?.sourceId, sourceArtwork, sourceImage]);
-  const sourceImg = loaded?.stamp === sourceStamp ? loaded.image : null;
+  const sourceImg = loaded?.stamp === sourceStamp && (!needsTote || loaded.plate) ? loaded.image : null;
   const sceneStamp = (scene: MockupSceneId) => fingerprintParts([
     sourceStamp, scene, mockup.fitMode, mockup.lighting,
   ]);
@@ -146,17 +111,18 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
   useEffect(() => {
     let cancelled = false;
     setLoaded(null);
+    setErrorMsg(null);
     if (!sourceImage && !sourceArtwork) {
       setPreviewMap({});
       return;
     }
-    void loadMockupSourceImage({
-      image: sourceImage,
-      artwork: sourceArtwork,
-    })
-      .then((img) => {
+    void Promise.all([
+      loadMockupSourceImage({ image: sourceImage, artwork: sourceArtwork }),
+      needsTote ? loadTotePlate() : undefined,
+    ])
+      .then(([img, plate]) => {
         if (!cancelled) {
-          setLoaded(img ? { stamp: sourceStamp, image: img } : null);
+          setLoaded(img ? { stamp: sourceStamp, image: img, plate } : null);
           setErrorMsg(null);
         }
       })
@@ -169,7 +135,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
     return () => {
       cancelled = true;
     };
-  }, [sourceImage, sourceArtwork, sourceStamp]);
+  }, [sourceImage, sourceArtwork, sourceStamp, needsTote]);
 
   // Render instant client-side previews (single scene immediately, or all 6 in grid mode)
   useEffect(() => {
@@ -187,6 +153,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
       const next: Partial<Record<MockupSceneId, string>> = {};
       for (const scene of MOCKUP_SCENES) {
         const canvas = renderMockupCanvas(sourceImg, {
+          totePlate: loaded?.plate,
           sceneId: scene.id,
           fitMode: mockup.fitMode,
           lighting: mockup.lighting,
@@ -198,6 +165,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
       setPreviewMap(next);
     } else {
       const canvas = renderMockupCanvas(sourceImg, {
+        totePlate: loaded?.plate,
         sceneId: mockup.sceneId,
         fitMode: mockup.fitMode,
         lighting: mockup.lighting,
@@ -207,7 +175,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
       const url = canvas.toDataURL("image/jpeg", 0.92);
       setPreviewMap((prev) => ({ ...prev, [mockup.sceneId]: url }));
     }
-  }, [sourceImg, mockup.sceneId, mockup.fitMode, mockup.lighting, mockup.viewMode, node.disabled]);
+  }, [sourceImg, loaded?.plate, mockup.sceneId, mockup.fitMode, mockup.lighting, mockup.viewMode, node.disabled]);
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -241,7 +209,9 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
       const { cost, offer, quality: tier } = quoteMockupEdit(service, quality);
       const accepted = await confirmAction({
         title: `AI 实景 · ${activeScene.label}`,
-        description: "发送当前样机，生成 1 张精修图",
+        description: upstreamVisual?.retained
+          ? "使用上游保留稿的当前样机，生成 1 张精修图"
+          : "发送当前样机，生成 1 张精修图",
         credits: {
           cost,
           available: service.usage.available,
@@ -271,6 +241,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
       setChecking(false);
       setRefining(true);
       const baseCanvas = renderMockupCanvas(sourceImg, {
+        totePlate: loaded?.plate,
         sceneId: mockup.sceneId,
         fitMode: mockup.fitMode,
         lighting: mockup.lighting,
@@ -333,6 +304,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
             refined && mockup.preferRefined !== false
               ? refined
               : renderMockupCanvas(sourceImg, {
+                  totePlate: loaded?.plate,
                   sceneId: s.id,
                   fitMode: mockup.fitMode,
                   lighting: mockup.lighting,
@@ -350,6 +322,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
           showingRefined && refinedUrl
             ? refinedUrl
             : renderMockupCanvas(sourceImg, {
+                totePlate: loaded?.plate,
                 sceneId: mockup.sceneId,
                 fitMode: mockup.fitMode,
                 lighting: mockup.lighting,
@@ -364,8 +337,23 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
     }
   };
 
+  const actions = useRef({ handleExport, handleAiRefine, handleCancelRefine });
+  useLayoutEffect(() => {
+    actions.current = { handleExport, handleAiRefine, handleCancelRefine };
+  });
+  const previewError = errorMsg || input?.message || (!input ? "未连接画稿" : undefined);
+  useLayoutEffect(() => registerMockupPreview(node.id, {
+    url: displayUrl,
+    error: previewError,
+    busy: checking || refining || exporting,
+    refining,
+    exportImage: () => void actions.current.handleExport(),
+    refine: () => void actions.current.handleAiRefine(),
+    stop: () => actions.current.handleCancelRefine(),
+  }), [node.id, displayUrl, previewError, checking, refining, exporting]);
+
   return (
-    <NodeFrame node={node} selected={Boolean(selected)} disableEditDialog hideQuickExtend>
+    <NodeFrame node={node} selected={Boolean(selected)} subtitle={sourceLabel} disableEditDialog hideQuickExtend>
       <div className="flex flex-col gap-2.5 p-3">
         {/* Main Stage */}
         <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-line bg-well">
@@ -374,10 +362,14 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
               <div className="grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-muted">
                 <Square className="h-4 w-4" />
               </div>
-              <div className="text-xs font-medium text-ink-2">等待上游画稿连入</div>
-              <div className="text-[11px] leading-relaxed text-muted">
-                连入有效画稿即可预览，延展默认使用主海报
+              <div className="text-xs font-medium text-ink-2">
+                {input?.message ?? "等待上游画稿连入"}
               </div>
+              {!input && (
+                <div className="text-[11px] leading-relaxed text-muted">
+                  连入有效画稿即可预览
+                </div>
+              )}
             </div>
           ) : mockup.viewMode === "grid" ? (
             <div className="grid h-full w-full grid-cols-3 grid-rows-2 gap-1.5 bg-canvas/80 p-1.5">

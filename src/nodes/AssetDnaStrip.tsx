@@ -132,7 +132,7 @@ export function AssetDnaStrip({
                 }}
                 className="nodrag nopan inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line-strong bg-surface-2 px-2.5 text-[11px] font-medium text-ink transition hover:border-accent-bright/60 hover:text-accent-bright"
               >
-                <span>拆出风格卡</span>
+                <span>风格拆解</span>
                 <ArrowUpRight className="h-3 w-3 text-muted" />
               </button>
             ) : (
@@ -222,11 +222,11 @@ export function AssetDnaStrip({
               const isConnected = connectedDims.has(entry.id);
               const isEditing = editingDim === entry.id;
               const isPalette = entry.id === "palette";
-              const pendingVlm = !isVlm && !isPalette && entry.source !== "user";
+              const pendingVlm = !entry.summary;
               const displaySummary = pendingVlm
                 ? deconstructing
                   ? "分析中…"
-                  : "点右上角 AI 分析，或双击自填"
+                  : "未识别，双击填写"
                 : entry.summary;
 
               return (
@@ -371,7 +371,7 @@ export function AssetDnaStrip({
                   }}
                   className="nodrag nopan inline-flex h-6 items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-2.5 text-[10.5px] font-medium text-ink transition hover:border-accent-bright/60 hover:text-accent-bright"
                 >
-                  <span>拆出独立风格卡</span>
+                  <span>风格拆解</span>
                   <ArrowUpRight className="h-3 w-3 text-muted" />
                 </button>
               )}

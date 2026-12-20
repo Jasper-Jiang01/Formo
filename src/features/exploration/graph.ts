@@ -12,7 +12,6 @@ export type Kind =
   | "generate"
   | "mix"
   | "edit"
-  | "series"
   | "mockup"
   | "export";
 export type DnaDimension =
@@ -23,27 +22,26 @@ export type DnaDimension =
   | "typography"
   | "mood";
 type NodeRef = { id: number; kind: Kind };
-type Wire = { from: number; to: number; dimension?: DnaDimension };
+type Wire = { from: number; to: number; dimension?: DnaDimension; imageRole?: "main" | "reference" };
 export const inputs: Record<Kind, Kind[]> = {
   asset: [],
   model3d: [],
   mutation: ["asset","model3d","material","generate","edit","mix","mutation"],
   material: ["asset", "model3d", "generate", "edit", "mix"],
   brief: [],
-  palette: ["asset", "edit", "dna"],
-  dna: ["asset", "edit", "style"],
+  palette: ["asset", "edit", "dna", "style"],
+  dna: ["asset", "edit", "style", "generate"],
   layout: ["asset"],
-  style: ["asset", "brief", "edit"],
-  generate: ["asset", "mutation", "material", "model3d", "brief", "palette", "dna", "layout", "style", "edit", "generate"],
+  style: ["asset", "edit"],
+  generate: ["asset", "mutation", "material", "model3d", "brief", "palette", "dna", "layout", "style", "edit", "generate", "mix"],
   mix: ["mutation", "material", "generate", "palette", "dna", "asset", "model3d", "style", "edit"],
   edit: ["mutation", "material", "asset", "model3d", "generate", "mix"],
-  series: ["mix", "edit", "generate"],
-  mockup: ["mutation","generate", "edit", "mix", "asset", "series"],
+  mockup: ["mutation", "material", "generate", "edit", "mix", "asset"],
   export: ["generate", "edit", "mix"],
 };
 export function inputLimit(from: Kind, to: Kind) {
   if (to === "mix") return 4;
-  if ((from === "asset" || from === "dna") && to === "generate") return Infinity;
+  if ((from === "asset" || from === "dna" || from === "style") && to === "generate") return Infinity;
   return 1;
 }
 export function connection(
@@ -55,6 +53,8 @@ export function connection(
 ) {
   const a = nodes.find((n) => n.id === from),
     b = nodes.find((n) => n.id === to);
+  if (a?.kind === "brief" && b?.kind === "style")
+    return { error: "请将关键词和参考分别连接到探索" };
   if (!a || !b || from === to || !inputs[b.kind].includes(a.kind))
     return { error: "无法连接，请从右侧拖到兼容的节点" };
   if (
@@ -77,13 +77,13 @@ export function connection(
     return { error: "材质转换使用完整图片，请从主输出端口连线" };
   if (dimension) {
     if (!["asset", "dna", "style"].includes(a.kind) || !["generate", "dna", "mix"].includes(b.kind))
-      return { error: "单维基因只能接入探索、设计基因或混搭" };
+      return { error: "单项特征只能接入探索、风格拆解或混搭" };
     const sameDim = edges.find((e) => e.to === to && e.dimension === dimension);
     if (sameDim) return { replace: sameDim };
     if (b.kind === "mix") {
       const totalIncoming = edges.filter((e) => e.to === to).length;
       if (totalIncoming >= 7) {
-        return { error: "混搭最多连接 7 个输入（主图 + 6 个设计基因维度）" };
+        return { error: "混搭最多连接 7 个输入（主图 + 6 项风格特征）" };
       }
       return { replace: undefined };
     }
@@ -101,7 +101,7 @@ export function connection(
           n.id === e.from &&
           (n.kind === a.kind ||
             b.kind === "edit" ||
-            b.kind === "mockup" || b.kind === "series" || b.kind === "dna" ||
+            b.kind === "mockup" || b.kind === "dna" ||
             b.kind === "material" || b.kind === "mutation" ||
             b.kind === "export" ||
             b.kind === "mix" ||
@@ -112,7 +112,7 @@ export function connection(
   const limit = inputLimit(a.kind, b.kind);
   if (limit > 1 && incoming.length >= limit) {
     return {
-      error: b.kind === "mix" ? "混搭最多连接 4 个上游来源" : "情绪板仅支持 1 张图片",
+      error: b.kind === "mix" ? "混搭最多连接 4 个上游来源" : "「参考」节点仅支持 1 张图片",
     };
   }
   return { replace: limit > 1 ? undefined : incoming[0] };
@@ -191,6 +191,10 @@ export function template(
     ),
     edges: edges
       .filter((e) => ids.has(e.from) && ids.has(e.to))
-      .map(({ from, to, dimension }) => (dimension ? { from, to, dimension } : { from, to })),
+      .map(({ from, to, dimension, imageRole }) => ({
+        from, to,
+        ...(dimension ? { dimension } :
+          imageRole === "main" || imageRole === "reference" ? { imageRole } : {}),
+      })),
   };
 }

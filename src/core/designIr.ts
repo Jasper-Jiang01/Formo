@@ -184,7 +184,7 @@ export function compileDesignIR(
   const moodSet = new Set<string>();
   const styleSources: string[] = [];
   for (const s of styleNodes) {
-    styleSources.push(`情绪板 · ${s.name || "风格"}`);
+    styleSources.push(`参考 · ${s.name || "风格"}`);
     for (const tag of s.tags ?? []) {
       if (tag.trim()) moodSet.add(tag.trim());
     }
@@ -231,7 +231,7 @@ export function compileDesignIR(
     style: {
       sources: styleSources,
       moodTags: [...moodSet].slice(0, 6),
-      strength: styleNodes[0]?.strength,
+      strength: styleNodes.every((s) => s.strength === styleNodes[0]?.strength) ? styleNodes[0]?.strength : undefined,
       styleDnaSummary: options.styleDnaSummary,
     },
     copy,

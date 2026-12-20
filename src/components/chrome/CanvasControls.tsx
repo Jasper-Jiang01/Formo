@@ -2,13 +2,14 @@ import { m } from "motion/react";
 import { useMemo } from "react";
 import type { CanvasNode } from "@core/types.ts";
 import { computeAutoLayout } from "@core/canvasAlignment.ts";
-import { useReactFlow } from "@xyflow/react";
-import { LayoutGrid, Minus, Plus } from "lucide-react";
+import { useReactFlow, useViewport } from "@xyflow/react";
+import { LayoutGrid, Maximize2, Minus, Plus } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { AssistantFab } from "./AssistantFab.tsx";
 
 interface BottomDockProps {
+  starting: boolean;
   onFit: () => void;
   revealed?: boolean;
   assistantOpen?: boolean;
@@ -117,7 +118,30 @@ function CanvasMinimap({
   );
 }
 
+function StartZoom({ onFit }: { onFit: () => void }) {
+  const { zoom } = useViewport();
+  const { zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 230;
+  return (
+    <div className="start-zoom" role="group" aria-label="画布缩放">
+      <button type="button" onClick={onFit} aria-label="适应视野" title="适应视野 F">
+        <Maximize2 size={18} />
+      </button>
+      <button type="button" onClick={() => void zoomOut({ duration })} aria-label="缩小">
+        <Minus size={18} />
+      </button>
+      <button type="button" onClick={() => void zoomTo(1, { duration })} title="重置缩放">
+        {Math.round(zoom * 100)}%
+      </button>
+      <button type="button" onClick={() => void zoomIn({ duration })} aria-label="放大">
+        <Plus size={18} />
+      </button>
+    </div>
+  );
+}
+
 export function CanvasControls({
+  starting,
   onFit,
   revealed = true,
   assistantOpen = false,
@@ -173,70 +197,73 @@ export function CanvasControls({
 
   return (
     <>
-      {/* FLORA-style Bottom-Left: Live Minimap */}
-      <m.div
-        initial={{ y: 72, opacity: 0 }}
-        animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
-        transition={{ duration: 0.52, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-        className="fixed bottom-2.5 left-2.5 lg:left-7 lg:bottom-7 z-20 flex items-end gap-1.5"
-      >
-        <CanvasMinimap
-          nodes={nodes}
-          selectedIds={selectedIds}
-          pan={pan}
-          scale={scale}
-          onFit={onFit}
-        />
-      </m.div>
+      {!starting && (
+        <m.div
+          initial={{ y: 72, opacity: 0 }}
+          animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
+          transition={{ duration: 0.52, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed bottom-2.5 left-2.5 lg:left-7 lg:bottom-7 z-20 flex items-end gap-1.5"
+        >
+          <CanvasMinimap
+            nodes={nodes}
+            selectedIds={selectedIds}
+            pan={pan}
+            scale={scale}
+            onFit={onFit}
+          />
+        </m.div>
+      )}
 
       {/* Bottom Right: Auto-Tidy + FLORA-style Compact Zoom Pill + AI Assistant Toggle */}
       <m.div
         initial={{ y: 72, opacity: 0 }}
         animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
         transition={{ duration: 0.52, delay: 0.13, ease: [0.22, 1, 0.36, 1] }}
-        className={`fixed bottom-2.5 lg:bottom-7 z-20 flex items-center gap-1.5 transition-[right] duration-200 ${
-          assistantOpen && assistantDocked
-            ? "right-2.5 md:right-[408px]"
-            : "right-2.5 lg:right-7"
+        className={`fixed z-20 pointer-events-none [&>*]:pointer-events-auto md:data-[docked=true]:right-[408px] flex items-center gap-2 transition-[right] duration-200 ${
+          starting ? "start-controls" : "bottom-2.5 lg:bottom-7 right-2.5 lg:right-7"
         }`}
+        data-docked={assistantOpen && assistantDocked || undefined}
       >
-        <Tooltip label="一键整理对齐所有节点 (⌘Z 可撤销)" side="top">
-          <button
-            type="button"
-            onClick={handleAutoTidy}
-            aria-label="整理对齐画布节点"
-            className="altera-glass inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line px-3 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            <span>整理对齐</span>
-          </button>
-        </Tooltip>
+        {starting ? <StartZoom onFit={onFit} /> : (
+          <>
+            <Tooltip label="一键整理对齐所有节点 (⌘Z 可撤销)" side="top">
+              <button
+                type="button"
+                onClick={handleAutoTidy}
+                aria-label="整理对齐画布节点"
+                className="altera-glass inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line px-3 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden min-[420px]:inline lg:max-[1280px]:hidden">整理对齐</span>
+              </button>
+            </Tooltip>
 
-        <div className="altera-glass flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
-          <button
-            onClick={() => void zoomOut({ duration: 180 })}
-            aria-label="缩小"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={onFit}
-            title="点击适应画布视野 (F)"
-            aria-label={`当前缩放 ${Math.round(scale * 100)}%，点击适应画布视野`}
-            className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            {Math.round(scale * 100)}%
-          </button>
-          <button
-            onClick={() => void zoomIn({ duration: 180 })}
-            aria-label="放大"
-            className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
+            <div className="altera-glass flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
+              <button
+                onClick={() => void zoomOut({ duration: 180 })}
+                aria-label="缩小"
+                className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={onFit}
+                title="点击适应画布视野 (F)"
+                aria-label={`当前缩放 ${Math.round(scale * 100)}%，点击适应画布视野`}
+                className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                {Math.round(scale * 100)}%
+              </button>
+              <button
+                onClick={() => void zoomIn({ duration: 180 })}
+                aria-label="放大"
+                className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </>
+        )}
         {onToggleAssistant && (
           <AssistantFab
             open={assistantOpen}

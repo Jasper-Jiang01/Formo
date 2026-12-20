@@ -63,15 +63,22 @@ test("旧本机偏好自动选平台可用档，取消不请求，确认仅发�
 async function visitPacks(page: Page) {
   const dialog = page.getByRole("dialog", { name: "积分不足" });
   await expect(dialog.getByRole("button", { name: /确认生成|确认排版/ })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "去充值" }).click();
+  await dialog.getByRole("button", { name: process.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分" }).click();
   await expect(dialog).toHaveCount(0);
-  const center = page.getByRole("dialog", { name: "我的积分" });
-  await expect(center.getByRole("tab", { name: "积分加油包", selected: true })).toBeVisible();
+  const center = page.getByRole("dialog", { name: /^(我的积分|积分与生成设置)$/ });
+  await expect(center.getByRole("heading", { name: "我的积分", level: 3 })).toBeVisible();
+  const packs = center.getByRole("tab", { name: "积分加油包" });
+  if (process.env.VITE_ENABLE_PURCHASES === "1") {
+    await expect(packs).toHaveAttribute("aria-selected", "true");
+  } else {
+    await expect(packs).toHaveCount(0);
+    await expect(center.getByText("今日消耗记录")).toBeVisible();
+  }
   await center.getByRole("button", { name: "关闭" }).click();
   await expect(center).toHaveCount(0);
 }
 
-test("积分不足显示差额，取消和去充值均不提交生成", async ({ page }) => {
+test("积分不足显示差额，取消和查看积分均不提交生成", async ({ page }) => {
   const { calls, run } = await openCanvas(page, 3);
   const dialog = page.getByRole("dialog", { name: "积分不足" });
   await expect(dialog).toContainText("视觉探索 · 还差 9 积分");
@@ -242,8 +249,7 @@ for (const multi of [true, false]) {
       await expect(page.getByRole("button", { name: "新建项目" }).first()).toBeVisible();
       await page.reload();
       await page.evaluate(async (id) => {
-        const file = "/src/core/persistence.ts";
-        const { saveWorkspaceToIndexedDb } = await import(/* @vite-ignore */ file);
+        // Seed a real recovery record without depending on Vite serving TypeScript sources.
         const asset = {
           id: 81,
           kind: "asset",
@@ -272,8 +278,7 @@ for (const multi of [true, false]) {
           mode: "visual",
           directionCount: 1,
         };
-        await saveWorkspaceToIndexedDb(
-          {
+        localStorage.setItem("altera_workspace_fallback_v1:" + id, JSON.stringify({
             schema: "altera.workspace.v1",
             graphVersion: 2,
             savedAt: Date.now(),
@@ -284,9 +289,7 @@ for (const multi of [true, false]) {
               { from: 81, to: 83 },
               { from: 82, to: 83 },
             ],
-          },
-          id,
-        );
+        }));
       }, projectId);
       await page.goto(projectUrl);
       const card = page.locator(".react-flow__node-generate");
@@ -299,7 +302,7 @@ for (const multi of [true, false]) {
         "/website/previews/poppy.jpg",
       );
       if (multi) {
-        await expect(dialog.getByAltText("图 2 · 情绪板")).toHaveAttribute(
+        await expect(dialog.getByAltText("图 2 · 参考")).toHaveAttribute(
           "src",
           "/website/previews/alps.jpg",
         );

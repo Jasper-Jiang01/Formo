@@ -1,35 +1,32 @@
 import {
-  buildCanvasSnapshot,
   type AssistantTraceStep,
+  buildCanvasSnapshot,
   type CanvasActionCommand,
 } from "@core/assistantAgent.ts";
 import {
-  applyTriggerReplacement,
   ASSISTANT_SKILLS,
-  ASSISTANT_STARTER_CARDS,
+  type AssistantSkill,
+  type AssistantSkillId,
+  type AssistantTriggerKind,
+  type AssistantTriggerMatch,
+  applyTriggerReplacement,
   detectActiveTrigger,
   filterAssistantSkills,
   filterMentionableNodes,
   filterTechniques,
   formatNodeMentionLabel,
-  type AssistantSkill,
-  type AssistantSkillId,
-  type AssistantStarterCard,
-  type AssistantTriggerKind,
-  type AssistantTriggerMatch,
 } from "@core/assistantSkills.ts";
 import type { TaskChoice } from "@core/imageTask.ts";
 import { NODE_REGISTRY } from "@core/nodeRegistry.ts";
 import { runAssistantWithPlatform } from "@core/platform.ts";
 import type { CanvasNode, TechniqueItem } from "@core/types.ts";
 import * as Popover from "@radix-ui/react-popover";
-import { AnimatePresence, m } from "motion/react";
 import {
   ArrowUp,
   ArrowUpRight,
   AtSign,
-  BookOpen,
   BookmarkPlus,
+  BookOpen,
   ChevronDown,
   Grid2x2,
   Hash,
@@ -40,30 +37,32 @@ import {
   PanelRight,
   PanelRightClose,
   Plus,
-  SlidersHorizontal,
   Sparkles,
   SquarePen,
   Wand2,
   X,
 } from "lucide-react";
-import starterVisualImg from "@/assets/assistant/starter-visual.jpg";
-import starterEditImg from "@/assets/assistant/starter-edit.jpg";
-import starterPosterImg from "@/assets/assistant/starter-poster.jpg";
-import starterSeriesImg from "@/assets/assistant/starter-series.jpg";
+import { AnimatePresence, m } from "motion/react";
 import {
+  type ClipboardEvent,
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent,
-  type KeyboardEvent,
 } from "react";
+import starterEditImg from "@/assets/assistant/starter-edit.jpg";
+import starterPosterImg from "@/assets/assistant/starter-poster.jpg";
+import starterSeriesImg from "@/assets/assistant/starter-series.jpg";
+import starterVisualImg from "@/assets/assistant/starter-visual.jpg";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { contentNodes } from "@/store/positions.ts";
+import { AssistantInputChip, AssistantTaskCard } from "./AssistantTaskCard.tsx";
 import type { DockChatMessage } from "./ChatHistoryDrawer.tsx";
 import { useCommandDock } from "./useCommandDock.ts";
+import { useCreativeTask } from "./useCreativeTask.ts";
 
 interface AssistantPanelProps {
   open: boolean;
@@ -79,29 +78,34 @@ const MODE_OPTIONS: Array<{ value: TaskChoice; label: string }> = [
   { value: "poster", label: "海报排版" },
 ];
 
-const STARTER_COVER_MAP: Record<string, string> = {
-  "starter-visual": starterVisualImg,
-  "starter-edit": starterEditImg,
-  "starter-poster": starterPosterImg,
-  "starter-series": starterSeriesImg,
-};
-
 const SKILL_COVER_MAP: Partial<Record<AssistantSkillId, string>> = {
   visual: starterVisualImg,
   edit: starterEditImg,
   poster: starterPosterImg,
-  series: starterSeriesImg,
 };
 
-const QUICK_EXTRA_SKILLS: Array<{
-  id: AssistantSkillId;
-  label: string;
-  icon: "palette" | "moodboard" | "matrix" | "save";
-}> = [
-  { id: "palette", label: "提取色板", icon: "palette" },
-  { id: "moodboard", label: "建情绪板", icon: "moodboard" },
-  { id: "matrix", label: "变量矩阵", icon: "matrix" },
-  { id: "save-technique", label: "保存技法", icon: "save" },
+interface PromptExample {
+  cover: string;
+  prompt: string;
+}
+
+const STARTERS: PromptExample[] = [
+  { cover: starterVisualImg, prompt: "做三版极简香水商品图，选好再放到灯箱上" },
+  { cover: starterEditImg, prompt: "画一张日落海岸的耳机广告图，不要文字" },
+  { cover: starterPosterImg, prompt: "为「秋日市集」设计一套复古风海报" },
+  { cover: starterSeriesImg, prompt: "只搭流程，做一组植物插画" },
+];
+
+const WITH_IMAGE: PromptExample[] = [
+  { cover: starterVisualImg, prompt: "保留主体，探索三个不同的设计方向" },
+  { cover: starterEditImg, prompt: "保留主体，把背景换成清晨的海边" },
+  { cover: starterSeriesImg, prompt: "把这张图放到手提袋样机上" },
+];
+
+const WITH_RESULT: PromptExample[] = [
+  { cover: starterSeriesImg, prompt: "把这版放在杂志封面上" },
+  { cover: starterPosterImg, prompt: "放到手提袋上看一下效果" },
+  { cover: starterEditImg, prompt: "保留主体，只把背景换成傍晚的海岸" },
 ];
 
 function renderSkillGlyph(id: AssistantSkillId) {
@@ -121,8 +125,22 @@ function renderSkillGlyph(id: AssistantSkillId) {
 
 type TriggerListItem =
   | { kind: "node"; id: string; node: CanvasNode; title: string; subtitle: string; badge: string }
-  | { kind: "skill"; id: string; skill: AssistantSkill; title: string; subtitle: string; badge: string }
-  | { kind: "technique"; id: string; technique: TechniqueItem; title: string; subtitle: string; badge: string };
+  | {
+      kind: "skill";
+      id: string;
+      skill: AssistantSkill;
+      title: string;
+      subtitle: string;
+      badge: string;
+    }
+  | {
+      kind: "technique";
+      id: string;
+      technique: TechniqueItem;
+      title: string;
+      subtitle: string;
+      badge: string;
+    };
 
 export function AssistantPanel({
   open,
@@ -165,12 +183,9 @@ export function AssistantPanel({
   const techniques = useCanvasStore((s) => s.techniques);
   const promptFocusTick = useCanvasStore((s) => s.promptFocusTick);
   const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
-  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
-  const addNodeConnected = useCanvasStore((s) => s.addNodeConnected);
   const connectNodes = useCanvasStore((s) => s.connectNodes);
   const openImageEdit = useCanvasStore((s) => s.openImageEdit);
   const updateBriefText = useCanvasStore((s) => s.updateBriefText);
-  const quickExploreFromPrompt = useCanvasStore((s) => s.quickExploreFromPrompt);
   const extractPaletteFromAsset = useCanvasStore((s) => s.extractPaletteFromAsset);
   const extractPaletteFromDirection = useCanvasStore((s) => s.extractPaletteFromDirection);
   const createMoodboardFromAssets = useCanvasStore((s) => s.createMoodboardFromAssets);
@@ -180,9 +195,12 @@ export function AssistantPanel({
   const showToast = useCanvasStore((s) => s.showToast);
 
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [mentionedNodeIds, setMentionedNodeIds] = useState<number[]>([]);
+  const flow = useCreativeTask(dock, mentionedNodeIds);
+  const [taskTime, setTaskTime] = useState(0);
   const [activeTrigger, setActiveTrigger] = useState<AssistantTriggerMatch | null>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [agentBusy, setAgentBusy] = useState(false);
@@ -201,9 +219,17 @@ export function AssistantPanel({
   const lastFocusTickRef = useRef(promptFocusTick);
 
   // Merge dock chat messages with agent/skill action logs chronologically.
-  const combinedMessages = useMemo<Array<DockChatMessage & { trace?: AssistantTraceStep[] }>>(() => {
+  const combinedMessages = useMemo<
+    Array<DockChatMessage & { trace?: AssistantTraceStep[] }>
+  >(() => {
     return [...chatMessages, ...localMessages].sort((a, b) => a.time - b.time);
   }, [chatMessages, localMessages]);
+
+  const timeline = flow.task
+    ? [...combinedMessages, { role: "task" as const, task: flow.task, time: taskTime }].sort(
+        (a, b) => a.time - b.time,
+      )
+    : combinedMessages;
 
   // Open panel and focus input on ⌘+/ shortcut.
   useEffect(() => {
@@ -224,11 +250,11 @@ export function AssistantPanel({
     });
   }, [nodes]);
 
-  // Auto-scroll to latest message.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on a new message or task stage, including while the panel was hidden.
   useEffect(() => {
-    if (!open) return;
+    if (!open || skillsOpen) return;
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [combinedMessages.length, running, open]);
+  }, [combinedMessages.length, running, open, taskTime, flow.task?.stage, skillsOpen]);
 
   const mentionedNodes = useMemo(
     () =>
@@ -277,45 +303,23 @@ export function AssistantPanel({
   const executeAgentActions = useCallback(
     (
       actions: CanvasActionCommand[],
-      onStatusUpdate?: (msg: string) => void,
-    ): { targetNodeId?: number; targetLabel?: string } => {
+    ): { targetNodeId?: number; targetLabel?: string; startedTask?: boolean } => {
       let targetNodeId: number | undefined;
       let targetLabel: string | undefined;
 
       for (const action of actions) {
         const liveNodes = contentNodes(useCanvasStore.getState().nodes);
         switch (action.type) {
-          case "generate_visual": {
-            if (action.targetNodeIds?.length) {
-              setSelectedIds(action.targetNodeIds);
-            } else {
-              syncMentionsToSelection();
-            }
-            quickExploreFromPrompt(action.prompt, "visual", undefined, onStatusUpdate);
-            const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
-              .reverse()
-              .find((n) => n.kind === "generate");
-            if (latestGen) {
-              targetNodeId = latestGen.id;
-              targetLabel = "定位到探索节点";
-            }
-            break;
-          }
+          case "generate_visual":
           case "design_poster": {
-            if (action.targetNodeIds?.length) {
-              setSelectedIds(action.targetNodeIds);
-            } else {
-              syncMentionsToSelection();
-            }
-            quickExploreFromPrompt(action.prompt, "poster", undefined, onStatusUpdate);
-            const latestGen = [...contentNodes(useCanvasStore.getState().nodes)]
-              .reverse()
-              .find((n) => n.kind === "generate");
-            if (latestGen) {
-              targetNodeId = latestGen.id;
-              targetLabel = "定位到海报探索节点";
-            }
-            break;
+            flow.startPrompt(
+              action.prompt,
+              action.type === "design_poster" ? "poster" : "visual",
+              action.targetNodeIds,
+            );
+            setTaskTime(Date.now());
+            setMentionedNodeIds([]);
+            return { startedTask: true };
           }
           case "edit_image": {
             const targetId = action.nodeId ?? mentionedNodeIds[0] ?? selectedIds[0];
@@ -343,21 +347,7 @@ export function AssistantPanel({
             const boardId = createMoodboardFromAssets(action.nodeIds, action.name);
             if (boardId != null) {
               targetNodeId = boardId;
-              targetLabel = "定位到情绪板";
-            }
-            break;
-          }
-          case "create_series": {
-            const src = liveNodes.find((n) => n.id === action.sourceNodeId);
-            if (src) {
-              const seriesId = addNodeConnected(
-                src.id,
-                "series",
-                src.x + src.width + 120,
-                src.y,
-              );
-              targetNodeId = seriesId;
-              targetLabel = "定位到系列延展节点";
+              targetLabel = "定位到参考组";
             }
             break;
           }
@@ -407,21 +397,18 @@ export function AssistantPanel({
       return { targetNodeId, targetLabel };
     },
     [
-      addNodeConnected,
       applyTechnique,
       connectNodes,
       createMatrixFromMix,
       createMoodboardFromAssets,
       extractPaletteFromAsset,
       extractPaletteFromDirection,
+      flow,
       mentionedNodeIds,
       openImageEdit,
-      quickExploreFromPrompt,
       saveCurrentAsTechnique,
       selectNode,
       selectedIds,
-      setSelectedIds,
-      syncMentionsToSelection,
       updateBriefText,
     ],
   );
@@ -429,7 +416,15 @@ export function AssistantPanel({
   const submitAssistantMessage = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
-      if (isStaleLayer || agentBusy) return;
+      if (isStaleLayer || agentBusy || flow.busy) return;
+      setSkillsOpen(false);
+      if (!costConfirm && scope.kind !== "layer" && flow.submit(phrase.trim())) {
+        setTaskTime(Date.now());
+        dock.clearSubmitted();
+        setMentionedNodeIds([]);
+        setActiveTrigger(null);
+        return;
+      }
 
       // Keep local-only fast paths (cost confirm, file import, direct 0-credit layer edit, offline local mode)
       if (
@@ -448,13 +443,7 @@ export function AssistantPanel({
       const clean = phrase.trim();
       if (!clean) return;
 
-      const snapshot = buildCanvasSnapshot(
-        nodes,
-        edges,
-        selectedIds,
-        mentionedNodeIds,
-        techniques,
-      );
+      const snapshot = buildCanvasSnapshot(nodes, edges, selectedIds, mentionedNodeIds, techniques);
       const history = combinedMessages
         .filter((m) => !m.pending && m.text.trim().length > 0)
         .slice(-10)
@@ -477,6 +466,7 @@ export function AssistantPanel({
       setActiveTrigger(null);
       setAgentBusy(true);
 
+      const project = useCanvasStore.getState().projectId;
       void runAssistantWithPlatform({
         message: clean,
         history,
@@ -484,12 +474,11 @@ export function AssistantPanel({
         modeChoice: choice,
       })
         .then((res) => {
+          if (useCanvasStore.getState().projectId !== project) return;
           if (res.error || !res.result) {
             const errText = res.error || "AI 助手未能返回有效结果，请稍后重试。";
             setLocalMessages((prev) =>
-              prev.map((m) =>
-                m.id === pendingId ? { ...m, pending: false, text: errText } : m,
-              ),
+              prev.map((m) => (m.id === pendingId ? { ...m, pending: false, text: errText } : m)),
             );
             showToast(errText);
             return;
@@ -504,11 +493,15 @@ export function AssistantPanel({
           // A single generation opens the canvas quote directly. The editor quotes on preview.
           const focus = executeAgentActions(
             paidActions.length === 1 ? [...freeActions, ...paidActions] : freeActions,
-            (status) => setLocalMessages((prev) =>
-              prev.map((m) => m.id === pendingId ? { ...m, text: status } : m),
-            ),
           );
 
+          if (focus.startedTask) {
+            // The task card carries the request and progress in place of these pending rows.
+            setLocalMessages((prev) =>
+              prev.filter((m) => m.id !== pendingId && m.id !== `user-${now}`),
+            );
+            return;
+          }
           if (paidActions.length > 1) {
             const labels = paidActions.map((a) =>
               a.type === "design_poster"
@@ -546,6 +539,8 @@ export function AssistantPanel({
     },
     [
       agentBusy,
+      dock,
+      flow,
       aiConfig.enabled,
       aiConfig.platform,
       attachedImages.length,
@@ -583,33 +578,8 @@ export function AssistantPanel({
         return;
       }
 
+      setSkillsOpen(false);
       const targets = resolveTargetNodes();
-
-      if (skillId === "series") {
-        const source = targets.find(
-          (n) => n.kind === "generate" || n.kind === "edit" || n.kind === "mix",
-        );
-        if (!source) {
-          appendLocalTurn(
-            skill.slash,
-            "请先在画布上选中或用 @ 引用一个「探索 / 混搭 / 局部精修」节点，再运行 /延展尺寸。",
-          );
-          return;
-        }
-        const seriesId = addNodeConnected(
-          source.id,
-          "series",
-          source.x + source.width + 120,
-          source.y,
-        );
-        appendLocalTurn(
-          `${skill.slash} ${formatNodeMentionLabel(source)}`,
-          "已在画布上创建「系列延展」节点并连入该稿件，你可以直接勾选目标尺寸批量延展。",
-          { targetNodeId: seriesId, targetLabel: "定位到系列延展节点" },
-        );
-        setSkillsOpen(false);
-        return;
-      }
 
       if (skillId === "palette") {
         const asset = targets.find((n) => n.kind === "asset" && n.image);
@@ -646,15 +616,15 @@ export function AssistantPanel({
         if (assets.length < 2) {
           appendLocalTurn(
             skill.slash,
-            "请先多选或用 @ 引用至少 2 张「主图」节点，再合并为情绪板。",
+            "请先多选或用 @ 引用至少 2 张「主图」节点，再合并为参考组。",
           );
           return;
         }
         const boardId = createMoodboardFromAssets(assets.map((a) => a.id));
         appendLocalTurn(
           `${skill.slash} (${assets.length} 张参考图)`,
-          `已将 ${assets.length} 张参考图合并为情绪板，可直接连入探索驱动风格。`,
-          { targetNodeId: boardId ?? undefined, targetLabel: "定位到情绪板" },
+          `已将 ${assets.length} 张参考图合并为参考组，可直接连入探索驱动风格。`,
+          { targetNodeId: boardId ?? undefined, targetLabel: "定位到参考组" },
         );
         setSkillsOpen(false);
         return;
@@ -663,10 +633,7 @@ export function AssistantPanel({
       if (skillId === "matrix") {
         const mix = targets.find((n) => n.kind === "mix");
         if (!mix) {
-          appendLocalTurn(
-            skill.slash,
-            "请先选中或用 @ 引用一个「混搭」节点，再展开多维变量矩阵。",
-          );
+          appendLocalTurn(skill.slash, "请先选中或用 @ 引用一个「混搭」节点，再展开多维变量矩阵。");
           return;
         }
         const matrixId = createMatrixFromMix(mix.id);
@@ -700,7 +667,6 @@ export function AssistantPanel({
       }
     },
     [
-      addNodeConnected,
       appendLocalTurn,
       createMatrixFromMix,
       createMoodboardFromAssets,
@@ -761,9 +727,15 @@ export function AssistantPanel({
     }));
   }, [activeTrigger, nodes, techniques]);
 
+  const triggerListRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    setHighlightIdx(0);
-  }, [activeTrigger?.trigger, activeTrigger?.query]);
+    if (activeTrigger) setHighlightIdx(0);
+  }, [activeTrigger]);
+  useEffect(() => {
+    triggerListRef.current
+      ?.querySelectorAll<HTMLElement>('[role="option"]')
+      [highlightIdx]?.scrollIntoView({ block: "nearest" });
+  }, [highlightIdx]);
 
   const handleSelectTriggerItem = useCallback(
     (item: TriggerListItem) => {
@@ -830,27 +802,17 @@ export function AssistantPanel({
     [inputRef, phrase, setPhrase],
   );
 
-  const handleStarterClick = useCallback(
-    (card: AssistantStarterCard) => {
-      if (card.action === "skill" && card.skillId) {
-        executeSkill(card.skillId, false);
-        return;
-      }
-      if (card.taskChoice) setChoice(card.taskChoice);
-      if (card.prompt) {
-        setPhrase(card.prompt);
-        setCostConfirm(null);
-      }
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(el.value.length, el.value.length);
-        }
-      });
-    },
-    [executeSkill, inputRef, setChoice, setCostConfirm, setPhrase],
-  );
+  const insertExample = ({ prompt }: PromptExample) => {
+    setChoice("auto");
+    setPhrase(prompt);
+    setCostConfirm(null);
+    setAmbiguousPrompt(null);
+    setActiveTrigger(null);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(prompt.length, prompt.length);
+    });
+  };
 
   const handleTextareaChange = (nextValue: string, caret: number) => {
     setPhrase(nextValue);
@@ -879,11 +841,12 @@ export function AssistantPanel({
         if (picked) handleSelectTriggerItem(picked);
         return;
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setActiveTrigger(null);
-        return;
-      }
+    }
+    if (activeTrigger && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveTrigger(null);
+      return;
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -893,18 +856,34 @@ export function AssistantPanel({
     }
   };
 
+  const addImages = (files: FileList | File[]) => {
+    const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
+    if (!images.length) {
+      showToast("请添加图片文件");
+      return;
+    }
+    if (attachedImages.length + images.length > 4) showToast("单次最多添加 4 张图片");
+    if (flow.task?.stage === "clarify") flow.dismissNotice();
+    attachImageFiles(images);
+    setSkillsOpen(false);
+    inputRef.current?.focus();
+  };
+
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
       f.type.startsWith("image/"),
     );
     if (files.length > 0) {
       e.preventDefault();
-      attachImageFiles(files);
+      addImages(files);
     }
   };
 
   const handleNewChat = () => {
+    flow.reset();
     clearChat();
+    clearCommandScope();
+    setSkillsOpen(false);
     setLocalMessages([]);
     setPendingAgentPlan(null);
     setMentionedNodeIds([]);
@@ -918,6 +897,7 @@ export function AssistantPanel({
   const canSend =
     !isStaleLayer &&
     !agentBusy &&
+    !flow.busy &&
     (Boolean(costConfirm) || Boolean(phrase.trim()) || attachedImages.length > 0);
 
   const triggerHeading =
@@ -927,9 +907,42 @@ export function AssistantPanel({
         ? "调用内置技能"
         : "套用技法模板";
 
+  const start = !skillsOpen && timeline.length === 0;
+  const clarifying = flow.task?.stage === "clarify" && flow.task.actions.length > 0;
+  const showInputs =
+    !flow.task ||
+    Boolean(phrase.trim()) ||
+    attachedImages.length > 0 ||
+    mentionedNodeIds.length > 0;
+  const inputs = showInputs && scope.kind !== "layer" ? flow.inputs : [];
+  const removeNodeReference = (id: number) => {
+    setMentionedNodeIds((prev) => prev.filter((nodeId) => nodeId !== id));
+    if (selectedIds.includes(id)) setSelectedIds(selectedIds.filter((nodeId) => nodeId !== id));
+  };
+  const otherMentions = mentionedNodes.filter(
+    (n) => !inputs.some((input) => input.nodeId === n.id),
+  );
+  const otherAttachments = attachedImages.filter(
+    (img) => !inputs.some((input) => input.attachmentId === img.id),
+  );
+  const showContext =
+    showInputs &&
+    mentionedNodes.length === 0 &&
+    scope.kind !== "none" &&
+    (scope.kind === "layer" || !attachedImages.length) &&
+    presentation.pillLabel &&
+    !inputs.some((input) => input.nodeId != null);
+
+  const hasImage = attachedImages.length > 0 || scope.kind === "asset" || scope.kind === "assets";
+  const hasResult =
+    scope.kind === "direction" ||
+    (scope.kind === "generate" && nodes.some((n) => n.id === scope.nodeId && n.directions?.length));
+  const examples = hasImage ? WITH_IMAGE : hasResult ? WITH_RESULT : STARTERS;
+
+  const compactTask = !skillsOpen && flow.task && !combinedMessages.length;
   const panelClassName = docked
     ? "fixed top-[56px] right-0 bottom-0 z-30 flex w-[min(392px,100vw)] flex-col border-l border-line-strong bg-surface/96 text-ink shadow-2xl backdrop-blur-xl"
-    : "altera-glass fixed right-2.5 bottom-[64px] lg:right-7 lg:bottom-[82px] z-30 flex h-[min(640px,calc(100dvh-146px))] w-[min(410px,calc(100vw-20px))] flex-col overflow-hidden rounded-[22px] border border-line-strong text-ink shadow-2xl";
+    : `altera-glass fixed right-2.5 bottom-[64px] lg:right-7 lg:bottom-[82px] z-30 flex max-h-[min(640px,calc(100dvh-146px))] w-[min(410px,calc(100vw-20px))] flex-col overflow-hidden rounded-[22px] border border-line-strong text-ink shadow-2xl [@media(max-height:540px)]:bottom-2 [@media(max-height:540px)]:max-h-[calc(100dvh-20px)] ${start || compactTask ? "h-auto" : "h-[640px]"}`;
 
   return (
     <AnimatePresence>
@@ -943,7 +956,34 @@ export function AssistantPanel({
           exit={{ opacity: 0, y: docked ? 0 : 12, x: docked ? 20 : 0, scale: docked ? 1 : 0.97 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           className={panelClassName}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDraggingFiles(true);
+          }}
+          onDragLeave={(event) => {
+            if (
+              !(
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              )
+            )
+              setDraggingFiles(false);
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraggingFiles(false);
+            addImages(event.dataTransfer.files);
+          }}
         >
+          {draggingFiles && (
+            <div className="pointer-events-none absolute inset-2 z-50 grid place-content-center justify-items-center gap-3 rounded-2xl border border-dashed border-ink-2 bg-surface/95 text-sm">
+              <ImagePlus className="size-6" />
+              松开以添加图片
+            </div>
+          )}
           {/* Header */}
           <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
             <div className="flex items-center gap-2">
@@ -954,8 +994,8 @@ export function AssistantPanel({
                 <span className="text-[13.5px] font-semibold tracking-tight text-ink">
                   AI 创意助手
                 </span>
-                {(running || agentBusy) && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-fill-selected px-2 py-0.5 text-[10.5px] text-ink-2">
+                {!flow.task && (running || agentBusy) && (
+                  <span className="hidden items-center gap-1 rounded-full bg-fill-selected px-2 py-0.5 text-[10.5px] text-ink-2 sm:inline-flex">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-jade" />
                     {agentBusy ? "思考中" : "生成中"}
                   </span>
@@ -979,13 +1019,14 @@ export function AssistantPanel({
                 <span>技能</span>
               </button>
 
-              {combinedMessages.length > 0 && (
+              {timeline.length > 0 && (
                 <Tooltip label="新建对话" side="bottom">
                   <button
                     type="button"
                     onClick={handleNewChat}
                     aria-label="新建对话"
-                    className="grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+                    disabled={agentBusy || flow.busy}
+                    className="grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink disabled:opacity-40"
                   >
                     <SquarePen className="h-3.5 w-3.5" />
                   </button>
@@ -1020,6 +1061,15 @@ export function AssistantPanel({
             </div>
           </div>
 
+          {start && (
+            <h3 className="shrink-0 px-5 pt-6 pb-1 text-[18px] font-semibold tracking-tight text-ink [@media(max-height:540px)]:hidden">
+              {hasImage
+                ? "想怎么处理图片？"
+                : scope.kind === "none"
+                  ? "今天想做什么？"
+                  : "接下来想做什么？"}
+            </h3>
+          )}
           {/* Body: Skills Library OR Chat Thread */}
           {skillsOpen ? (
             <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -1027,7 +1077,8 @@ export function AssistantPanel({
                 <div>
                   <h3 className="text-sm font-semibold text-ink">内置设计技能</h3>
                   <p className="mt-0.5 text-[11.5px] text-muted">
-                    点击立即执行或切换模式，也可以在输入框输入 <code className="text-ink-2">/</code> 快速调用
+                    点击立即执行或切换模式，也可以在输入框输入 <code className="text-ink-2">/</code>{" "}
+                    快速调用
                   </p>
                 </div>
                 <button
@@ -1087,112 +1138,62 @@ export function AssistantPanel({
               </div>
             </div>
           ) : (
-            <div className="studio-messages flex-1 overflow-y-auto px-4 py-3.5">
-              {combinedMessages.length === 0 ? (
-                <div className="flex flex-col gap-3.5">
-                  {/* Contextual actions when a canvas node is currently selected */}
-                  {scope.kind !== "none" && presentation.pillLabel && presentation.chips.length > 0 && (
-                    <div className="rounded-2xl border border-line-strong bg-surface-2/75 p-2.5">
-                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-ink">
-                          针对当前选中 · {presentation.pillLabel}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={clearCommandScope}
-                          className="text-muted transition hover:text-ink"
-                        >
-                          取消选中
-                        </button>
-                      </div>
+            <div
+              className={`studio-messages min-h-0 overflow-y-auto px-4 py-3.5 ${start ? "order-last flex-auto" : "flex-auto"}`}
+            >
+              {start ? (
+                <div className="flex flex-col gap-4">
+                  {scope.kind !== "none" &&
+                    presentation.chips.length > 0 &&
+                    attachedImages.length === 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {presentation.chips.slice(0, 3).map((chip) => (
                           <button
                             key={chip.id}
                             type="button"
                             onClick={() => handleChipClick(chip.id)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-line bg-well px-2.5 py-1.5 text-[11.5px] font-medium text-ink transition hover:border-line-strong hover:bg-fill-selected"
+                            className="rounded-xl bg-fill-hover px-2.5 py-1.5 text-[11.5px] font-medium text-ink-2 transition hover:bg-fill-selected hover:text-ink"
                           >
-                            <Sparkles className="h-3 w-3 text-muted" />
-                            <span>{chip.label}</span>
+                            {chip.label}
                           </button>
                         ))}
                       </div>
-                    </div>
-                  )}
-
-                  {/* Visual starter grid (compact gallery cards) */}
-                  <div>
-                    <h3 className="text-[15.5px] font-semibold tracking-tight text-ink">
-                      想一起创作什么？
-                    </h3>
-
-                    <div className="mt-2.5 grid grid-cols-2 gap-2">
-                      {ASSISTANT_STARTER_CARDS.map((card) => {
-                        const cover = STARTER_COVER_MAP[card.id];
-                        return (
-                          <button
-                            key={card.id}
-                            type="button"
-                            onClick={() => handleStarterClick(card)}
-                            className="group relative aspect-[16/11] w-full overflow-hidden rounded-2xl border border-line bg-surface-2 text-left transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lg"
-                          >
-                            {cover && (
-                              <img
-                                src={cover}
-                                alt={card.title}
-                                className="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-105"
-                              />
-                            )}
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/28 to-black/5" />
-                            <span className="absolute top-2 right-2 grid h-5 w-5 place-items-center rounded-full bg-black/40 text-white/90 opacity-0 backdrop-blur-md transition duration-200 group-hover:opacity-100">
-                              <ArrowUpRight className="h-3 w-3" />
-                            </span>
-                            <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 px-2.5 pb-2">
-                              <span className="text-[12.5px] font-medium leading-tight text-white drop-shadow-sm">
-                                {card.title}
-                              </span>
-                              <span className="line-clamp-1 text-[10.5px] text-white/75">
-                                {card.subtitle}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Quick canvas skill chips (visible above the fold) */}
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                      <span>更多画布技能</span>
-                      <button
-                        type="button"
-                        onClick={() => setSkillsOpen(true)}
-                        className="text-ink-2 transition hover:text-ink hover:underline"
-                      >
-                        全部 {ASSISTANT_SKILLS.length} 项
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {QUICK_EXTRA_SKILLS.map((item) => (
+                    )}
+                  {!isStaleLayer && scope.kind !== "layer" && (
+                    <div>
+                      <div className="mb-1 px-1 text-xs text-muted">
+                        {hasImage ? "试试这些需求" : "创作示例"}
+                      </div>
+                      {examples.map((example) => (
                         <button
-                          key={item.id}
+                          key={example.prompt}
                           type="button"
-                          onClick={() => executeSkill(item.id, false)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-well/75 px-2.5 py-1.5 text-[11.5px] text-ink-2 transition hover:border-line-strong hover:bg-surface-2 hover:text-ink"
+                          onClick={() => insertExample(example)}
+                          className="group flex w-full items-center gap-3 rounded-xl px-1.5 py-2.5 text-left text-[12.5px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
                         >
-                          {renderSkillGlyph(item.id)}
-                          <span className="truncate">{item.label}</span>
+                          <img
+                            src={example.cover}
+                            alt=""
+                            className="size-10 shrink-0 rounded-[10px] object-cover"
+                          />
+                          <span className="min-w-0 flex-1">{example.prompt}</span>
+                          <ArrowUpRight className="size-3.5 shrink-0 text-muted transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                         </button>
                       ))}
                     </div>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col gap-3.5 text-[13px] leading-relaxed">
-                  {combinedMessages.map((msg) =>
-                    msg.role === "user" ? (
+                  {timeline.map((msg) =>
+                    msg.role === "task" ? (
+                      <AssistantTaskCard
+                        key="task"
+                        task={msg.task}
+                        choose={flow.choose}
+                        busy={flow.busy}
+                      />
+                    ) : msg.role === "user" ? (
                       <div key={msg.id} className="altera-fade-in flex flex-col items-end gap-1">
                         <div className="max-w-[86%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-fill-selected px-3.5 py-2 text-ink">
                           {msg.text}
@@ -1275,16 +1276,23 @@ export function AssistantPanel({
                 </button>
                 <button
                   type="button"
+                  disabled={flow.busy}
                   onClick={() => {
+                    // Each model call gets its own turn so a second quote cannot
+                    // cancel a still-open approval or start while a choice is pending.
                     const plan = pendingAgentPlan;
-                    setPendingAgentPlan(null);
-                    const focus = executeAgentActions(plan.actions, (statusMsg) => {
-                      setLocalMessages((prev) =>
-                        prev.map((m) =>
-                          m.id === plan.messageId ? { ...m, text: statusMsg } : m,
-                        ),
-                      );
-                    });
+                    const [first, ...remaining] = plan.actions;
+                    if (!first || flow.busy) return;
+                    setPendingAgentPlan(
+                      remaining.length
+                        ? {
+                            ...plan,
+                            actions: remaining,
+                            title: "还有 " + remaining.length + " 项待处理",
+                          }
+                        : null,
+                    );
+                    const focus = executeAgentActions([first]);
                     if (focus.targetNodeId != null) {
                       setLocalMessages((prev) =>
                         prev.map((m) =>
@@ -1301,7 +1309,14 @@ export function AssistantPanel({
                   }}
                   className="rounded-lg bg-primary px-3 py-1 text-[11.5px] font-medium text-primary-foreground transition hover:opacity-90"
                 >
-                  继续
+                  {flow.busy
+                    ? "执行中"
+                    : "继续" +
+                      (pendingAgentPlan.actions[0]?.type === "design_poster"
+                        ? "海报设计"
+                        : pendingAgentPlan.actions[0]?.type === "edit_image"
+                          ? "精修"
+                          : "视觉探索")}
                 </button>
               </div>
             </div>
@@ -1382,14 +1397,31 @@ export function AssistantPanel({
             </div>
           )}
 
+          {clarifying && !skillsOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                flow.dismissNotice();
+                requestAnimationFrame(() => inputRef.current?.focus());
+              }}
+              className="mx-4 mb-4 flex shrink-0 items-center justify-center gap-2 rounded-xl bg-fill-hover py-2.5 text-xs font-medium text-ink-2 hover:bg-fill-selected hover:text-ink"
+            >
+              <SquarePen className="size-3.5" />
+              修改需求
+            </button>
+          )}
           {/* Composer */}
-          <div className="relative shrink-0 border-t border-line p-3">
+          <div
+            hidden={clarifying}
+            className={`relative shrink-0 ${start ? "px-4 pt-3 pb-1" : "border-t border-line p-3"}`}
+          >
             {/* Inline @ / # trigger popover */}
             {activeTrigger && (
               <div
+                ref={triggerListRef}
                 role="listbox"
                 aria-label={triggerHeading}
-                className="altera-glass absolute right-3 bottom-full left-3 z-40 mb-2 max-h-[240px] overflow-y-auto rounded-2xl border border-line-strong p-1.5 shadow-2xl"
+                className={`altera-glass absolute right-3 left-3 z-40 max-h-[min(240px,30dvh)] overflow-y-auto rounded-2xl border border-line-strong p-1.5 shadow-2xl ${start ? "top-full mt-1" : "bottom-full mb-2"}`}
               >
                 <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-medium text-muted">
                   <span>{triggerHeading}</span>
@@ -1412,16 +1444,18 @@ export function AssistantPanel({
                       role="option"
                       aria-selected={idx === highlightIdx}
                       onMouseEnter={() => setHighlightIdx(idx)}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        handleSelectTriggerItem(item);
-                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSelectTriggerItem(item)}
                       className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition ${
-                        idx === highlightIdx ? "bg-fill-selected text-ink" : "text-ink-2 hover:bg-fill-hover"
+                        idx === highlightIdx
+                          ? "bg-fill-selected text-ink"
+                          : "text-ink-2 hover:bg-fill-hover"
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[12px] font-medium text-ink">{item.title}</div>
+                        <div className="truncate text-[12px] font-medium text-ink">
+                          {item.title}
+                        </div>
                         {item.subtitle && (
                           <div className="truncate text-[11px] text-muted">{item.subtitle}</div>
                         )}
@@ -1438,13 +1472,25 @@ export function AssistantPanel({
             {/* Input box with unified attached context strip inside */}
             <form
               onSubmit={submitAssistantMessage}
-              className="overflow-hidden rounded-2xl border border-line bg-well transition focus-within:border-line-strong"
+              className="overflow-hidden rounded-2xl border border-line-strong bg-well transition focus-within:border-ink-2/60"
             >
-              {(mentionedNodes.length > 0 ||
-                attachedImages.length > 0 ||
-                (scope.kind !== "none" && presentation.pillLabel)) && (
-                <div className="flex flex-wrap items-center gap-1.5 border-b border-line/60 px-2.5 py-1.5">
-                  {mentionedNodes.map((node) => (
+              {(inputs.length > 0 ||
+                otherMentions.length > 0 ||
+                otherAttachments.length > 0 ||
+                showContext) && (
+                <div className="flex max-h-[min(134px,22dvh)] flex-wrap items-center gap-1.5 overflow-y-auto border-b border-line/60 px-2.5 py-2">
+                  {inputs.map((input) => (
+                    <AssistantInputChip
+                      key={input.id}
+                      input={input}
+                      setMain={flow.setMain}
+                      onRemove={() => {
+                        if (input.attachmentId) removeAttachedImage(input.attachmentId);
+                        else if (input.nodeId != null) removeNodeReference(input.nodeId);
+                      }}
+                    />
+                  ))}
+                  {otherMentions.map((node) => (
                     <span
                       key={node.id}
                       className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-fill-selected px-2 py-0.5 text-[11px] text-ink"
@@ -1454,9 +1500,7 @@ export function AssistantPanel({
                       <button
                         type="button"
                         aria-label={`移除引用 ${formatNodeMentionLabel(node)}`}
-                        onClick={() =>
-                          setMentionedNodeIds((prev) => prev.filter((id) => id !== node.id))
-                        }
+                        onClick={() => removeNodeReference(node.id)}
                         className="text-muted hover:text-ink"
                       >
                         <X className="h-3 w-3" />
@@ -1464,7 +1508,7 @@ export function AssistantPanel({
                     </span>
                   ))}
 
-                  {mentionedNodes.length === 0 && scope.kind !== "none" && presentation.pillLabel && (
+                  {showContext && (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2/80 px-2 py-0.5 text-[11px] text-ink-2">
                       <span>上下文：{presentation.pillLabel}</span>
                       <button
@@ -1478,7 +1522,7 @@ export function AssistantPanel({
                     </span>
                   )}
 
-                  {attachedImages.map((img) => (
+                  {otherAttachments.map((img) => (
                     <span
                       key={img.id}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2/80 py-0.5 pr-1.5 pl-1 text-[11px] text-ink-2"
@@ -1504,12 +1548,22 @@ export function AssistantPanel({
 
               <textarea
                 ref={inputRef}
-                rows={2}
+                rows={start ? 3 : 2}
                 aria-label="向 AI 创意助手发送指令"
-                placeholder="输入 @ 引用节点，/ 调用技能，# 套用技法…"
+                placeholder={
+                  scope.kind === "layer" ||
+                  (start && scope.kind !== "none" && !attachedImages.length)
+                    ? presentation.placeholder
+                    : start
+                      ? "描述你的创意，或拖入图片…"
+                      : "继续描述需求，输入 @ 引用节点…"
+                }
                 value={phrase}
                 onChange={(e) =>
-                  handleTextareaChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+                  handleTextareaChange(
+                    e.target.value,
+                    e.target.selectionStart ?? e.target.value.length,
+                  )
                 }
                 onClick={(e) => {
                   const target = e.currentTarget;
@@ -1530,7 +1584,7 @@ export function AssistantPanel({
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files?.length) {
-                    attachImageFiles(e.target.files);
+                    addImages(e.target.files);
                     e.target.value = "";
                   }
                 }}
@@ -1595,6 +1649,16 @@ export function AssistantPanel({
                     </Popover.Portal>
                   </Popover.Root>
 
+                  <Tooltip label="上传图片" side="top">
+                    <button
+                      type="button"
+                      aria-label="上传图片到创意助手"
+                      className="grid size-7 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <ImagePlus className="size-4" />
+                    </button>
+                  </Tooltip>
                   {/* Task mode selector */}
                   <Popover.Root open={modeMenuOpen} onOpenChange={setModeMenuOpen}>
                     <Popover.Trigger asChild>
@@ -1634,18 +1698,6 @@ export function AssistantPanel({
                       </Popover.Content>
                     </Popover.Portal>
                   </Popover.Root>
-
-                  {/* Service / Model settings shortcut */}
-                  <Tooltip label="查看积分与服务" side="top">
-                    <button
-                      type="button"
-                      onClick={() => setSettingsOpen(true)}
-                      className="inline-flex h-7 items-center gap-1 rounded-xl px-2 text-[11px] text-muted transition hover:bg-fill-hover hover:text-ink"
-                    >
-                      <SlidersHorizontal className="h-3 w-3" />
-                      <span>{aiConfig.enabled ? "云端 AI" : "本地模式"}</span>
-                    </button>
-                  </Tooltip>
                 </div>
 
                 {/* Send button */}
@@ -1653,9 +1705,9 @@ export function AssistantPanel({
                   type="submit"
                   disabled={!canSend}
                   aria-label="发送指令"
-                  className="grid h-7 w-7 place-items-center rounded-full bg-primary text-primary-foreground transition hover:opacity-90 disabled:opacity-35"
+                  className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground transition hover:opacity-90 disabled:opacity-35"
                 >
-                  <ArrowUp className="h-3.5 w-3.5" />
+                  <ArrowUp className="size-4" />
                 </button>
               </div>
             </form>

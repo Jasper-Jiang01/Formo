@@ -14,6 +14,7 @@ import {
 import { resolveTask, type TaskChoice } from "@core/imageTask.ts";
 import {
   fallbackCommandDecision,
+  isCreateReferenceGroupCommand,
   type CommandContextSnapshot,
   type CommandToolDecision,
 } from "@core/commandRouter.ts";
@@ -272,13 +273,13 @@ export function useCommandDock() {
         if (scope.kind === "assets") {
           const boardId = createMoodboardFromAssets(scope.nodeIds);
           settlePendingChat(
-            decision.reply || `已将 ${scope.nodeIds.length} 张参考图合并为情绪板。`,
-            { targetNodeId: boardId ?? undefined, targetLabel: "定位到情绪板" },
+            decision.reply || `已将 ${scope.nodeIds.length} 张参考图合并为参考组。`,
+            { targetNodeId: boardId ?? undefined, targetLabel: "定位到参考组" },
           );
           clearSubmitted();
           return;
         }
-        settlePendingChat("请先框选或按住 Shift 多选至少 2 张参考图，再合并为情绪板。");
+        settlePendingChat("请先框选或按住 Shift 多选至少 2 张参考图，再合并为参考组。");
         return;
       case "edit_image":
         updatePendingChatText(decision.reply || "正在打开局部精修视图…");
@@ -328,9 +329,9 @@ export function useCommandDock() {
   const executeConfirmedCost = (spec: CostConfirmationSpec) => {
     setCostConfirm(null);
     if (scope.kind === "style") {
-      if (spec.phrase === "使用当前情绪板整组探索") {
+      if (spec.phrase === "使用当前参考组探索") {
         connectMoodboardToExplore(scope.nodeId);
-        settlePendingChat("已连接当前情绪板并开始探索。");
+        settlePendingChat("已连接当前参考组并开始探索。");
         clearSubmitted();
         return;
       }
@@ -493,11 +494,11 @@ export function useCommandDock() {
     }
 
     if (scope.kind === "assets") {
-      if (/创建情绪板|情绪板|合并|打组|归组/.test(clean) && !/探索|生成/.test(clean)) {
+      if (isCreateReferenceGroupCommand(clean)) {
         const boardId = createMoodboardFromAssets(scope.nodeIds);
-        appendChatTurn(clean, `已将 ${scope.nodeIds.length} 张参考图合并为情绪板。`, {
+        appendChatTurn(clean, `已将 ${scope.nodeIds.length} 张参考图合并为参考组。`, {
           targetNodeId: boardId ?? undefined,
-          targetLabel: "定位到情绪板",
+          targetLabel: "定位到参考组",
         });
         clearSubmitted();
         return;
@@ -774,7 +775,7 @@ export function useCommandDock() {
           if (looseAssets.length >= 2) {
             setSelectedIds(looseAssets.map((n) => n.id));
           } else {
-            showToast("按住 Shift 点击更多参考图，或导入多张图片后框选创建情绪板");
+            showToast("按住 Shift 点击更多参考图，或导入多张图片后框选创建参考组");
           }
         }
         return;
@@ -791,14 +792,14 @@ export function useCommandDock() {
             selectNode(members[0]!.id);
             showToast(`已选中「${members[0]!.name || "参考图"}」，可直接提取独立色板`);
           } else {
-            showToast("请在情绪板中添加参考图后再取色");
+            showToast("请先添加参考图再取色");
           }
         }
         return;
       case "style.exploreGroup":
         if (scope.kind === "style") {
           const preview = buildCostConfirmation(
-            "使用当前情绪板整组探索",
+            "使用当前参考组探索",
             scope,
             nodes,
             aiConfig,

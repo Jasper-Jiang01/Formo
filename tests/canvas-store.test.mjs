@@ -2454,6 +2454,93 @@ test("合并海报主视觉和风格提取费用，缓存命中与换版不多�
   assert.equal(canvasRequest(base, refs, true, "original", false, 2, { style }).cost, 10);
 });
 
+test("风格拆解点击直接读图且防重复提交，换图清除 AI 字段，失败保留手动内容和取色", async () => {
+  managed();
+  patch(2, {
+    image: "data:image/jpeg;base64,/9j/AA==", analyzedColors: ["#ffaa00", "#001133"],
+    analyzedMoodTags: ["高对比", "暗调氛围"], analyzedLayouts: ["大图沉浸"],
+    analyzedFocus: "重心居中", decomposition: undefined,
+  });
+  state().extractDnaFromAsset(2);
+  const id = state().selectedIds[0];
+  const card = () => find(id);
+  const d = () => card().decomposition;
+  assert.equal(d().layout.summary, "");
+  assert.equal(d().texture.lighting, "");
+  assert.deepEqual(d().texture.moodTags, []);
+  assert.equal(calls.length, 0);
+  state().updateAssetDnaTrait(id, "material", { summary: "手动纸纹", locked: true });
+  const source = find(2);
+  respond = () => Response.json({
+    model: "test",
+    items: [{ choices: [{ message: { content: JSON.stringify({
+      paletteName: "暖橙", lighting: "偏右顶光", material: "玻璃", moodTags: ["暖调"],
+    }) } }] }],
+  });
+  const job = state().analyzeDna(id);
+  assert.equal(state().approval, null);
+  await Promise.all([job, state().analyzeDna(id)]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(find(2), source);
+  assert.equal(d().source, "vlm");
+  assert.equal(d().texture.lighting, "偏右顶光");
+  assert.equal(d().layout.summary, "");
+  assert.deepEqual(d().palette.colors, source.analyzedColors);
+  assert.equal(d().dnaTraits.material.summary, "手动纸纹");
+  assert.equal(d().dnaTraits.material.locked, true);
+  assert.doesNotMatch(JSON.stringify(buildRecipeFile("test", state().nodes, state().edges)), /偏右顶光|手动纸纹|dnaAnalysis/);
+
+  respond = () => Response.json({ error: "识别服务故障" }, { status: 502 });
+  await state().analyzeDna(id);
+  assert.equal(state().approval, null);
+  assert.match(state().toast, /失败.*识别服务故障/);
+  assert.equal(d().texture.lighting, "偏右顶光");
+  const late = Promise.withResolvers();
+  respond = () => late.promise;
+  const pending = state().analyzeDna(id);
+  await tick();
+  assert.equal(calls.length, 3);
+  state().updateNode(2, { image: "data:image/jpeg;base64,/9j/AQ==", analyzedColors: ["#99aabb"] });
+  late.resolve(Response.json({
+    model: "test",
+    items: [{ choices: [{ message: { content: JSON.stringify({ lighting: "旧图逆光" }) } }] }],
+  }));
+  await pending;
+  assert.equal(calls.length, 3);
+  assert.equal(d().source, "local");
+  assert.equal(d().texture.lighting, "");
+  assert.deepEqual(d().palette.colors, ["#99aabb"]);
+  assert.equal(d().dnaTraits.material.summary, "手动纸纹");
+});
+
+test("风格拆解整批检查余额并按实际连线去重，配色专线不发送图片", async () => {
+  managed();
+  const first = { ...find(2), id: 41, image: "data:image/jpeg;base64,/9j/AA==" };
+  const second = { ...first, id: 42, image: "data:image/jpeg;base64,/9j/AQ==" };
+  const third = { ...first, id: 43, image: "data:image/jpeg;base64,/9j/Ag==" };
+  const dna = { id: 44, x: 0, y: 0, width: 300, kind: "dna" };
+  S.setState({ nodes: [first, second, third, dna], edges: [
+    { from: 41, to: 44, dimension: "palette" },
+    { from: 42, to: 44, dimension: "material" },
+    { from: 42, to: 44, dimension: "composition" },
+    { from: 43, to: 44, dimension: "lighting" },
+  ] });
+  const service = state().service;
+  S.setState({ service: { ...service, usage: { ...service.usage, available: 3 } } });
+  await state().analyzeDna(44);
+  assert.equal(state().approval, null);
+  assert.equal(calls.length, 0);
+  assert.match(state().toast, /积分不足/);
+  S.setState({ service });
+  respond = () => Response.json({
+    model: "test",
+    items: [{ choices: [{ message: { content: JSON.stringify({ lighting: "窗光" }) } }] }],
+  });
+  await state().analyzeDna(44);
+  assert.equal(state().approval, null);
+  assert.deepEqual(calls.map((call) => call.body.image), [second.image, third.image]);
+});
+
 test("情绪板整组读图一次确认，取消或自动更新不发请求", async () => {
   managed();
   S.setState({ nodes: [...state().nodes, { ...find(2), id: 901, image: "asset-2" }] });
@@ -2540,7 +2627,7 @@ test("跟随编辑同步至混搭和探索，断线后阻断旧预览，独立�
   assert.equal(calls.length, 0);
 });
 
-test("快捷需求推断海报，单选 C 编辑副本，延展保留已锁定物料且跟随新稿", async () => {
+test("快捷需求推断海报，单选 C 编辑副本，已移除的节点不能再添加", async () => {
   const brief = { ...find(1), text: "音乐节海报，标题：星光节", lockedFacts: { title: "星光节" } };
   S.setState({ nodes: [brief], edges: [] });
   state().startExploreFromBrief(1);
@@ -2552,17 +2639,41 @@ test("快捷需求推断海报，单选 C 编辑副本，延展保留已锁定�
   state().adoptToEdit(2);
   assert.equal(state().pendingEdit.origins.layout.label, "C");
   assert.equal(state().pendingEdit.origins.color.label, "C");
-  const series = state().addNodeConnected(2, "series", 800, 200);
-  assert.equal(find(series).seriesItems.length, 4);
-  assert.ok(find(series).seriesItems.every((item) => item.artwork.title === "星光节"));
-  state().updateNode(series, { seriesItems: find(series).seriesItems.map((item, i) =>
-    i ? item : { ...item, locked: true }) });
-  state().updateNode(1, { text: "海报，标题：新星", lockedFacts: { title: "新星" } });
-  assert.equal(find(series).stale, true);
-  await state().runExplore(2);
-  assert.equal(find(series).stale, false);
-  assert.equal(find(series).seriesItems[0].artwork.title, "星光节");
-  assert.equal(find(series).seriesItems[1].artwork.title, "新星");
+  const count = state().nodes.length;
+  assert.throws(() => state().addNodeConnected(2, "series", 800, 200), /不支持/);
+  assert.equal(state().nodes.length, count);
+});
+
+test("旧尺寸稿保存为独立编辑稿，保留主稿到样机的连线和锁定内容，二次打开不重复创建", async () => {
+  const base = find(6).directions[0].artwork;
+  const nodes = [
+    { ...find(6), id: 10 },
+    { id: 11, kind: "series", x: 1100, y: 0, width: 640, seriesItems: [
+      { id: "square", locked: true, label: "方图", ratio: "1:1", artwork: { ...base, ratio: "1:1", title: "旧标题" } },
+      { id: "poster", label: "主海报", ratio: "3:4", artwork: { ...base, title: "主稿" } },
+      { id: "banner", label: "横幅", ratio: "16:9", artwork: { ...base, ratio: "16:9" } },
+      { id: "story", label: "快拍", ratio: "9:16", artwork: { ...base, ratio: "9:16" } },
+    ] },
+    { id: 12, kind: "mockup", x: 1900, y: 0, width: 480 },
+  ];
+  const edges = [{ from: 10, to: 11 }, { from: 11, to: 12 }];
+  await saveWorkspaceToIndexedDb({ ...workspace(1, nodes), graphVersion: 2, edges });
+  const saved = await loadWorkspaceFromIndexedDb();
+  assert.deepEqual(saved.nodes.map((n) => n.kind), ["generate", "edit", "mockup", "edit", "edit", "edit"]);
+  assert.deepEqual(saved.nodes.slice(-3).map((n) => n.artwork.ratio), ["1:1", "16:9", "9:16"]);
+  assert.equal(saved.nodes.find((n) => n.id === 11).artwork.title, "主稿");
+  assert.equal(saved.nodes.at(-3).artwork.title, "旧标题");
+  const { resolveMockupInput } = await import(source("core/mockupEngine.ts"));
+  assert.equal(resolveMockupInput(saved.nodes.find((n) => n.id === 11)).visual.artwork.title, "主稿");
+  assert.deepEqual(saved.edges, [{ from: 11, to: 12 }]);
+  await saveWorkspaceToIndexedDb({ ...saved, savedAt: 2 });
+  assert.deepEqual((await loadWorkspaceFromIndexedDb()).nodes, saved.nodes);
+  const { parseRecipeJson } = await import(source("core/recipe.ts"));
+  const recipeNodes = nodes.map(({ id, kind, x, y }) => ({ id, kind, x, y }));
+  const recipe = parseRecipeJson(JSON.stringify({ schema: "altera.recipe.v1", nodes: recipeNodes, edges }));
+  assert.deepEqual(recipe.nodes.map((n) => n.id), [10, 12]);
+  assert.deepEqual(recipe.edges, [{ from: 10, to: 12 }]);
+  assert.equal(calls.length, 0);
 });
 
 test("3D 快照可进入编辑，白模与主图不能并用，手选海报不被覆盖", async () => {
@@ -2744,4 +2855,68 @@ test("独立拖入图片默认作为主图，保留明确用途和单独借用�
   assert.equal(added[1].referenceOnly, true);
   state().updateNode(added[0].id, { role: "只作参考" });
   assert.equal(find(added[0].id).referenceOnly, true);
+});
+
+test("多参考技法卡恢复独立图片与借用维度，不带入原主图", () => {
+  const genNode = { ...gen(), mode: "visual" };
+  const source = { ...find(2), role: "作为主图", image: "private-main" };
+  const refs = ["palette", "texture", "mood"].map((dim, i) => ({
+    id: 20 + i, kind: "style", images: ["ref-" + dim], x: 0, y: 0, width: 300,
+    imageSettings: [{ dimensions: [dim] }],
+  }));
+  S.setState({ nodes: [genNode, source, ...refs], edges: [source, ...refs].map((n) => ({ from: n.id, to: 6 })) });
+  state().saveCurrentAsTechnique(6);
+  const tech = state().techniques[0];
+  assert.ok(!JSON.stringify(tech).includes("private-main"));
+  state().applyTechnique(tech.id);
+  const cards = state().edges.filter((e) => e.to === state().selectedIds[0]).map((e) => find(e.from))
+    .filter((n) => n.kind === "style");
+  assert.deepEqual(cards.map((n) => n.images), refs.map((n) => n.images));
+  assert.deepEqual(cards.map((n) => n.imageSettings[0].dimensions), refs.map((n) => n.imageSettings[0].dimensions));
+});
+
+test("桌面快捷操作按选中顺序混搭，撤销同时移除新稿和连线", () => {
+  const [a, b] = gen().directions;
+  state().selectDirectionTarget(6, b.id);
+  state().selectDirectionTarget(6, a.id, true);
+  const before = state().edges;
+  const id = state().createFromSources("mix", [6]);
+  assert.equal(find(id).mixPicks.image, "gen:6:" + b.id);
+  assert.equal(find(id).mixPicks.layout, "gen:6:" + b.id);
+  assert.equal(find(id).mixPicks.palette, "gen:6:" + a.id);
+  assert.ok(find(id).artwork);
+  assert.deepEqual(state().edges.filter((e) => e.to === id), [{ from: 6, to: id }]);
+  state().undo();
+  assert.equal(find(id), undefined);
+  assert.deepEqual(state().edges, before);
+  assert.equal(calls.length, 0);
+});
+
+test("桌面快捷操作仅用指定来源，多个来源不能覆盖单图工具的输入", () => {
+  const original = state().nodes;
+  assert.equal(state().createFromSources("material", [2, 6]), undefined);
+  assert.equal(state().createFromSources("mutation", [1]), undefined);
+  assert.equal(state().createFromSources("mockup", [2, 2]), undefined);
+  assert.equal(state().nodes, original);
+  const id = state().createFromSources("mix", [2, 6]);
+  assert.deepEqual(state().edges.filter((e) => e.to === id).map((e) => e.from), [2, 6]);
+  state().undo();
+  assert.equal(find(id), undefined);
+  assert.equal(calls.length, 0);
+});
+
+test("桌面样机和变体使用选中的方向，失效后不擅自换稿", async () => {
+  const { resolveMockupInput } = await import(source("core/mockupEngine.ts"));
+  const b = gen().directions[1];
+  for (const kind of ["mutation", "mockup"]) {
+    state().selectDirectionTarget(6, b.id);
+    const id = state().createFromSources(kind, [6]);
+    assert.equal(find(id).upstreamDirectionLabel, b.label);
+    assert.equal(state().selectedDirections.length, 0);
+    if (kind === "mockup") {
+      assert.equal(resolveMockupInput(gen(), b.label).visual.artwork, b.artwork);
+      assert.ok(resolveMockupInput({ ...gen(), directions: [gen().directions[0]] }, b.label).message);
+    }
+  }
+  assert.equal(calls.length, 0);
 });

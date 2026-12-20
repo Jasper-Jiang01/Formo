@@ -562,7 +562,7 @@ export async function getAccessToken(): Promise<string | null> {
 export function onAuthChange(cb: (user: AuthUser | null) => void): () => void {
   listeners.add(cb);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === SESSION_STORAGE_KEY) {
+    if (e.key === SESSION_STORAGE_KEY || e.key === null) {
       cb(readStoredSession()?.user ?? null);
     }
   };

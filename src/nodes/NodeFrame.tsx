@@ -1,6 +1,6 @@
 import { selectEdges, selectNodes } from "@/store/graphIndex.ts";
 import { sourceStatus } from "@core/explorationSettings.ts";
-import { Handle, NodeToolbar, Position } from "@xyflow/react";
+import { Handle, NodeToolbar, Position, useNodesStore, useViewportStore } from "@xyflow/react";
 import {
   Blend,
   Box,
@@ -17,7 +17,6 @@ import {
   Maximize2,
   MoreHorizontal,
   Palette,
-  PanelsTopLeft,
   Sparkles,
   SquarePen,
   Trash2,
@@ -25,7 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { GENE_KINDS, inputs, NODE_META } from "@core/graph.ts";
 import type { CanvasNode } from "@core/types.ts";
@@ -39,6 +38,62 @@ import {
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
+// At overview zoom the toolbar stays at screen size while the gaps between
+// cards shrink. Prefer the free side so neighboring controls stay clickable.
+function CardToolbar({ id, children }: { id: number; children: ReactNode }) {
+  const { width, height, transform } = useViewportStore();
+  const centerX = useNodesStore(({ nodeLookup }) => {
+    const current = nodeLookup.get(String(id));
+    if (!current || width < 1024) return null;
+    return (current.internals.positionAbsolute.x + (current.measured.width ?? 0) / 2) * transform[2] + transform[0];
+  });
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el || centerX == null) return;
+    const align = () => {
+      const half = el.offsetWidth / 2;
+      const safe = Math.max(90 + half, Math.min(centerX, width - half - 16));
+      el.style.translate = (safe - centerX) + "px 0";
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      el.style.translate = "";
+    };
+  }, [centerX, width]);
+  const position = useNodesStore(({ nodeLookup }) => {
+    const current = nodeLookup.get(String(id));
+    if (width < 1024 || !current?.measured.height) return Position.Top;
+    const [, panY, zoom] = transform;
+    const { x, y } = current.internals.positionAbsolute;
+    const center = x + (current.measured.width ?? 0) / 2;
+    const top = y * zoom + panY;
+    const bottom = top + current.measured.height * zoom;
+    const space = 56;
+    if (bottom + space > height - 82) return Position.Top;
+    let aboveBlocked = top - space < 80;
+    for (const other of nodeLookup.values()) {
+      if (other === current || other.hidden) continue;
+      const point = other.internals.positionAbsolute;
+      const right = point.x + (other.measured.width ?? 0);
+      if ((point.x - center) * zoom > 180 || (center - right) * zoom > 180) continue;
+      const start = point.y * zoom + panY;
+      const end = start + (other.measured.height ?? 0) * zoom;
+      if (end > bottom && start < bottom + space) return Position.Top;
+      if (end > top - space && start < top) aboveBlocked = true;
+    }
+    return aboveBlocked ? Position.Bottom : Position.Top;
+  });
+  return (
+    <NodeToolbar isVisible position={position} offset={12} style={{ zIndex: 40 }}>
+      <div ref={bar}>{children}</div>
+    </NodeToolbar>
+  );
+}
+
 const NODE_KIND_ICON: Record<CanvasNode["kind"], LucideIcon> = {
   asset: Image,
   brief: Type,
@@ -51,7 +106,6 @@ const NODE_KIND_ICON: Record<CanvasNode["kind"], LucideIcon> = {
   mix: Blend,
   dna: Dna,
   edit: SquarePen,
-  series: PanelsTopLeft,
   mockup: Frame,
   layout: LayoutGrid,
   export: Download,
@@ -60,6 +114,7 @@ const NODE_KIND_ICON: Record<CanvasNode["kind"], LucideIcon> = {
 interface NodeFrameProps {
   node: CanvasNode;
   selected: boolean;
+  headerLabel?: string;
   /** Optional subtitle appended to the minimal floating header label */
   subtitle?: string;
   /** Optional right-side status badge in the floating header above the card */
@@ -86,6 +141,7 @@ interface NodeFrameProps {
 export function NodeFrame({
   node,
   selected,
+  headerLabel,
   subtitle,
   headerRight,
   toolbarActions,
@@ -160,6 +216,11 @@ export function NodeFrame({
   }, []);
 
   const meta = NODE_META[node.kind];
+  const label = headerLabel ?? meta.label;
+  const desktopTitle = node.inspiration ? "设计需求 · 随机灵感"
+    : node.kind === "brief" ? "设计需求"
+    : node.kind === "mutation" ? "探索 · 变体"
+    : node.kind === "material" ? "换材质" : undefined;
   const KindIcon = NODE_KIND_ICON[node.kind] || Sparkles;
   const isGene = GENE_KINDS.has(node.kind);
   const hasInput = inputs[node.kind].length > 0 || (node.kind === "asset" && Boolean(node.image));
@@ -179,7 +240,9 @@ export function NodeFrame({
           // Do not trigger a synchronous selection re-render when the user is clicking
           // an interactive button/control inside an unselected node, so first-click executes immediately.
           const isInteractiveControl = Boolean(
-            target?.closest("button, a, [role='button'], [role='menuitem'], select, label"),
+            target?.closest(
+              "button, a, [role='button'], [role='menuitem'], select, label, .react-flow__handle",
+            ),
           );
           if (
             !isInteractiveControl &&
@@ -222,12 +285,7 @@ export function NodeFrame({
       }`}
     >
       {/* STATE 2 & 3 (Hover / Selected): React Flow NodeToolbar with spring enter & exit */}
-      <NodeToolbar
-        isVisible={toolbarMounted}
-        position={Position.Top}
-        offset={12}
-        style={{ zIndex: 40 }}
-      >
+      {toolbarMounted && <CardToolbar id={node.id}>
         <AnimatePresence onExitComplete={() => setToolbarMounted(false)}>
           {showToolbar && (
             <m.div
@@ -269,7 +327,7 @@ export function NodeFrame({
                     <button
                       type="button"
                       onClick={() => openEditor(node.id)}
-                      aria-label={`编辑「${meta.label}」节点`}
+                      aria-label={`编辑「${label}」节点`}
                       className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
                     >
                       编辑
@@ -303,7 +361,7 @@ export function NodeFrame({
             </m.div>
           )}
         </AnimatePresence>
-      </NodeToolbar>
+      </CardToolbar>}
 
       {/* STATE 1 (Default): Compact Figma Floating Node Header */}
       <div className="mb-2 flex h-5 cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
@@ -322,7 +380,8 @@ export function NodeFrame({
               selected ? "text-ink" : "text-ink-2 group-hover:text-ink"
             }`}
           >
-            {meta.label}
+            {desktopTitle ? <><span className="hidden lg:inline">{desktopTitle}</span>
+              <span className="lg:hidden">{node.inspiration ? "灵感随机" : label}</span></> : label}
           </span>
           {node.status === "running" && (
             <span className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent-bright">
@@ -352,7 +411,7 @@ export function NodeFrame({
           {details && (
             <button
               type="button"
-              aria-label={`展开${meta.label}设置`}
+              aria-label={`展开${label}设置`}
               title="放大设置"
               className="nodrag nopan grid size-6 shrink-0 place-items-center rounded-lg text-muted hover:bg-fill-hover hover:text-ink"
               onClick={(event) => {
@@ -374,7 +433,7 @@ export function NodeFrame({
               >
                 <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
                   <KindIcon size={20} />
-                  {meta.label}设置
+                  {label}设置
                 </DialogTitle>
                 <div className="py-6 text-sm">{details()}</div>
                 <div className="flex items-center justify-between gap-4 border-t border-line pt-5">
@@ -391,7 +450,7 @@ export function NodeFrame({
                 e.stopPropagation();
                 openEditor(node.id);
               }}
-              aria-label={`编辑「${meta.label}」节点`}
+              aria-label={`编辑「${label}」节点`}
               className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-ink"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
@@ -407,7 +466,7 @@ export function NodeFrame({
           <Handle
             type="target"
             position={Position.Left}
-            className={`altera-handle !-left-1.5 ${
+            className={`altera-handle ${node.kind === "dna" ? "!left-0 !z-10" : "!-left-1.5"} ${
               hasIncomingEdge || selected || edgeAwakened
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100"
@@ -434,7 +493,10 @@ export function NodeFrame({
           <Handle
             type="source"
             position={Position.Right}
-            className={`altera-handle !-right-1.5 ${
+            title={node.kind === "dna" ? "拖出整张风格卡" : undefined}
+            style={node.kind === "dna" && (node.dnaActiveDims?.length ?? 6) % 2
+              ? { top: "calc(50% + 20px)" } : undefined}
+            className={`altera-handle ${node.kind === "dna" ? "!right-0 !bg-ink-2 !border-surface" : "!-right-1.5"} ${
               hasOutgoingEdge || selected || edgeAwakened
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100"

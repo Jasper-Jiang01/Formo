@@ -17,6 +17,8 @@ import {
 } from "@xyflow/react";
 import {
   Blend,
+  ChevronRight,
+  Ellipsis,
   Box,
   Orbit,
   Dices,
@@ -34,7 +36,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
-import { AUX_KINDS, compatibleDownstream, connection, CORE_KINDS, NODE_META } from "@core/graph.ts";
+import { useDesktopCanvas } from "./useDesktopCanvas.ts";
+import { ADD_GROUPS, DESKTOP_ADD_GROUPS, DESKTOP_TOOLS, entryCopy, type AddEntry, compatibleDownstream, connection, inputs, NODE_META } from "@core/graph.ts";
 import {
   collapsedSectionMemberIds,
   computeCanvasGroupBounds,
@@ -53,12 +56,14 @@ import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
 import { NODE_TYPES } from "@/nodes/registry.ts";
 import type { AlteraFlowNode, AnyCanvasFlowNode } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
+import { creativeBounds } from "@/store/creativeRuntime.ts";
 
 const EDGE_TYPES: EdgeTypes = {
   altera: AlteraEdge,
 };
 
-const QUICK_ADD_ICON: Record<Kind, typeof Image> = {
+const QUICK_ADD_ICON: Record<AddEntry, typeof Image> = {
+  inspiration: Sparkles,
   asset: Image,
   model3d: Box,
   mutation: Dices,
@@ -70,13 +75,12 @@ const QUICK_ADD_ICON: Record<Kind, typeof Image> = {
   mix: Blend,
   dna: Dna,
   edit: SquarePen,
-  series: Layers,
   mockup: Frame,
   layout: LayoutGrid,
   export: Layers,
 };
 
-const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
+const CONTEXT_NODE_ICON: Partial<Record<AddEntry, string>> = {
   asset: "/node-icons/reference.png",
   brief: "/node-icons/brief.png",
   style: "/node-icons/moodboard.png",
@@ -87,6 +91,9 @@ const CONTEXT_NODE_ICON: Partial<Record<Kind, string>> = {
 };
 
 export function CanvasViewport({ starting = false, children }: React.PropsWithChildren<{ starting?: boolean }>) {
+  const desktop = useDesktopCanvas();
+  const startMode = desktop && starting ? "desktop" : starting;
+  const addGroups = desktop ? DESKTOP_ADD_GROUPS : ADD_GROUPS;
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const groups = useCanvasStore((s) => s.groups);
@@ -143,7 +150,10 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         sx2 > window.innerWidth - marginX ||
         sy1 < marginTop ||
         sy2 > window.innerHeight - marginBottom;
-      if (clipped) {
+      if (lastAddedNode.assistant) {
+        const bounds = creativeBounds(node, window.innerWidth, window.innerHeight);
+        void setCenter(node.x + bounds.x, node.y + bounds.y, { zoom: bounds.zoom, duration: 260 });
+      } else if (clipped) {
         const cx = node.x + w / 2;
         const cy = node.y + h / 2;
         void setCenter(cx, cy, { zoom: vp.zoom, duration: 300 });
@@ -233,6 +243,10 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
       selectedCanvasNodes.filter((n) => n.kind === "asset" && !n.groupId),
     [selectedCanvasNodes],
   );
+
+  const canMixSelection = desktop && selectedCanvasNodes.length >= 2 && selectedCanvasNodes.length <= 4 &&
+    selectedCanvasNodes.every((n) => inputs.mix.includes(n.kind) && !n.disabled && !n.stale && n.status !== "running") &&
+    selectedCanvasNodes.some((n) => n.image || n.artwork || n.directions?.some((d) => !d.error));
 
   // Screen-space anchor for the multi-select floating toolbar
   const multiSelectBarPos = useMemo(() => {
@@ -678,7 +692,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         fromId, dimension,
         fromKind: fromNode.kind,
         screenX: Math.min(window.innerWidth - 220, Math.max(16, clientX)),
-        screenY: Math.min(window.innerHeight - 240, Math.max(16, clientY)),
+        screenY: Math.max(16, Math.min(window.innerHeight - (48 + options.length * 36), clientY)),
         flowX: Math.round(flowPos.x),
         flowY: Math.round(flowPos.y - 40),
         options,
@@ -736,15 +750,15 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
   );
 
   const handleAddAtContext = useCallback(
-    (kind: Kind) => {
+    (kind: AddEntry) => {
       const pos = contextPosRef.current;
       if (pos) {
-        addNode(kind, Math.round(pos.x - 120), Math.round(pos.y - 60));
+        addNode(kind, Math.round(pos.x - 120), Math.round(pos.y - 60), startMode);
       } else {
-        addNode(kind);
+        addNode(kind, undefined, undefined, startMode);
       }
     },
-    [addNode],
+    [addNode, startMode],
   );
 
   const handleDoubleClick = useCallback(
@@ -766,12 +780,12 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
       setDropMenu(null);
       setQuickAddMenu({
         screenX: Math.min(window.innerWidth - 248, Math.max(16, e.clientX)),
-        screenY: Math.min(window.innerHeight - 360, Math.max(16, e.clientY)),
+        screenY: Math.max(16, Math.min(window.innerHeight - (60 + addGroups.reduce((h, g) => h + 26 + g.items.length * 36, 0)), e.clientY)),
         flowX: Math.round(pos.x - 140),
         flowY: Math.round(pos.y - 80),
       });
     },
-    [screenToFlowPosition],
+    [screenToFlowPosition, addGroups],
   );
 
   useEffect(() => {
@@ -878,6 +892,24 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
                 打组
                 <span className="text-[10.5px] opacity-65">⌘G</span>
               </button>
+              {canMixSelection && (
+                <button type="button" onClick={() => {
+                  optionsStore.setState({ nodesSelectionActive: false });
+                  useCanvasStore.getState().createFromSources("mix", selectedCanvasNodes.map((n) => n.id));
+                }} className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] px-3 font-medium hover:bg-fill-hover">
+                  <Blend size={15}/>混搭
+                </button>
+              )}
+              {selectedAssetNodes.length === selectedCanvasNodes.length && (
+                <button type="button" title="将选中图片作为一组参考，共用一个输出端口"
+                  onClick={() => {
+                    optionsStore.setState({ nodesSelectionActive: false });
+                    createMoodboardFromAssets(selectedAssetNodes.map((n) => n.id));
+                  }}
+                  className="inline-flex h-[34px] items-center rounded-[9px] px-3 font-medium text-ink hover:bg-fill-hover">
+                  创建参考组
+                </button>
+              )}
               <span className="inline-flex h-[34px] items-center px-2.5 text-[12.5px] text-ink-2">
                 已选 {selectedCanvasNodes.length} 个
               </span>
@@ -901,38 +933,50 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
               role="menu"
               aria-label="添加节点"
               style={{ left: quickAddMenu.screenX, top: quickAddMenu.screenY }}
-              className="altera-glass fixed z-50 w-[228px] rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5 text-xs text-ink shadow-2xl"
+              className="altera-glass fixed z-50 max-h-[calc(100vh-32px)] overflow-y-auto w-[228px] rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5 text-xs text-ink shadow-2xl"
               onClick={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
             >
-              <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted">
-                添加节点
-              </div>
-              <div className="space-y-0.5">
-                {[...CORE_KINDS, ...AUX_KINDS].map((k) => {
-                  const Icon = QUICK_ADD_ICON[k] || Sparkles;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        addNode(k, quickAddMenu.flowX, quickAddMenu.flowY);
+              {addGroups.map(({ title, items }) => (
+                <div key={title} role="group" aria-label={title} className="px-1 py-0.5">
+                  <div className="px-2 py-1 text-[11px] font-medium text-muted">{title}</div>
+                  <div className={desktop || title === "常用" ? "grid grid-cols-2 gap-1" : ""}>
+                    {items.map((k) => {
+                      const Icon = QUICK_ADD_ICON[k];
+                      const meta = entryCopy(k, desktop);
+                      return (
+                        <button key={k} type="button" role="menuitem" aria-label={meta.label} aria-description={meta.tip}
+                          title={meta.tip} onClick={() => {
+                            addNode(k, quickAddMenu.flowX, quickAddMenu.flowY, startMode);
+                            setQuickAddMenu(null);
+                          }}
+                          className={`flex w-full items-center gap-2 rounded-[10px] px-2 py-2 text-left text-[13px] font-medium transition hover:bg-fill-hover ${desktop || title === "常用" ? "bg-well" : ""}`}>
+                          <Icon size={15} className="shrink-0 text-ink-2" />{meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              {desktop && (
+                <details className="group mt-1 border-t border-line pt-1">
+                  <summary className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-ink-2 hover:bg-fill-hover">
+                    <Ellipsis size={15}/>更多工具
+                    <ChevronRight size={14} className="ml-auto group-open:rotate-90"/>
+                  </summary>
+                  {DESKTOP_TOOLS.map((k) => {
+                    const Icon = QUICK_ADD_ICON[k];
+                    return (
+                      <button key={k} type="button" role="menuitem" onClick={() => {
+                        addNode(k, quickAddMenu.flowX, quickAddMenu.flowY, startMode);
                         setQuickAddMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition hover:bg-fill-hover"
-                    >
-                      <Icon className="h-4 w-4 shrink-0 text-ink-2" />
-                      <span className="text-[13px] font-medium text-ink">
-                        {NODE_META[k].label}
-                      </span>
-                      <span className="ml-auto truncate text-[10.5px] text-muted">
-                        {NODE_META[k].tip?.slice(0, 8)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 hover:bg-fill-hover">
+                        <Icon size={15}/>{entryCopy(k, true).label}
+                      </button>
+                    );
+                  })}
+                </details>
+              )}
             </div>
           )}
 
@@ -940,11 +984,11 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
           {dropMenu && (
             <div
               style={{ left: dropMenu.screenX, top: dropMenu.screenY }}
-              className="altera-glass fixed z-50 min-w-[200px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
+              className="altera-glass fixed z-50 max-h-[calc(100vh-32px)] overflow-y-auto min-w-[200px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-2.5 py-1 text-[10.5px] font-medium text-muted">
-                从「{NODE_META[dropMenu.fromKind].label}」延展下游
+                从「{entryCopy(dropMenu.fromKind, desktop).label}」继续
               </div>
               {dropMenu.options.map((k) => (
                 <button
@@ -960,7 +1004,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
                     className="h-2 w-2 shrink-0 rounded-full"
                     style={{ background: NODE_META[k].color }}
                   />
-                  <span className="font-medium">{NODE_META[k].label}</span>
+                  <span className="font-medium">{entryCopy(k, desktop).label}</span>
                   <span className="ml-auto truncate text-[10.5px] text-muted">
                     {k === "generate" && dropMenu.fromKind === "generate" ? "子分支" : ""}
                   </span>
@@ -972,60 +1016,39 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
       </ContextMenu.Trigger>
 
       <ContextMenu.Portal>
-        <ContextMenu.Content className="altera-glass z-50 min-w-[220px] rounded-xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl">
-            <>
-              <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
-                核心节点
-              </ContextMenu.Label>
-              {CORE_KINDS.map((k) => (
-                <ContextMenu.Item
-                  key={k}
-                  onSelect={() => handleAddAtContext(k)}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
-                >
-                  {CONTEXT_NODE_ICON[k] ? (
-                    <img
-                      src={CONTEXT_NODE_ICON[k]}
-                      alt={NODE_META[k].label}
-                      draggable={false}
-                      className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
-                    />
-                  ) : (
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ background: NODE_META[k].color }}
-                    />
-                  )}
-                  {NODE_META[k].label}
-                </ContextMenu.Item>
-              ))}
-              <ContextMenu.Separator className="my-1 h-px bg-line" />
-              <ContextMenu.Label className="px-2 py-1 text-[10.5px] font-semibold text-muted">
-                辅助节点
-              </ContextMenu.Label>
-              {AUX_KINDS.map((k) => (
-                <ContextMenu.Item
-                  key={k}
-                  onSelect={() => handleAddAtContext(k)}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none transition hover:bg-accent/18 hover:text-ink"
-                >
-                  {CONTEXT_NODE_ICON[k] ? (
-                    <img
-                      src={CONTEXT_NODE_ICON[k]}
-                      alt={NODE_META[k].label}
-                      draggable={false}
-                      className="h-5 w-5 shrink-0 rounded-[5px] object-contain"
-                    />
-                  ) : (
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ background: NODE_META[k].color }}
-                    />
-                  )}
-                  {NODE_META[k].label}
-                </ContextMenu.Item>
-              ))}
-            </>
+        <ContextMenu.Content className="altera-glass z-50 max-h-[var(--radix-context-menu-content-available-height)] overflow-y-auto min-w-[220px] rounded-xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl">
+          {addGroups.map(({ title, items }) => (
+            <ContextMenu.Group key={title}>
+              <ContextMenu.Label className="px-2 py-1 text-[11px] text-muted">{title}</ContextMenu.Label>
+              {items.map((k) => {
+                const Icon = QUICK_ADD_ICON[k];
+                return (
+                  <ContextMenu.Item key={k} onSelect={() => handleAddAtContext(k)}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 outline-none transition data-[highlighted]:bg-fill-hover">
+                    {CONTEXT_NODE_ICON[k] ? <img src={CONTEXT_NODE_ICON[k]} alt="" draggable={false} className="size-5 rounded-[5px] object-contain" />
+                      : <Icon className="size-5 p-0.5 text-ink-2" />}
+                    {entryCopy(k, desktop).label}
+                  </ContextMenu.Item>
+                );
+              })}
+            </ContextMenu.Group>
+          ))}
+          {desktop && <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg border-t border-line px-2 py-2 outline-none data-[highlighted]:bg-fill-hover">
+              <Ellipsis size={18}/>更多工具<ChevronRight className="ml-auto" size={14}/>
+            </ContextMenu.SubTrigger>
+            <ContextMenu.Portal>
+              <ContextMenu.SubContent className="altera-glass z-50 min-w-36 rounded-xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl">
+                {DESKTOP_TOOLS.map((k) => {
+                  const Icon = QUICK_ADD_ICON[k];
+                  return <ContextMenu.Item key={k} onSelect={() => handleAddAtContext(k)}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 outline-none data-[highlighted]:bg-fill-hover">
+                    <Icon size={16}/>{entryCopy(k, true).label}
+                  </ContextMenu.Item>;
+                })}
+              </ContextMenu.SubContent>
+            </ContextMenu.Portal>
+          </ContextMenu.Sub>}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

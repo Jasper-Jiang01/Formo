@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildDnaDimensionDirective,
+  buildDecompositionPromptDirectives,
+  restoreLocalAnalysis,
+  syncDnaNodes,
   buildLocalDecomposition,
   extractSixDimensionDna,
   mergeVlmDecomposition,
   updateDnaTrait,
 } from "../src/core/designDeconstruct.ts";
+import { measureImageTone } from "../src/core/imageAnalyzer.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "../src/core/mixEngine.ts";
 import { buildRecipeFile } from "../src/core/recipe.ts";
 import type { CanvasEdge, CanvasNode } from "../src/core/types.ts";
@@ -17,6 +21,80 @@ const IMG_ARCH = "data:image/png;base64,ARCH_LIGHTING_PAYLOAD_0002";
 const IMG_MAG = "data:image/png;base64,MAG_COMPOSITION_PAYLOAD_0003";
 const IMG_MOVIE = "data:image/png;base64,MOVIE_PALETTE_PAYLOAD_0004";
 const IMG_PERFUME = "data:image/png;base64,PERFUME_MATERIAL_PAYLOAD_0005";
+
+test("本机按有效像素面积统计色调，不让少量点缀色和透明像素决定全图", () => {
+  const pixels = new Uint8ClampedArray(125 * 4);
+  for (let i = 0; i < 125; i++) {
+    const color = i < 99 ? [236, 236, 236, 255] : [255, 0, 0, i === 99 ? 255 : 0];
+    pixels.set(color, i * 4);
+  }
+  const tone = measureImageTone(pixels);
+  assert.equal(tone.paletteName, "灰阶为主");
+  assert.deepEqual(tone.moodTags, ["明调", "低对比", "近灰阶"]);
+  assert.equal(measureImageTone(new Uint8ClampedArray(40)).paletteName, "");
+});
+
+test("暖色、高对比和推荐版式不会凭空产生字体、材质、侧光或居中主体", () => {
+  const local = buildLocalDecomposition({
+    analyzedPaletteName: "炽热撞色",
+    analyzedColors: ["#F9B424", "#F1CCCA", "#723F2F", "#C494B8"],
+    analyzedSize: [1100, 550],
+    analyzedFocus: "重心偏左",
+    analyzedLayouts: ["大图沉浸"],
+    analyzedMoodTags: ["中性平衡", "高对比光影", "暖色质感"],
+  });
+  assert.equal(local.layout.summary, "横幅 · 重心偏左");
+  assert.equal(local.texture.lighting, "高对比");
+  assert.equal(local.palette.name, "4 色取样");
+  assert.deepEqual(buildLocalDecomposition({}).palette.colors, []);
+  const partial = mergeVlmDecomposition(local, { lighting: "顶部柔光", material: "未知", typographyStyle: "无文字" });
+  assert.equal(mergeVlmDecomposition(local, { typographyStyle: "无衬线" }).typography.style, "无衬线");
+  assert.equal(mergeVlmDecomposition(local, { material: "N/A" }).texture.material, "");
+  for (const d of [local, partial]) {
+    for (const dim of ["typography", "material"] as const) {
+      assert.equal(buildDnaDimensionDirective(d, dim), null);
+      assert.equal(extractSixDimensionDna({ decomposition: d }).find((row) => row.id === dim)?.summary, "");
+    }
+    const prompt = buildDecompositionPromptDirectives(d).join(" ");
+    assert.doesNotMatch(prompt, /衬线|颗粒|侧光|居中|大图沉浸|未识别|Typography/);
+    if (d.source === "local") assert.match(prompt, /重心偏左/);
+    else assert.doesNotMatch(prompt, /重心偏左|高对比|暖色质感/);
+  }
+  const old: CanvasNode = {
+    kind: "asset", id: 9, x: 0, y: 0, width: 300,
+    decomposition: {
+      ...local,
+      typography: { style: "杂志衬线体", hierarchy: "", tone: "编辑感与人文温度" },
+      dnaTraits: { material: { summary: "粗纹帆布", locked: true } },
+    },
+  };
+  const restored = restoreLocalAnalysis(old).decomposition!;
+  assert.equal(restored.typography.style, "");
+  assert.match(buildDnaDimensionDirective(restored, "material")!, /LOCKED.*粗纹帆布/);
+  assert.equal(restoreLocalAnalysis({ ...old, decomposition: partial }).decomposition, partial);
+});
+
+test("风格拆解跟随上游手动修改，整卡与单项输出均尊重已连入的维度", async () => {
+  const { collectExploreInputs } = await import("../src/store/explorationPipeline.ts");
+  const base = buildLocalDecomposition({ analyzedColors: ["#ff0044"], analyzedRatio: "3:4" });
+  const source: CanvasNode = {
+    kind: "style", id: 1, x: 0, y: 0, width: 300,
+    decomposition: updateDnaTrait(base, "lighting", { summary: "窗光" }),
+  };
+  const card: CanvasNode = { kind: "dna", id: 2, x: 300, y: 0, width: 300 };
+  const edge: CanvasEdge = { from: 1, to: 2, dimension: "lighting" };
+  const synced = syncDnaNodes([source, card], [edge])[1]!;
+  const changed = updateDnaTrait(base, "lighting", { summary: "顶部柔光" });
+  const updated = syncDnaNodes([{ ...source, decomposition: changed }, synced], [edge])[1]!;
+  assert.equal(updated.decomposition?.dnaTraits?.lighting?.summary, "顶部柔光");
+  assert.equal(buildDnaDimensionDirective(updated.decomposition!, "composition"), null);
+  assert.equal(buildDnaDimensionDirective(updated.decomposition!, "palette"), null);
+  const gen: CanvasNode = { kind: "generate", id: 3, x: 600, y: 0, width: 300, note: "玻璃杯" };
+  const result = collectExploreInputs([updated, gen], [{ from: 2, to: 3 }], gen, new Set());
+  assert.ok(result.ok);
+  assert.match(result.data.instruction, /Lighting DNA.*顶部柔光/);
+  assert.doesNotMatch(result.data.instruction, /Composition DNA|Palette DNA|窗光/);
+});
 
 test("extractSixDimensionDna extracts all 6 dimensions and preserves user edits and locks across VLM merge", () => {
   const baseNode: CanvasNode = {
@@ -42,7 +120,7 @@ test("extractSixDimensionDna extracts all 6 dimensions and preserves user edits 
     ["palette", "composition", "lighting", "material", "typography", "mood"],
   );
   assert.equal(entries[0]!.summary, "深蓝 / 玫红");
-  assert.ok(entries[0]!.swatches && entries[0]!.swatches.length === 4);
+  assert.deepEqual(entries[0]!.swatches, baseNode.analyzedColors);
 
   const localDecomp = buildLocalDecomposition(baseNode);
   const edited = updateDnaTrait(localDecomp, "lighting", {
@@ -104,6 +182,10 @@ test("multi-source 6-dimension Design DNA transplant isolates palette image, pre
     role: "只作参考",
     analyzedLayouts: ["杂志分栏"],
     analyzedRatio: "3:4",
+    decomposition: mergeVlmDecomposition(buildLocalDecomposition({ analyzedRatio: "3:4" }), {
+      layouts: ["杂志分栏"],
+      typographyStyle: "细衬线标题",
+    }),
   };
 
   const moviePalette: CanvasNode = {
@@ -181,10 +263,10 @@ test("multi-source 6-dimension Design DNA transplant isolates palette image, pre
   assert.match(spec.reason, /移植「材质」/);
 
   // Typography DNA must be strictly suppressed in visual mode, allowed in poster mode
-  const typoVisual = buildDnaDimensionDirective(buildLocalDecomposition(magLayout), "typography", {
+  const typoVisual = buildDnaDimensionDirective(magLayout.decomposition!, "typography", {
     isVisual: true,
   });
-  const typoPoster = buildDnaDimensionDirective(buildLocalDecomposition(magLayout), "typography", {
+  const typoPoster = buildDnaDimensionDirective(magLayout.decomposition!, "typography", {
     isVisual: false,
   });
   assert.equal(typoVisual, null);

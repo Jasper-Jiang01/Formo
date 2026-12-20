@@ -21,10 +21,14 @@ ENV NODE_ENV=production \
     ALTERA_API_PORT=8787 \
     ALTERA_SERVE_DIST=1 \
     ALTERA_PLATFORM_ENABLED=1 \
+    ALTERA_AUTH_REQUIRED=1 \
+    ALTERA_INVITE_ONLY=1 \
+    ALTERA_DEFAULT_TIER=free \
     ALTERA_USAGE_DB=/data/altera-usage.sqlite
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && mkdir -p /data
+RUN npm ci --omit=dev && mkdir -p /data && chown node:node /data
+USER node
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server

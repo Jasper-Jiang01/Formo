@@ -1,5 +1,5 @@
 import { fingerprintParts, fnv1aHash } from "./inputSignature.ts";
-import type { ArtworkSpec, CanvasNode, CanvasEdge } from "./types.ts";
+import type { ArtworkSpec } from "./types.ts";
 import { ensureContrast } from "../features/exploration/colorUtils.ts";
 
 export type SeriesFormatId = "poster" | "square" | "banner" | "story";
@@ -299,40 +299,4 @@ export function artworkStamp(art: ArtworkSpec): string {
   const stamp = fingerprintParts([fnv1aHash(image ?? ""), JSON.stringify(layers)]);
   artworkStamps.set(art, stamp);
   return stamp;
-}
-
-export function seriesSource(node: CanvasNode, nodes: CanvasNode[], edges: CanvasEdge[]) {
-  const incoming = edges.filter((edge) => edge.to === node.id);
-  if (incoming.length !== 1) return;
-  const src = nodes.find((n) => n.id === incoming[0]?.from);
-  if (!src || src.disabled || src.stale || src.status === "running" || src.status === "error") return;
-  const dir = src.directions?.[src.keepIdx ?? 0];
-  const artwork = src.artwork ?? (dir?.error ? undefined : dir?.artwork);
-  if (!artwork) return;
-  return { src, artwork, stamp: fingerprintParts([src.id, dir?.id, dir?.version, artworkStamp(artwork)]) };
-}
-
-// Both the card and downstream mockups consume the same persisted set of sizes.
-export function syncSeriesInputs(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNode[] {
-  if (!nodes.some((n) => n.kind === "series")) return nodes;
-  let changed = false;
-  const next = nodes.map((n): CanvasNode => {
-    if (n.kind !== "series" || n.disabled) return n;
-    const source = seriesSource(n, nodes, edges);
-    if (!source) {
-      if (!n.seriesItems?.length || n.stale || (!n.seriesSourceStamp && !edges.some((edge) => edge.to === n.id))) return n;
-      changed = true;
-      return { ...n, stale: true, status: "stale" };
-    }
-    if (n.seriesSourceStamp === source.stamp && n.seriesItems?.length && !n.stale) return n;
-    changed = true;
-    const keep = n.seriesItems?.length && (n.seriesSourceStamp === source.stamp || (!n.seriesSourceStamp && !n.stale));
-    return {
-      ...n, seriesSourceStamp: source.stamp, stale: false, status: "ready",
-      seriesItems: keep ? n.seriesItems : syncSeriesFromUpstream(n.seriesItems, source.artwork, {
-        mode: source.artwork.mode === "visual" ? "visual" : "poster",
-      }),
-    };
-  });
-  return changed ? next : nodes;
 }

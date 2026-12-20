@@ -1,3 +1,4 @@
+import { ArtworkTools } from "./ArtworkTools.tsx";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -196,15 +197,6 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
       </button>
       <button
         type="button"
-        onClick={() =>
-          addNodeConnected(node.id, "series", node.x + (node.width || 360) + 64, node.y)
-        }
-        className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-amber-300/90 transition hover:bg-amber-500/12 hover:text-amber-200"
-      >
-        延展整套
-      </button>
-      <button
-        type="button"
         onClick={() => addNodeConnected(node.id, "edit", node.x + (node.width || 360) + 64, node.y)}
         className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
       >
@@ -212,6 +204,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
         转精修
       </button>
       <span className="mx-0.5 h-3.5 w-px bg-white/15" />
+      <ArtworkTools node={node} image={!!node.artwork.image} />
       <button
         type="button"
         onClick={() => void exportNodeImage(node.id, "png")}
@@ -344,7 +337,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                         <span className="inline-flex items-center gap-1.5">
                           <SlidersHorizontal className="h-3 w-3 text-muted" />
                           <span>
-                            基因权重微调
+                            <span className="hidden lg:inline">调整各项融合比例</span><span className="lg:hidden">基因权重微调</span>
                             {hasActiveBreedWeights(node.breedConfig?.weights) ? "（已调整）" : ""}
                           </span>
                         </span>
@@ -568,7 +561,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                         <span className="inline-flex items-center gap-1.5">
                           <SlidersHorizontal className="h-3 w-3 text-muted" />
                           <span>
-                            基因权重微调
+                            <span className="hidden lg:inline">调整各项融合比例</span><span className="lg:hidden">基因权重微调</span>
                             {hasActiveBreedWeights(node.breedConfig?.weights) ? "（已调整）" : ""}
                           </span>
                         </span>

@@ -184,13 +184,15 @@ export function collectMixCandidates(
         colors: src.colors,
       });
     } else if (src.kind === "dna") {
+      if (edge.dimension && src.dnaActiveDims && !src.dnaActiveDims.includes(edge.dimension)) continue;
       const decomp = src.decomposition ?? buildLocalDecomposition(src);
+      if (edge.dimension && !buildDnaDimensionDirective(decomp, edge.dimension)) continue;
       const colors = src.colors?.length
         ? src.colors
         : src.analyzedColors?.length
           ? src.analyzedColors
           : decomp.palette.colors;
-      const bg = colors[0] || "#12162E";
+      const bg = colors[0];
       const dim = edge.dimension;
       const dimLabel = dim ? DNA_DIMENSION_META[dim].label : undefined;
       result.push({
@@ -198,13 +200,13 @@ export function collectMixCandidates(
         nodeId: src.id,
         kind: "dna",
         label: dimLabel
-          ? `${dimLabel}基因 · ${src.name || decomp.palette.name || "设计基因"}`
-          : `基因 · ${src.name || decomp.palette.name || "Design DNA"}`,
-        shortLabel: src.name || decomp.palette.name || "Design DNA",
+          ? `${dimLabel} · ${src.name || decomp.palette.name || "风格拆解"}`
+          : `风格拆解 · ${src.name || decomp.palette.name || "参考图"}`,
+        shortLabel: src.name || decomp.palette.name || "参考图",
         image: src.image,
         bg,
-        fg: contrastInkFor(bg),
-        accent: src.lockColor || src.analyzedLock || decomp.palette.lockColor || colors[2] || "#8B74FF",
+        fg: bg ? contrastInkFor(bg) : undefined,
+        accent: src.lockColor || src.analyzedLock || decomp.palette.lockColor || colors[2],
         colors,
         moodTags: src.tags?.length ? src.tags : src.analyzedMoodTags ?? decomp.texture.moodTags,
         dimensions: src.dimensions,
@@ -220,7 +222,7 @@ export function collectMixCandidates(
         nodeId: src.id,
         kind: "asset",
         label: dimLabel
-          ? `${dimLabel}基因 · ${src.name || "参考图"}`
+          ? `${dimLabel} · ${src.name || "参考图"}`
           : `参考 · ${src.name || "参考图"}`,
         shortLabel: src.name || "参考图",
         assetRole: src.role,
@@ -259,8 +261,8 @@ export function collectMixCandidates(
         const dim = edge.dimension;
         result.push({
           key: `style:${src.id}:dna:${dim}`, nodeId: src.id, kind: "dna", edgeDimension: dim,
-          label: DNA_DIMENSION_META[dim].label + " · " + (src.name || "情绪板"),
-          shortLabel: src.name || "情绪板",
+          label: DNA_DIMENSION_META[dim].label + " · " + (src.name || "参考"),
+          shortLabel: src.name || "参考",
           image: dim === "palette" || dim === "typography" ? undefined : image,
           artwork: dim === "composition" && image ? assetVisualArtwork(source) : undefined,
           colors: dim === "palette" ? colors : undefined,
@@ -331,8 +333,8 @@ export function collectMixCandidates(
           key: `style:${src.id}`,
           nodeId: src.id,
           kind: "style",
-          label: `情绪板 · ${src.name || "风格组"}`,
-          shortLabel: src.name || "情绪板",
+          label: `参考 · ${src.name || "风格组"}`,
+          shortLabel: src.name || "参考",
           image: collectedImages[0],
           extraImages: collectedImages.slice(0, 3),
           bg,
@@ -410,6 +412,7 @@ export function mixPicksForNewSource(
     return null;
   }
   if (fromNode.kind === "dna") {
+    if (!fromNode.colors?.length && !fromNode.analyzedColors?.length && !fromNode.decomposition?.palette.colors.length) return null;
     return { ...currentPicks, palette: `dna:${fromNode.id}` };
   }
   if (fromNode.kind === "palette") {
@@ -452,7 +455,7 @@ export function resolveMixPicks(
   );
   const palettePool = candidates.filter(
     (c) =>
-      Boolean(c.colors?.length || c.bg || c.moodTags?.length) &&
+      Boolean(c.colors?.length || c.bg || (c.kind !== "dna" && c.moodTags?.length)) &&
       (!c.edgeDimension || c.edgeDimension === "palette"),
   );
   const imagePool = candidates.filter((c) => Boolean(c.image) && !c.edgeDimension);
@@ -564,7 +567,7 @@ export function composeMixedArtwork(
       artwork: undefined,
       reason: candidates.length
         ? "请连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点作为构图底稿"
-        : "把 2～4 个「参考图 / 探索 / 配色 / 情绪板」连进来，点「生成融合新图」合成 1 张终稿",
+        : "把 2～4 个「主图 / 探索 / 配色 / 参考」连进来，点「生成融合新图」合成 1 张终稿",
       resolved,
     };
   }
@@ -910,7 +913,7 @@ export function buildMixGenerationSpec(
     if (paletteSrc && paletteSrc.key !== imageSrc?.key && paletteSrc.edgeDimension !== "palette") {
       pushStyleImg(paletteSrc.image, "配色与风格参考");
       for (const extra of paletteSrc.extraImages ?? []) {
-        pushStyleImg(extra, "情绪板风格参考");
+        pushStyleImg(extra, "风格参考图");
       }
     }
     // When an explicit palette node is driving a recolor on an existing sourceImage,
@@ -929,7 +932,7 @@ export function buildMixGenerationSpec(
   for (const c of candidates) {
     if (c.kind === "style") {
       for (const extra of c.extraImages ?? []) {
-        pushStyleImg(extra, "情绪板风格参考");
+        pushStyleImg(extra, "风格参考图");
       }
     }
   }
@@ -1219,6 +1222,8 @@ export function computeMixInputSignature(
         c.edgeDimension && c.edgeDimension !== "palette" ? imageFingerprint(c.image) : "",
         trait?.summary ?? "",
         trait?.locked ? "L" : "",
+        !c.edgeDimension && c.kind === "dna" ? JSON.stringify(c.decomposition?.dnaTraits) : "",
+        c.decomposition?.layout.summary,
         c.dimensions?.join(",") ?? "",
         c.decomposition?.layout.skeleton,
         c.decomposition?.layout.focalPoint,

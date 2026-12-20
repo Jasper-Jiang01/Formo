@@ -1,3 +1,4 @@
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { Check, Maximize2 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { renderArtworkSvg, type ArtworkSpec, type LayerKey } from "@core/posterSvg.ts";
@@ -95,7 +96,7 @@ export const DirectionTile = memo(function DirectionTile({
   isSelected,
   grayscale,
   multiSelectMode,
-  compact: _compact = false,
+  compact = false,
   onSelectDirection,
   onFocusDetail,
 }: {
@@ -109,6 +110,7 @@ export const DirectionTile = memo(function DirectionTile({
   onSelectDirection: (directionId: string, multi: boolean) => void;
   onFocusDetail: (idx: number) => void;
 }) {
+  const desktop = useDesktopCanvas();
   return (
     <div
       onClick={(e) => {
@@ -133,7 +135,16 @@ export const DirectionTile = memo(function DirectionTile({
           e.stopPropagation();
           onFocusDetail(idx);
         }}
-        title={multiSelectMode ? "点击勾选/取消此方向" : "单击选中方向，双击查看大图"}
+        title={multiSelectMode ? "点击勾选/取消此方向" : "单击选中方向，双击查看大图并编辑副本"}
+        tabIndex={desktop ? 0 : undefined}
+        aria-label={"选中方向 " + dir.label}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.stopPropagation();
+            e.preventDefault();
+            onSelectDirection(dir.id, e.shiftKey || e.metaKey || e.ctrlKey);
+          }
+        }}
         className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-[9px] bg-well transition ${
           grayscale ? "grayscale" : ""
         } ${
@@ -177,6 +188,9 @@ export const DirectionTile = memo(function DirectionTile({
         <span className="shrink-0 font-mono text-[12px] font-medium text-muted">
           {dir.label}
         </span>
+        {desktop && !compact && <span className="ml-2 truncate text-[12px] text-ink-2" title={dir.rationale || dir.concept}>
+          {dir.concept}
+        </span>}
       </div>
 
       {dir.error && (

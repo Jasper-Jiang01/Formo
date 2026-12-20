@@ -83,11 +83,7 @@ const CreateMoodboardParams = Type.Object({
     maxItems: 8,
     description: "至少 2 个 asset 主图节点 ID",
   }),
-  name: Type.Optional(Type.String({ maxLength: 40, description: "情绪板名称" })),
-});
-
-const CreateSeriesParams = Type.Object({
-  sourceNodeId: Type.Number({ description: "来源节点 ID（必须是 generate / edit / mix 节点）" }),
+  name: Type.Optional(Type.String({ maxLength: 40, description: "参考组名称" })),
 });
 
 const CreateMatrixParams = Type.Object({
@@ -217,35 +213,18 @@ function createChatCanvasTools(
 
   const queueCreateMoodboard: AgentTool<typeof CreateMoodboardParams> = {
     name: "queue_create_moodboard",
-    label: "合并为情绪板",
-    description: "将至少 2 张 asset 主图合并为一个情绪板容器。",
+    label: "合并为参考组",
+    description: "将至少 2 张 asset 主图合并为一个参考组。",
     parameters: CreateMoodboardParams,
     execute: async (_id, params: Static<typeof CreateMoodboardParams>) => {
       const validIds = [...new Set(params.nodeIds)].filter(
         (id) => byId.get(id)?.kind === "asset",
       );
       if (validIds.length < 2) {
-        return toolText("错误：合并情绪板需要至少 2 个有效的 asset 主图节点 ID。");
+        return toolText("错误：合并参考组需要至少 2 个有效的 asset 主图节点 ID。");
       }
       onAction({ type: "create_moodboard", nodeIds: validIds, name: params.name?.trim() });
-      return toolText(`已排队将 ${validIds.length} 张参考图合并为情绪板。`);
-    },
-  };
-
-  const queueCreateSeries: AgentTool<typeof CreateSeriesParams> = {
-    name: "queue_create_series",
-    label: "创建系列尺寸延展",
-    description: "基于 generate / edit / mix 节点在画布创建系列延展节点，适配多尺寸。",
-    parameters: CreateSeriesParams,
-    execute: async (_id, params: Static<typeof CreateSeriesParams>) => {
-      const node = byId.get(params.sourceNodeId);
-      if (!node || !["generate", "edit", "mix"].includes(node.kind)) {
-        return toolText(
-          `错误：节点 #${params.sourceNodeId} 不是探索/精修/混搭节点，无法直接连入系列延展。`,
-        );
-      }
-      onAction({ type: "create_series", sourceNodeId: params.sourceNodeId });
-      return toolText(`已排队基于节点 #${params.sourceNodeId} 创建系列延展节点。`);
+      return toolText(`已排队将 ${validIds.length} 张参考图合并为参考组。`);
     },
   };
 
@@ -329,7 +308,6 @@ function createChatCanvasTools(
     queueImageEdit,
     queueExtractPalette,
     queueCreateMoodboard,
-    queueCreateSeries,
     queueCreateMatrix,
     queueUpdateBrief,
     queueConnectNodes,
@@ -353,7 +331,7 @@ function buildChatSystemPrompt(canvas: CanvasSnapshot, modeChoice?: string): str
     "2. 双模式严格隔离：做商品图、3D 物体、图标、纯画面或换背景时用 queue_visual_explore / queue_image_edit；只有明确需要带标题、副标题、时间地点或按钮的排版海报时才用 queue_poster_design。",
     "3. 拒绝生硬废话：回复要像资深创意总监搭档一样自然、简洁、有建设性（通常 1–3 句），直接说明你做了什么、为什么这样安排，或给出 1 个具体的下一步建议。",
     "4. 聊想法/问建议/打招呼时不要硬调工具：先用专业设计视角直接回答，并在合适时询问是否要帮他在画布上搭好节点。",
-    "5. 若某项操作缺少前提节点（例如想延展尺寸但画布没有探索/精修节点），诚实告知缺什么并建议最短路径，不要编造不存在的节点 ID。",
+    "5. 若某项操作缺少前提节点（例如想创建变量矩阵但画布没有混搭节点），诚实告知缺什么并建议最短路径，不要编造不存在的节点 ID。",
     modeHint,
     "",
     "当前画布实时快照（JSON）：",

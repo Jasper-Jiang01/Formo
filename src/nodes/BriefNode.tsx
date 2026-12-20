@@ -1,4 +1,5 @@
-import { Cloud, FileUp, Loader2 } from "lucide-react";
+import { inspirationFields, inspirationText, rollInspiration } from "@core/inspiration.ts";
+import { Cloud, Dices, FileUp, Loader2, Lock, LockOpen, Sparkles } from "lucide-react";
 import { memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { ASSET_CARD_MIN_WIDTH } from "@core/assetTransforms.ts";
 import type { BriefPolishStyle } from "@core/briefDocument.ts";
@@ -9,6 +10,7 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const updateNode = useCanvasStore((s) => s.updateNode);
   const updateBriefText = useCanvasStore((s) => s.updateBriefText);
   const attachBriefDocument = useCanvasStore((s) => s.attachBriefDocument);
   const removeBriefDocument = useCanvasStore((s) => s.removeBriefDocument);
@@ -87,6 +89,54 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
     setSelectedSnippet("");
   };
 
+  const idea = node.inspiration;
+  if (idea) {
+    const frozen = idea.locked.length === inspirationFields.length;
+    const start = () => startExploreFromBrief(node.id);
+    return (
+      <NodeFrame node={node} selected={Boolean(selected)} disableEditDialog
+        widthOverride={320} onQuickExtend={start} quickExtendTitle="用这组灵感开始探索"
+        headerRight={<span className="text-xs text-muted">本机随机 · 0 积分</span>}>
+        <div className="nodrag nopan space-y-3 p-3 text-xs">
+          <div className="divide-y divide-line rounded-xl bg-well px-2">
+            {inspirationFields.map((field) => {
+              const locked = idea.locked.includes(field);
+              const Icon = locked ? Lock : LockOpen;
+              return (
+                <button type="button" key={field} aria-pressed={locked}
+                  aria-label={(locked ? "解锁" : "锁定") + field}
+                  className="flex w-full items-center gap-3 rounded-lg px-1.5 py-3 text-left text-muted hover:bg-fill-hover aria-pressed:text-accent-bright"
+                  onClick={() => updateNode(node.id, { inspiration: { ...idea,
+                    locked: locked ? idea.locked.filter((f) => f !== field) : [...idea.locked, field] } })}>
+                  <span>{field}</span>
+                  <span className="flex-1 text-[13px] font-medium text-ink">{idea.values[field]}</span>
+                  <Icon size={14} />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center justify-between px-1 text-muted">
+            <span>{frozen ? "解锁一项即可重摇" : "点击一行，锁定喜欢的条件"}</span>
+            <button type="button" className="text-ink-2 hover:text-ink"
+              onClick={() => updateNode(node.id, { inspiration: undefined }, "已转为可编辑的需求，可撤销")}>转为需求</button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={frozen} className="flex h-9 items-center justify-center gap-2 rounded-xl bg-surface-2 hover:bg-fill-hover disabled:opacity-40"
+              onClick={() => {
+                const inspiration = rollInspiration(idea);
+                updateNode(node.id, { inspiration, text: inspirationText(inspiration) });
+              }}><Dices size={15} />再摇一次</button>
+            <button type="button" disabled={node.disabled} onClick={start}
+              className="flex h-9 items-center justify-center gap-2 rounded-xl bg-primary font-medium text-primary-foreground hover:opacity-90">
+              <Sparkles size={15} />开始探索
+            </button>
+          </div>
+          <p className="text-center text-muted">无主图时需联网生图，生成前会确认用量。</p>
+        </div>
+      </NodeFrame>
+    );
+  }
+
   const customToolbar = (
     <BriefToolbar
       isBusy={isBusy}
@@ -131,7 +181,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
       disableEditDialog
       widthOverride={ASSET_CARD_MIN_WIDTH}
       onQuickExtend={() => startExploreFromBrief(node.id)}
-      quickExtendTitle="基于此关键词开始探索"
+      quickExtendTitle="基于此需求开始探索"
     >
       <div
         onDragOver={handleDragOver}
@@ -169,6 +219,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
 
               <textarea
                 ref={textareaRef}
+                aria-label="设计需求"
                 value={draftText}
                 placeholder="输入需求描述或关键词，也可拖入 MD / PDF / TXT 文档…"
                 rows={hasReadyDoc ? 8 : 11}
@@ -196,6 +247,14 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 onMouseUp={syncSelection}
                 className="nodrag nopan w-full flex-1 resize-none bg-transparent text-[13px] leading-relaxed text-ink placeholder:text-muted/70 focus:outline-none"
               />
+              {!isBusy && !doc && !hasText && !node.title && !node.lockedCount && (
+                <button type="button" onClick={() => {
+                  const inspiration = rollInspiration();
+                  updateNode(node.id, { inspiration, text: inspirationText(inspiration) });
+                }} className="nodrag nopan hidden items-center gap-1.5 self-start rounded-lg bg-well px-3 py-2 text-ink-2 hover:bg-fill-hover hover:text-ink lg:flex">
+                  <Dices size={15}/>随机灵感
+                </button>
+              )}
             </div>
           </>
         )}

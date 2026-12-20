@@ -1,3 +1,4 @@
+import type { CanvasNode } from "./types.ts";
 import { DEFAULT_AI_CONFIG } from "./aiConfig.ts";
 import {
   type Capabilities,
@@ -145,6 +146,53 @@ export function buildMockupAiPrompt(sceneId: MockupSceneId, lighting: MockupLigh
     "CRITICAL CONSTRAINT: Keep the printed/displayed graphic design artwork 100% faithful to the input image—preserve all exact text, typography, logo proportions, colors, subject matter, and layout without altering, distorting, or adding any extra text.",
     "Enhance only the physical environment, material realism (paper grain, glass reflections, fabric weave, lighting falloff, natural shadows, and subtle depth of field).",
   ].join(" ");
+}
+
+interface MockupVisual {
+  sourceId: number;
+  image?: string;
+  artwork?: ArtworkSpec;
+  label?: string;
+  retained: boolean;
+}
+
+type MockupInput =
+  | { visual: MockupVisual; message?: never }
+  | { visual?: never; message: string };
+
+/** Resolve the visible copy on the connected card, without following its input wires. */
+export function resolveMockupInput(src: CanvasNode, directionLabel?: string): MockupInput {
+  if (src.disabled) return { message: "上游已暂停，请先启用上游节点" };
+  if (src.status === "running") return { message: "上游正在生成，完成后会自动预览" };
+  if (src.status === "error") return { message: "上游生成失败，请先重试" };
+
+  const retained = Boolean(src.stale || src.status === "stale");
+  // A disconnected edit can still display a historical bitmap. Only reuse a direction
+  // that syncEditInputs verified against its live, connected exploration.
+  if (retained && src.kind === "edit" && !src.editLink?.retainedDirection)
+    return { message: src.reason || "编辑稿暂不可用，请检查上游连接" };
+  if (retained && src.kind !== "edit" && src.kind !== "generate")
+    return { message: "上游画稿待更新，请先更新上游节点" };
+
+  if (src.kind === "material" && (!src.materialResult || !src.image))
+    return { message: "请先在材质转换节点应用效果" };
+  let artwork = src.kind === "material" ? undefined : src.artwork;
+  let label: string | undefined;
+  if (src.kind === "generate") {
+    const picked = directionLabel
+      ? src.directions?.find((d) => d.label === directionLabel)
+      : src.directions?.[src.keepIdx ?? 0] ?? src.directions?.[0];
+    if (!picked?.artwork || picked.error) return { message: "请先生成或选择可用的探索方向" };
+    artwork = picked.artwork;
+    label = "方向 " + picked.label;
+  } else if (src.kind === "edit") {
+    label = src.editLink?.label ? "编辑 · 方向 " + src.editLink.label : "编辑稿";
+    // EditNode shows an applied bitmap ahead of the earlier visual artwork.
+    if (src.image && artwork?.mode === "visual" && src.image !== artwork.image) artwork = undefined;
+  }
+  const image = artwork?.image || src.image;
+  if (!artwork && !image) return { message: "上游暂无画稿，添加画面后会自动预览" };
+  return { visual: { sourceId: src.id, image, artwork, label, retained } };
 }
 
 /**
@@ -588,126 +636,89 @@ function renderStreetWall(
   ctx.fillRect(0, 0, w, h);
 }
 
-/** 3. 帆布手提袋 (Cotton Canvas Tote Bag) */
+let totePlate: Promise<HTMLImageElement> | undefined;
+
+/** Only decoded for a tote or grid preview. Reuse the same local plate at export. */
+export function loadTotePlate() {
+  return totePlate ??= new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => {
+      totePlate = undefined;
+      reject(new Error("帆布袋底图加载失败，请重试"));
+    };
+    img.src = new URL("../assets/cotton-tote.jpg", import.meta.url).href;
+  });
+}
+
+/** The printable square sits between the stitched hem and the lower gusset. */
 function renderToteBag(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   w: number,
   h: number,
   fitMode: MockupFitMode,
-  lighting: MockupLightingId,
+  plate: HTMLImageElement,
 ) {
-  // Minimalist warm studio backdrop
-  const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.08, w * 0.5, h * 0.5, w * 0.72);
-  if (lighting === "night") {
-    bgGrad.addColorStop(0, "#2b2928");
-    bgGrad.addColorStop(1, "#151414");
-  } else {
-    bgGrad.addColorStop(0, "#ebe7df");
-    bgGrad.addColorStop(1, "#cfc9be");
+  ctx.drawImage(plate, 0, 0, w, h);
+  const size = Math.max(2, Math.round(Math.min(w * 0.365, h * 0.49)));
+  const left = Math.round(w * 0.487 - size / 2);
+  const top = Math.round(h * 0.661 - size / 2);
+  const surface = prepareFittedSurface(img, size, size, fitMode, "transparent");
+  const ink = surface.getContext("2d")!.getImageData(0, 0, size, size).data;
+  const fabric = ctx.getImageData(left, top, size, size);
+  const pixels = fabric.data;
+
+  // Sample broad folds separately from the fine weave so threads modulate
+  // ink density without adding pixel-scale jitter to the artwork.
+  const relief = document.createElement("canvas");
+  const grid = 32;
+  relief.width = relief.height = grid;
+  const reliefCtx = relief.getContext("2d")!;
+  reliefCtx.imageSmoothingQuality = "high";
+  reliefCtx.drawImage(ctx.canvas, left, top, size, size, 0, 0, grid, grid);
+  const cloth = reliefCtx.getImageData(0, 0, grid, grid).data;
+  const shade = (x: number, y: number) => cloth[(y * grid + x) * 4 + 1]!;
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const at = (v: number) => Math.max(0, Math.min(size - 1, v));
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const gy = v * (grid - 1);
+    const iy = Math.floor(gy);
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const gx = u * (grid - 1);
+      const ix = Math.floor(gx);
+      const tone = lerp(
+        lerp(shade(ix, iy), shade(ix + 1, iy), gx - ix),
+        lerp(shade(ix, iy + 1), shade(ix + 1, iy + 1), gx - ix),
+        gy - iy,
+      );
+      const fold = (tone - 202) / 255;
+      const sx = at(x + size * (fold * 0.044 + (v - 0.5) * 0.006));
+      const sy = at(y + size * (fold * 0.06 - u * (1 - u) * 0.022));
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const a = (y0 * size + x0) * 4;
+      const dx = x0 + 1 < size ? 4 : 0;
+      const dy = y0 + 1 < size ? size * 4 : 0;
+      const sample = (c: number) => lerp(
+        lerp(ink[a + c]!, ink[a + dx + c]!, sx - x0),
+        lerp(ink[a + dy + c]!, ink[a + dx + dy + c]!, sx - x0),
+        sy - y0,
+      );
+      const i = (y * size + x) * 4;
+      const weave = (pixels[i + 1]! - tone) / 255;
+      const edge = Math.min(sx, sy, size - 1 - sx, size - 1 - sy);
+      const t = Math.max(0, Math.min(1, edge / (size * 0.034) + weave * 0.45));
+      const coverage = sample(3) / 255 * t * t * (3 - 2 * t) * 0.93;
+      for (let c = 0; c < 3; c++) {
+        const dye = sample(c) * (0.98 + fold + weave * 0.8) + weave * 38;
+        pixels[i + c] = lerp(pixels[i + c]!, dye, coverage);
+      }
+    }
   }
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Tote handles (cotton webbing arch)
-  const bagW = w * 0.46;
-  const bagH = h * 0.58;
-  const bagX = (w - bagW) / 2;
-  const bagY = h * 0.34;
-
-  ctx.save();
-  ctx.lineWidth = w * 0.022;
-  ctx.lineCap = "round";
-  ctx.strokeStyle = "#ded8cc";
-  ctx.shadowColor = "rgba(0,0,0,0.16)";
-  ctx.shadowBlur = w * 0.015;
-  ctx.shadowOffsetY = h * 0.008;
-  ctx.beginPath();
-  ctx.moveTo(bagX + bagW * 0.24, bagY + bagH * 0.04);
-  ctx.bezierCurveTo(
-    bagX + bagW * 0.24,
-    h * 0.04,
-    bagX + bagW * 0.76,
-    h * 0.04,
-    bagX + bagW * 0.76,
-    bagY + bagH * 0.04,
-  );
-  ctx.stroke();
-
-  // Inner handle shadow line
-  ctx.lineWidth = w * 0.006;
-  ctx.strokeStyle = "rgba(0,0,0,0.08)";
-  ctx.stroke();
-  ctx.restore();
-
-  // Bag body silhouette with subtle tapered gusset
-  const drawBagPath = () => {
-    ctx.beginPath();
-    ctx.moveTo(bagX + w * 0.006, bagY);
-    ctx.lineTo(bagX + bagW - w * 0.006, bagY);
-    ctx.quadraticCurveTo(bagX + bagW + w * 0.005, bagY + bagH * 0.55, bagX + bagW - w * 0.012, bagY + bagH);
-    ctx.quadraticCurveTo(bagX + bagW * 0.5, bagY + bagH + h * 0.018, bagX + w * 0.012, bagY + bagH);
-    ctx.quadraticCurveTo(bagX - w * 0.005, bagY + bagH * 0.55, bagX + w * 0.006, bagY);
-    ctx.closePath();
-  };
-
-  // Contact shadow behind bag
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.24)";
-  ctx.shadowBlur = w * 0.04;
-  ctx.shadowOffsetX = w * 0.01;
-  ctx.shadowOffsetY = h * 0.024;
-  drawBagPath();
-  ctx.fillStyle = "#ece6da";
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  drawBagPath();
-  ctx.clip();
-
-  // Natural unbleached cotton gradient
-  const canvasGrad = ctx.createLinearGradient(bagX, bagY, bagX + bagW, bagY + bagH);
-  canvasGrad.addColorStop(0, "#f2ede2");
-  canvasGrad.addColorStop(0.5, "#ebe4d6");
-  canvasGrad.addColorStop(1, "#ddd5c5");
-  ctx.fillStyle = canvasGrad;
-  ctx.fillRect(bagX - 20, bagY - 20, bagW + 40, bagH + 40);
-
-  // Top hem stitching seam
-  ctx.strokeStyle = "rgba(90, 80, 65, 0.16)";
-  ctx.setLineDash([4, 4]);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(bagX, bagY + bagH * 0.075);
-  ctx.lineTo(bagX + bagW, bagY + bagH * 0.075);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Printed design area
-  const printW = bagW * 0.68;
-  const printH = bagH * 0.68;
-  const printX = bagX + (bagW - printW) / 2;
-  const printY = bagY + bagH * 0.17;
-  const surface = prepareFittedSurface(img, printW, printH, fitMode, "#ece6da");
-
-  ctx.save();
-  ctx.globalCompositeOperation = "multiply";
-  ctx.globalAlpha = 0.94;
-  ctx.drawImage(surface, printX, printY, printW, printH);
-  ctx.restore();
-
-  // Soft fabric fold shading across bag & print
-  const foldGrad = ctx.createLinearGradient(bagX, bagY, bagX + bagW, bagY);
-  foldGrad.addColorStop(0, "rgba(0,0,0,0.14)");
-  foldGrad.addColorStop(0.14, "rgba(255,255,255,0.06)");
-  foldGrad.addColorStop(0.36, "rgba(0,0,0,0.04)");
-  foldGrad.addColorStop(0.55, "rgba(255,255,255,0.08)");
-  foldGrad.addColorStop(0.84, "rgba(0,0,0,0.03)");
-  foldGrad.addColorStop(1, "rgba(0,0,0,0.16)");
-  ctx.fillStyle = foldGrad;
-  ctx.fillRect(bagX - 10, bagY, bagW + 20, bagH + 20);
-  ctx.restore();
+  ctx.putImageData(fabric, left, top);
 }
 
 /** 4. 杂志封面 (Editorial Angled Magazine Cover) */
@@ -1057,6 +1068,7 @@ function renderCoffeeCup(
 }
 
 export interface RenderMockupOptions {
+  totePlate?: HTMLImageElement;
   sceneId: MockupSceneId;
   fitMode: MockupFitMode;
   lighting: MockupLightingId;
@@ -1086,7 +1098,8 @@ export function renderMockupCanvas(
       renderStreetWall(ctx, sourceImg, width, height, options.fitMode, options.lighting);
       break;
     case "tote_bag":
-      renderToteBag(ctx, sourceImg, width, height, options.fitMode, options.lighting);
+      if (!options.totePlate) throw new Error("帆布袋底图未就绪");
+      renderToteBag(ctx, sourceImg, width, height, options.fitMode, options.totePlate);
       break;
     case "magazine":
       renderMagazine(ctx, sourceImg, width, height, options.fitMode, options.lighting);

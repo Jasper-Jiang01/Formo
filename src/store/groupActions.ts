@@ -192,6 +192,7 @@ export function createGroupActions(context: ActionContext): Actions {
           from: idMap.get(e.from)!,
           to: idMap.get(e.to)!,
           ...(e.dimension ? { dimension: e.dimension } : {}),
+          ...(e.imageRole ? { imageRole: e.imageRole } : {}),
         }));
 
       const newGroupId = `grp-${safeRandomUUID().slice(0, 8)}`;

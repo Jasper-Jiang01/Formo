@@ -1,13 +1,15 @@
+import { CanvasExport } from "./CanvasActions.tsx";
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { m } from "motion/react";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { isUnlimitedCredits } from "@core/platform.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  Share2,
   PanelLeft,
   CloudOff,
-  MessageCircle,
   CircleCheck,
   CircleAlert,
   ChevronDown,
@@ -23,6 +25,8 @@ import type { AuthUser } from "@core/auth.ts";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
+const PublishDialog = lazy(() => import("./PublishDialog.tsx"));
+
 interface TopbarProps {
   starting?: boolean;
   revealed?: boolean;
@@ -34,9 +38,11 @@ interface TopbarProps {
 }
 
 export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
-  const focusPromptBar = useCanvasStore((s) => s.focusPromptBar);
+  const desktop = useDesktopCanvas();
+  const [sharing, setSharing] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const saving = useCanvasStore((s) => s.saving);
   const saveError = useCanvasStore((s) => s.saveError);
   const projectName = useCanvasStore((s) => s.projectName);
   const setProjectName = useCanvasStore((s) => s.setProjectName);
@@ -47,7 +53,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
   const unlimited = isUnlimitedCredits(usage?.available);
   const creditLimit = usage?.limit && usage.limit > 0 ? usage.limit : 0;
   const creditAvailable = usage ? Math.max(0, usage.available) : 0;
-  const creditUsed = creditLimit > 0 ? Math.max(0, creditLimit - creditAvailable) : 0;
+  const creditUsed = creditLimit > 0 ? Math.max(0, creditLimit - creditAvailable - (usage?.held ?? 0)) : 0;
   const creditPercent = unlimited
     ? 100
     : creditLimit > 0
@@ -159,7 +165,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
             title={saveError || "项目保存在当前浏览器"}
           >
             {starting && !saveError ? (
-              <CloudOff size={21} aria-label="项目保存在当前浏览器" />
+              <CloudOff size={21} aria-label={saving ? "正在保存" : "项目保存在当前浏览器"} />
             ) : saveError ? (
               <>
                 <CircleAlert size={15} />
@@ -168,7 +174,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
             ) : (
               <>
                 <CircleCheck size={15} />
-                本机自动保存
+                {saving ? "正在保存…" : "已保存到本机"}
               </>
             )}
           </span>
@@ -229,12 +235,19 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
           </>
         )}
 
-        <Tooltip label={`${creditTooltip} · 点击查看明细或充值`}>
+        <Tooltip label="分享只读示例">
+          <button type="button" aria-label="分享只读示例" onClick={() => setSharing(true)}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-ink-2 hover:bg-fill-hover hover:text-ink">
+            <Share2 size={16} />
+          </button>
+        </Tooltip>
+        {sharing && <Suspense fallback={null}><PublishDialog onClose={() => setSharing(false)} /></Suspense>}
+        <Tooltip label={`${creditTooltip} · 查看明细与生成设置`}>
           <button
             type="button"
             data-action="settings"
             onClick={() => setSettingsOpen(true)}
-            aria-label={`我的积分 · ${creditTooltip}`}
+            aria-label={`积分与生成设置 · 我的积分 · ${creditTooltip}`}
             className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[12.5px] font-normal text-ink transition hover:bg-fill-hover"
           >
             <Coins className="h-4 w-4 shrink-0 text-ink-2" />
@@ -262,19 +275,6 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
             )}
           </button>
         </Tooltip>
-
-        {starting && (
-          <Tooltip label="打开 AI 创意助手 ⌘/">
-            <button
-              type="button"
-              data-action="chat"
-              aria-label="打开项目对话"
-              onClick={focusPromptBar}
-            >
-              <MessageCircle />
-            </button>
-          </Tooltip>
-        )}
 
         {!starting && (user ? (
           <Popover.Root>
@@ -335,6 +335,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
             </button>
           </Tooltip>
         ) : null)}
+        {desktop && !starting && <CanvasExport />}
       </m.header>
     </>
   );

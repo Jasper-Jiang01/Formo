@@ -293,6 +293,17 @@
   gap: 2.3%;
   margin-top: clamp(32px, 3.3vw, 52px);
 }
+.example-preview {
+  margin: auto;
+  padding: 18px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--site-paper);
+  text-align: center;
+}
+.example-preview::backdrop { background: color-mix(in srgb, black 60%, transparent); }
+.example-preview > div { display: flex; gap: 10px; margin-bottom: 18px; }
+.example-preview img { width: min(37vw, 380px); max-height: 64dvh; object-fit: contain; }
 .example-card {
   position: relative;
   container-type: inline-size;

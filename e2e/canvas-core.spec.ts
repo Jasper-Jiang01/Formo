@@ -30,16 +30,16 @@ test.describe("Altera Studio Core Canvas Flows", () => {
 
       // Open node picker drawer and add Palette node
       await page.getByRole("button", { name: "添加节点" }).click();
-      await expect(page.getByText("辅助节点")).toBeVisible();
+      await expect(page.getByRole("searchbox", { name: "搜索节点" })).toBeVisible();
       await page.locator("aside, nav").getByRole("button", { name: /^配色/ }).first().click();
-      const paletteEl = page.getByText(/新色板|独立色板|配色 ·/).first();
+      const paletteEl = page.locator(".react-flow__node-palette").first();
       await expect(paletteEl).toBeVisible({ timeout: 10_000 });
 
       // Open node picker drawer and add Mix node
       await page.getByRole("button", { name: "添加节点" }).click();
-      await expect(page.getByText("辅助节点")).toBeVisible();
+      await expect(page.getByRole("searchbox", { name: "搜索节点" })).toBeVisible();
       await page.locator("aside, nav").getByRole("button", { name: /^混搭/ }).first().click();
-      const mixEl = page.getByText(/混搭 ·|多来源融合|N → 1/).first();
+      const mixEl = page.locator(".react-flow__node-mix").first();
       await expect(mixEl).toBeVisible({ timeout: 10_000 });
 
       // Wait briefly for smooth pan animation and assert the Mix node is inside viewport bounds
@@ -55,13 +55,13 @@ test.describe("Altera Studio Core Canvas Flows", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("4. 首页三大交互入口（拆解基因 / 产品摄影棚）均可正常带入画布且滑杆不跳值", async ({ page }) => {
+  test("4. 模板库交互入口（拆解基因 / 产品摄影棚）均可正常带入画布且滑杆不跳值", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/#/workspace");
-    await page.getByRole("button", { name: "首页", exact: true }).click();
+    await page.getByRole("button", { name: "画布模板", exact: true }).click();
 
     // Tab 1: 拆解一张设计 -> 带这组基因进画布
     await expect(page.getByRole("tab", { name: /拆解一张设计/ })).toHaveAttribute(
@@ -76,7 +76,7 @@ test.describe("Altera Studio Core Canvas Flows", () => {
 
     // Return home -> Tab 3: 搭建产品摄影棚 -> 滑杆步进不跳值 -> 开棚拍进画布
     await page.getByRole("button", { name: /工作台/ }).first().click();
-    await page.getByRole("button", { name: "首页", exact: true }).click();
+    await page.getByRole("button", { name: "画布模板", exact: true }).click();
     await page.getByRole("tab", { name: /搭建产品摄影棚/ }).click();
     await page.getByRole("button", { name: /平视正拍/ }).click();
     const slider = page.getByLabel("旋转产品白模机位角度");

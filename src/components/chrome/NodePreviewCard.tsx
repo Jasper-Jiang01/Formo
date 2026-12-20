@@ -1,17 +1,8 @@
-import { HelpCircle, Lock, Sparkles, Star } from "lucide-react";
+import { HelpCircle, Lock, Sparkles, Star, type LucideIcon } from "lucide-react";
+import { m } from "motion/react";
+import { useLayoutEffect, useRef } from "react";
 import { MaterialSample } from "@/nodes/MaterialSample.tsx";
-import { NODE_META } from "@core/graph.ts";
 import type { Kind } from "@core/types.ts";
-
-export const NODE_ICON_SRC: Partial<Record<Kind, string>> = {
-  asset: "/node-icons/reference.png",
-  brief: "/node-icons/brief.png",
-  style: "/node-icons/moodboard.png",
-  generate: "/node-icons/explore.png",
-  palette: "/node-icons/palette.png",
-  mix: "/node-icons/mix.png",
-  edit: "/node-icons/edit.png",
-};
 
 interface NodeDetailInfo {
   subtitle: string;
@@ -27,25 +18,30 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
     hint: "点击添加「主图」节点 · 可连入 探索 / 编辑 / 配色",
   },
   brief: {
-    subtitle: "输入关键词与锁定必留信息",
+    subtitle: "描述想法，锁定必要信息",
     description:
-      "用关键词或一句话描述目标画面，或拖入 MD / PDF / TXT 文档。支持 AI 整理与润色，并可锁定标题、时间地点或关键词，确保后续发散绝不跑偏。",
-    hint: "点击添加「关键词」节点 · 连入「探索」即可按意图发散",
+      "写下目标画面，或拖入 MD、PDF、TXT 文档。还没想好时，点击「随机灵感」试一组创作条件。",
+    hint: "点击添加「设计需求」节点 · 连入「探索」生成多个方向",
   },
   style: {
-    subtitle: "收纳 1–4 张图形成容器情绪板",
+    subtitle: "借用特征，保留主图主体",
     description:
-      "将多张风格参考聚合在同一画框内，逐张标注借用维度（配色 / 构图 / 质感 / 氛围），整组连线即可把统一视觉气质注入探索。",
-    hint: "点击添加「情绪板」节点 · 支持拖入多图并自由调整融合强度",
+      "上传参考图后，选择想借用的特征。点击「分析风格」逐项查看和修改，或提取独立色板和风格卡。",
+    hint: "多张参考可分别连接探索，也可以创建参考组",
+  },
+  dna: {
+    subtitle: "把风格变成可复用的独立特征",
+    description: "连接主图、参考、编辑稿或探索方向。提取配色、构图、光影、材质、字体和氛围，逐项编辑后可用于多个方案。",
+    hint: "从特征右侧拖线，只借用这一项",
   },
   generate: {
-    subtitle: "多方向灵感发散与方案探索核心",
+    subtitle: "一次生成多个方向",
     description:
-      "读取所有已连线的参考、需求、色板与情绪板，一次产出 2–4 个差异化方案（A/B/C）。支持纯视觉无字与版式海报双模式，以及单版重试和子分支发散。",
-    hint: "点击添加「探索」节点 · 支持借 A 的配色 + 留 B 的版式",
+      "用已连接的素材和设计需求生成多个方向。选中喜欢的一稿，再试配色、构图或纹理变体。",
+    hint: "连入两份素材，可对比不同融合比例",
   },
   palette: {
-    subtitle: "可跨分支复用的独立色板资产",
+    subtitle: "一组颜色，多个方案共用",
     description:
       "自由增删与精调色块、设主色、锁定品牌色。支持「AI 配色」按提示词保留主色并更换其余色系，随时一键应用到下游探索或编辑稿。",
     hint: "点击添加「配色」节点 · 支持 OKLCH 和谐色与色板库",
@@ -57,16 +53,10 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
     hint: "点击添加「编辑」节点 · 不影响上游探索原稿",
   },
   mix: {
-    subtitle: "跨方向按维度显式合成新稿",
+    subtitle: "组合不同来源，完成一份新稿",
     description:
-      "最多连入 4 个上游来源（探索 / 配色 / 参考 / 编辑），分别挑选版式、配色、画面与文案来源，实时合成带血缘标注的新稿并支持继续下游精修。",
+      "从不同方案挑选画面、版式、配色和文案，预览组合效果。可以继续微调融合比例，或把结果送去精修。",
     hint: "点击添加「混搭」节点 · 借 A 配色 + 留 B 版式 + 换 C 画面",
-  },
-  series: {
-    subtitle: "一张定稿延展整套联动视觉系列",
-    description:
-      "连入编辑或探索节点，即时生成主海报（3:4）、社媒方图（1:1）、活动横幅（16:9）、竖版快拍（9:16），支持改字同步与单张锁定。",
-    hint: "点击添加「延展」节点 · 从一张灵感，到一整套设计",
   },
   mutation: {
     subtitle: "一份原稿，三个意外方向",
@@ -81,7 +71,7 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
   model3d: {
     subtitle: "3D 白模机位与棚拍布光控制",
     description:
-      "导入 .glb/.obj 白模或选用内置 6 款高频产品白模，自由旋转锁定相机视角与棚拍光向；连入「探索」配合情绪板与色板，稳定产出同机位商业渲染图。",
+      "导入 .glb/.obj 白模或选用内置 6 款高频产品白模，自由旋转锁定相机视角与棚拍光向；连入「探索」配合参考与色板，稳定产出同机位商业渲染图。",
     hint: "点击添加「3D」节点 · 锁定 3D 轮廓与视角再上材质",
   },
   mockup: {
@@ -273,50 +263,77 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
   );
 }
 
-export function NodePreviewCard({ kind }: { kind: Kind }) {
-  const meta = NODE_META[kind];
+interface NodePreviewProps {
+  kind: Kind;
+  row: HTMLDivElement;
+  label: string;
+  icon: LucideIcon;
+}
+
+export function NodePreviewCard({ kind, label, row, icon: Icon }: NodePreviewProps) {
+  const preview = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const card = preview.current;
+    const drawer = row.closest("aside");
+    const container = card?.parentElement;
+    if (!card || !drawer || !container) return;
+
+    // Read unscaled dimensions so the entrance animation never moves the anchor.
+    const align = () => {
+      const rowTop = drawer.clientTop + row.offsetTop - drawer.scrollTop;
+      const containerTop = container.getBoundingClientRect().top;
+      // Keep the preview above the canvas controls, including on short displays.
+      const bottomLimit = window.innerHeight - containerTop - card.offsetHeight - 92;
+      card.style.top = Math.max(16 - containerTop, Math.min(rowTop, bottomLimit)) + "px";
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(card);
+    observer.observe(drawer);
+    drawer.addEventListener("scroll", align);
+    window.addEventListener("resize", align);
+    return () => {
+      observer.disconnect();
+      drawer.removeEventListener("scroll", align);
+      window.removeEventListener("resize", align);
+    };
+  }, [row]);
+
   const detail = NODE_DETAILS[kind];
-  const iconSrc = NODE_ICON_SRC[kind];
   if (!detail) return null;
 
   return (
-    <div
+    <m.div
       key={kind}
-      className="altera-glass altera-panel-enter pointer-events-none fixed top-1/2 left-[474px] lg:left-[500px] z-30 hidden w-[328px] -translate-y-1/2 rounded-2xl border border-line p-5 text-ink lg:block"
+      ref={preview}
+      data-node-preview={kind}
+      initial={{ opacity: 0, scale: 0.84 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{
+        scale: { duration: 0.34, ease: [0.24, 0.8, 0.32, 1] },
+        opacity: { duration: 0.18, ease: "easeOut" },
+      }}
+      exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.13, ease: "easeIn" } }}
+      className="altera-glass pointer-events-none absolute left-full z-30 ml-2 w-[384px] origin-top-left rounded-[20px] border border-line-strong p-5 text-ink"
     >
       {/* Header */}
       <div className="flex items-center gap-3">
-        {iconSrc ? (
-          <img
-            src={iconSrc}
-            alt={meta.label}
-            draggable={false}
-            className="h-10 w-10 shrink-0 rounded-xl object-contain shadow-sm"
-          />
-        ) : (
-          <span
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-semibold"
-            style={{
-              background: `color-mix(in srgb, ${meta.color} 18%, transparent)`,
-              color: meta.color,
-            }}
-          >
-            {meta.label.slice(0, 1)}
-          </span>
-        )}
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line-strong bg-fill-selected text-ink">
+          <Icon size={19} strokeWidth={1.7} />
+        </span>
         <div className="min-w-0">
-          <div className="text-[15px] font-semibold tracking-tight text-ink">{meta.label}</div>
+          <div className="text-[15px] font-semibold tracking-tight text-ink">{label}</div>
           <div className="truncate text-[12px] text-muted">{detail.subtitle}</div>
         </div>
       </div>
 
       {/* Rich Description */}
-      <p className="mt-3.5 text-[12.5px] leading-[1.65] text-ink-2">{detail.description}</p>
+      <p className="mt-3.5 text-[13px] leading-[1.65] text-ink-2">{detail.description}</p>
 
       {/* Node Preview Canvas Stage */}
       <div className="mt-4">
         <div className="mb-2 text-[11.5px] font-medium text-muted">节点预览</div>
-        <div className="altera-grid flex h-[176px] items-center justify-center overflow-hidden rounded-2xl border border-line p-3">
+        <div className="altera-grid flex h-[clamp(160px,calc(100dvh-556px),196px)] items-center justify-center overflow-hidden rounded-2xl border border-line p-3">
           <MiniNodePreview kind={kind} />
         </div>
       </div>
@@ -324,8 +341,8 @@ export function NodePreviewCard({ kind }: { kind: Kind }) {
       {/* Bottom Tip */}
       <div className="mt-3.5 flex items-center gap-1.5 text-[11.5px] text-muted">
         <HelpCircle className="h-3.5 w-3.5 shrink-0 opacity-75" />
-        <span className="truncate">{detail.hint}</span>
+        <span>{detail.hint}</span>
       </div>
-    </div>
+    </m.div>
   );
 }

@@ -250,7 +250,7 @@ export function checkExportLockedFacts(
   if (!node) return { draftLabel: "", missing: [] };
   const dirIdx = index ?? node.keepIdx ?? 0;
   const dir = node.directions?.[dirIdx];
-  const artwork = node.artwork || dir?.artwork;
+  const artwork = index === undefined ? node.artwork ?? dir?.artwork : dir?.artwork;
   if (!artwork || artwork.mode === "visual") return { draftLabel: "", missing: [] };
 
   const briefs = upstream.filter((n) => n.kind === "brief");

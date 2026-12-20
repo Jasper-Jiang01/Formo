@@ -88,7 +88,7 @@ test("filterMentionableNodes excludes disabled nodes and group sections", () => 
 
 test("filterAssistantSkills matches Chinese and English keywords", () => {
   assert.equal(filterAssistantSkills("").length, ASSISTANT_SKILLS.length);
-  assert.ok(filterAssistantSkills("尺寸").some((s) => s.id === "series"));
+  assert.ok(!ASSISTANT_SKILLS.some((s) => s.slash === "/延展尺寸"));
   assert.ok(filterAssistantSkills("palette").some((s) => s.id === "palette"));
   assert.ok(filterAssistantSkills("矩阵").some((s) => s.id === "matrix"));
 });

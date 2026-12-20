@@ -8,26 +8,16 @@ import {
   Palette,
   Dna,
   RotateCw,
-  PanelsTopLeft,
   Sun,
-  Unlock,
   Upload,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { buildLocalDecomposition } from "@core/designDeconstruct.ts";
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
-import { renderArtworkSvg, type ArtworkSpec } from "@core/posterSvg.ts";
-import {
-  generateSeriesFromArtwork,
-  SERIES_PALETTE_THEMES,
-  syncSeriesItems,
-  toggleSeriesItemLock,
-  type SeriesItem,
-} from "@core/seriesEngine.ts";
 import { trackEvent } from "@core/telemetry.ts";
 import type { CanvasEdge, CanvasNode, DesignDecomposition } from "@core/types.ts";
 
-export type HeroTabId = "deconstruct" | "series" | "studio";
+export type HeroTabId = "deconstruct" | "studio";
 
 interface DeconstructSample {
   id: string;
@@ -140,35 +130,6 @@ const STUDIO_PRESETS: readonly StudioPreset[] = [
   },
 ];
 
-const SERIES_QUICK_TITLES = ["月球漫游", "新品发布会", "独立书展", "夏日音乐节"] as const;
-
-const moonTheme = {
-  id: "moon",
-  label: "月夜",
-  dot: "#b8acff",
-  bg: "#201f3c",
-  fg: "#f7f6ff",
-  accent: "#b8acff",
-  colors: ["#12142c", "#2b2d67", "#7b69ef", "#b8acff", "#f7f6ff"],
-};
-const homeThemes = [moonTheme, ...SERIES_PALETTE_THEMES];
-
-const BASE_SERIES_ARTWORK: ArtworkSpec = {
-  mode: "poster",
-  layout: "hero",
-  ratio: "3:4",
-  bg: moonTheme.bg,
-  fg: moonTheme.fg,
-  accent: moonTheme.accent,
-  colors: [...moonTheme.colors],
-  image: "/moon.png",
-  title: SERIES_QUICK_TITLES[0],
-  sub: "12 月 19 日 19:30 · 金山天文台",
-  badge: "FORMO LIVE",
-  cta: "立即预约",
-  idea: "真实 AI 主视觉 + 一套同步延展四种尺寸",
-};
-
 const TABS: readonly {
   id: HeroTabId;
   title: string;
@@ -180,12 +141,6 @@ const TABS: readonly {
     title: "拆解一张设计",
     subtitle: "上传海报 → 配色、排版、主体秒级分离",
     icon: Layers,
-  },
-  {
-    id: "series",
-    title: "生成一整套物料",
-    subtitle: "改一次活动名 → 四张不同尺寸同步联动",
-    icon: PanelsTopLeft,
   },
   {
     id: "studio",
@@ -291,6 +246,8 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
         analyzedLock: analyzed.lockColor,
         analyzedPaletteName: analyzed.paletteName,
         analyzedRatio: analyzed.ratio,
+        analyzedSize: [analyzed.width, analyzed.height],
+        analyzedFocus: analyzed.focus,
         analyzedLayouts: analyzed.layouts,
         analyzedMoodTags: analyzed.moodTags,
       });
@@ -307,50 +264,7 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
     }
   };
 
-  // --- Tab 2: Series state ---
-  const [seriesTitle, setSeriesTitle] = useState<string>(SERIES_QUICK_TITLES[0]);
-  const [seriesThemeIdx, setSeriesThemeIdx] = useState(0);
-  const [seriesItems, setSeriesItems] = useState<SeriesItem[]>(() =>
-    generateSeriesFromArtwork(BASE_SERIES_ARTWORK),
-  );
-
-  const handleSeriesTitleChange = (nextTitle: string) => {
-    setSeriesTitle(nextTitle);
-    const clean = nextTitle.trim() || "月球漫游";
-    setSeriesItems((prev) => syncSeriesItems(prev, { title: clean }));
-  };
-
-  const handleSeriesThemeChange = (idx: number) => {
-    setSeriesThemeIdx(idx);
-    const theme = homeThemes[idx];
-    if (!theme) return;
-    setSeriesItems((prev) =>
-      syncSeriesItems(prev, {
-        palette: {
-          bg: theme.bg,
-          fg: theme.fg,
-          accent: theme.accent,
-          colors: [...theme.colors],
-        },
-      }),
-    );
-    trackEvent("demo_interact", { meta: { tab: "series", theme: theme.id } });
-  };
-
-  const handleToggleLock = (id: SeriesItem["id"]) => {
-    setSeriesItems((prev) => toggleSeriesItemLock(prev, id));
-    trackEvent("demo_interact", { meta: { tab: "series", toggleLock: id } });
-  };
-
-  const seriesSvgs = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const item of seriesItems) {
-      map[item.id] = renderArtworkSvg(item.artwork, null);
-    }
-    return map;
-  }, [seriesItems]);
-
-  // --- Tab 3: Studio state ---
+  // --- Tab 2: Studio state ---
   const [studioIdx, setStudioIdx] = useState(1);
   const [studioImgFailed, setStudioImgFailed] = useState<Record<string, boolean>>({});
   const activeStudio = STUDIO_PRESETS[studioIdx] ?? STUDIO_PRESETS[0]!;
@@ -406,8 +320,8 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
         width: 260,
         status: "ready",
         name: `${activeDecomp.layout.skeleton} · 氛围基因`,
-        tags: [...activeDecomp.texture.moodTags, activeDecomp.typography.style],
-        note: `${activeDecomp.layout.summary} · ${activeDecomp.texture.lighting}`,
+        tags: [...activeDecomp.texture.moodTags, activeDecomp.typography.style].filter(Boolean),
+        note: [activeDecomp.layout.summary, activeDecomp.texture.lighting].filter(Boolean).join(" · "),
       },
       {
         id: 4,
@@ -416,7 +330,7 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
         y: 660,
         width: 280,
         status: "ready",
-        text: `基于「${activeDecompName}」的拆解基因（${activeDecomp.palette.name}、${activeDecomp.layout.skeleton}、${activeDecomp.texture.lighting}）延展新设计方案`,
+        text: `基于「${activeDecompName}」的拆解基因（${activeDecomp.palette.name}、${activeDecomp.layout.skeleton}${activeDecomp.texture.lighting ? `、${activeDecomp.texture.lighting}` : ""}）延展新设计方案`,
         title: activeDecompName,
         lockedFacts: {
           title: activeDecompName,
@@ -446,67 +360,6 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
       { from: 4, to: 5 },
     ];
     await onCreateFromGraph(`${activeDecompName} · 拆解重组`, nodes, edges, lockColor);
-  };
-
-  const launchSeriesCanvas = async () => {
-    trackEvent("demo_interact", { meta: { tab: "series", action: "open_canvas" } });
-    const cleanTitle = seriesTitle.trim() || "月球漫游";
-    const theme = homeThemes[seriesThemeIdx] ?? moonTheme;
-    const primaryArtwork = seriesItems[0]?.artwork ?? BASE_SERIES_ARTWORK;
-    const nodes: CanvasNode[] = [
-      {
-        id: 1,
-        kind: "brief",
-        x: 60,
-        y: 120,
-        width: 280,
-        status: "ready",
-        text: `「${cleanTitle}」全套活动视觉物料，主色 ${theme.accent}，包含 3:4 主海报、16:9 横幅、1:1 方图与 9:16 竖版快拍`,
-        title: cleanTitle,
-        lockedFacts: {
-          title: cleanTitle,
-          sub: primaryArtwork.sub,
-          badge: primaryArtwork.badge,
-          cta: primaryArtwork.cta,
-        },
-      },
-      {
-        id: 2,
-        kind: "generate",
-        x: 452,
-        y: 80,
-        width: EXPLORATION_CARD_WIDTH,
-        status: "ready",
-        mode: "poster",
-        ratio: "3:4",
-        directionCount: 1,
-        reason: `${cleanTitle} 主定稿 · ${theme.label}`,
-        directions: [
-          {
-            id: "series-main",
-            label: `${cleanTitle} 主定稿`,
-            concept: theme.label,
-            rationale: `主色 ${theme.accent}，同步驱动 4 尺寸联动延展`,
-            artwork: primaryArtwork,
-          },
-        ],
-      },
-      {
-        id: 3,
-        kind: "series",
-        x: 452 + EXPLORATION_CARD_WIDTH + 72,
-        y: 60,
-        width: 560,
-        status: "ready",
-        reason: `已同步「${cleanTitle}」的 4 种联动尺寸（含单张锁定状态）`,
-        seriesItems,
-      },
-    ];
-    const edges: CanvasEdge[] = [
-      { from: 1, to: 2 },
-      { from: 2, to: 3 },
-    ];
-    await onCreateFromGraph(`${cleanTitle} · 整套物料`, nodes, edges, theme.accent);
   };
 
   const launchStudioCanvas = async () => {
@@ -775,12 +628,10 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
                         </span>
                       </div>
                       <p className="mt-1 text-[11.5px] text-ink-2">
-                        视觉焦点：{activeDecomp.layout.focalPoint} ·{" "}
-                        {activeDecomp.layout.whitespace}
+                        构图：{activeDecomp.layout.summary || "未识别"}
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-muted">
-                        字体倾向：{activeDecomp.typography.style}（
-                        {activeDecomp.typography.hierarchy}）
+                        字体：{activeDecomp.typography.style || "未识别"}
                       </p>
                     </div>
                   </div>
@@ -797,10 +648,10 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <span className="rounded-md border border-line bg-well px-2 py-0.5 text-[10.5px] text-ink-2">
-                        光影：{activeDecomp.texture.lighting}
+                        光影：{activeDecomp.texture.lighting || "未识别"}
                       </span>
                       <span className="rounded-md border border-line bg-well px-2 py-0.5 text-[10.5px] text-ink-2">
-                        材质：{activeDecomp.texture.material}
+                        材质：{activeDecomp.texture.material || "未识别"}
                       </span>
                       {activeDecomp.texture.moodTags.slice(0, 2).map((tag) => (
                         <span
@@ -823,144 +674,12 @@ export function HeroPlayground({ creating = false, onCreateFromGraph }: HeroPlay
           className="studio-scenario grid gap-6 @3xl:grid-cols-[minmax(305px,37%)_1fr] items-center"
           data-scene={activeTab}
         >
-          {/* ================= TAB 2: SERIES EXTENSION ================= */}
-          {activeTab === "series" && (
-            <>
-              <div className="space-y-4">
-                <div>
-                  <span className="text-[13px] text-[#d1ef95]">02　/　SERIES</span>
-                  <h2 className="my-3 text-[clamp(23px,2.82cqw,42px)] tracking-tight">
-                    一张定稿，四种尺寸
-                  </h2>
-                  <p className="text-sm text-white/80">修改活动名称，四种尺寸同步更新。</p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <label className="block">
-                    <span className="text-[11.5px] font-medium text-muted">
-                      修改活动名称（实时生效）
-                    </span>
-                    <input
-                      type="text"
-                      value={seriesTitle}
-                      onChange={(e) => handleSeriesTitleChange(e.target.value)}
-                      placeholder="输入你的活动名称…"
-                      maxLength={18}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-line bg-well px-3 text-[13.5px] font-medium text-ink outline-none transition focus:border-accent"
-                    />
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SERIES_QUICK_TITLES.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => handleSeriesTitleChange(preset)}
-                        className={`rounded-lg border px-2 py-1 text-[11px] transition ${
-                          seriesTitle === preset
-                            ? "border-accent/60 bg-accent/15 text-accent-bright"
-                            : "border-line bg-well/70 text-ink-2 hover:border-line-strong hover:text-ink"
-                        }`}
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="联动配色">
-                    {homeThemes.map((theme, idx) => (
-                      <button
-                        key={theme.id}
-                        type="button"
-                        onClick={() => handleSeriesThemeChange(idx)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                          seriesThemeIdx === idx
-                            ? "border-accent/60 bg-fill-selected text-ink"
-                            : "border-line bg-well/60 text-ink-2 hover:text-ink"
-                        }`}
-                      >
-                        <span
-                          className="size-2.5 rounded-full"
-                          style={{ backgroundColor: theme.dot }}
-                        />
-                        {theme.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={creating}
-                    onClick={() => void launchSeriesCanvas()}
-                    className="studio-action studio-primary"
-                  >
-                    带这套 4 尺寸进画布
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Right Showcase Stage: 4 Live Synchronized Formats */}
-              <div className="min-w-0">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_1.25fr_0.8fr] sm:items-end sm:gap-5">
-                  {seriesItems.map((item) => {
-                    const aspectClass =
-                      item.ratio === "16:9"
-                        ? "aspect-[16/9]"
-                        : item.ratio === "1:1"
-                          ? "aspect-square"
-                          : item.ratio === "9:16"
-                            ? "aspect-[9/16]"
-                            : "aspect-[3/4]";
-                    return (
-                      <div
-                        key={item.id}
-                        className={`flex flex-col-reverse gap-3 rounded-xl border transition ${
-                          item.locked ? "border-amber-400/50 bg-amber-500/8" : "border-transparent"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate text-xs font-medium text-ink">
-                            {item.label}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleLock(item.id)}
-                            title={
-                              item.locked ? "已锁定，点击解锁联动" : "点击锁定此尺寸，不随全局改动"
-                            }
-                            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
-                              item.locked
-                                ? "bg-amber-400/20 text-amber-200"
-                                : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-                            }`}
-                          >
-                            {item.locked ? <Lock size={9} /> : <Unlock size={9} />}
-                            {item.locked ? "已锁" : item.ratio}
-                          </button>
-                        </div>
-                        <div
-                          className={`relative w-full overflow-hidden rounded-lg border border-white/10 shadow-md [&_svg]:h-full [&_svg]:w-full ${aspectClass}`}
-                          dangerouslySetInnerHTML={{ __html: seriesSvgs[item.id] ?? "" }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <p className="mt-3 text-right text-xs text-muted">
-                  锁定单张后，改标题或配色只会同步到其余尺寸。
-                </p>
-              </div>
-            </>
-          )}
-
-          {/* ================= TAB 3: PRODUCT STUDIO ================= */}
+          {/* ================= TAB 2: PRODUCT STUDIO ================= */}
           {activeTab === "studio" && (
             <>
               <div className="space-y-4">
                 <div>
-                  <span className="text-[13px] text-[#fed6ac]">03　/　STUDIO</span>
+                  <span className="text-[13px] text-[#fed6ac]">02　/　STUDIO</span>
                   <h2 className="my-3 text-[clamp(23px,2.82cqw,42px)] tracking-tight">
                     先定机位，再选光线
                   </h2>

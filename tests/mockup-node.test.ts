@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { syncEditInputs } from "../src/core/editInputs.ts";
+import type { CanvasNode } from "../src/core/types.ts";
 import type { Capabilities } from "../src/core/platform.ts";
 import { connection, inputs, template } from "../src/features/exploration/graph.ts";
 import {
@@ -8,10 +10,11 @@ import {
   MOCKUP_LIGHTING_PRESETS,
   MOCKUP_SCENES,
   quoteMockupEdit,
+  resolveMockupInput,
 } from "../src/core/mockupEngine.ts";
 
-test("mockup node accepts mutation/generate/edit/mix/asset/series upstream and replaces existing input", () => {
-  assert.deepEqual(inputs.mockup, ["mutation", "generate", "edit", "mix", "asset", "series"]);
+test("mockup node accepts mutation/generate/edit/mix/asset upstream and replaces existing input", () => {
+  assert.deepEqual(inputs.mockup, ["mutation", "material", "generate", "edit", "mix", "asset"]);
 
   const nodes = [
     { id: 1, kind: "generate" as const },
@@ -32,6 +35,17 @@ test("mockup node accepts mutation/generate/edit/mix/asset/series upstream and r
   // Brief cannot connect directly to mockup
   const invalid = connection(nodes, [], 3, 4);
   assert.ok("error" in invalid);
+});
+
+test("实景样机只使用已应用且未过期的材质结果", () => {
+  const src: CanvasNode = {
+    id: 1, kind: "material", x: 0, y: 0, width: 320,
+    image: "applied", materialResult: { stamp: "v1", method: "local" },
+  };
+  assert.equal(resolveMockupInput(src).visual?.image, "applied");
+  assert.equal(resolveMockupInput({ ...src, materialResult: undefined }).visual, undefined);
+  assert.equal(resolveMockupInput({ ...src, image: undefined }).visual, undefined);
+  assert.equal(resolveMockupInput({ ...src, stale: true }).visual, undefined);
 });
 
 test("mockup engine exposes 6 commercial scenes, 3 lighting presets, and faithful AI refinement prompts", () => {
@@ -92,4 +106,39 @@ test("AI 实景只报价一张平台编辑图，遵守账号可用档位", () =>
   assert.equal(quoteMockupEdit(service, "fast").shortfall, 1);
   service.catalog.fast = { generate: edit };
   assert.throws(() => quoteMockupEdit(service, "fast"), /暂无可用/);
+});
+
+test("样机仅复用仍在连线中的有效方向，不把已断开、暂停或失败的编辑历史当作当前稿", () => {
+  const artwork = {
+    mode: "visual" as const, layout: "hero" as const, ratio: "1:1", image: "sheep",
+    colors: [], title: "", sub: "", badge: "", cta: "", bg: "#000000", accent: "#FFFFFF", fg: "#FFFFFF",
+  };
+  const direction = { id: "a", label: "A", concept: "主图", rationale: "", artwork };
+  const gen: CanvasNode = {
+    id: 1, kind: "generate", x: 0, y: 0, width: 480,
+    stale: true, status: "stale", directions: [direction],
+  };
+  const edit: CanvasNode = {
+    id: 2, kind: "edit", x: 600, y: 0, width: 320, editLink: { sourceId: 1, label: "A" },
+  };
+  const edges = [{ from: 1, to: 2 }];
+  const linked = syncEditInputs([gen, edit], edges)[1]!;
+  const result = resolveMockupInput(linked);
+  assert.equal(result.visual?.image, "sheep");
+  assert.equal(result.visual?.retained, true);
+  assert.equal(linked.stale, true);
+  for (const [source, wires] of [
+    [gen, []],
+    [{ ...gen, disabled: true }, edges],
+    [{ ...gen, status: "error" }, edges],
+    [{ ...gen, directions: [] }, edges],
+    [{ ...gen, directions: [{ ...direction, error: "失败" }] }, edges],
+  ] satisfies [CanvasNode, typeof edges][]) {
+    const history = syncEditInputs([source, linked], wires)[1]!;
+    assert.equal(history.artwork?.image, "sheep");
+    assert.equal(resolveMockupInput(history).visual, undefined);
+  }
+  const current = syncEditInputs([{ ...gen, status: "ready", stale: false }, linked], edges)[1]!;
+  assert.equal(resolveMockupInput(current).visual?.retained, false);
+  assert.equal(resolveMockupInput({ ...current, image: "applied" }).visual?.image, "applied");
 });

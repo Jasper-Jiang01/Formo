@@ -92,6 +92,7 @@ export function createEditorActions(context: ActionContext): Actions {
         cta: "",
         idea: "",
       };
+      const task = get().creativeTask;
       const copy: CanvasNode = {
         id,
         kind: "edit",
@@ -124,6 +125,9 @@ export function createEditorActions(context: ActionContext): Actions {
             remote ? "模型修图" : "本机调整",
           ),
         ],
+        ...(task?.editing && task.sourceId === parent.id && task.directionId === session.directionId
+          ? { creativeTask: { ...task, editing: false, editId: id, outputId: id } }
+          : {}),
         edges: parent.kind === "edit" ? edges : [...edges, { from: parent.id, to: id }],
         ...focusNodePatch(get().lastAddedNode, id),
         imageEdit: null,

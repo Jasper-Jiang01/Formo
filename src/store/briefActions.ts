@@ -375,6 +375,7 @@ export function createBriefActions(context: ActionContext): Actions {
 
       const genId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
       const genNode: CanvasNode = {
+        ...(target.inspiration ? { mode: "visual", imageTask: "visual" } : {}),
         id: genId,
         kind: "generate",
         x: target.x + target.width + 90,
@@ -391,6 +392,7 @@ export function createBriefActions(context: ActionContext): Actions {
         nodes: [...s.nodes, genNode],
         edges: [...s.edges, { from: id, to: genId }],
         selectedIds: [genId],
+        lastAddedNode: { id: genId, seq: (s.lastAddedNode?.seq ?? 0) + 1 },
       }));
       void get().runExplore(genId);
     },

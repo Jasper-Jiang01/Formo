@@ -5,6 +5,8 @@ import type { ProjectMeta } from "@core/projects.ts";
 
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import { loadWorkspaceFromIndexedDb } from "@core/persistence.ts";
+import { editableSvg } from "@core/exportImage.ts";
+import { scenePreviewImage, sceneTemplates } from "@core/sceneTemplates.ts";
 import { renderArtworkSvg } from "@core/posterSvg.ts";
 import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import {
@@ -28,26 +30,6 @@ function formatRelativeTime(ts: number): string {
   return new Date(ts).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
 }
 
-const TEMPLATE_COVER: Partial<
-  Record<ProjectMeta["template"], { src: string; cls: string; bg: string }>
-> = {
-  "ecommerce-scene": {
-    src: "/templates/ecommerce-hero.jpg",
-    cls: "h-full w-full object-cover object-center",
-    bg: "bg-[#1a1816]",
-  },
-  "ip-style": {
-    src: "/templates/ip-character.jpg",
-    cls: "h-full w-full object-cover object-[center_24%]",
-    bg: "bg-[#12141a]",
-  },
-  "icon-color": {
-    src: "/templates/app-icon.jpg",
-    cls: "h-full w-full object-contain p-3",
-    bg: "bg-[#09090c]",
-  },
-};
-
 interface CachedPreview {
   primary: string;
   siblings: string[];
@@ -62,9 +44,14 @@ function isLandscapeRatio(ratio?: string): boolean {
   return Boolean(w && h && w / h >= 1.25);
 }
 
-function artworkToPreviewUri(art: Parameters<typeof renderArtworkSvg>[0]): string {
+async function artworkToPreviewUri(art: Parameters<typeof renderArtworkSvg>[0]) {
   if (art.mode === "visual" && art.image) return art.image;
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderArtworkSvg(art));
+  // SVGs loaded through an <img> cannot load the external photo in a template poster.
+  const markup =
+    art.image && sceneTemplates.some((s) => s.id === "poster-demo" && s.asset === art.image)
+      ? await editableSvg({ ...art, image: scenePreviewImage(art) })
+      : renderArtworkSvg(art);
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
 }
 
 function ProjectCover({ project, compact = false }: { project: ProjectMeta; compact?: boolean }) {
@@ -85,30 +72,26 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
         if (!entry?.isIntersecting) return;
         observer.disconnect();
         void loadWorkspaceFromIndexedDb(project.id)
-          .then((saved) => {
+          .then(async (saved) => {
             if (!saved || cancelled) return;
-            // Prefer the last edited/mixed/series/generated result, then uploaded asset image.
+            // Prefer the last edited/mixed/generated result, then uploaded asset image.
             const reversed = saved.nodes.slice().reverse();
             const result = reversed.find(
-              (n) => n.artwork || n.directions?.length || n.seriesItems?.length,
+              (n) => n.artwork || n.directions?.length,
             );
             const art =
               result?.artwork ??
-              result?.directions?.[result.keepIdx ?? 0]?.artwork ??
-              result?.seriesItems?.[0]?.artwork;
+              result?.directions?.[result.keepIdx ?? 0]?.artwork;
             if (art) {
-              const primary = artworkToPreviewUri(art);
+              const primary = await artworkToPreviewUri(art);
               const rawSiblings =
                 result?.directions
                   ?.map((d) => d.artwork)
                   .filter((a) => a && a !== art)
                   .slice(0, 2) ??
-                result?.seriesItems
-                  ?.map((s) => s.artwork)
-                  .filter((a) => a && a !== art)
-                  .slice(0, 2) ??
                 [];
-              const siblings = rawSiblings.map(artworkToPreviewUri);
+              const siblings = await Promise.all(rawSiblings.map(artworkToPreviewUri));
+              if (cancelled) return;
               const fitMode: CachedPreview["fitMode"] =
                 (art.mode === "visual" && Boolean(art.image)) || isLandscapeRatio(art.ratio)
                   ? "cover"
@@ -141,13 +124,12 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
       observer.disconnect();
     };
   }, [cacheKey, project.id]);
-  const templateCover = TEMPLATE_COVER[project.template];
+  const templateCover = sceneTemplates.find((scene) => scene.id === project.template)?.directions[0]
+    .artwork;
   return (
     <div
       ref={tile}
-      className={`relative grid aspect-[374/218] w-full shrink-0 place-items-center overflow-hidden rounded-2xl ring-1 ring-inset ring-white/[0.06] ${
-        templateCover ? templateCover.bg : "bg-well"
-      }`}
+      className="relative grid aspect-video w-full shrink-0 place-items-center overflow-hidden rounded-lg ring-1 ring-inset ring-line bg-well"
       style={
         templateCover || preview
           ? undefined
@@ -159,16 +141,11 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
     >
       {preview ? (
         preview.fitMode === "cover" || compact ? (
-          <>
-            <img
-              src={preview.primary}
-              alt={project.name + " 作品预览"}
-              className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
-            />
-            {!compact && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/35 to-transparent" />
-            )}
-          </>
+          <img
+            src={preview.primary}
+            alt={project.name + " 作品预览"}
+            className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
+          />
         ) : (
           <>
             {/* Ambient color backdrop derived from the artwork itself — eliminates harsh letterbox bars */}
@@ -183,7 +160,7 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
               className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/45"
             />
             {/* Framed gallery presentation for portrait posters / multi-direction explorations */}
-            <div className="relative flex h-full w-full items-center justify-center px-4 py-3">
+            <div className="absolute inset-0 flex items-center justify-center px-3 py-1.5">
               {preview.siblings[0] && (
                 <img
                   src={preview.siblings[0]}
@@ -210,80 +187,65 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
         )
       ) : project.template === "poster-demo" && project.id === "default" ? (
         <div
-          className="absolute inset-0 flex flex-col justify-between bg-cover bg-center p-5 text-white"
+          className="absolute inset-0 flex flex-col justify-between bg-cover bg-center p-[7%] text-white"
           style={{ backgroundImage: "linear-gradient(transparent 50%, #080a20c9),url(/moon.png)" }}
         >
           {!compact && (
             <>
-              <span className="text-[11px] tracking-[.28em]">LUNAR WALK</span>
-              <strong className="text-2xl font-bold truncate">{project.name}</strong>
+              <span className="text-[9px] tracking-[.22em]">LUNAR WALK</span>
+              <strong className="truncate text-lg font-bold xl:text-xl">{project.name}</strong>
             </>
           )}
         </div>
       ) : templateCover ? (
-        <>
-          <SmoothImage
-            alt={project.name}
-            src={templateCover.src}
-            className={`${templateCover.cls} transition-transform duration-500 ease-out motion-safe:group-hover:scale-105`}
-          />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/60 to-transparent" />
-        </>
+        <SmoothImage
+          alt={project.name}
+          src={scenePreviewImage(templateCover)}
+          className="absolute inset-0 size-full object-cover transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
+        />
       ) : (
-        <div className="relative flex h-full w-full items-center justify-center px-5">
-          {/* Subtle node-flow connector behind artboards */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 320 100"
-            className="pointer-events-none absolute top-1/2 w-full -translate-y-1/2 fill-none stroke-ink-2/22"
-          >
-            <path d="M-2 24 C78 24 72 50 132 50 H188 C248 50 242 24 322 24" />
-            <path d="M-2 76 C78 76 72 50 132 50 M188 50 C248 50 242 76 322 76" />
-          </svg>
-          {/* Miniature A / B / D artboard trio reflecting this project */}
-          <div className="relative flex items-end gap-2 transition-transform duration-300 ease-out motion-safe:group-hover:scale-[1.04]">
-            <div className="flex h-[74px] w-[54px] -rotate-3 flex-col justify-between rounded-md border border-white/12 bg-[#16171d] p-1.5 shadow-md">
-              <div className="flex gap-1">
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: project.accent }}
-                />
-                <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
-              </div>
-              <div className="space-y-1">
-                <div className="h-1.5 w-7 rounded-xs bg-white/45" />
-                <div className="h-1 w-5 rounded-xs bg-white/20" />
-              </div>
-            </div>
-            <div
-              className="z-10 flex h-[86px] w-[64px] flex-col justify-between rounded-lg border p-2 shadow-xl"
-              style={{
-                borderColor: `color-mix(in srgb, ${project.accent} 55%, rgba(255,255,255,0.16))`,
-                background: `linear-gradient(155deg, color-mix(in srgb, ${project.accent} 28%, #15161b) 0%, #121318 100%)`,
-              }}
-            >
-              <span
-                className="inline-block w-fit rounded px-1 py-0.5 text-[7.5px] font-semibold tracking-wider text-white/95"
-                style={{ backgroundColor: project.accent }}
-              >
-                {project.nodeCount > 2 ? "D 稿" : "画布"}
-              </span>
-              <div className="space-y-1">
-                <p className="line-clamp-2 text-[9px] font-semibold leading-tight text-white/92">
-                  {project.name}
-                </p>
-                <div className="h-1 w-8 rounded-full bg-white/25" />
-              </div>
-            </div>
-            <div className="flex h-[74px] w-[54px] rotate-3 flex-col justify-between rounded-md border border-white/12 bg-[#1a1b20] p-1.5 shadow-md">
-              <div className="h-6 w-full rounded-xs bg-white/10" />
-              <div className="space-y-1">
-                <div className="h-1.5 w-8 rounded-xs bg-white/35" />
-                <div className="h-2.5 w-full rounded-xs border border-dashed border-white/20" />
-              </div>
-            </div>
-          </div>
-        </div>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 240 128"
+          className="absolute inset-0 size-full transition-transform motion-safe:group-hover:scale-105"
+          style={{ color: project.accent }}
+        >
+          <path
+            d="M74 48 C88 48 90 64 104 64 M136 64 C150 64 152 80 166 80"
+            fill="none"
+            stroke="var(--al-muted)"
+          />
+          {[36, 166].map((x, i) => (
+            <g key={x} transform={`translate(${x} ${i ? 56 : 24})`}>
+              <rect
+                width="38"
+                height="48"
+                rx="5"
+                fill="var(--al-well)"
+                stroke="var(--al-line-strong)"
+              />
+              <circle cx="7" cy="8" r="2" fill="currentColor" />
+              <rect x="5" y="15" width="28" height="17" rx="2" fill="var(--al-surface-2)" />
+              <path d="M6 39h17" stroke="var(--al-muted)" strokeWidth="2" strokeLinecap="round" />
+            </g>
+          ))}
+          <rect
+            x="97"
+            y="34"
+            width="46"
+            height="60"
+            rx="6"
+            fill="var(--al-surface)"
+            stroke="currentColor"
+          />
+          <rect x="103" y="40" width="34" height="33" rx="3" fill="currentColor" opacity=".32" />
+          <path
+            d="M105 80h24m-24 6h14"
+            stroke="var(--al-ink-2)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
       )}
     </div>
   );
@@ -321,7 +283,14 @@ export function ProjectTile({
   }[project.template];
   const action = "flex w-full items-center gap-3 rounded-xl px-3 py-3 hover:bg-fill-hover";
   const actions = (
-    <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-0.5">
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className={`flex shrink-0 items-center gap-0.5 ${list ? "" : "absolute right-1.5 top-1.5 z-10 rounded-lg bg-well/95 shadow-sm transition-opacity"} ${
+        list || favorite || menu
+          ? ""
+          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"
+      }`}
+    >
       <button
         type="button"
         aria-label={favorite ? "取消收藏" : "收藏项目"}
@@ -330,19 +299,15 @@ export function ProjectTile({
           e.stopPropagation();
           onFavorite();
         }}
-        className={`grid size-7 2xl:size-8 place-items-center rounded-lg transition hover:bg-fill-hover ${
-          favorite
-            ? "text-[#ffc478] opacity-100"
-            : "text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
-        }`}
+        className="grid size-7 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink aria-pressed:text-ink pointer-coarse:size-8"
       >
-        <Star size={14} strokeWidth={1.7} />
+        <Star size={14} strokeWidth={1.7} className={favorite ? "fill-current" : ""} />
       </button>
       <Popover.Root open={menu} onOpenChange={setMenu}>
         <Popover.Trigger
           aria-label="项目操作"
           onClick={(e) => e.stopPropagation()}
-          className="grid size-7 2xl:size-8 place-items-center rounded-lg text-muted transition hover:bg-fill-hover hover:text-ink"
+          className="grid size-7 place-items-center rounded-lg text-ink-2 transition hover:bg-fill-hover hover:text-ink pointer-coarse:size-8"
         >
           <Ellipsis size={15} />
         </Popover.Trigger>
@@ -425,7 +390,7 @@ export function ProjectTile({
   );
 
   const metaBlock = (
-    <div className="min-w-0 flex-1">
+    <div className={list ? "min-w-0 flex-1" : "mt-2 flex min-w-0 items-center gap-2"}>
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent size="md" aria-describedby={undefined} onClick={(e) => e.stopPropagation()}>
           <DialogTitle>重命名项目</DialogTitle>
@@ -463,7 +428,8 @@ export function ProjectTile({
       </Dialog>
       <button
         type="button"
-        className="block w-full cursor-pointer truncate text-left text-[14.5px] 2xl:text-[15.5px] font-medium leading-[21px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        title={project.name}
+        className="block w-full min-w-0 flex-1 cursor-pointer truncate text-left text-[13px] font-medium leading-5 text-ink focus-visible:ring-2 focus-visible:ring-accent xl:text-sm"
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
@@ -471,9 +437,12 @@ export function ProjectTile({
       >
         {project.name}
       </button>
-      <div className={`mt-1 truncate text-[12px] 2xl:text-[12.5px] leading-[18px] text-muted ${list ? "lg:hidden" : ""}`}>
+      <div
+        className={`truncate text-[11px] leading-[18px] text-muted xl:text-xs ${list ? "lg:hidden" : "shrink-0 @max-[340px]:hidden"}`}
+      >
         {list && type + "  ·  "}
-        {formatRelativeTime(project.updatedAt)}  ·  {project.nodeCount} 个节点
+        {formatRelativeTime(project.updatedAt)}
+        {list && `  ·  ${project.nodeCount} 个节点`}
       </div>
     </div>
   );
@@ -486,8 +455,8 @@ export function ProjectTile({
         }}
         className="group project-columns project-entry"
       >
-        <div className="min-w-0 flex items-center gap-4">
-          <div className="project-mini shrink-0 w-16 md:w-[92px] xl:w-[116px] overflow-hidden rounded-md">
+        <div className="min-w-0 flex items-center gap-3">
+          <div className="project-mini w-14 shrink-0 overflow-hidden rounded-md md:w-[72px]">
             <ProjectCover key={project.updatedAt} project={project} compact />
           </div>
           {metaBlock}
@@ -505,15 +474,13 @@ export function ProjectTile({
       onClick={() => {
         if (!editing && !menu) onOpen();
       }}
-      className={`group flex min-w-0 flex-col rounded-2xl transition duration-200 hover:-translate-y-0.5 ${
+      className={`group relative flex min-w-0 flex-col rounded-lg ${
         !editing ? "cursor-pointer" : ""
       }`}
     >
       <ProjectCover key={project.updatedAt} project={project} />
-      <div className="mt-2.5 flex items-start justify-between gap-2 px-0.5">
-        {metaBlock}
-        {actions}
-      </div>
+      {metaBlock}
+      {actions}
     </article>
   );
 }

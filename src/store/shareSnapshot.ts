@@ -71,10 +71,10 @@ export function buildShareSnapshot(
   if (paletteColors.length > 0) {
     steps.push({ stage: "palette", colors: paletteColors });
   }
-  const styleNode = inputs.find((n) => n.kind === "style" && !n.disabled);
+  const styles = inputs.filter((n) => n.kind === "style" && !n.disabled);
   const allowedMoods = [
     ...new Set([
-      ...moodVocabulary.filter((m) => styleNode?.tags?.includes(m)),
+      ...moodVocabulary.filter((m) => styles.some((s) => s.tags?.includes(m))),
       ...references.flatMap((r) => r.moods),
     ]),
   ].slice(0, 4);

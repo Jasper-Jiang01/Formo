@@ -74,18 +74,28 @@ test("project templates build valid blank, icon-color, and poster-demo workspace
   assert.equal(gen?.visualTarget, "subject");
 
   const ecommerce = buildTemplateWorkspace("电商主图", "ecommerce-scene");
-  assert.equal(ecommerce.nodes.find((n) => n.kind === "asset")?.image, "/templates/ecommerce-hero.jpg");
+  assert.equal(ecommerce.nodes.find((n) => n.kind === "asset")?.image, "/demos/studio-front-cool.jpg");
   assert.equal(ecommerce.nodes.find((n) => n.kind === "generate")?.directionCount, 3);
   assert.equal(ecommerce.edges.length, 3);
 
   const ip = buildTemplateWorkspace("IP 角色", "ip-style");
   assert.equal(ip.nodes.find((n) => n.kind === "asset")?.image, "/templates/ip-character.jpg");
   assert.equal(ip.nodes.find((n) => n.kind === "generate")?.mode, "visual");
-  assert.equal(ip.edges.length, 2);
+  assert.equal(ip.edges.length, 4);
 
   const demo = buildTemplateWorkspace("海报示例", "poster-demo");
   assert.ok(demo.nodes.length >= 5);
-  assert.ok(demo.edges.length >= 5);
+  assert.equal(demo.edges.length, 4);
+  for (const graph of [icon, ecommerce, ip, demo]) {
+    const from = graph.nodes.find((n) => n.kind === "asset").id;
+    const to = graph.nodes.find((n) => n.kind === "generate").id;
+    assert.deepEqual(graph.edges.find((e) => e.from === from && e.to === to), { from, to, imageRole: "main" });
+  }
+  const isLinked = (graph, sourceKind, targetKind) => graph.edges.some((edge) =>
+    graph.nodes.some((n) => n.id === edge.from && n.kind === sourceKind) &&
+    graph.nodes.some((n) => n.id === edge.to && n.kind === targetKind));
+  assert.ok(isLinked(demo, "generate", "mix"));
+  assert.ok(isLinked(ip, "edit", "mockup"));
 });
 
 test("Authing OIDC auth gracefully reports unconfigured env and builds PKCE URL", async () => {

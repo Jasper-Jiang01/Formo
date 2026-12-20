@@ -13,7 +13,6 @@ import { MutationNode } from "@/nodes/MutationNode.tsx";
 import { MaterialNode } from "@/nodes/MaterialNode.tsx";
 import { Model3dNode } from "@/nodes/Model3dNode.tsx";
 import { PaletteNode } from "@/nodes/PaletteNode.tsx";
-import { SeriesNode } from "@/nodes/SeriesNode.tsx";
 import { StyleNode } from "@/nodes/StyleNode.tsx";
 
 export const NODE_TYPES: NodeTypes = {
@@ -29,7 +28,6 @@ export const NODE_TYPES: NodeTypes = {
   generate: GenerateNode,
   mix: MixNode,
   edit: EditNode,
-  series: SeriesNode,
   mockup: MockupNode,
   export: ExportNode,
   canvasGroup: GroupSectionNode,

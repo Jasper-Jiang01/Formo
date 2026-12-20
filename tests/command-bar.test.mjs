@@ -89,7 +89,7 @@ test("resolveCommandScope covers all 10 selection states", () => {
   assert.equal(getScopePresentation(s4).pillLabel, "2 张参考图");
   assert.equal(getScopePresentation(s4).placeholder, "想如何使用这组参考？");
 
-  // 5. 情绪板
+  // 5. 参考
   const styleNode = {
     id: 100,
     kind: "style",
@@ -106,7 +106,7 @@ test("resolveCommandScope covers all 10 selection states", () => {
   });
   assert.equal(s5.kind, "style");
   assert.equal(getScopePresentation(s5).pillLabel, "星夜票集");
-  assert.equal(getScopePresentation(s5).placeholder, "想如何使用这张情绪板？");
+  assert.equal(getScopePresentation(s5).placeholder, "想如何使用这份参考？");
 
   // 6. 配色
   const s6 = resolveCommandScope({

@@ -283,5 +283,5 @@ test("移动导航、常见问题、回到顶部和工作台入口", async ({ pa
   await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
   await page.getByRole("button", { name: "进入工作台", exact: true }).click();
   await expect(page).toHaveURL(/#\/workspace$/);
-  await expect(page.getByRole("heading", { name: "我的项目", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "场景模板", level: 2 })).toBeVisible();
 });

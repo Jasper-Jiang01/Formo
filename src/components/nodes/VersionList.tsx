@@ -2,7 +2,7 @@ import type { CanvasNode } from "@core/types.ts";
 import type { QualityReport } from "@core/imageQuality.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
-const CRITICAL_WARNING_RE = /短边小于|接近纯色|直接复制了情绪板/;
+const CRITICAL_WARNING_RE = /短边小于|接近纯色|直接复制了(?:参考图|情绪板)/;
 
 export function QualityNote({ report, detailed = false }: { report?: QualityReport; detailed?: boolean }) {
   if (!report) return null;

@@ -41,13 +41,13 @@ function summarizeMoodboardDim(decomp: DesignDecomposition, dim: MoodboardDnaDim
   if (custom) return custom;
   switch (dim) {
     case "palette":
-      return decomp.palette.name || "自然谐调色系";
+      return decomp.palette.name || "未识别";
     case "composition":
-      return [decomp.layout.focalPoint, decomp.layout.skeleton].filter(Boolean).join(" / ");
+      return decomp.layout.summary || "未识别";
     case "material":
-      return [decomp.texture.lighting, decomp.texture.material].filter(Boolean).join(" / ");
+      return [decomp.texture.lighting, decomp.texture.material].filter(Boolean).join(" / ") || "未识别";
     case "mood":
-      return decomp.texture.moodTags.slice(0, 3).join(" / ") || decomp.palette.mood || "克制氛围";
+      return decomp.texture.moodTags.slice(0, 3).join(" / ") || decomp.palette.mood || "未识别";
   }
 }
 

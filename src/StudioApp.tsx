@@ -1,5 +1,6 @@
 import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
+import { storedWorkspaceOwner, workspaceOwner } from "@core/workspaceScope.ts";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   hasOidcCallbackParams,
@@ -148,15 +149,32 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
   }, [route]);
 
   useEffect(() => {
-    if (!hasOidcCallbackParams()) void getAuthSession().then(setUser);
-    return onAuthChange((nextUser) => {
+    let switching = false;
+    const syncAccount = (nextUser: AuthUser | null) => {
+      if (switching) return;
+      if (storedWorkspaceOwner() !== workspaceOwner) {
+        switching = true;
+        // Recreate the store and undo stack only after saving in the old namespace.
+        void import("@/store/canvasStore.ts").then(async ({ workspaceSave, checkpointCurrentWorkspace }) => {
+          await workspaceSave.retry();
+          if (workspaceSave.isDirty() && !checkpointCurrentWorkspace()) {
+            switching = false;
+            return; // The canvas shows the failure and the unload guard stays active.
+          }
+          window.history.replaceState(null, "", "#/workspace");
+          window.location.reload();
+        });
+        return;
+      }
       setUser(nextUser);
       if (nextUser && parseStudioHashRoute()?.view === "auth") {
         const next: StudioRoute = { view: "workspace" };
         writeStudioHashRoute(next);
         setRoute(next);
       }
-    });
+    };
+    if (!hasOidcCallbackParams()) void getAuthSession().then(syncAccount);
+    return onAuthChange(syncAccount);
   }, []);
 
   const navigate = useCallback((next: StudioRoute) => {
@@ -262,26 +280,10 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
   }, []);
 
   const handleBackToWorkspace = useCallback(() => {
-    void import("@/store/canvasStore.ts")
-      .then(({ useCanvasStore, workspaceSave }) => {
-        const st = useCanvasStore.getState();
-        if (st.hydrated && st.projectId) {
-          updateProjectMeta(st.projectId, {
-            name: st.projectName,
-            nodeCount: st.nodes.length,
-            updatedAt: Date.now(),
-          });
-          workspaceSave.changed(true);
-        }
-        return workspaceSave
-          .flush()
-          .catch(() => undefined)
-          .finally(() => {
-            setProjects(listProjects());
-          });
-      })
-      .catch(() => undefined);
-    navigate({ view: "workspace" });
+    void import("@/store/canvasStore.ts").then(async ({ workspaceSave }) => {
+      await workspaceSave.retry();
+      if (!workspaceSave.isDirty()) navigate({ view: "workspace" });
+    });
   }, [navigate]);
 
   const handleSignOut = useCallback(async () => {

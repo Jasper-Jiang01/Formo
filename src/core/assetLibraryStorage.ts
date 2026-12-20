@@ -1,10 +1,11 @@
+import { workspaceKey } from "./workspaceScope.ts";
 import { openDB, type IDBPDatabase } from "idb";
 import type { Collection } from "./assetStorage.ts";
 
-const LIB_DB_NAME = "altera_asset_library_v1";
+const LIB_DB_NAME = workspaceKey("altera_asset_library_v1");
 const LIB_STORE_NAME = "library";
 const LIB_RECORD_KEY = "collections";
-const LIB_FALLBACK_KEY = "altera_asset_library_fallback_v1";
+const LIB_FALLBACK_KEY = workspaceKey("altera_asset_library_fallback_v1");
 
 function hasNativeIndexedDb(): boolean {
   return typeof indexedDB !== "undefined" && typeof IDBDatabase !== "undefined";

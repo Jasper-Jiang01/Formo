@@ -70,7 +70,7 @@ export const COMMAND_ROUTER_SYSTEM_PROMPT = [
   '4. {"tool":"extract_palette","reply":"简短中文反馈"}',
   "   适用：scopeKind=asset 且用户只想提取配色/色板。",
   '5. {"tool":"create_moodboard","reply":"简短中文反馈"}',
-  "   适用：scopeKind=assets（多选图片）且用户想合并/打组为情绪板。",
+  "   适用：scopeKind=assets（多选图片）且用户想合并/打组为参考组。",
   '6. {"tool":"chat_reply","reply":"清晰友好的中文回答或引导"}',
   "   适用：用户在打招呼、提问用法、闲聊、或表达过于模糊无法直接生图（此时不要硬建画布节点，直接用中文回复并给出 1 句引导）。",
   "",
@@ -106,6 +106,10 @@ export function parseCommandToolDecision(rawText: string): CommandToolDecision |
   }
 }
 
+export function isCreateReferenceGroupCommand(text: string): boolean {
+  return /建参考组|^创建参考$|情绪[板版]|合并|打组|归组/.test(text) && !/探索|生成/.test(text);
+}
+
 export function fallbackCommandDecision(
   text: string,
   ctx: CommandContextSnapshot,
@@ -121,8 +125,8 @@ export function fallbackCommandDecision(
   if (ctx.scopeKind === "asset" && /提取配色|取色|提取色板|色板/.test(clean) && !/探索|生成|海报/.test(clean)) {
     return { tool: "extract_palette", reply: "已从该参考图提取色板并放到画布上。" };
   }
-  if (ctx.scopeKind === "assets" && /创建情绪板|情绪板|合并|打组|归组/.test(clean) && !/探索|生成/.test(clean)) {
-    return { tool: "create_moodboard", reply: "已将选中的参考图合并为情绪板。" };
+  if (ctx.scopeKind === "assets" && isCreateReferenceGroupCommand(clean)) {
+    return { tool: "create_moodboard", reply: "已将选中的参考图合并为参考组。" };
   }
   const task = resolveTask(clean, "auto", ctx.hasSelectedImage);
   if (task === "edit" && ctx.hasSelectedImage) {

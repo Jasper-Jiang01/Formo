@@ -170,7 +170,7 @@ export function formatGeneSourceLabel(node: CanvasNode): string {
   if (node.kind === "palette") return `色板 · ${node.name || `#${node.id}`}`;
   if (node.kind === "asset") return node.name || `参考 #${node.id}`;
   if (node.kind === "mix") return `混搭 #${node.id}`;
-  if (node.kind === "style") return `情绪板 · ${node.name || `#${node.id}`}`;
+  if (node.kind === "style") return `参考 · ${node.name || `#${node.id}`}`;
   if (node.kind === "generate") return `探索 #${node.id}`;
   if (node.kind === "edit") return `编辑 #${node.id}`;
   return `节点 #${node.id}`;

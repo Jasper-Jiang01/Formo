@@ -58,6 +58,12 @@ test("fallbackCommandDecision handles greetings, palette, moodboard, 3D visual, 
     selectedCount: 1,
   });
   assert.equal(pal.tool, "extract_palette");
+
+  const assets = { scopeKind: "assets", hasSelectedImage: true, selectedCount: 2 };
+  for (const command of ["创建参考组", "建情绪板", "创建情绪版"]) {
+    assert.equal(fallbackCommandDecision(command, assets).tool, "create_moodboard");
+  }
+  assert.notEqual(fallbackCommandDecision("参考这两张图的配色", assets).tool, "create_moodboard");
 });
 
 test("POST /api/v1/command-route returns LLM tool decision and prevents edit_image without selected image", async () => {

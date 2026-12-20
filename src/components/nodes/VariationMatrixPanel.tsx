@@ -1,5 +1,7 @@
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/index.ts";
+import { buildMatrixFixedBase } from "@/store/graphHelpers.ts";
 import { useMemo, useState } from "react";
-import { ArrowLeftRight, Check, Columns2, Loader2, RefreshCw, Sparkles, Square, X } from "lucide-react";
+import { ArrowLeftRight, Check, Columns2, Loader2, RefreshCw, Sparkles, Square } from "lucide-react";
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import {
   compileMatrixCells,
@@ -8,7 +10,6 @@ import {
   swapMatrixAxes,
   toggleMatrixCellSelection,
   type CompiledMatrixCell,
-  type MatrixFixedBase,
   type MatrixTemplateKind,
   type VariationMatrixConfig,
 } from "@core/variationMatrix.ts";
@@ -44,28 +45,11 @@ export function VariationMatrixPanel({
     [node.matrix, node.mode],
   );
 
-  const fixedBase: MatrixFixedBase = useMemo(() => {
-    const mainAsset = upstreamNodes.find(
-      (n) => n.kind === "asset" && (n.role === "作为主图" || n.role === "已有原稿"),
-    );
-    const editSrc = upstreamNodes.find((n) => n.kind === "edit" && n.artwork);
-    const brief = upstreamNodes.find((n) => n.kind === "brief");
-    return {
-      mode: matrix.template === "poster_layout" ? "poster" : "visual",
-      ratio:
-        node.ratio ||
-        editSrc?.artwork?.ratio ||
-        (matrix.template === "poster_layout" ? "3:4" : "1:1"),
-      baseImage: mainAsset?.image || editSrc?.artwork?.image,
-      productName: mainAsset?.name || editSrc?.name,
-      productProtectionMode: mainAsset?.productProtectionMode,
-      productMaskVersion: mainAsset?.productMaskVersion,
-      title: brief?.lockedFacts?.title || brief?.title || editSrc?.artwork?.title,
-      sub: brief?.text || editSrc?.artwork?.sub,
-      badge: brief?.lockedFacts?.badge || editSrc?.artwork?.badge,
-      cta: brief?.lockedFacts?.cta || editSrc?.artwork?.cta,
-    };
-  }, [upstreamNodes, matrix.template, node.ratio]);
+  const { fixedBase } = useMemo(() => buildMatrixFixedBase({ ...node, matrix }, upstreamNodes),
+    [node, matrix, upstreamNodes]);
+  const needsImage = matrix.template === "product_scene" && !fixedBase.baseImage;
+  const canAdopt = (cell: CompiledMatrixCell) => !needsImage && !isRunning &&
+    (cell.status === "preview" || cell.status === "done");
 
   const cells = useMemo(
     () => compileMatrixCells(matrix, fixedBase),
@@ -126,6 +110,11 @@ export function VariationMatrixPanel({
       className="nodrag nopan space-y-3"
       onKeyDown={(e) => e.stopPropagation()}
     >
+      <p className="text-[11px] leading-relaxed text-muted">
+        {needsImage ? "连接一张商品主图或有底图的画稿，才能生成或采用场景。"
+          : matrix.template === "product_scene" ? "本机仅预览配色，场景需选择格子并确认用量后生成。"
+          : "本机预览配色与版式。选择两格可并排对比，采用后生成独立编辑副本。"}
+      </p>
       {/* Header controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/45 px-3 py-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -138,6 +127,8 @@ export function VariationMatrixPanel({
             <button
               key={tpl.id}
               type="button"
+              disabled={isRunning}
+              aria-pressed={matrix.template === tpl.id}
               onClick={() => handleTemplateSwitch(tpl.id)}
               className={`rounded-md border px-2 py-0.5 font-medium transition ${
                 matrix.template === tpl.id
@@ -236,6 +227,8 @@ export function VariationMatrixPanel({
                   </span>
                   <button
                     type="button"
+                    aria-label={`选择 ${cell.displayCode}`}
+                    disabled={isRunning}
                     aria-pressed={cell.selected}
                     onClick={() => handleToggleCell(cell.cellId)}
                     className={`inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] transition ${
@@ -267,6 +260,7 @@ export function VariationMatrixPanel({
                     )}
                     <button
                       type="button"
+                      disabled={!canAdopt(cell)} aria-label={`采用 ${cell.displayCode}`}
                       onClick={() => onAdoptCell(cell.cellId)}
                       className="rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink"
                     >
@@ -312,7 +306,7 @@ export function VariationMatrixPanel({
             onRunSelectedCloud && (
               <button
                 type="button"
-                disabled={pendingRunCount === 0}
+                disabled={needsImage || pendingRunCount === 0}
                 onClick={() => onRunSelectedCloud(selectedCells.map((c) => c.cellId))}
                 className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-40"
               >
@@ -330,20 +324,9 @@ export function VariationMatrixPanel({
 
       {/* Side-by-side comparison modal */}
       {compareOpen && selectedCells.length === 2 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-[780px] rounded-2xl border border-line bg-surface p-4 text-ink shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h4 className="text-sm font-semibold">
-                并排对比 · {selectedCells[0]!.displayCode} vs {selectedCells[1]!.displayCode}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setCompareOpen(false)}
-                className="rounded-lg p-1 text-ink-2 hover:bg-surface-2 hover:text-ink"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+        <Dialog open onOpenChange={setCompareOpen}>
+          <DialogContent size="lg" className="max-h-[90dvh] w-[min(94vw,780px)] overflow-y-auto">
+            <DialogTitle>并排对比 · {selectedCells[0]!.displayCode} 与 {selectedCells[1]!.displayCode}</DialogTitle>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {selectedCells.map((cell) => (
                 <div key={cell.cellId} className="space-y-2 rounded-xl border border-line bg-well p-2.5">
@@ -355,6 +338,7 @@ export function VariationMatrixPanel({
                     </span>
                     <button
                       type="button"
+                      disabled={!canAdopt(cell)}
                       onClick={() => {
                         onAdoptCell(cell.cellId);
                         setCompareOpen(false);
@@ -367,8 +351,8 @@ export function VariationMatrixPanel({
                 </div>
               ))}
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

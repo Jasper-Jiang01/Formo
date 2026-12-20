@@ -16,6 +16,8 @@ import { Check, Coins, Copy, Crown, ExternalLink, RefreshCw, Sparkles, Zap } fro
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/index.ts";
 
+const showPurchases = import.meta.env.VITE_ENABLE_PURCHASES === "1";
+
 export const TIER_META = {
   fast: { name: "快速预览", hint: "快速验证想法", label: "草稿", lines: 6 },
   balanced: { name: "日常创作", hint: "兼顾质量与速度", label: "均衡", lines: 13 },
@@ -43,7 +45,7 @@ export function ServicePreferences({ quality, service, error, refresh, showToast
   const [refreshing, setRefreshing] = useState(false);
 
   // Liblib-style tab: membership plans vs. one-time credit packs vs. usage history
-  const [tab, setTab] = useState<"packs" | "membership" | "rules">("packs");
+  const [tab, setTab] = useState<"packs" | "membership" | "rules">(showPurchases ? "packs" : "rules");
   const [billing, setBilling] = useState<"yearly" | "monthly">("yearly");
   const [selectedOrder, setSelectedOrder] = useState<string | null>(null);
   const [copiedOrder, setCopiedOrder] = useState(false);
@@ -175,7 +177,7 @@ export function ServicePreferences({ quality, service, error, refresh, showToast
         </p>
       </section>
 
-      {/* Liblib-style Mode Switcher: Credit Packs vs Membership vs Cost Rules */}
+      {showPurchases && (<>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
@@ -424,10 +426,10 @@ export function ServicePreferences({ quality, service, error, refresh, showToast
         </div>
       )}
 
-      {/* TAB 3: Credit Cost Standards & Today's Ledger */}
+      </>)}
       {tab === "rules" && (
         <div className="space-y-3">
-          <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-xs sm:px-5">
+          {showPurchases && <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-xs sm:px-5">
             <div className="text-[13px] font-medium text-ink">积分消耗对照标准</div>
             <ul className="mt-2.5 divide-y divide-line">
               {CREDIT_COST_RULES.map((rule) => (
@@ -445,7 +447,7 @@ export function ServicePreferences({ quality, service, error, refresh, showToast
                 </li>
               ))}
             </ul>
-          </section>
+          </section>}
 
           <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-xs sm:px-5">
             <div className="flex items-center justify-between text-[13px] font-medium text-ink">

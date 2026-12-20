@@ -38,7 +38,7 @@ import {
 } from "@core/designDeconstruct.ts";
 import type { BorrowDimension, CanvasNode } from "@core/types.ts";
 
-export type AssetPanelMode = "adjust" | "crop" | "color" | null;
+export type AssetPanelMode = "adjust" | "crop" | "color" | "cutout" | null;
 
 const RATIO_OPTIONS: { id: CropRatioOption; label: string }[] = [
   { id: "free", label: "自由" },
@@ -138,6 +138,7 @@ export function AssetAdjustPanel({
               </div>
               <input
                 type="range"
+                aria-label={s.label}
                 min={s.min}
                 max={s.max}
                 value={val}
@@ -179,7 +180,7 @@ export function AssetAdjustPanel({
 
       <button
         type="button"
-        disabled={applying}
+        disabled={applying || isDefault}
         onClick={onApply}
         className="mt-2.5 inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
       >
@@ -611,7 +612,7 @@ export function AssetAnalyzePanel({
             </span>
           </div>
           <div className="mt-1 pl-6 text-[11px] text-muted">
-            {decomp.layout.focalPoint} · {decomp.layout.whitespace}
+            {decomp.layout.summary || "构图未识别"}
           </div>
         </button>
 
@@ -657,7 +658,7 @@ export function AssetAnalyzePanel({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink">
               <Type className="h-3.5 w-3.5 text-ink-2" />
-              字体 · {decomp.typography.style}
+              字体 · {decomp.typography.style || "未识别"}
             </span>
             <span className="text-[10px] text-muted">{decomp.typography.tone}</span>
           </div>
@@ -695,7 +696,7 @@ export function AssetAnalyzePanel({
             <Sun className="h-3 w-3 text-muted" />
           </div>
           <div className="mt-1 pl-6 text-[11px] text-muted">
-            {decomp.texture.lighting} · {decomp.texture.material}
+            {[decomp.texture.lighting, decomp.texture.material].filter(Boolean).join(" · ") || "未识别"}
           </div>
           {decomp.texture.moodTags.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1 pl-6">

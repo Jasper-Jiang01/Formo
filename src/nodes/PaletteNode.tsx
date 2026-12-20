@@ -23,6 +23,7 @@ import {
   suggestAddedColor,
   type PalettePreset,
 } from "@core/paletteTools.ts";
+import { dnaSources } from "@core/designDeconstruct.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -60,9 +61,13 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
 
   const sample = useCanvasStore((s) => {
     const edge = s.edges.find((e) => e.to === node.id);
-    return edge && s.nodes.find((n) => n.id === edge.from);
+    const source = edge && s.nodes.find((n) => n.id === edge.from);
+    if (!source || source.kind !== "style") return source;
+    return dnaSources(node.id, s.nodes, s.edges).get("palette") ?? source;
   });
-  const sampleColors = sample?.colors ?? sample?.analyzedColors ?? sample?.artwork?.colors;
+  const settings = sample?.imageSettings?.[0];
+  const sampleColors = settings?.analyzedColors ?? sample?.colors ?? sample?.analyzedColors ??
+    sample?.decomposition?.palette.colors ?? sample?.artwork?.colors;
   const colors = node.colors || [];
   const lockedColors = (node.lockedColors || []).map((c) => c.toUpperCase());
   const primaryHex = (node.lockColor || "").toUpperCase();
@@ -384,12 +389,12 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
       >
         {sample && (
           <div className="nodrag nopan flex items-center justify-between gap-2 px-4 pt-2 text-xs text-muted">
-            <span className="truncate">取色来源 · {sample.name || "#" + sample.id}</span>
+            <span className="truncate">取色来源 · {settings?.name || sample.name || "#" + sample.id}</span>
             <button type="button" className="shrink-0 text-accent-bright disabled:text-muted"
               disabled={sample.disabled || sample.stale || !sampleColors?.length}
               onClick={() => {
                 if (!sampleColors?.length) return;
-                const lock = sample.lockColor ?? sample.analyzedLock ?? sample.artwork?.accent;
+                const lock = settings?.analyzedLock ?? sample.lockColor ?? sample.analyzedLock ?? sample.artwork?.accent;
                 updatePaletteColors(node.id, { colors: [...sampleColors], lockedColors: [],
                   lockColor: lock && sampleColors.includes(lock) ? lock : sampleColors[0] }, "已从连线取色");
                 setActiveIdx(0);

@@ -228,8 +228,8 @@ test("runChatAgent rejects invalid target nodes inside tools instead of emitting
         {
           type: "toolCall",
           id: "call-invalid",
-          name: "queue_create_series",
-          arguments: { sourceNodeId: 5 },
+          name: "queue_create_matrix",
+          arguments: { mixNodeId: 5 },
         },
       ],
       "toolUse",
@@ -238,7 +238,7 @@ test("runChatAgent rejects invalid target nodes inside tools instead of emitting
       [
         {
           type: "text",
-          text: "当前只选中了需求节点，请先生成一组探索稿件后再做系列尺寸延展。",
+          text: "当前只选中了需求节点，请先添加混搭节点后再创建变量矩阵。",
         },
       ],
       "stop",
@@ -248,7 +248,7 @@ test("runChatAgent rejects invalid target nodes inside tools instead of emitting
   const res = await runChatAgent({
     candidate: mockCandidate,
     input: {
-      message: "帮我延展成多尺寸系列",
+      message: "帮我创建变量矩阵",
       canvas: snapshot,
     },
     streamFn: streamFn as never,

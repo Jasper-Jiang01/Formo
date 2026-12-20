@@ -1,3 +1,6 @@
+import { workspaceKey } from "./workspaceScope.ts";
+import { creativeTaskSchema, type CreativeTask } from "./creativeTask.ts";
+import { restoreLocalAnalysis } from "./designDeconstruct.ts";
 import { openDB, type IDBPDatabase } from "idb";
 import { z } from "zod/mini";
 import {
@@ -9,10 +12,11 @@ import {
   type Collection,
   type PackedWorkspace,
 } from "./assetStorage.ts";
-import { restoreGraph, validGraph } from "./recipe.ts";
+import { restoreGraph, restoreSeriesArtwork, validGraph } from "./recipe.ts";
 import type { CanvasEdge, CanvasGroup, CanvasNode, CrossMixState, TechniqueItem } from "./types.ts";
 
 export interface PersistedWorkspace {
+  creativeTask?: CreativeTask;
   schema: "altera.workspace.v1";
   graphVersion?: 1 | 2;
   projectName: string;
@@ -25,10 +29,10 @@ export interface PersistedWorkspace {
   savedAt: number;
 }
 
-const DB_NAME = "altera_studio_v1";
+const DB_NAME = workspaceKey("altera_studio_v1");
 const STORE_NAME = "workspace";
 const RECORD_KEY = "current";
-const FALLBACK_KEY = "altera_workspace_fallback_v1";
+const FALLBACK_KEY = workspaceKey("altera_workspace_fallback_v1");
 
 function recordKeyFor(projectId?: string): string {
   return !projectId || projectId === "default" ? RECORD_KEY : `project:${projectId}`;
@@ -190,7 +194,9 @@ function restoreRecord(data: PersistedWorkspace | null): PersistedWorkspace | nu
 
   // Older workspaces persisted preflight hints as failures. Only clear known
   // validation messages, keeping model errors and any previous drafts intact.
-  const nodes = restored.nodes.map((node): CanvasNode => {
+  const graph = restoreSeriesArtwork(restored.nodes, restored.edges);
+  const nodes = graph.nodes.map((node): CanvasNode => {
+    if (node.kind === "asset" || node.kind === "dna") return restoreLocalAnalysis(node);
     if (
       node.kind !== "generate" || node.status !== "error" ||
       node.lastRunMeta?.engine !== "fallback" ||
@@ -199,7 +205,8 @@ function restoreRecord(data: PersistedWorkspace | null): PersistedWorkspace | nu
     const stale = Boolean(node.directions?.length || node.artwork);
     return { ...node, status: stale ? "stale" : "idle", stale, lastRunMeta: undefined, runMessage: undefined };
   });
-  return { ...restored, nodes };
+  const task = creativeTaskSchema.safeParse(data.creativeTask);
+  return { ...restored, nodes, edges: graph.edges, creativeTask: task.success ? task.data : undefined };
 }
 
 function migrateGraphV1(data: PersistedWorkspace): PersistedWorkspace | null {

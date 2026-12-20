@@ -48,7 +48,7 @@ test("computeAutoLayout organizes upstream, generate, and edit nodes into aligne
   assert.ok(byId.get(4).x > byId.get(3).x + 660);
 });
 
-test("computeAutoLayout guarantees zero overlap across wide generate, palette, brief, origins mix, and series without measuredSizes", () => {
+test("computeAutoLayout guarantees zero overlap across wide generate, palette, brief, origins mix, and mockup without measuredSizes", () => {
   const nodes = [
     { id: 1, kind: "asset", x: 500, y: 100, width: 320, analyzedSize: [1600, 900] },
     { id: 2, kind: "brief", x: 510, y: 120, width: 320 },
@@ -80,11 +80,10 @@ test("computeAutoLayout guarantees zero overlap across wide generate, palette, b
     },
     {
       id: 6,
-      kind: "series",
+      kind: "mockup",
       x: 550,
       y: 160,
       width: 660,
-      seriesItems: [{ id: "main" }, { id: "square" }, { id: "banner" }, { id: "story" }],
     },
   ];
   const edges = [
@@ -97,14 +96,14 @@ test("computeAutoLayout guarantees zero overlap across wide generate, palette, b
   const laid = computeAutoLayout(nodes, edges);
   const byId = new Map(laid.map((p) => [p.id, p]));
 
-  // Realistic rendered sizes matching NodeFrame / GenerateNode / SeriesNode
+  // Realistic rendered sizes matching NodeFrame / GenerateNode / MockupNode
   const renderedSize = new Map([
     [1, { w: 427, h: 400 }],
     [2, { w: 320, h: 340 }],
     [3, { w: 428, h: 340 }],
     [4, { w: 920, h: 660 }],
     [5, { w: 320, h: 647 }],
-    [6, { w: 660, h: 720 }],
+    [6, { w: 660, h: 480 }],
   ]);
 
   // Verify column progression: col 0 (1,2,3) < col 1 (4) < col 2 (5 via origins) < col 3 (6)

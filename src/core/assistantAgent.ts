@@ -63,10 +63,6 @@ export type CanvasActionCommand =
       name?: string;
     }
   | {
-      type: "create_series";
-      sourceNodeId: number;
-    }
-  | {
       type: "create_matrix";
       mixNodeId: number;
     }
