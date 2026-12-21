@@ -141,7 +141,10 @@ export function createExplorationActions(context: ActionContext): Actions {
     },
 
     cancelExplore: (nodeId) => {
-      const imageTool = get().nodes.find((n) => n.id === nodeId && (n.kind === "material" || n.kind==="mutation"));
+      const target = get().nodes.find((n) => n.id === nodeId);
+      const imageTool =
+        target && (target.kind === "material" || target.kind === "mutation") ? target : undefined;
+      const isMix = target?.kind === "mix";
       cancel(nodeId);
       clearStreaming(nodeId);
       set((s) => ({
@@ -149,13 +152,26 @@ export function createExplorationActions(context: ActionContext): Actions {
           n.id === nodeId
             ? {
                 ...n,
-                status: imageTool?.stale ? "stale" : imageTool?.image || n.directions?.length ? "ready" : "idle",
+                status:
+                  imageTool?.stale || (isMix && n.stale)
+                    ? "stale"
+                    : imageTool?.image || n.directions?.length || (isMix && n.artwork)
+                      ? "ready"
+                      : "idle",
                 runMessage: undefined,
               }
             : n,
         ),
       }));
-      notify(imageTool?.kind==="mutation" ? "已停止灵感突变" : imageTool ? "已取消材质转换" : "已停止当前探索");
+      notify(
+        imageTool?.kind === "mutation"
+          ? "已停止灵感突变"
+          : imageTool
+            ? "已取消材质转换"
+            : isMix
+              ? "已取消混搭融合"
+              : "已停止当前探索",
+      );
     },
 
     retryDirectionSlot: async (genNodeId, dirIdx, missing = false) => {
@@ -1023,48 +1039,62 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
       if (signal.aborted) return;
 
-      const multiImageSupported = client.supportsMultiImageInput(aiConfig);
-      const finalSpec = multiImageSupported
-        ? spec
-        : buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
-            multiImageSupported: false,
-            explicitProtectionMode: mix.productProtectionMode,
-            explicitSubjectProtection: mix.subjectProtection,
-            geneBindings: mix.geneBindings,
-            breedConfig: mix.breedConfig,
-          });
-      const styleRefs = multiImageSupported
-        ? approvedPhotos.filter((p) => useLocalComposite || p.image !== spec.sourceImage)
-        : [];
-      const promptToSend = useLocalComposite
-        ? buildEmptyScenePrompt(finalSpec.prompt)
-        : finalSpec.prompt;
-      const imageRes = await client.generateImageWithAi(
-        promptToSend,
-        aiConfig,
-        useLocalComposite ? undefined : spec.sourceImage,
-        signal,
-        {
-          ratio: spec.ratio,
-          frame: !useLocalComposite && spec.sourceImage ? "original" : "crop",
-          styleImages: styleRefs,
-          intent: "page_style",
-        },
-      );
-      if (signal.aborted) return;
-      if (!imageRes.data) {
-        return failRun(nodeId, imageRes.error || "混搭融合生图失败，请重试");
-      }
-
-      let finalImage = imageRes.data;
-      let finalSize = imageRes.size;
+      let finalImage: string;
+      let finalSize: [number, number] | undefined;
+      let actualModel: string | undefined;
       let productVerification: ProductVerificationReport | undefined;
-      if (useLocalComposite && confirmedCutout && typeof document !== "undefined") {
-        const composited = await compositeProductOnCanvas(imageRes.data, confirmedCutout);
+      try {
+        const multiImageSupported = client.supportsMultiImageInput(aiConfig);
+        const finalSpec = multiImageSupported
+          ? spec
+          : buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
+              multiImageSupported: false,
+              explicitProtectionMode: mix.productProtectionMode,
+              explicitSubjectProtection: mix.subjectProtection,
+              geneBindings: mix.geneBindings,
+              breedConfig: mix.breedConfig,
+            });
+        const styleRefs = multiImageSupported
+          ? approvedPhotos.filter((p) => useLocalComposite || p.image !== spec.sourceImage)
+          : [];
+        const promptToSend = useLocalComposite
+          ? buildEmptyScenePrompt(finalSpec.prompt)
+          : finalSpec.prompt;
+        const imageRes = await client.generateImageWithAi(
+          promptToSend,
+          aiConfig,
+          useLocalComposite ? undefined : spec.sourceImage,
+          signal,
+          {
+            ratio: spec.ratio,
+            frame: !useLocalComposite && spec.sourceImage ? "original" : "crop",
+            styleImages: styleRefs,
+            intent: "page_style",
+          },
+        );
         if (signal.aborted) return;
-        finalImage = composited.dataUrl;
-        finalSize = [composited.width, composited.height];
-        productVerification = composited.report;
+        if (!imageRes.data) {
+          return failRun(nodeId, imageRes.error || "混搭融合生图失败，请重试");
+        }
+
+        finalImage = imageRes.data;
+        finalSize = imageRes.size;
+        actualModel = imageRes.actualModel;
+        if (useLocalComposite && confirmedCutout && typeof document !== "undefined") {
+          const composited = await compositeProductOnCanvas(imageRes.data, confirmedCutout);
+          if (signal.aborted) return;
+          finalImage = composited.dataUrl;
+          finalSize = [composited.width, composited.height];
+          productVerification = composited.report;
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          return failRun(
+            nodeId,
+            error instanceof Error && error.message ? error.message : "混搭融合生图失败，请重试",
+          );
+        }
+        return;
       }
 
       const latencyMs = Math.round(performance.now() - t0);
@@ -1107,8 +1137,8 @@ export function createExplorationActions(context: ActionContext): Actions {
                 runMessage: undefined,
                 lastRunMeta: {
                   engine: "ai",
-                  model: imageRes.actualModel || model,
-                  imageModel: imageRes.actualModel || model,
+                  model: actualModel || model,
+                  imageModel: actualModel || model,
                   usedImageGen: true,
                   latencyMs,
                 },

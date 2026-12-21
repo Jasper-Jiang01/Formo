@@ -123,15 +123,29 @@ export function composePixels(
   return pixels;
 }
 
-export async function loadBitmap(url: string) {
+export async function loadBitmap(url: string, timeoutMs = 20000) {
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.referrerPolicy = "no-referrer";
   img.src = url;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await img.decode();
-  } catch {
+    await Promise.race([
+      img.decode(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          img.src = "";
+          reject(new Error("IMAGE_DECODE_TIMEOUT"));
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (err) {
+    if (err instanceof Error && err.message === "IMAGE_DECODE_TIMEOUT") {
+      throw new Error("图片加载超时，请重新上传本地图片后重试");
+    }
     throw new Error("无法读取图片，请检查图片内容、链接或跨域权限");
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
   if (!img.naturalWidth || !img.naturalHeight) throw new Error("图片内容为空");
   return img;

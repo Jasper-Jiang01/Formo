@@ -442,6 +442,14 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                     <span className="text-[11.5px] font-medium text-node-ink">
                       {node.runMessage || "正在融合生成…"}
                     </span>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => cancelExplore(node.id)}
+                      className="nodrag nopan rounded-full border border-white/15 bg-black/50 px-3 py-1 text-[11px] font-medium text-white/85 transition hover:bg-black/75 hover:text-white"
+                    >
+                      取消
+                    </button>
                   </div>
                 )}
               </div>
