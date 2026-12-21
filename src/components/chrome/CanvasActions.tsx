@@ -67,10 +67,16 @@ export function CanvasExport() {
   return (
     <Popover.Root open={open} onOpenChange={(value) => (value ? setOpen(true) : close())}>
       <Popover.Trigger asChild>
-        <button type="button" className="canvas-export-open" aria-label="导出作品">
+        <button
+          type="button"
+          className="canvas-export-open ml-1 inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[13px] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
+          aria-label="导出作品"
+        >
           <Download size={15} />
-          {current && direction ? "导出 " + direction.label : "导出"}
-          <ChevronDown size={13} />
+          <span className="hidden sm:inline">
+            {current && direction ? "导出 " + direction.label : "导出"}
+          </span>
+          <ChevronDown size={13} className="hidden sm:inline" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -78,7 +84,7 @@ export function CanvasExport() {
           align="end"
           sideOffset={14}
           aria-label="导出作品"
-          className="canvas-export-menu altera-glass"
+          className="canvas-export-menu altera-glass z-50 w-[min(332px,calc(100vw-24px))] rounded-[24px] border-[1.5px] border-node-border p-[18px] text-[13px] text-ink shadow-2xl"
         >
           <h3>选择要导出的作品</h3>
           {items.length === 0 ? (

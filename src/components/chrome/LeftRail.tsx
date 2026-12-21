@@ -234,7 +234,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             animate={revealed ? { x: 0, opacity: 1 } : { x: -84, opacity: 0 }}
             transition={{ duration: 0.52, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             aria-label="画布工具"
-            className="studio-rail altera-glass pointer-events-auto flex flex-col items-center gap-1 rounded-[24px] border border-node-border/80 p-1.5"
+            className="studio-rail altera-glass pointer-events-auto flex max-h-[calc(100dvh-148px)] flex-col items-center gap-1 overflow-y-auto rounded-[24px] border border-node-border/80 p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:max-h-[calc(100dvh-232px)]"
           >
           <Tooltip label="添加节点" side="right">
             <m.button
@@ -376,14 +376,14 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
       {/* Floating Node & Techniques Picker Popover */}
       <AnimatePresence>
         {drawerOpen && (
-          <div className="pointer-events-none fixed top-1/2 left-[74px] lg:left-[90px] z-30 -translate-y-1/2">
+          <div className="pointer-events-none fixed top-[68px] left-[74px] z-30 lg:top-[84px] lg:left-[90px]">
             <m.aside
               key="left-rail-drawer"
               initial={{ opacity: 0, x: -16, scale: 0.94 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -12, scale: 0.96 }}
               transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-              className="altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] w-[408px] max-w-[calc(100vw-82px)] origin-left overflow-x-hidden overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4"
+              className="altera-glass pointer-events-auto relative max-h-[min(calc(100dvh-84px),860px)] w-[408px] max-w-[calc(100vw-86px)] origin-top-left overflow-x-hidden overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4 lg:max-h-[min(calc(100dvh-108px),860px)] lg:max-w-[calc(100vw-114px)]"
             >
             <div className="flex items-center justify-between gap-2">
               <div

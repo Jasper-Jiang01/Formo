@@ -618,7 +618,7 @@ export function WorkspaceHome({
                   从我的需求开始 <ArrowUpRight size={15} />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 @[520px]:gap-3 @[760px]:grid-cols-4 @[960px]:gap-4">
+              <div className="grid grid-cols-1 gap-2 @[420px]:grid-cols-2 @[520px]:gap-3 @[980px]:grid-cols-4 @[980px]:gap-4">
                 {sceneTemplates.map((tpl) => (
                   <button
                     key={tpl.id}
@@ -848,11 +848,11 @@ export function WorkspaceHome({
                   className={
                     list
                       ? ""
-                      : `grid grid-cols-2 gap-x-3 gap-y-4 @[510px]:grid-cols-3 @[760px]:gap-x-3.5 @[960px]:gap-x-4 @[960px]:gap-y-5 ${
+                      : `grid grid-cols-1 gap-x-3 gap-y-4 @[420px]:grid-cols-2 @[680px]:grid-cols-3 @[760px]:gap-x-3.5 @[980px]:gap-x-4 @[980px]:gap-y-5 ${
                           columns === 5
-                            ? "@[760px]:grid-cols-5"
+                            ? "@[1180px]:grid-cols-5 @[980px]:grid-cols-4"
                             : columns === 4
-                              ? "@[760px]:grid-cols-4"
+                              ? "@[980px]:grid-cols-4"
                               : ""
                         }`
                   }

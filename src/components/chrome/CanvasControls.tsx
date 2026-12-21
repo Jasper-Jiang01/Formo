@@ -1,5 +1,5 @@
 import { m } from "motion/react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CanvasNode } from "@core/types.ts";
 import { computeAutoLayout } from "@core/canvasAlignment.ts";
 import { useReactFlow, useViewport } from "@xyflow/react";
@@ -85,8 +85,17 @@ function CanvasMinimap({
     return { markers, minX, minY, offsetX, offsetY, ratio };
   }, [nodes, selectedIds]);
 
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1440,
+    h: typeof window !== "undefined" ? window.innerHeight : 900,
+  }));
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const vw = viewport.w;
+  const vh = viewport.h;
   const viewX = offsetX + (-pan[0] / scale - minX) * ratio;
   const viewY = offsetY + (-pan[1] / scale - minY) * ratio;
   const viewW = (vw / scale) * ratio;
@@ -155,6 +164,7 @@ export function CanvasControls({
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const drawerOpen = useCanvasStore((s) => s.drawerOpen);
   const pushUndoSnapshot = useCanvasStore((s) => s.pushUndoSnapshot);
   const moveNodesBatch = useCanvasStore((s) => s.moveNodesBatch);
   const showToast = useCanvasStore((s) => s.showToast);
@@ -197,7 +207,7 @@ export function CanvasControls({
 
   return (
     <>
-      {!starting && (
+      {!starting && !drawerOpen && (
         <m.div
           initial={{ y: 72, opacity: 0 }}
           animate={revealed ? { y: 0, opacity: 1 } : { y: 72, opacity: 0 }}
@@ -234,7 +244,7 @@ export function CanvasControls({
                 className="altera-glass inline-flex h-10 items-center gap-1.5 rounded-[18px] border border-node-border/80 px-3.5 text-xs font-medium text-ink-2 transition hover:border-node-border-hover hover:text-ink lg:h-11"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden min-[420px]:inline lg:max-[1280px]:hidden">整理对齐</span>
+                <span className="hidden xl:inline">整理对齐</span>
               </button>
             </Tooltip>
 

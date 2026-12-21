@@ -490,7 +490,7 @@ export function computeSafeFitViewport(
   const desktop = viewportW >= 1024;
   const insetLeft = desktop ? 154 : 88;
   const insetRight = 40;
-  const insetTop = 112;
+  const insetTop = desktop ? 136 : 112;
   const insetBottom = desktop ? 136 : 172;
   const availW = Math.max(240, viewportW - insetLeft - insetRight);
   const availH = Math.max(200, viewportH - insetTop - insetBottom);

@@ -45,7 +45,7 @@ function CardToolbar({ id, children }: { id: number; children: ReactNode }) {
   const { width, height, transform } = useViewportStore();
   const centerX = useNodesStore(({ nodeLookup }) => {
     const current = nodeLookup.get(String(id));
-    if (!current || width < 1024) return null;
+    if (!current || width <= 0) return null;
     return (current.internals.positionAbsolute.x + (current.measured.width ?? 0) / 2) * transform[2] + transform[0];
   });
   const bar = useRef<HTMLDivElement>(null);
@@ -54,7 +54,13 @@ function CardToolbar({ id, children }: { id: number; children: ReactNode }) {
     if (!el || centerX == null) return;
     const align = () => {
       const half = el.offsetWidth / 2;
-      const safe = Math.max(90 + half, Math.min(centerX, width - half - 16));
+      const leftSafe = width >= 1024 ? 90 : 72;
+      const rightSafe = width >= 1024 ? 28 : 12;
+      const minCenter = leftSafe + half;
+      const maxCenter = width - half - rightSafe;
+      const safe = minCenter > maxCenter
+        ? width / 2
+        : Math.max(minCenter, Math.min(centerX, maxCenter));
       el.style.translate = (safe - centerX) + "px 0";
     };
     align();
@@ -67,15 +73,17 @@ function CardToolbar({ id, children }: { id: number; children: ReactNode }) {
   }, [centerX, width]);
   const position = useNodesStore(({ nodeLookup }) => {
     const current = nodeLookup.get(String(id));
-    if (width < 1024 || !current?.measured.height) return Position.Top;
+    if (!current?.measured.height) return Position.Top;
     const [, panY, zoom] = transform;
     const { x, y } = current.internals.positionAbsolute;
     const center = x + (current.measured.width ?? 0) / 2;
     const top = y * zoom + panY;
     const bottom = top + current.measured.height * zoom;
     const space = 56;
-    if (bottom + space > height - 82) return Position.Top;
-    let aboveBlocked = top - space < 80;
+    const topBarBottom = width >= 1024 ? 82 : 66;
+    const bottomSafe = width >= 1024 ? 84 : 68;
+    if (bottom + space > height - bottomSafe) return Position.Top;
+    let aboveBlocked = top - space < topBarBottom;
     for (const other of nodeLookup.values()) {
       if (other === current || other.hidden) continue;
       const point = other.internals.positionAbsolute;
@@ -90,7 +98,7 @@ function CardToolbar({ id, children }: { id: number; children: ReactNode }) {
   });
   return (
     <NodeToolbar isVisible position={position} offset={12} style={{ zIndex: 40 }}>
-      <div ref={bar}>{children}</div>
+      <div ref={bar} className="max-w-[calc(100vw-24px)]">{children}</div>
     </NodeToolbar>
   );
 }

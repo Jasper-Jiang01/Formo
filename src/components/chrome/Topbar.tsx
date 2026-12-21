@@ -1,5 +1,4 @@
 import { CanvasExport } from "./CanvasActions.tsx";
-import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { m } from "motion/react";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import { lazy, Suspense, useState } from "react";
@@ -38,7 +37,6 @@ interface TopbarProps {
 }
 
 export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, user, onOpenAuth, onSignOut }: TopbarProps) {
-  const desktop = useDesktopCanvas();
   const [sharing, setSharing] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -267,7 +265,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
               )}
             </span>
             {usage && (
-              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-line-strong">
+              <span className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-line-strong md:block">
                 <span
                   className={`block h-full rounded-full transition-[width] duration-300 ${creditBarColor}`}
                   style={{ width: `${creditPercent}%` }}
@@ -336,7 +334,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
             </button>
           </Tooltip>
         ) : null)}
-        {desktop && !starting && <CanvasExport />}
+        {!starting && <CanvasExport />}
       </m.header>
     </>
   );
