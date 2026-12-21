@@ -429,7 +429,9 @@ export function createExplorationActions(context: ActionContext): Actions {
         concept:
           (!isVisual && (!aiPick?.layout || aiPick.layout === layKey)
             ? aiPick?.concept
-            : undefined) || `${info.name} · 新版`,
+            : isVisual
+              ? aiPick?.concept
+              : undefined) || (isVisual && replacement ? "" : `${info.name} · 新版`),
         version: (curDir.version ?? 1) + 1,
         rationale:
           (!isVisual && aiPick?.layout === layKey ? aiPick?.rationale : undefined) ||
@@ -835,7 +837,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                 {
                   ...n,
                   mode: resolvedMode,
-                  ratio: newDirs[0]?.artwork.ratio,
+                  ratio: n.ratio,
                   directions: newDirs,
                   directionCount: n.directionCount ?? count,
                   borrowIdx: 0,

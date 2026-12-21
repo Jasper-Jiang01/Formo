@@ -2,7 +2,6 @@ import * as Popover from "@radix-ui/react-popover";
 import {
   Bookmark,
   Check,
-  ChevronDown,
   Copy,
   Loader2,
   Lock,
@@ -25,6 +24,7 @@ import {
 } from "@core/paletteTools.ts";
 import { dnaSources } from "@core/designDeconstruct.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -53,7 +53,6 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const { node } = data;
   const updatePaletteColors = useCanvasStore((s) => s.updatePaletteColors);
   const shufflePaletteNode = useCanvasStore((s) => s.shufflePaletteNode);
-  const branchPaletteDirections = useCanvasStore((s) => s.branchPaletteDirections);
   const applyPaletteToExplore = useCanvasStore((s) => s.applyPaletteToExplore);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
@@ -78,7 +77,6 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiSeed, setAiSeed] = useState(0);
-  const [branchCount, setBranchCount] = useState(3);
   const [moreOpen, setMoreOpen] = useState(false);
   const [savedPresets, setSavedPresets] = useState<PalettePreset[]>(() => loadSavedPalettes());
 
@@ -436,10 +434,10 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
           <div className="px-3 pb-3.5 pt-1">
             {/* Connected Swatch Strip: 墨岩 pill-rounded color bar inset inside card */}
             <div
-              className={`nodrag nopan flex overflow-hidden rounded-[18px] ${
+              className={`nodrag nopan flex overflow-hidden rounded-[18px] transition-[height,border-color] duration-250 ease-[var(--ease-ui)] ${
                 selected || aiMode || sidePanel
                   ? `border border-node-border/70 ${aiMode ? "h-[68px]" : "h-[82px]"}`
-                  : "h-[48px]"
+                  : "h-[48px] border border-transparent"
               }`}
             >
               {colors.map((rawHex, idx) => {
@@ -464,8 +462,12 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       setSidePanel("menu");
                     }}
                     style={{ background: hex }}
-                    className={`group/swatch relative flex flex-1 flex-col items-center justify-center px-1 py-2 transition-[flex-grow,box-shadow,filter] duration-300 ease-[var(--ease-ui)] hover:flex-[1.32] active:!scale-100 ${fgClass} ${
-                      isActive ? "ring-2 ring-inset ring-white/90" : ""
+                    className={`group/swatch relative flex flex-1 flex-col items-center justify-center px-1 py-2 transition-[flex-grow,box-shadow,filter] duration-300 ease-[var(--ease-ui)] first:rounded-l-[17px] last:rounded-r-[17px] hover:flex-[1.32] active:transform-none ${fgClass} ${
+                      isActive && colors.length > 1
+                        ? light
+                          ? "ring-2 ring-inset ring-black/35"
+                          : "ring-2 ring-inset ring-white/85"
+                        : ""
                     }`}
                   >
                     {isLocked && <Lock className="h-4 w-4 opacity-90" />}
@@ -490,7 +492,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
             </div>
 
             {/* STATE 04.04.10: Inline AI Palette Branching Composer */}
-            {aiMode ? (
+            <SmoothCollapse open={aiMode}>
               <div className="nodrag nopan mt-3.5 space-y-3">
                 <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
                   <Sparkles className="h-3.5 w-3.5 text-accent-bright" />
@@ -507,23 +509,9 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       void handleApplyAiRecolor();
                     }
                   }}
-                  placeholder="保留品牌紫，其他尝试别的颜色。（⌘Enter 查看报价）"
+                  placeholder="保留品牌紫，其他尝试别的颜色。"
                   className="w-full resize-none rounded-xl border border-line bg-well p-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-muted/75 focus:border-accent-bright focus:outline-none disabled:opacity-55"
                 />
-                <div className="flex items-center justify-between text-[11.5px]">
-                  <span className="inline-flex items-center gap-1.5 text-accent-bright">
-                    <Lock className="h-3 w-3" />
-                    保留 {lockedColors[0] || primaryHex || colors[0]}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setBranchCount((c) => (c >= 3 ? 1 : c + 1))}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-ink-2 transition hover:bg-fill-hover hover:text-ink"
-                  >
-                    <span>{branchCount} 个方向</span>
-                    <ChevronDown className="h-3 w-3 text-muted" />
-                  </button>
-                </div>
                 <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
                   <button
                     type="button"
@@ -533,92 +521,78 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                   >
                     取消
                   </button>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={aiBusy}
-                      onClick={() => {
-                        branchPaletteDirections(node.id, aiPrompt, branchCount);
-                        setAiMode(false);
-                      }}
-                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-3 text-[12px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-45"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      本机分支
-                    </button>
-                    <button
-                      type="button"
-                      disabled={aiBusy}
-                      onClick={() => void handleApplyAiRecolor()}
-                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-60"
-                    >
-                      {aiBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      {aiBusy ? "配色中…" : "确认换色"}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={() => void handleApplyAiRecolor()}
+                    className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-60"
+                  >
+                    {aiBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Check className="h-3.5 w-3.5" />
+                    )}
+                    {aiBusy ? "配色中…" : "确认换色"}
+                  </button>
                 </div>
               </div>
-            ) : selected || sidePanel ? (
-              /* STATE 04.04.02: Active Swatch Action Bar (Selected state only) */
-              <>
-                <div className="nodrag nopan mt-3 flex items-center justify-between gap-1.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSidePanel((p) => (p === "editor" ? null : "editor"))}
-                      title="点击编辑当前颜色"
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-node-chip px-2.5 font-mono text-[11.5px] text-node-ink transition hover:bg-node-chip-hover"
-                    >
-                      <span
-                        className="h-3.5 w-3.5 rounded-full border border-white/25"
-                        style={{ background: activeHex }}
-                      />
-                      {activeHex}
-                    </button>
+            </SmoothCollapse>
 
-                    <button
-                      type="button"
-                      onClick={() => setPrimaryForHex(activeHex)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium transition ${
-                        isActivePrimary
-                          ? "border-node-selected/60 bg-node-chip text-node-accent"
-                          : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
-                      }`}
-                    >
-                      <Star className="h-3 w-3 shrink-0" />
-                      {isActivePrimary ? "主色" : "设主色"}
-                    </button>
+            {/* STATE 04.04.02: Active Swatch Action Bar (Selected state only) */}
+            <SmoothCollapse open={!aiMode && Boolean(selected || sidePanel)}>
+              <div className="nodrag nopan mt-3 flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSidePanel((p) => (p === "editor" ? null : "editor"))}
+                    title="点击编辑当前颜色"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-node-chip px-2.5 font-mono text-[11.5px] text-node-ink transition hover:bg-node-chip-hover"
+                  >
+                    <span
+                      className="h-3.5 w-3.5 rounded-full border border-white/25"
+                      style={{ background: activeHex }}
+                    />
+                    {activeHex}
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => toggleLockForHex(activeHex)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] transition ${
-                        isActiveLocked
-                          ? "border-node-selected/60 bg-node-chip text-node-accent"
-                          : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
-                      }`}
-                    >
-                      <Lock className="h-3 w-3 shrink-0" />
-                      锁定
-                    </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrimaryForHex(activeHex)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+                      isActivePrimary
+                        ? "border-node-selected/60 bg-node-chip text-node-accent"
+                        : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
+                    }`}
+                  >
+                    <Star className="h-3 w-3 shrink-0" />
+                    {isActivePrimary ? "主色" : "设主色"}
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCopyHex(activeHex)}
-                      title="复制色值"
-                      aria-label="复制色值"
-                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleLockForHex(activeHex)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] transition ${
+                      isActiveLocked
+                        ? "border-node-selected/60 bg-node-chip text-node-accent"
+                        : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
+                    }`}
+                  >
+                    <Lock className="h-3 w-3 shrink-0" />
+                    锁定
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopyHex(activeHex)}
+                    title="复制色值"
+                    aria-label="复制色值"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              </>
-            ) : null}
+              </div>
+            </SmoothCollapse>
           </div>
         )}
       </NodeFrame>

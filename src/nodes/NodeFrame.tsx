@@ -36,6 +36,7 @@ import {
   DialogClose,
 } from "@/components/ui/dialog.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 // At overview zoom the toolbar stays at screen size while the gaps between
@@ -529,19 +530,9 @@ export function NodeFrame({
       </div>
 
       {/* STATE 3 (Selected): Subtle bottom metadata / swatch strip */}
-      <AnimatePresence>
-        {selected && footer && (
-          <m.div
-            key="node-footer"
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.6 }}
-          >
-            {footer}
-          </m.div>
-        )}
-      </AnimatePresence>
+      <SmoothCollapse open={Boolean(selected && footer)}>
+        {footer}
+      </SmoothCollapse>
     </section>
   );
 }

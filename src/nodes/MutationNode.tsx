@@ -1,4 +1,5 @@
 import { CreditDialog } from "@/components/ui/CreditDialog.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import { useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -287,28 +288,28 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
               )
             )}
           </>
-        ) : compact ? (
-          <>
-            <button
-              type="button"
-              className="relative block h-[246px] w-full cursor-zoom-in overflow-hidden rounded-xl bg-well"
-              onClick={() => setCompare("result")}
-            >
-              <MutationArt art={node.artwork!} label={"已采用 · " + resultName} />
-            </button>
-            <button
-              className={small + " nodrag mt-2 w-full justify-between"}
-              onClick={() => useCanvasStore.getState().selectNode(node.id)}
-            >
-              <span>
-                {resultName} · {published?.method === "ai" ? "AI 演绎" : "本机采用"}
-              </span>
-              <span>查看其他方向 →</span>
-            </button>
-          </>
         ) : (
           <>
-            <div className="nodrag nopan mb-3 flex items-center gap-2">
+            <SmoothCollapse open={compact}>
+              <button
+                type="button"
+                className="relative block h-[246px] w-full cursor-zoom-in overflow-hidden rounded-xl bg-well"
+                onClick={() => setCompare("result")}
+              >
+                <MutationArt art={node.artwork!} label={"已采用 · " + resultName} />
+              </button>
+              <button
+                className={small + " nodrag mt-2 w-full justify-between"}
+                onClick={() => useCanvasStore.getState().selectNode(node.id)}
+              >
+                <span>
+                  {resultName} · {published?.method === "ai" ? "AI 演绎" : "本机采用"}
+                </span>
+                <span>查看其他方向 →</span>
+              </button>
+            </SmoothCollapse>
+            <SmoothCollapse open={!compact}>
+              <div className="nodrag nopan mb-3 flex items-center gap-2">
               <button
                 type="button"
                 className="size-8 shrink-0 overflow-hidden rounded-lg bg-well"
@@ -330,7 +331,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                   >
                     {directions.map((d) => (
                       <option key={d.id} value={d.label} disabled={!!d.error || !d.artwork}>
-                        方向 {d.label} · {d.concept}
+                        方向 {d.label}{d.concept ? ` · ${d.concept}` : ""}
                       </option>
                     ))}
                   </select>
@@ -588,6 +589,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                 </>
               )}
             </div>
+            </SmoothCollapse>
           </>
         )}
         {error && (

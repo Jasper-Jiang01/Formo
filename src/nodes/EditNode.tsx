@@ -5,6 +5,7 @@ import { memo, useState } from "react";
 import { ImageToolButtons, useImageTools } from "./ImageTools.tsx";
 import { VersionList } from "@/components/nodes/VersionList.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { selectNodes } from "@/store/graphIndex.ts";
@@ -182,7 +183,7 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
                   disabled={!!source?.disabled}
                   aria-label={"跟随方向 " + d.label}
                   aria-pressed={link?.label === d.label}
-                  title={d.label + " · " + d.concept}
+                  title={d.concept ? `${d.label} · ${d.concept}` : `方向 ${d.label}`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -198,7 +199,9 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
           </div>
         </div>
       ) : null}
-      {selected && <VersionList node={node} />}
+      <SmoothCollapse open={Boolean(selected)}>
+        <VersionList node={node} />
+      </SmoothCollapse>
     </NodeFrame>
     {tools.controls}
     </div>

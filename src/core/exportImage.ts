@@ -377,7 +377,7 @@ export async function exportReviewPosterPng(
     // Label & concept
     ctx.fillStyle = light ? "#191918" : "#eeeeec";
     ctx.font = '600 14px "Inter", "PingFang SC", sans-serif';
-    ctx.fillText(`${dir.label} · ${dir.concept}`, x + 16, y + cardH + 22, cardW - 32);
+    ctx.fillText(dir.concept ? `${dir.label} · ${dir.concept}` : dir.label, x + 16, y + cardH + 22, cardW - 32);
 
     // Rationale (wrap 2 lines)
     ctx.fillStyle = light ? "#54534e" : "#b5b3ad";

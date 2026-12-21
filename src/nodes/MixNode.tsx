@@ -35,6 +35,7 @@ import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { BreedWeightsControl } from "@/nodes/BreedWeightsControl.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import {
   collectBreedParents,
@@ -347,7 +348,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                           }`}
                         />
                       </button>
-                      {showBreedWeights && (
+                      <SmoothCollapse open={showBreedWeights}>
                         <div className="mt-2 border-t border-line pt-2">
                           <BreedWeightsControl
                             parentA={mixBreedPair.parentA}
@@ -370,7 +371,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                             compact
                           />
                         </div>
-                      )}
+                      </SmoothCollapse>
                     </div>
                   )}
                   </div>
@@ -495,7 +496,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
               </div>
 
               {/* Expandable Source/Prompt/Run Drawer */}
-              {showSettingsDrawer && (
+              <SmoothCollapse open={showSettingsDrawer}>
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
                   className="nodrag nopan mt-1.5 space-y-2 border-t border-line px-1.5 pt-2.5 pb-1.5"
@@ -571,7 +572,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                           }`}
                         />
                       </button>
-                      {showBreedWeights && (
+                      <SmoothCollapse open={showBreedWeights}>
                         <div className="mt-2 border-t border-line pt-2">
                           <BreedWeightsControl
                             parentA={mixBreedPair.parentA}
@@ -594,7 +595,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                             compact
                           />
                         </div>
-                      )}
+                      </SmoothCollapse>
                     </div>
                   )}
 
@@ -707,7 +708,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                     </button>
                   )}
                 </div>
-              )}
+              </SmoothCollapse>
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center rounded-[18px] border border-dashed border-node-border bg-node-dock/80 px-4 py-7 text-center">

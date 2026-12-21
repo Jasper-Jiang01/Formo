@@ -209,7 +209,7 @@ export function createCreativeGraphActions(ctx: ActionContext): CreativeGraphAct
         mode,
         imageTask: mode,
         directionCount: count,
-        ratio: ratio || (mode === "visual" ? "1:1" : "3:4"),
+        ratio: ratio || undefined,
         frameMode: primary && !ratio && mode === "visual" ? "original" : "crop",
         status: "idle",
         source: "待探索",

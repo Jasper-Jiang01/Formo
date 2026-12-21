@@ -26,6 +26,7 @@ import { BoardImages } from "@/components/nodes/BoardImages.tsx";
 import { MoodboardDnaStrip, type MoodboardDnaDim } from "@/nodes/MoodboardDnaStrip.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -381,7 +382,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   }}
                 />
               )}
-              {selected && (
+              <SmoothCollapse open={Boolean(selected)}>
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
@@ -403,7 +404,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                       update={(patch) => updateNode(node.id, patch)}
                     />
                   </div>
-              )}
+              </SmoothCollapse>
             </div>
           )}
         </div>

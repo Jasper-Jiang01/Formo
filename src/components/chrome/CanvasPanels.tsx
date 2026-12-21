@@ -116,10 +116,10 @@ export function MixPanel() {
       </div>
       <div className="space-y-1">
         <p className="text-jade">
-          留版式　{layout ? sourceLabel(layout) + " · " + layout.concept : "选中一稿，点击「用此版式」"}
+          留版式　{layout ? sourceLabel(layout) + (layout.concept ? " · " + layout.concept : "") : "选中一稿，点击「用此版式」"}
         </p>
         <p className="text-accent-bright">
-          借配色　{color ? sourceLabel(color) + " · " + color.concept : "选中一稿，点击「用此配色」"}
+          借配色　{color ? sourceLabel(color) + (color.concept ? " · " + color.concept : "") : "选中一稿，点击「用此配色」"}
         </p>
       </div>
       {(layout?.artwork.isAiGeneratedImage || layout?.artwork.nativeSize) && (

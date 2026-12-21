@@ -1,11 +1,9 @@
 import { ArtworkTools } from "./ArtworkTools.tsx";
-import { collectBreedParents } from "@core/breedEngine.ts";
 import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
-  CircleCheck,
   Dices,
   Layers,
   Loader2,
@@ -20,7 +18,7 @@ import { useShallow } from "zustand/react/shallow";
 import { explorationBrief } from "@core/briefFacts.ts";
 import { directionLabel } from "@core/explorationSettings.ts";
 import { hasUpstreamContent } from "@core/nodeRegistry.ts";
-import { entryCopy, inputs } from "@core/graph.ts";
+import { entryCopy } from "@core/graph.ts";
 import { BORROW_DIMENSION_META, DNA_DIMENSION_META } from "@core/types.ts";
 import { boardItems } from "@core/references.ts";
 import { useExplorePreview } from "./useExplorePreview.ts";
@@ -127,12 +125,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const isVisualMode = effectiveMode === "visual";
   const incoming = useCanvasStore(useShallow((s) => s.edges.filter((e) => e.to === node.id)));
   const sources = useCanvasStore(useShallow((s) => incoming.map((edge) => s.nodes.find((n) => n.id === edge.from))));
-  const setImageRole = useCanvasStore((s) => s.setExploreImageRole);
   const primary = primaryInputs(upstream, node.upstreamDirectionLabel);
   const conflict = primary.length > 1 && !breedMode;
-  const canCompareSources = useMemo(() => breedMode || !desktop ||
-    collectBreedParents(upstream, node.breedConfig, node.upstreamDirectionLabel).ready,
-    [desktop, breedMode, upstream, node.breedConfig, node.upstreamDirectionLabel]);
   const parent = upstream.find((n) => n.kind === "generate");
   const preview = useExplorePreview(node);
   // A nonempty edit instruction without a source needs the specific validation
@@ -190,10 +184,6 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   };
   const create = useCanvasStore((s) => s.createFromSources);
   const current = selectedIndex >= 0 ? directions[selectedIndex] : directions.find((d) => !d.error);
-  const variantSource = hasDirections ? node : sources.find((source, i) =>
-    source && source.kind !== "generate" && !incoming[i]?.dimension && source.id === preview?.main?.id && inputs.mutation.includes(source.kind));
-  const canVary = selectedDirections.length <= 1 && variantSource && !variantSource.disabled && !variantSource.stale &&
-    (hasDirections ? current && !current.error : !conflict && Boolean(mainImage));
   const matrixError = matrixMode && inputConflict(upstream, node.upstreamDirectionLabel);
   const toolbarActions = !matrixMode && (
     <>
@@ -209,7 +199,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         </button>
       )}
       {hasDirections && selectedDirections.length <= 1 && <ArtworkTools node={node} image={!!current?.artwork.image} />}
-      {hasDirections && (!desktop || node.branchBase) && (
+      {hasDirections && selectedDirections.length <= 1 && (
         <button type="button" disabled={isBusy || node.stale}
           title="用选中方向试三种变化，可在节点内切换原稿"
           onClick={() => desktop ? create("mutation", [node.id]) : useCanvasStore.getState().addNodeConnected(node.id,"mutation",node.x+cardWidth+72,node.y)}
@@ -240,42 +230,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       node={node}
       selected={Boolean(selected)}
       subtitle={matrixMode ? "变量矩阵" : `${count} 个方向`}
-      headerRight={
-        hasDirections && !isRunning && !node.stale && !matrixMode ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-node-ok-bg px-2.5 py-1 text-[11.5px] font-medium text-node-ok-fg">
-            <CircleCheck className="h-3.5 w-3.5 shrink-0" />
-            已生成
-          </span>
-        ) : undefined
-      }
       toolbarActions={toolbarActions}
       disableEditDialog
       widthOverride={cardWidth}
       onQuickExtend={matrixMode ? undefined : () => adoptToEdit(node.id)}
       quickExtendTitle="采用方向进入局部编辑"
     >
-      {!node.branchBase && (
-        <div role="group" aria-label="探索方式" className="nodrag nopan flex items-center gap-1 px-3.5 pt-1 text-xs">
-          {([["normal", "普通探索"], ["breed", desktop ? "融合对比" : "双源融合"], ["matrix", "变量矩阵"]] as const).filter(([key]) => key !== "breed" || canCompareSources).map(([key, label]) => (
-            <button key={key} title={key === "breed" && desktop ? "双源融合 · 比较不同比例的多个方案" : undefined} type="button" disabled={isBusy} aria-pressed={mode === key}
-              onClick={() => chooseMode(key)}
-              className="rounded-full px-3 py-1.5 text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink aria-pressed:bg-node-chip aria-pressed:font-medium aria-pressed:text-node-ink disabled:opacity-60">
-              {label}
-            </button>
-          ))}
-          {desktop && canVary && !matrixMode && (
-            <button type="button" disabled={isBusy}
-              title={hasDirections ? "从当前方向创建变体分支，保留探索结果" : "从本次探索的主图试出三种变化"}
-              onClick={() => create("mutation", [variantSource.id])}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-node-chip px-3 py-1.5 text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink">
-              <Dices size={14}/>生成变体
-            </button>
-          )}
-          {mode === "normal" && <button type="button" disabled={isBusy} aria-expanded={configOpen}
-            className={`rounded-full px-2.5 py-1.5 text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink ${desktop && canVary ? "" : "ml-auto"}`}
-            onClick={() => setConfigOpen(!configOpen)}>{configOpen ? "收起设置" : "探索设置"}</button>}
-        </div>
-      )}
       {incoming.length > 0 && (
         <div className="nodrag nopan flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 text-[11px] text-node-ink-2" aria-label="探索输入">
           <span className="text-node-ink-2/70">输入</span>
@@ -294,21 +254,15 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               : src.name || src.title || entryCopy(src.kind, desktop).label + " #" + src.id;
             const photo = src.kind === "style" && !edge.dimension ? boardItems(src)[0] : undefined;
             const borrowed = photo?.dimensions?.map((dim) => BORROW_DIMENSION_META[dim].short).join("、");
-            const adjustable = !breedMode && src.kind === "asset" && src.role !== "Logo" && !edge.dimension && !node.branchBase;
+            const showAssetRole = !breedMode && src.kind === "asset" && src.role !== "Logo" && !edge.dimension && !node.branchBase;
             const isMain = primary.some((n) => n.id === src.id) || preview?.main?.id === src.id;
+            const assetRoleText = (edge.imageRole ?? (isMain || src.role === "作为主图" || src.role === "已有原稿" ? "main" : "reference")) === "main" ? "主图" : "参考";
             return (
               <span key={edge.from + "-" + (edge.dimension ?? "all")} title={borrowed ? name + " · " + borrowed : name}
                 className="inline-flex min-w-0 items-center gap-1 rounded-full bg-node-chip px-2.5 py-1">
                 <span className="max-w-36 truncate">{sourceLabel}{name}</span>
-                {adjustable && (
-                  <select aria-label={name + " 在此探索中的用途"} title="只影响这次探索"
-                    className="nodrag nopan cursor-pointer bg-transparent p-0 text-[11px] leading-none text-node-accent"
-                    disabled={isBusy || src.disabled}
-                    value={edge.imageRole ?? (isMain || src.role === "作为主图" || src.role === "已有原稿" ? "main" : "reference")}
-                    onChange={(e) => setImageRole(src.id, node.id, e.target.value === "main" ? "main" : "reference")}>
-                    <option value="main">主图</option>
-                    <option value="reference">参考</option>
-                  </select>
+                {showAssetRole && (
+                  <span className="shrink-0 text-node-accent">· {assetRoleText}</span>
                 )}
                 {photo && " · " + (borrowed || "未选维度")}
                 {edge.dimension && " · " + DNA_DIMENSION_META[edge.dimension].label}
@@ -369,11 +323,6 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             用方向 {directions[selectedIndex]?.label} 继续{creativeTask.scene ? "制作样机" : "编辑"}
           </button>
         )}
-      {hasDirections && node.stale && !isRunning && (
-        <div role="status" className="mx-4 mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
-          旧融合图 · 输入已变化，下面仍是上次生成的方向
-        </div>
-      )}
       {!node.stale && node.status === "ready" && node.lastRunMeta?.error && (
         <div role="alert" className="mx-4 mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-ink">
           {node.lastRunMeta.error}

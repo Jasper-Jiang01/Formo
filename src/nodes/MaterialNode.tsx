@@ -1,4 +1,5 @@
 import { CreditDialog } from "@/components/ui/CreditDialog.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -398,7 +399,7 @@ export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
               使用可用主图
             </button>
           )}
-        {compact ? (
+        <SmoothCollapse open={compact}>
           <button
             type="button"
             className="nodrag nopan mt-2 flex w-full items-center gap-2 rounded-lg px-1 py-1 text-ink-2 hover:bg-fill-hover"
@@ -411,8 +412,8 @@ export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
             </span>
             <span className="ml-auto text-[11px]">调整材质</span>
           </button>
-        ) : (
-          <>
+        </SmoothCollapse>
+        <SmoothCollapse open={!compact}>
             <fieldset disabled={busy} className="nodrag nopan">
               <div className="grid grid-cols-6 gap-1.5 pt-3" role="group" aria-label="选择材质">
                 {MATERIALS.map((item) => (
@@ -566,8 +567,7 @@ export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
                 </>
               )}
             </div>
-          </>
-        )}
+        </SmoothCollapse>
       </div>
       <Dialog open={large && canEnlarge} onOpenChange={setLarge}>
         <DialogContent

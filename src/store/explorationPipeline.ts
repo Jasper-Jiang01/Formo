@@ -1325,7 +1325,7 @@ export function buildExploreDirections(params: {
       concept:
         breedMeta?.concept || scene?.name ||
         ((isVisual || !ai?.layout || ai.layout === effectiveLayKey) ? ai?.concept : undefined) ||
-        info.name,
+        (isVisual && usedImageGen ? "" : info.name),
       rationale:
         breedMeta?.rationale || scene?.rationale ||
         ((isVisual || ai?.layout === effectiveLayKey) ? ai?.rationale : undefined) ||
