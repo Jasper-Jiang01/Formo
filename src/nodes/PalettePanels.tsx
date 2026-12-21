@@ -93,7 +93,7 @@ export function PaletteColorEditorPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[274px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[274px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg/96 p-4 text-xs text-node-ink"
     >
       <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -236,7 +236,7 @@ export function PaletteSwatchMenuPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[216px] rounded-[20px] border border-line p-2.5 text-xs text-ink"
+      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[216px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg/96 p-2.5 text-xs text-node-ink"
     >
       <div className="mb-2 flex items-center justify-between border-b border-line px-1.5 pb-2">
         <div className="flex items-center gap-2">
@@ -345,7 +345,7 @@ export function PaletteLibraryPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[388px] rounded-[20px] border border-line p-4 text-xs text-ink"
+      className="altera-glass altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[388px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg/96 p-4 text-xs text-node-ink"
     >
       <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">

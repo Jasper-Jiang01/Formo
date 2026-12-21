@@ -314,7 +314,7 @@ export function NodePreviewCard({ kind, label, row, icon: Icon }: NodePreviewPro
         opacity: { duration: 0.18, ease: "easeOut" },
       }}
       exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.13, ease: "easeIn" } }}
-      className="altera-glass pointer-events-none absolute left-full z-30 ml-2 w-[384px] origin-top-left rounded-[20px] border border-line-strong p-5 text-ink"
+      className="altera-glass pointer-events-none absolute left-full z-30 ml-2 w-[384px] origin-top-left rounded-[28px] border-[1.5px] border-node-border bg-node-bg/96 p-5 text-node-ink"
     >
       {/* Header */}
       <div className="flex items-center gap-3">

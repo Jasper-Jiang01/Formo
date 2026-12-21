@@ -1,5 +1,5 @@
 import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
-import { Check, Maximize2 } from "lucide-react";
+import { CircleCheck, Maximize2 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { renderArtworkSvg, type ArtworkSpec, type LayerKey } from "@core/posterSvg.ts";
 import type { DirectionItem } from "@core/types.ts";
@@ -119,9 +119,13 @@ export const DirectionTile = memo(function DirectionTile({
           onSelectDirection(dir.id, true);
         }
       }}
-      className="altera-tile-enter group/tile flex min-w-0 flex-col"
+      className={`altera-tile-enter group/tile flex min-w-0 flex-col rounded-[18px] bg-node-chip p-1.5 transition ${
+        isSelected
+          ? "ring-2 ring-node-accent"
+          : "hover:bg-node-chip-hover/80"
+      }`}
     >
-      {/* Figma Artwork Preview Stage (209:13083 / 209:13097) */}
+      {/* 墨岩 Artwork Preview Stage */}
       <div
         onClick={(e) => {
           e.stopPropagation();
@@ -145,12 +149,8 @@ export const DirectionTile = memo(function DirectionTile({
             onSelectDirection(dir.id, e.shiftKey || e.metaKey || e.ctrlKey);
           }
         }}
-        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-[9px] bg-well transition ${
+        className={`nodrag nopan relative cursor-pointer overflow-hidden rounded-[14px] bg-node-dock transition ${
           grayscale ? "grayscale" : ""
-        } ${
-          isSelected
-            ? "ring-[1.5px] ring-ink ring-offset-2 ring-offset-surface"
-            : "hover:ring-1 hover:ring-line-strong"
         }`}
       >
         <ArtworkStage
@@ -158,13 +158,6 @@ export const DirectionTile = memo(function DirectionTile({
           alt={dir.concept || "探索方向"}
           scope={`gen-${nodeId}-${idx}`}
         />
-
-        {/* Selected Top-Right Circular Check Badge (Figma 209:13105) */}
-        {isSelected && (
-          <div className="pointer-events-none absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-full bg-ink text-canvas shadow-md">
-            <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-          </div>
-        )}
 
         {/* Hover Expand Preview Button (when not selected) */}
         {!isSelected && (
@@ -176,21 +169,28 @@ export const DirectionTile = memo(function DirectionTile({
             }}
             title="在编辑节点中打开"
             aria-label="在编辑节点中打开"
-            className="nodrag nopan absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-md bg-black/60 text-white/85 opacity-0 backdrop-blur-md transition group-hover/tile:opacity-100 hover:bg-black/80 hover:text-white"
+            className="nodrag nopan absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-full bg-black/60 text-white/85 opacity-0 backdrop-blur-md transition group-hover/tile:opacity-100 hover:bg-black/80 hover:text-white"
           >
             <Maximize2 className="h-3 w-3" />
           </button>
         )}
       </div>
 
-      {/* Minimal Footer Label */}
-      <div className="mt-1.5 flex h-[22px] items-center px-0.5">
-        <span className="shrink-0 font-mono text-[12px] font-medium text-muted">
-          {dir.label}
-        </span>
-        {desktop && !compact && <span className="ml-2 truncate text-[12px] text-ink-2" title={dir.rationale || dir.concept}>
-          {dir.concept}
-        </span>}
+      {/* 墨岩 Tile Footer Label + Selected Check */}
+      <div className="mt-1.5 flex h-[24px] items-center justify-between gap-1.5 px-1.5">
+        <div className="flex min-w-0 items-center">
+          <span className="shrink-0 font-mono text-[12px] font-semibold text-node-ink">
+            {dir.label}
+          </span>
+          {desktop && !compact && (
+            <span className="ml-2 truncate text-[12px] font-medium text-node-ink-2" title={dir.rationale || dir.concept}>
+              {dir.concept}
+            </span>
+          )}
+        </div>
+        {isSelected && (
+          <CircleCheck className="h-4 w-4 shrink-0 text-node-accent" aria-hidden="true" />
+        )}
       </div>
 
       {dir.error && (

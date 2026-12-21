@@ -323,27 +323,27 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           />
 
           {!hasImage ? (
-            <div className="p-3">
+            <div className="px-3 pb-3">
               <div
-                className={`flex h-[244px] flex-col items-center justify-center rounded-xl border border-dashed px-4 text-center transition ${
+                className={`flex h-[232px] flex-col items-center justify-center rounded-[18px] border border-dashed px-4 text-center transition ${
                   isDragging
-                    ? "border-accent-bright bg-[var(--al-accent-tint)]"
-                    : "border-line-strong bg-well/60"
+                    ? "border-node-selected bg-node-chip/60"
+                    : "border-node-border bg-node-dock/80"
                 }`}
               >
-                <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-surface-2 text-ink-2">
+                <span className="mb-3 grid h-12 w-12 place-items-center rounded-[16px] bg-node-chip text-node-ink-2">
                   <ImagePlus className="h-5 w-5" />
                 </span>
-                <div className="text-[14px] font-medium text-ink">
+                <div className="text-[14px] font-medium text-node-ink">
                   {isDragging ? "松开以添加参考图" : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
-                <div className="mt-1 text-[11.5px] text-muted">
+                <div className="mt-1 text-[11.5px] text-node-ink-2">
                   仅借用风格，可将多张参考连入同一探索
                 </div>
                 <button
                   type="button"
                   onClick={triggerFilePicker}
-                  className="nodrag nopan mt-4 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                  className="nodrag nopan mt-4 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[14px] bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground transition hover:opacity-90"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   上传图片
@@ -352,19 +352,21 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             </div>
           ) : (
             <div>
-              {/* Full-bleed single image — stays exact same size whether selected or not */}
-              <div className="relative w-full overflow-hidden bg-well">
-                <SmoothImage
-                  src={activeSrc}
-                  alt={primaryItem?.name || "风格参考图"}
-                  draggable={false}
-                  className="block min-h-[180px] max-h-[360px] h-auto w-full object-cover"
-                />
-                {isDragging && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white backdrop-blur-[2px]">
-                    松开以替换参考图
-                  </div>
-                )}
+              {/* Inset single image with concentric 18px radius */}
+              <div className="px-2.5 pb-2.5">
+                <div className="relative w-full overflow-hidden rounded-[18px] bg-node-dock">
+                  <SmoothImage
+                    src={activeSrc}
+                    alt={primaryItem?.name || "风格参考图"}
+                    draggable={false}
+                    className="block min-h-[180px] max-h-[360px] h-auto w-full object-cover"
+                  />
+                  {isDragging && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white backdrop-blur-[2px]">
+                      松开以替换参考图
+                    </div>
+                  )}
+                </div>
               </div>
               {(node.decomposition || analyzing) && (
                 <MoodboardDnaStrip
@@ -383,12 +385,12 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="nodrag nopan border-t border-line bg-surface/60 px-3 py-2.5"
+                    className="nodrag nopan border-t border-node-border/60 bg-node-dock/50 px-3.5 py-2.5"
                   >
-                    <div className="mb-2 flex items-center justify-between text-[11px] text-muted">
+                    <div className="mb-2 flex items-center justify-between text-[11px] text-node-ink-2">
                       借用这些特征，保留主图主体
                       {primaryItem && <button type="button" title="创建一张独立主图，保留当前参考和连线"
-                        className="hidden rounded-lg bg-well px-2 py-1 text-ink-2 hover:bg-fill-hover hover:text-ink lg:block"
+                        className="hidden rounded-full bg-node-chip px-2.5 py-1 text-node-ink-2 hover:bg-node-chip-hover hover:text-node-ink lg:block"
                         onClick={() => useCanvasStore.getState().insertImages(
                           [{ ...primaryItem, role: "作为主图", dimensions: [] }],
                           { x: node.x + Math.max(380, node.width) + 80, y: node.y },
@@ -508,26 +510,26 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         onMouseDown={(e) => e.stopPropagation()}
         className="nodrag nopan mt-3"
       >
-        <div className="flex h-[48px] items-center justify-between gap-2 rounded-[12px] border border-line bg-surface px-3">
-          <span className="truncate text-[12px] text-ink-2">{members.length} 张参考图</span>
+        <div className="flex h-[48px] items-center justify-between gap-2 rounded-[18px] border border-node-border bg-node-bg px-3 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.55)]">
+          <span className="truncate text-[12px] text-node-ink-2">{members.length} 张参考图</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={analyzing}
               onClick={() => void runInlineAnalyze()}
-              className="inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover disabled:opacity-60"
+              className="inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-node-btn px-3 text-[12px] font-medium text-node-ink transition hover:bg-node-btn-hover disabled:opacity-60"
             >
               {analyzing ? (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
               ) : (
-                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                <Wand2 className="h-3.5 w-3.5 shrink-0 text-node-accent" />
               )}
               <span>{analyzing ? "分析中…" : "分析维度"}</span>
             </button>
             <button
               type="button"
               onClick={() => toggleMoodboardCollapse(node.id)}
-              className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] bg-primary px-2.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-primary px-3 text-[12px] font-semibold text-primary-foreground transition hover:opacity-90"
             >
               <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" />
               <span>展开</span>
@@ -588,12 +590,13 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
             </>
           }
         >
+          <div className="px-2.5 pb-2.5">
           <div
             onDoubleClick={(e) => {
               e.stopPropagation();
               toggleMoodboardCollapse(node.id);
             }}
-            className={`relative grid w-full gap-0.5 overflow-hidden bg-well ${
+            className={`relative grid w-full gap-1.5 overflow-hidden rounded-[18px] bg-node-dock p-1 ${
               memberImages.length <= 1
                 ? "aspect-[4/3] grid-cols-1"
                 : memberImages.length === 2
@@ -605,7 +608,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
               memberImages.map((m, idx) => (
                 <div
                   key={m.id}
-                  className={`relative h-full w-full overflow-hidden bg-well ${
+                  className={`relative h-full w-full overflow-hidden rounded-[12px] bg-node-chip ${
                     memberImages.length === 3 && idx === 0 ? "row-span-2" : ""
                   }`}
                 >
@@ -618,15 +621,16 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 </div>
               ))
             ) : (
-              <div className="grid h-full w-full place-items-center text-[12px] text-muted">
+              <div className="grid h-full w-full place-items-center text-[12px] text-node-ink-2">
                 {members.length} 张参考图
               </div>
             )}
             {!selected && (
-              <div className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
+              <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
                 {members.length} 张参考
               </div>
             )}
+          </div>
           </div>
         </NodeFrame>
       </div>
@@ -642,14 +646,14 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
         width: node.width,
         height: node.height ?? 320,
       }}
-      className={`group relative rounded-[22px] border bg-[#112024]/55 transition-colors duration-200 ${
+      className={`group relative rounded-[28px] border-[1.5px] bg-node-bg/80 backdrop-blur-md transition-colors duration-200 ${
         selected
-          ? "border-primary shadow-[0_0_0_1px_rgba(250,250,242,0.22)]"
-          : "border-line-strong hover:border-primary/65"
+          ? "border-node-selected shadow-[0_0_0_1px_var(--al-node-border-selected),var(--al-node-ring-selected)]"
+          : "border-node-border hover:border-node-border-hover"
       }`}
     >
       <NodeToolbar isVisible={Boolean(selected) && !isRenaming} position={Position.Top} offset={12}>
-        <div className="altera-glass altera-toolbar-enter nodrag nopan flex items-center gap-0.5 rounded-full border border-white/10 px-2 py-1 text-[12px] text-ink shadow-xl">
+        <div className="altera-toolbar-enter nodrag nopan flex h-[40px] items-center gap-0.5 rounded-full border border-node-border bg-node-bg/95 px-2.5 text-[12px] text-node-ink shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-xl">
           <button
             type="button"
             disabled={analyzing}
@@ -744,7 +748,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
           </div>
         ) : (
           <>
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
                 onClick={(e) => {
@@ -752,22 +756,24 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   setRenamingNodeId(node.id);
                 }}
                 title="点击修改参考名称"
-                className="nodrag nopan flex min-w-0 items-center gap-2 text-left transition hover:opacity-85"
+                className="nodrag nopan flex min-w-0 items-center gap-2.5 text-left transition hover:opacity-85"
               >
-                <LayoutGrid className="h-[18px] w-[18px] shrink-0 text-ink-2" />
-                <span className="truncate text-[15.5px] font-semibold text-ink">{boardTitle}</span>
+                <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-node-chip text-node-ink">
+                  <LayoutGrid className="h-4 w-4 shrink-0" />
+                </span>
+                <span className="truncate text-[14.5px] font-semibold text-node-ink">{boardTitle}</span>
               </button>
-              <span className="shrink-0 text-[13px] text-ink-2">{members.length} 张参考</span>
+              <span className="shrink-0 text-[12.5px] text-node-ink-2">{members.length} 张参考</span>
             </div>
 
-            <div className="nodrag nopan flex items-center gap-1">
+            <div className="nodrag nopan flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleMoodboardCollapse(node.id);
                 }}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-[9px] px-3 text-[13px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-node-chip px-3 text-[12.5px] text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink"
               >
                 <ChevronsDownUp className="h-3.5 w-3.5" />
                 折叠
@@ -778,7 +784,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                     type="button"
                     onClick={(e) => e.stopPropagation()}
                     aria-label="参考操作"
-                    className="grid h-[34px] w-[34px] place-items-center rounded-[9px] text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                    className="grid size-8 place-items-center rounded-full bg-node-chip text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink"
                   >
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
@@ -794,7 +800,7 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
       <Handle
         type="source"
         position={Position.Right}
-        className="altera-handle !-right-1.5 !border-primary/70 !bg-[#191918]"
+        className="altera-handle !-right-[7px]"
       />
       <QuickExtendButton
         visible

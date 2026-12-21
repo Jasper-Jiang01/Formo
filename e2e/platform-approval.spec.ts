@@ -1,8 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
 
-async function openCanvas(page: Page, available = 40) {
+async function openCanvas(page: Page, available = 40, authRequired = false) {
   const calls: { task: string; quality: string; version: string; body: { prompts: string[] } }[] =
     [];
   const offer = { model: "studio-image", provider: "Test", units: 4, version: "v1" };
@@ -18,6 +19,7 @@ async function openCanvas(page: Page, available = 40) {
       return route.fulfill({
         json: {
           catalog: { fast: {}, balanced: { generate: offer }, high: {} },
+          authRequired,
           usage: { available, held: 0, limit: 40, recent: [] },
           maxTask: 40,
         },
@@ -36,28 +38,72 @@ async function openCanvas(page: Page, available = 40) {
   const card = page.locator(".react-flow__node-generate");
   const run = card.getByRole("button", { name: "开始探索", exact: true });
   await expect(card).toContainText("预计 12 积分");
-  await run.click();
-  return { run, calls };
+  return { run, calls, card };
 }
 
-test("旧本机偏好自动选平台可用档，取消不请求，确认仅发送一批", async ({ page }) => {
-  const { run, calls } = await openCanvas(page);
-  const dialog = page.getByRole("dialog", { name: "视觉探索" });
-  await expect(dialog).toContainText("预计消耗 12 积分");
-  await expect(dialog).toContainText("当前可用 40 积分");
-  await expect(dialog.getByText(/studio-image/)).toBeHidden();
-  await dialog.locator("summary").click();
-  await expect(dialog.getByText(/studio-image/)).toBeVisible();
-  await expect(dialog).toContainText("从零生图 · 3 张");
-  expect(calls).toHaveLength(0);
-  await dialog.getByRole("button", { name: "取消" }).click();
-  await expect(dialog).toHaveCount(0);
+test("探索一次返回三张图，编辑需求后只标记待更新，重新点击才请求", async ({ page }) => {
+  const { card, run } = await openCanvas(page);
+  const items = await Promise.all(["poppy", "alps", "bloom"].map(async name => {
+    const image = await readFile("public-assets/website/previews/" + name + ".jpg");
+    return { data: [{ url: "data:image/jpeg;base64," + image.toString("base64") }] };
+  }));
+  let submissions = 0;
+  await page.route("**/api/v1/explorations", route => {
+    submissions++;
+    return route.fulfill({ json: { model: "studio-image", items } });
+  });
+  await run.click();
+  await expect(card.locator(".altera-tile-enter")).toHaveCount(3);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.locator(".react-flow__node-brief textarea").fill("画一张湖面上的红船插画");
+  const regenerate = card.getByRole("button", { name: "按新配置重新融合" });
+  await expect(regenerate).toBeEnabled();
+  expect(submissions).toBe(1);
+  await regenerate.click();
+  await expect.poll(() => submissions).toBe(2);
+  await expect(card.locator(".altera-tile-enter")).toHaveCount(3);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("点击探索直接提交一批，失败后仅手动重试，沿用平台可用档", async ({ page }) => {
+  const { run, calls, card } = await openCanvas(page);
   expect(calls).toHaveLength(0);
   await run.click();
-  await dialog.getByRole("button", { name: "确认生成" }).click();
   await expect.poll(() => calls.length).toBe(1);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(calls[0]).toMatchObject({ task: "generate", quality: "balanced", version: "v1" });
   expect(calls[0]!.body.prompts).toHaveLength(3);
+  await card.getByRole("button", { name: "重试", exact: true }).click();
+  await expect.poll(() => calls.length).toBe(2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("连续点击探索只发送一批，生成中可以停止", async ({ page }) => {
+  const { run, card } = await openCanvas(page);
+  let submissions = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/explorations", async (route) => {
+    submissions++;
+    await gate;
+    await route.fulfill({ status: 502, json: { error: "测试结束" } });
+  });
+  try {
+    await run.dblclick();
+    await expect.poll(() => submissions).toBe(1);
+    await card.getByRole("button", { name: "停止", exact: true }).click();
+    await expect(run).toBeEnabled();
+    expect(submissions).toBe(1);
+  } finally {
+    release();
+  }
+});
+
+test("点击探索仍检查登录，未登录不提交云端任务", async ({ page }) => {
+  const { run, calls } = await openCanvas(page, 40, true);
+  await run.click();
+  await expect(page.getByRole("heading", { name: /欢迎来到 Formo|在本机开始创作/ })).toBeVisible();
+  expect(calls).toHaveLength(0);
 });
 
 async function visitPacks(page: Page) {
@@ -80,6 +126,7 @@ async function visitPacks(page: Page) {
 
 test("积分不足显示差额，取消和查看积分均不提交生成", async ({ page }) => {
   const { calls, run } = await openCanvas(page, 3);
+  await run.click();
   const dialog = page.getByRole("dialog", { name: "积分不足" });
   await expect(dialog).toContainText("视觉探索 · 还差 9 积分");
   await expect(dialog).toContainText("预计消耗 12 积分");
@@ -95,8 +142,8 @@ test("积分不足显示差额，取消和查看积分均不提交生成", async
   expect(calls).toHaveLength(0);
 });
 
-test("余额刚好够时允许确认，服务端预留时余额变化则显示差额且不重试", async ({ page }) => {
-  const { calls } = await openCanvas(page, 12);
+test("余额刚好够时直接生成，服务端预留时余额变化则显示差额且不重试", async ({ page }) => {
+  const { calls, run } = await openCanvas(page, 12);
   let submissions = 0;
   await page.route("**/api/v1/explorations", (route) => {
     submissions++;
@@ -105,16 +152,15 @@ test("余额刚好够时允许确认，服务端预留时余额变化则显示�
       json: { error: "今日可用积分不足，仍可使用本机编辑", shortfall: { cost: 12, available: 7 } },
     });
   });
-  await page.getByRole("button", { name: "确认生成" }).click();
+  await run.click();
   await expect(page.getByRole("dialog", { name: "积分不足" })).toContainText("还差 5 积分");
   await visitPacks(page);
   expect(submissions).toBe(1);
   expect(calls).toHaveLength(0);
 });
 
-test("创意助手的生图指令直接进入同一积分确认，取消不提交", async ({ page }) => {
+test("创意助手的生图指令仍需确认，取消不提交", async ({ page }) => {
   const { calls } = await openCanvas(page);
-  await page.getByRole("button", { name: "取消", exact: true }).click();
   await page.route("**/api/v1/assistant", (route) =>
     route.fulfill({
       json: {
@@ -209,7 +255,7 @@ for (const multi of [true, false]) {
   test(
     multi
       ? "老画布主图和情绪板分别发送，优先兼容多图的档位"
-      : "单图档位提示未发送的情绪板，确认后只提交主图",
+      : "单图档位在节点上提示未发送的情绪板，点击探索只提交主图",
     async ({ page }) => {
       const requests: {
         task: string;
@@ -294,26 +340,11 @@ for (const multi of [true, false]) {
       await page.goto(projectUrl);
       const card = page.locator(".react-flow__node-generate");
       await expect(card).toContainText(multi ? "预计 4 积分" : "预计 5 积分");
-      await card.getByRole("button", { name: "开始探索", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "视觉探索" });
-      await expect(dialog.getByRole("img")).toHaveCount(multi ? 2 : 1);
-      await expect(dialog.getByAltText("图 1 · 主图")).toHaveAttribute(
-        "src",
-        "/website/previews/poppy.jpg",
-      );
-      if (multi) {
-        await expect(dialog.getByAltText("图 2 · 参考")).toHaveAttribute(
-          "src",
-          "/website/previews/alps.jpg",
-        );
-        await expect(dialog).toContainText("预计消耗 4 积分");
-      } else {
-        await expect(dialog).toContainText("风格参考图不会发送");
-        await expect(dialog).toContainText("预计消耗 5 积分");
-      }
+      if (!multi) await expect(card).toContainText("风格参考图不会发送");
       expect(requests).toHaveLength(0);
-      await dialog.getByRole("button", { name: "确认生成" }).click();
+      await card.getByRole("button", { name: "开始探索", exact: true }).click();
       await expect.poll(() => requests.length).toBe(1);
+      await expect(page.getByRole("dialog", { name: "视觉探索" })).toHaveCount(0);
       const [request] = requests;
       expect(request!.task).toBe("edit");
       expect(request!.quality).toBe(multi ? "fast" : "balanced");

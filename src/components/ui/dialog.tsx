@@ -31,10 +31,10 @@ interface DialogContentProps
 }
 
 const sizeClasses: Record<NonNullable<DialogContentProps["size"]>, string> = {
-  sm: "w-[min(92vw,400px)] rounded-2xl p-5",
-  md: "w-[min(94vw,600px)] rounded-[24px] p-6",
-  lg: "w-[min(94vw,720px)] rounded-[24px] p-6",
-  xl: "w-[min(94vw,960px)] rounded-3xl p-6",
+  sm: "w-[min(92vw,400px)] rounded-[24px] p-5",
+  md: "w-[min(94vw,600px)] rounded-[28px] p-6",
+  lg: "w-[min(94vw,720px)] rounded-[28px] p-6",
+  xl: "w-[min(94vw,960px)] rounded-[28px] p-6",
 };
 
 export function DialogContent({
@@ -50,7 +50,7 @@ export function DialogContent({
       <DialogOverlay className={overlayClassName} />
       <RadixDialog.Content
         className={cn(
-          "altera-glass fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden border border-line-strong text-ink shadow-[0_24px_64px_rgba(0,0,0,0.58)] focus:outline-none",
+          "altera-glass fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden border-[1.5px] border-node-border bg-node-bg/96 text-node-ink shadow-[0_24px_64px_rgba(0,0,0,0.62)] focus:outline-none",
           sizeClasses[size],
           className,
         )}
@@ -60,7 +60,7 @@ export function DialogContent({
         {showClose && (
           <RadixDialog.Close
             aria-label="关闭"
-            className="absolute top-4 right-4 grid h-9 w-9 place-items-center rounded-[10px] bg-surface-2 border border-line text-ink-2 transition hover:bg-fill-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent-bright/40 focus-visible:outline-none"
+            className="absolute top-4 right-4 grid h-9 w-9 place-items-center rounded-full bg-node-chip text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink focus-visible:ring-2 focus-visible:ring-node-selected/50 focus-visible:outline-none"
           >
             <X className="h-4 w-4" />
           </RadixDialog.Close>

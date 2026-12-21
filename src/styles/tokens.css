@@ -20,6 +20,20 @@
   --color-fill-selected: var(--al-fill-selected);
   --color-floating-control: var(--al-floating-control);
   --color-floating-control-hover: var(--al-floating-control-hover);
+  --color-node-bg: var(--al-node-bg);
+  --color-node-border: var(--al-node-border);
+  --color-node-border-hover: var(--al-node-border-hover);
+  --color-node-selected: var(--al-node-border-selected);
+  --color-node-chip: var(--al-node-chip);
+  --color-node-chip-hover: var(--al-node-chip-hover);
+  --color-node-btn: var(--al-node-btn);
+  --color-node-btn-hover: var(--al-node-btn-hover);
+  --color-node-dock: var(--al-node-dock);
+  --color-node-ink: var(--al-node-ink);
+  --color-node-ink-2: var(--al-node-ink-2);
+  --color-node-accent: var(--al-node-accent);
+  --color-node-ok-bg: var(--al-node-status-ok-bg);
+  --color-node-ok-fg: var(--al-node-status-ok-fg);
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -27,49 +41,67 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* FLORA Warm Sand Dark Scale */
-  --al-canvas: #090908;
-  --al-dot: rgba(253, 248, 236, 0.22);
-  --al-surface: #191918;
-  --al-surface-2: #252524;
-  --al-glass: rgba(22, 22, 21, 0.94);
-  --al-floating-panel: rgba(28, 28, 27, 0.94);
-  --al-well: #141413;
-  --al-ink: #eeeeec;
-  --al-ink-2: #b5b3ad;
-  --al-muted: #96958f;
-  --al-line: rgba(250, 250, 242, 0.12);
-  --al-line-strong: rgba(250, 250, 242, 0.18);
+  /* 墨岩 (Slate Ink) Dark Scale — unified with Figma 347:17464 */
+  --al-canvas: #101012;
+  --al-dot: rgba(250, 250, 242, 0.16);
+  --al-surface: #1a1a1e;
+  --al-surface-2: #25252b;
+  --al-glass: rgba(26, 26, 30, 0.94);
+  --al-floating-panel: rgba(32, 32, 36, 0.95);
+  --al-well: #141415;
+  --al-ink: #f8f8f6;
+  --al-ink-2: #c1c1c2;
+  --al-muted: #8e8e94;
+  --al-line: rgba(250, 250, 242, 0.13);
+  --al-line-strong: #46464b;
 
   /* High-contrast monochrome primary CTA */
-  --al-primary: #eeeeec;
-  --al-primary-fg: #111110;
+  --al-primary: #f9f9f5;
+  --al-primary-fg: #101012;
 
-  /* Monochrome Focus & Hover Accents (white in dark mode) */
-  --al-accent: #d4d4d0;
-  --al-accent-bright: #eeeeec;
-  --al-accent-tint: rgba(250, 250, 242, 0.08);
+  /* 墨岩 Lavender Focus & Selection Accents */
+  --al-accent: #c3baed;
+  --al-accent-bright: #d6cdfb;
+  --al-accent-tint: rgba(195, 186, 237, 0.12);
   --al-brand: #46a758;
-  --al-jade: #1fd8a4;
-  --al-assistant-violet: #9b68ff;
+  --al-jade: #8ceabf;
+  --al-assistant-violet: #b8a6ff;
 
   /* Subtle translucent interaction fills */
   --al-fill-hover: rgba(250, 250, 242, 0.08);
-  --al-fill-selected: rgba(251, 251, 239, 0.15);
+  --al-fill-selected: #363144;
   --al-floating-control: rgba(255, 255, 255, 0.09);
   --al-floating-control-hover: rgba(255, 255, 255, 0.15);
 
-  /* FLORA flat dark cards, subtle floating chrome elevation */
+  /* 墨岩 elevation */
   --al-shadow-card: none;
-  --al-shadow-card-hover: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
+  --al-shadow-card-hover: 0 14px 32px -12px rgba(0, 0, 0, 0.62);
   --al-shadow-float:
-    0 1px 2px rgba(0, 0, 0, 0.3),
-    0 10px 32px -6px rgba(0, 0, 0, 0.5);
-  /* FLORA crisp 1px top-edge light on dark surfaces */
-  --al-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --al-ring-selected: 0 0 0 2px rgba(250, 250, 242, 0.22);
-  --al-wire-idle: #67665f;
-  --al-wire-active: #eeeeec;
+    0 1px 2px rgba(0, 0, 0, 0.34),
+    0 14px 28px -6px rgba(0, 0, 0, 0.45);
+  /* Crisp 1px top-edge light on dark surfaces */
+  --al-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --al-ring-selected: 0 0 0 2px rgba(195, 186, 237, 0.28);
+  /* 墨岩 (Slate Ink) Unified Node Tokens */
+  --al-node-bg: #202022;
+  --al-node-border: #46464b;
+  --al-node-border-hover: #5c5c64;
+  --al-node-border-selected: #c3baed;
+  --al-node-ring-selected: 0 0 0 3px rgba(195, 186, 237, 0.16);
+  --al-node-chip: #363639;
+  --al-node-chip-hover: #424247;
+  --al-node-btn: #39393e;
+  --al-node-btn-hover: #46464d;
+  --al-node-dock: #141415;
+  --al-node-ink: #f8f8f6;
+  --al-node-ink-2: #c1c1c2;
+  --al-node-accent: #d6cdfb;
+  --al-node-status-ok-bg: #293d36;
+  --al-node-status-ok-fg: #8ceabf;
+  --al-node-port-bg: #121217;
+  --al-node-port-stroke: #c3baed;
+  --al-wire-idle: #8c86a8;
+  --al-wire-active: #c3baed;
   --al-minimap-node: rgba(250, 250, 242, 0.08);
   --al-minimap-node-stroke: rgba(250, 250, 242, 0.22);
   --al-minimap-view: rgba(250, 250, 242, 0.35);
@@ -95,15 +127,15 @@
   --al-primary: #191918;
   --al-primary-fg: #fafaf8;
 
-  --al-accent: #2c2c2a;
-  --al-accent-bright: #111110;
-  --al-accent-tint: rgba(25, 25, 24, 0.06);
+  --al-accent: #7c68d6;
+  --al-accent-bright: #6850cf;
+  --al-accent-tint: rgba(124, 104, 214, 0.08);
   --al-brand: #388e49;
-  --al-jade: #12a57d;
-  --al-assistant-violet: #8245ef;
+  --al-jade: #18794e;
+  --al-assistant-violet: #7c68d6;
 
-  --al-fill-hover: rgba(25, 25, 24, 0.05);
-  --al-fill-selected: rgba(25, 25, 24, 0.09);
+  --al-fill-hover: rgba(25, 25, 28, 0.05);
+  --al-fill-selected: rgba(124, 104, 214, 0.12);
   --al-floating-control: rgba(25, 25, 24, 0.05);
   --al-floating-control-hover: rgba(25, 25, 24, 0.1);
 
@@ -114,8 +146,26 @@
     0 10px 28px -6px rgba(25, 25, 24, 0.12);
   --al-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
   --al-ring-selected: 0 0 0 2px rgba(25, 25, 24, 0.18);
-  --al-wire-idle: #c5c4be;
-  --al-wire-active: #191918;
+  /* 墨岩 (Slate Ink) Light Node Tokens */
+  --al-node-bg: #ffffff;
+  --al-node-border: #d8d8df;
+  --al-node-border-hover: #b8b8c5;
+  --al-node-border-selected: #7c68d6;
+  --al-node-ring-selected: 0 0 0 3px rgba(124, 104, 214, 0.15);
+  --al-node-chip: #f1f1f5;
+  --al-node-chip-hover: #e5e5ec;
+  --al-node-btn: #ececf2;
+  --al-node-btn-hover: #e1e1ea;
+  --al-node-dock: #f5f5f8;
+  --al-node-ink: #18181b;
+  --al-node-ink-2: #5c5c66;
+  --al-node-accent: #6850cf;
+  --al-node-status-ok-bg: #e3f5ec;
+  --al-node-status-ok-fg: #18794e;
+  --al-node-port-bg: #ffffff;
+  --al-node-port-stroke: #7c68d6;
+  --al-wire-idle: #b6b2c7;
+  --al-wire-active: #7c68d6;
   --al-minimap-node: rgba(25, 25, 24, 0.06);
   --al-minimap-node-stroke: rgba(25, 25, 24, 0.2);
   --al-minimap-view: rgba(25, 25, 24, 0.35);
@@ -458,7 +508,8 @@ select:focus-visible {
 }
 
 .altera-node-card {
-  box-shadow: var(--al-highlight), var(--al-shadow-card);
+  background: var(--al-node-bg);
+  box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.5), var(--al-shadow-card);
   transition:
     background-color 200ms var(--ease-ui),
     border-color 200ms var(--ease-ui),
@@ -467,12 +518,15 @@ select:focus-visible {
 }
 
 .group:hover > div > .altera-node-card {
-  box-shadow: var(--al-highlight), var(--al-shadow-card-hover);
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.62), var(--al-shadow-card-hover);
 }
 
 .altera-node-card.altera-node-selected,
 .group:hover > div > .altera-node-card.altera-node-selected {
-  box-shadow: var(--al-highlight), var(--al-ring-selected), var(--al-shadow-card-hover);
+  box-shadow:
+    0 0 0 1px var(--al-node-border-selected),
+    var(--al-node-ring-selected),
+    var(--al-shadow-card-hover);
 }
 
 /* FLORA generating shimmer: a soft light sweep across the card while running */
@@ -568,11 +622,11 @@ select:focus-visible {
 }
 
 .react-flow__handle.altera-handle {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
-  background: var(--al-surface);
-  border: 1.5px solid var(--al-muted);
+  background: var(--al-node-port-bg);
+  border: 2.5px solid var(--al-node-port-stroke);
   transition:
     scale 150ms var(--ease-ui),
     border-color 150ms var(--ease-ui),
@@ -584,11 +638,11 @@ select:focus-visible {
 .react-flow__handle.altera-handle:hover,
 .react-flow__handle.altera-handle.connectingto,
 .react-flow__handle.altera-handle.connectingfrom {
-  border-color: var(--al-accent-bright);
-  background: var(--al-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--al-accent) 20%, transparent);
+  border-color: var(--al-node-accent);
+  background: var(--al-node-port-stroke);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--al-node-port-stroke) 28%, transparent);
   /* Preserve React Flow’s positioning transform while the pointer is over a port. */
-  scale: 1.25;
+  scale: 1.2;
 }
 
 .react-flow__attribution {

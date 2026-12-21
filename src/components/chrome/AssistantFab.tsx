@@ -39,8 +39,8 @@ export function AssistantFab({ open, running, onToggle }: AssistantFabProps) {
         aria-keyshortcuts="Meta+/ Control+/"
         className={`${idle ? "assistant-fab-ready" : ""} inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border text-[13px] font-semibold shadow-lg transition-colors lg:h-11 ${
           open
-            ? "altera-glass w-10 border-line-strong text-ink hover:bg-surface-2 lg:w-11"
-            : "border-transparent bg-primary px-3 text-primary-foreground hover:bg-accent lg:px-4"
+            ? "altera-glass w-10 border-node-border text-ink hover:bg-surface-2 lg:w-11"
+            : "border-transparent bg-primary px-4 text-primary-foreground hover:opacity-92 lg:px-5"
         }`}
       >
         {idle && <span className="assistant-shimmer" aria-hidden="true" />}

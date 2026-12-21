@@ -98,7 +98,7 @@ function CanvasMinimap({
         type="button"
         onClick={onFit}
         aria-label="画布小地图，点击适应视野"
-        className="altera-glass hidden h-[94px] w-[166px] overflow-hidden rounded-2xl border border-line p-0 transition hover:border-line-strong lg:block"
+        className="altera-glass hidden h-[94px] w-[166px] overflow-hidden rounded-[20px] border border-node-border/80 p-0 transition hover:border-node-border-hover lg:block"
       >
         <svg viewBox={`0 0 ${mapW} ${mapH}`} className="h-full w-full">
           {markers}
@@ -231,18 +231,18 @@ export function CanvasControls({
                 type="button"
                 onClick={handleAutoTidy}
                 aria-label="整理对齐画布节点"
-                className="altera-glass inline-flex h-9 items-center gap-1.5 rounded-2xl border border-line px-3 text-xs font-medium text-ink-2 transition hover:border-line-strong hover:text-ink"
+                className="altera-glass inline-flex h-10 items-center gap-1.5 rounded-[18px] border border-node-border/80 px-3.5 text-xs font-medium text-ink-2 transition hover:border-node-border-hover hover:text-ink lg:h-11"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
                 <span className="hidden min-[420px]:inline lg:max-[1280px]:hidden">整理对齐</span>
               </button>
             </Tooltip>
 
-            <div className="altera-glass flex h-9 items-center gap-0.5 rounded-2xl border border-line px-1">
+            <div className="altera-glass flex h-10 items-center gap-0.5 rounded-[18px] border border-node-border/80 px-1.5 lg:h-11">
               <button
                 onClick={() => void zoomOut({ duration: 180 })}
                 aria-label="缩小"
-                className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-fill-hover hover:text-ink"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -250,14 +250,14 @@ export function CanvasControls({
                 onClick={onFit}
                 title="点击适应画布视野 (F)"
                 aria-label={`当前缩放 ${Math.round(scale * 100)}%，点击适应画布视野`}
-                className="h-7 rounded-xl px-2 text-xs font-medium tabular-nums text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                className="h-7 rounded-full px-2 font-mono text-xs font-medium tabular-nums text-ink transition hover:bg-fill-hover"
               >
                 {Math.round(scale * 100)}%
               </button>
               <button
                 onClick={() => void zoomIn({ duration: 180 })}
                 aria-label="放大"
-                className="grid h-7 w-7 place-items-center rounded-xl text-ink-2 transition hover:bg-fill-hover hover:text-ink"
+                className="grid h-7 w-7 place-items-center rounded-full text-ink-2 transition hover:bg-fill-hover hover:text-ink"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>

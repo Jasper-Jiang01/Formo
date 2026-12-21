@@ -74,9 +74,9 @@ export function AlteraEdge({
               : active
                 ? "var(--al-wire-active)"
                 : "var(--al-wire-idle)",
-          strokeWidth: active ? 2.2 : dnaMeta ? 1.8 : 1.6,
+          strokeWidth: active ? 2.2 : dnaMeta ? 1.8 : 1.75,
           strokeDasharray: paused ? "5 5" : flowing ? "6 6" : undefined,
-          opacity: paused ? 0.35 : active ? 1 : dnaMeta ? 0.82 : 0.72,
+          opacity: paused ? 0.35 : active ? 1 : dnaMeta ? 0.85 : 0.82,
         }}
       />
       {active && data?.originLabel && (

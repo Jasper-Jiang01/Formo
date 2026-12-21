@@ -131,7 +131,7 @@ export function AssetToolbar({
 }) {
   const desktop = useDesktopCanvas();
   return (
-    <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-[12px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink shadow-[0_7px_22px_-3px_rgba(0,0,0,0.45)]">
+    <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-full border border-node-border bg-node-bg/95 px-2.5 text-[12px] font-medium text-node-ink shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-xl">
       {hasImage && (
         <>
           <ImageToolButtons panel={panel} toggle={onTogglePanel} repaint={onOpenImageEdit} />

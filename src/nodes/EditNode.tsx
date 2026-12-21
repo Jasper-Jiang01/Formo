@@ -114,14 +114,14 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
       quickExtendTitle="基于此稿继续探索"
     >
       {hasContent ? (
-        <div className="p-[7px]" onDoubleClick={(e) => e.stopPropagation()}>
+        <div className="px-2.5 pb-2.5" onDoubleClick={(e) => e.stopPropagation()}>
           {node.artwork && node.artwork.mode !== "visual" && (
-            <p className="px-2 pb-2 text-xs text-muted">
+            <p className="px-1.5 pb-2 text-xs text-node-ink-2">
               {node.artwork.image ? "图像操作只修改底图，保留文字层和画幅" : "纯排版稿没有可调色或裁剪的底图"}
             </p>
           )}
-          {/* Image preview with subtle checkerboard for transparent cutouts */}
-          <div className="relative overflow-hidden rounded-[9px] bg-[linear-gradient(45deg,rgba(255,255,255,0.05)_25%,transparent_25%,transparent_75%,rgba(255,255,255,0.05)_75%),linear-gradient(45deg,rgba(255,255,255,0.05)_25%,transparent_25%,transparent_75%,rgba(255,255,255,0.05)_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
+          {/* Image preview with concentric 18px corners & checkerboard for transparent cutouts */}
+          <div className="relative overflow-hidden rounded-[18px] bg-[linear-gradient(45deg,rgba(255,255,255,0.05)_25%,transparent_25%,transparent_75%,rgba(255,255,255,0.05)_75%),linear-gradient(45deg,rgba(255,255,255,0.05)_25%,transparent_25%,transparent_75%,rgba(255,255,255,0.05)_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
             {(tools.panel && image) || node.image ||
             (node.artwork?.mode === "visual" &&
               node.artwork.image &&
@@ -153,25 +153,27 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
           </div>
         </div>
       ) : (
-        <div className="grid h-44 place-items-center bg-well text-xs text-muted">
-          {link ? node.reason : "连入探索或参考图开始调色、裁剪与抠图"}
+        <div className="px-3 pb-3">
+          <div className="grid h-44 place-items-center rounded-[18px] border border-dashed border-node-border bg-node-dock/80 px-4 text-center text-xs text-node-ink-2">
+            {link ? node.reason : "连入探索或参考图开始调色、裁剪与抠图"}
+          </div>
         </div>
       )}
 
       {/* Always-visible Compact Direction Switcher when connected to a Generate node */}
       {options?.length ? (
         <div
-          className="nodrag nopan space-y-1.5 border-t border-line bg-well/50 px-2.5 py-2 text-[11px] text-ink-2"
+          className="nodrag nopan space-y-1.5 border-t border-node-border/60 bg-node-dock/60 px-3 py-2.5 text-[11px] text-node-ink-2"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-muted">切换跟随方向</span>
+            <span className="truncate text-node-ink-2">切换跟随方向</span>
             <div
               role="group"
               aria-label="编辑卡跟随方向"
-              className="flex flex-wrap justify-end gap-0.5 rounded-lg bg-surface p-0.5"
+              className="flex flex-wrap justify-end gap-1 rounded-full bg-node-chip p-0.5"
             >
               {options.map((d, idx) => (
                 <button
@@ -187,7 +189,7 @@ export const EditNode = memo(function EditNode({ data, selected }: AlteraNodePro
                     tools.close();
                     selectDirection(node.id, d.label);
                   }}
-                  className="h-6 min-w-6 cursor-pointer rounded-md border border-transparent px-1.5 font-medium text-muted transition hover:text-ink aria-pressed:border-accent-bright aria-pressed:bg-fill-selected aria-pressed:text-ink"
+                  className="h-6 min-w-6 cursor-pointer rounded-full border border-transparent px-2 font-medium text-node-ink-2 transition hover:text-node-ink aria-pressed:border-node-selected aria-pressed:bg-node-bg aria-pressed:text-node-accent"
                 >
                   {d.label}
                 </button>

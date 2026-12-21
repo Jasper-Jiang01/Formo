@@ -506,7 +506,9 @@ export function createExplorationActions(context: ActionContext): Actions {
       finishRetry(`已单独替换方向 ${curDir.label}，其余方向保持不变（⌘Z 可撤销）`, false);
     },
 
-    runExplore: async (nodeId, automatic = false, pending, localPreview = false) => {
+    runExplore: async (nodeId, trigger = "request", pending) => {
+      const automatic = trigger === "automatic";
+      const localPreview = trigger === "local-preview";
       const { nodes: currentNodes, edges: currentEdges, aiConfig: initialBase } = get();
       const nodes = pending?.nodes ?? currentNodes;
       const edges = pending?.edges ?? currentEdges;
@@ -624,6 +626,8 @@ export function createExplorationActions(context: ActionContext): Actions {
               {
                 title: isVisual ? (gen.frameMode === "extend" ? "AI 扩图" : "视觉探索") : "海报设计",
                 description: `生成 ${count} 个${isVisual ? "视觉" : "海报"}方向`,
+                // A canvas click is consent for this run only. Still check login and credits.
+                alreadyConfirmed: trigger === "start" && !pending,
                 fullImage: directImage,
                 attachment: brief?.document?.status === "ready" ? brief.document.name : undefined,
                 breakdown: run.breakdown,

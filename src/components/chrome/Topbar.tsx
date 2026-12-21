@@ -185,7 +185,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
         initial={{ y: -64, opacity: 0 }}
         animate={revealed ? { y: 0, opacity: 1 } : { y: -64, opacity: 0 }}
         transition={{ duration: 0.52, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-        className={starting ? "start-tools" : "studio-tools altera-glass fixed top-3 right-3 lg:top-6 lg:right-7 z-30 flex items-center gap-0.5 rounded-[18px] border border-line p-1.5"}
+        className={starting ? "start-tools" : "studio-tools altera-glass fixed top-3 right-3 lg:top-6 lg:right-7 z-30 flex items-center gap-0.5 rounded-[20px] border border-node-border/80 p-1.5"}
       >
         <Tooltip label="撤销 ⌘Z">
           <button

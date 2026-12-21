@@ -7,13 +7,13 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "rounded-md border border-line bg-well px-1.5 py-0.5 text-[10.5px] text-ink-2",
-        secondary: "rounded-md bg-surface-2 px-1.5 py-0.5 text-[10.5px] text-muted",
-        outline: "rounded-md border border-line-strong px-1.5 py-0.5 text-[10.5px] text-ink-2",
+        default: "rounded-full bg-node-chip px-2 py-0.5 text-[10.5px] text-node-ink-2",
+        secondary: "rounded-full bg-node-chip/80 px-2 py-0.5 text-[10.5px] text-muted",
+        outline: "rounded-full border border-node-border px-2 py-0.5 text-[10.5px] text-node-ink-2",
         accent:
-          "rounded-full border border-line-strong bg-fill-selected px-2 py-0.5 text-[10.5px] text-ink",
+          "rounded-full bg-fill-selected px-2.5 py-0.5 text-[10.5px] text-node-accent",
         success:
-          "rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-emerald-400",
+          "rounded-full bg-node-ok-bg px-2.5 py-0.5 text-[10.5px] text-node-ok-fg",
         warning:
           "rounded-full border border-amber-500/25 bg-amber-500/12 px-2 py-0.5 text-[10.5px] text-amber-300",
         destructive:

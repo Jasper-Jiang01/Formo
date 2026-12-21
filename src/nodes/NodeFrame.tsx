@@ -301,34 +301,34 @@ export function NodeFrame({
               {customToolbar ? (
                 customToolbar
               ) : (
-                <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-[12px] border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-ink shadow-[0_7px_22px_-3px_rgba(0,0,0,0.45)]">
+                <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-full border border-node-border bg-node-bg/95 px-2.5 text-[12px] font-medium text-node-ink shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-xl">
                   {toolbarActions}
 
                   {isGene && (
                     <button
                       type="button"
                       onClick={() => toggleGene(node.id)}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 transition ${
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 transition ${
                         node.disabled
-                          ? "text-muted hover:bg-white/[0.08] hover:text-ink"
-                          : "text-ink hover:bg-white/[0.08]"
+                          ? "text-muted hover:bg-node-chip hover:text-node-ink"
+                          : "text-node-ink hover:bg-node-chip"
                       }`}
                     >
                       <Check
-                        className={`h-3.5 w-3.5 ${node.disabled ? "text-muted" : "text-emerald-400"}`}
+                        className={`h-3.5 w-3.5 ${node.disabled ? "text-muted" : "text-node-ok-fg"}`}
                       />
                       {node.disabled ? "已暂停" : "已启用"}
                     </button>
                   )}
 
-                  {(toolbarActions || isGene) && <span className="mx-1 h-4 w-px bg-white/15" />}
+                  {(toolbarActions || isGene) && <span className="mx-1 h-4 w-px bg-node-border" />}
 
                   {!disableEditDialog && !details && node.kind !== "export" && !node.branchBase && (
                     <button
                       type="button"
                       onClick={() => openEditor(node.id)}
                       aria-label={`编辑「${label}」节点`}
-                      className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                      className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink"
                     >
                       编辑
                     </button>
@@ -339,7 +339,7 @@ export function NodeFrame({
                     onClick={() => duplicateNode(node.id)}
                     title="复制节点"
                     aria-label="复制节点"
-                    className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-white/[0.08] hover:text-ink"
+                    className="grid h-8 w-8 place-items-center rounded-full text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink"
                   >
                     <Copy className="h-4 w-4" />
                   </button>
@@ -352,7 +352,7 @@ export function NodeFrame({
                     }}
                     title="删除节点 (Delete / Backspace)"
                     aria-label="删除节点"
-                    className="grid h-8 w-8 place-items-center rounded-[10px] text-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400"
+                    className="grid h-8 w-8 place-items-center rounded-full text-node-ink-2 transition hover:bg-rose-500/15 hover:text-rose-400"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -363,110 +363,14 @@ export function NodeFrame({
         </AnimatePresence>
       </CardToolbar>}
 
-      {/* STATE 1 (Default): Compact Figma Floating Node Header */}
-      <div className="mb-2 flex h-5 cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <KindIcon
-            className={`h-3.5 w-3.5 shrink-0 transition-colors ${
-              node.status === "running"
-                ? "animate-pulse text-ink"
-                : selected
-                  ? "text-ink"
-                  : "text-ink-2"
-            }`}
-          />
-          <span
-            className={`truncate text-[12.5px] font-medium leading-[18px] transition-colors ${
-              selected ? "text-ink" : "text-ink-2 group-hover:text-ink"
-            }`}
-          >
-            {desktopTitle ? <><span className="hidden lg:inline">{desktopTitle}</span>
-              <span className="lg:hidden">{node.inspiration ? "灵感随机" : label}</span></> : label}
-          </span>
-          {node.status === "running" && (
-            <span className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent-bright">
-              生成中…
-            </span>
-          )}
-          {source && <span className="shrink-0 text-[11px] text-ink-2">{source}</span>}
-        </div>
-
-        {/* Right-aligned 12px muted annotation (or custom headerRight) */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-          {node.stale &&
-          node.status !== "running" &&
-          node.status !== "error" &&
-          node.kind !== "generate" &&
-          node.kind !== "material" &&
-          node.kind !== "mutation" &&
-          node.kind !== "edit" ? (
-            <span className="shrink-0 text-[12px] font-medium text-[#ffc478]">待更新</span>
-          ) : headerRight ? (
-            headerRight
-          ) : subtitle ? (
-            <span className="max-w-[180px] truncate text-[12px] font-medium leading-[18px] text-muted">
-              {subtitle}
-            </span>
-          ) : null}
-          {details && (
-            <button
-              type="button"
-              aria-label={`展开${label}设置`}
-              title="放大设置"
-              className="nodrag nopan grid size-6 shrink-0 place-items-center rounded-lg text-muted hover:bg-fill-hover hover:text-ink"
-              onClick={(event) => {
-                event.stopPropagation();
-                selectNode(node.id);
-                setExpanded(true);
-              }}
-            >
-              <Maximize2 size={14} />
-            </button>
-          )}
-          {details && expanded && (
-            <Dialog open onOpenChange={setExpanded}>
-              <DialogContent
-                size="xl"
-                className="nodrag nopan nowheel overflow-y-auto p-7"
-                onPointerDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-              >
-                <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
-                  <KindIcon size={20} />
-                  {label}设置
-                </DialogTitle>
-                <div className="py-6 text-sm">{details()}</div>
-                <div className="flex items-center justify-between gap-4 border-t border-line pt-5">
-                  <DialogDescription>修改会同步到当前节点，可在画布上撤销。</DialogDescription>
-                  <DialogClose className="studio-action studio-primary">返回画布</DialogClose>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
-          {!disableEditDialog && !details && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openEditor(node.id);
-              }}
-              aria-label={`编辑「${label}」节点`}
-              className="nodrag nopan grid h-5 w-5 shrink-0 place-items-center rounded text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-ink"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Content-First Minimal Card Body */}
+      {/* Unified 墨岩 (Slate Ink) Card Body with Integrated Header */}
       <div className="relative">
         {/* Left Target Handle (visible when connected, selected, hovered, or edge-awakened) */}
         {hasInput && (
           <Handle
             type="target"
             position={Position.Left}
-            className={`altera-handle ${node.kind === "dna" ? "!left-0 !z-10" : "!-left-1.5"} ${
+            className={`altera-handle ${node.kind === "dna" ? "!left-0 !z-10" : "!-left-[7px]"} ${
               hasIncomingEdge || selected || edgeAwakened
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100"
@@ -477,14 +381,117 @@ export function NodeFrame({
         <div
           className={`altera-node-card relative ${
             node.kind === "dna" ? "overflow-visible" : "overflow-hidden"
-          } rounded-[16px] border bg-surface transition-colors ${
+          } rounded-[28px] border-[1.5px] bg-node-bg transition-colors ${
             selected
-              ? "altera-node-selected border-[1.5px] border-ink"
+              ? "altera-node-selected border-node-selected"
               : edgeAwakened
-                ? "border-ink/60"
-                : "border-line group-hover:border-line-strong"
+                ? "border-node-selected/75"
+                : "border-node-border group-hover:border-node-border-hover"
           } ${node.status === "running" ? "altera-node-running" : ""}`}
         >
+          {/* Integrated 墨岩 Header Bar */}
+          <div className="flex cursor-grab items-center justify-between gap-2 px-3 pt-2.5 pb-2 active:cursor-grabbing">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-node-chip text-node-ink transition-colors">
+                <KindIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    node.status === "running" ? "animate-pulse text-node-accent" : ""
+                  }`}
+                />
+              </span>
+              <span className="truncate text-[14.5px] font-semibold leading-[20px] text-node-ink">
+                {desktopTitle ? (
+                  <>
+                    <span className="hidden lg:inline">{desktopTitle}</span>
+                    <span className="lg:hidden">{node.inspiration ? "灵感随机" : label}</span>
+                  </>
+                ) : (
+                  label
+                )}
+              </span>
+              {subtitle && (
+                <span className="max-w-[140px] truncate text-[12px] font-normal leading-[18px] text-node-ink-2">
+                  {subtitle}
+                </span>
+              )}
+              {node.status === "running" && (
+                <span className="shrink-0 rounded-full bg-node-chip px-2 py-0.5 text-[10.5px] font-medium text-node-accent">
+                  生成中…
+                </span>
+              )}
+              {source && (
+                <span className="shrink-0 rounded-full bg-node-chip px-2 py-0.5 text-[11px] text-node-ink-2">
+                  {source}
+                </span>
+              )}
+            </div>
+
+            {/* Right-aligned status pill, custom headerRight, or circular action button */}
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+              {node.stale &&
+              node.status !== "running" &&
+              node.status !== "error" &&
+              node.kind !== "generate" &&
+              node.kind !== "material" &&
+              node.kind !== "mutation" &&
+              node.kind !== "edit" ? (
+                <span className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11.5px] font-medium text-[#ffc478]">
+                  待更新
+                </span>
+              ) : headerRight ? (
+                headerRight
+              ) : null}
+              {details && (
+                <button
+                  type="button"
+                  aria-label={`展开${label}设置`}
+                  title="放大设置"
+                  className="nodrag nopan grid size-8 shrink-0 place-items-center rounded-full bg-node-chip text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    selectNode(node.id);
+                    setExpanded(true);
+                  }}
+                >
+                  <Maximize2 size={14} />
+                </button>
+              )}
+              {details && expanded && (
+                <Dialog open onOpenChange={setExpanded}>
+                  <DialogContent
+                    size="xl"
+                    className="nodrag nopan nowheel overflow-y-auto p-7"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  >
+                    <DialogTitle className="flex items-center gap-3 border-b border-line pb-5">
+                      <KindIcon size={20} />
+                      {label}设置
+                    </DialogTitle>
+                    <div className="py-6 text-sm">{details()}</div>
+                    <div className="flex items-center justify-between gap-4 border-t border-line pt-5">
+                      <DialogDescription>修改会同步到当前节点，可在画布上撤销。</DialogDescription>
+                      <DialogClose className="studio-action studio-primary">返回画布</DialogClose>
+                    </div>
+                  </DialogContent>
+                </Dialog>
+              )}
+              {!disableEditDialog && !details && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditor(node.id);
+                  }}
+                  aria-label={`编辑「${label}」节点`}
+                  className="nodrag nopan grid size-8 shrink-0 place-items-center rounded-full bg-node-chip text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
           {children}
         </div>
 
@@ -494,9 +501,12 @@ export function NodeFrame({
             type="source"
             position={Position.Right}
             title={node.kind === "dna" ? "拖出整张风格卡" : undefined}
-            style={node.kind === "dna" && (node.dnaActiveDims?.length ?? 6) % 2
-              ? { top: "calc(50% + 20px)" } : undefined}
-            className={`altera-handle ${node.kind === "dna" ? "!right-0 !bg-ink-2 !border-surface" : "!-right-1.5"} ${
+            style={
+              node.kind === "dna" && (node.dnaActiveDims?.length ?? 6) % 2
+                ? { top: "calc(50% + 20px)" }
+                : undefined
+            }
+            className={`altera-handle ${node.kind === "dna" ? "!right-0" : "!-right-[7px]"} ${
               hasOutgoingEdge || selected || edgeAwakened
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100"

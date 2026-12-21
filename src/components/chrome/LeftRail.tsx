@@ -150,7 +150,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                   }}
                   className="group/item flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left lg:py-1.5"
                 >
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-2 group-hover/item:text-ink">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-[13px] bg-node-chip text-node-ink-2 group-hover/item:text-node-ink">
                     <Icon size={18} />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -201,7 +201,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             animate={revealed ? { x: 0, opacity: 1 } : { x: -84, opacity: 0 }}
             transition={{ duration: 0.52, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             aria-label="画布工具"
-            className="studio-rail altera-glass pointer-events-auto flex flex-col items-center gap-1 rounded-[20px] border border-line p-1.5"
+            className="studio-rail altera-glass pointer-events-auto flex flex-col items-center gap-1 rounded-[24px] border border-node-border/80 p-1.5"
           >
           <Tooltip label="添加节点" side="right">
             <m.button
@@ -214,9 +214,9 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               }
               aria-label="添加节点"
               aria-expanded={drawerOpen && drawerTab === "nodes"}
-              className={`mb-0.5 grid h-10 w-10 place-items-center rounded-2xl transition-colors ${
+              className={`mb-0.5 grid h-10 w-10 place-items-center rounded-[13px] transition-colors ${
                 drawerOpen && drawerTab === "nodes"
-                  ? "bg-primary text-primary-foreground ring-2 ring-primary/30"
+                  ? "bg-primary text-primary-foreground ring-2 ring-node-selected/50"
                   : "bg-primary text-primary-foreground hover:opacity-90"
               }`}
             >
@@ -234,9 +234,9 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             <button
               onClick={() => setToolMode("select")}
               aria-label="选择模式"
-              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+              className={`grid h-10 w-10 place-items-center rounded-[13px] transition ${
                 toolMode === "select"
-                  ? "bg-fill-selected text-ink"
+                  ? "bg-fill-selected text-node-accent"
                   : "text-ink-2 hover:bg-fill-hover hover:text-ink"
               }`}
             >
@@ -248,9 +248,9 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             <button
               onClick={() => setToolMode("pan")}
               aria-label="平移画布"
-              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
+              className={`grid h-10 w-10 place-items-center rounded-[13px] transition ${
                 toolMode === "pan"
-                  ? "bg-fill-selected text-ink"
+                  ? "bg-fill-selected text-node-accent"
                   : "text-ink-2 hover:bg-fill-hover hover:text-ink"
               }`}
             >
@@ -350,18 +350,18 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -12, scale: 0.96 }}
               transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-              className={`altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[20px] border border-line p-4 transition-[width] ${
+              className={`altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4 transition-[width] ${
                 drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
               }`}
             >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-0.5 rounded-xl bg-well p-0.5 text-xs">
+              <div className="flex items-center gap-0.5 rounded-full bg-well p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setDrawerTab("nodes")}
-                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                  className={`rounded-full px-3 py-1 font-medium transition ${
                     drawerTab === "nodes"
-                      ? "bg-surface-2 text-ink shadow-sm"
+                      ? "bg-node-chip text-node-ink shadow-sm"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -370,9 +370,9 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                 <button
                   type="button"
                   onClick={() => setDrawerTab("assets")}
-                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                  className={`rounded-full px-3 py-1 font-medium transition ${
                     drawerTab === "assets"
-                      ? "bg-surface-2 text-ink shadow-sm"
+                      ? "bg-node-chip text-node-ink shadow-sm"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -381,9 +381,9 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                 <button
                   type="button"
                   onClick={() => setDrawerTab("techniques")}
-                  className={`rounded-lg px-2 py-1 font-medium transition ${
+                  className={`rounded-full px-3 py-1 font-medium transition ${
                     drawerTab === "techniques"
-                      ? "bg-surface-2 text-ink shadow-sm"
+                      ? "bg-node-chip text-node-ink shadow-sm"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -393,7 +393,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               <button
                 onClick={() => toggleDrawer(false)}
                 aria-label="关闭面板"
-                className="grid h-7 w-7 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
+                className="grid h-8 w-8 place-items-center rounded-full bg-node-chip text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

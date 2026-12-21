@@ -188,13 +188,13 @@ export function QuickExtendButton({
             className="pointer-events-none absolute grid h-9 w-9 place-items-center"
           >
             <m.span
-              className="absolute h-9 w-9 rounded-full border border-accent-bright/70"
+              className="absolute h-9 w-9 rounded-full border border-node-selected/70"
               initial={{ scale: 1, opacity: 0.75 }}
               animate={{ scale: 1.85, opacity: 0 }}
               transition={{ duration: 1.15, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
             />
             <m.span
-              className="absolute h-9 w-9 rounded-full border border-accent-bright/45"
+              className="absolute h-9 w-9 rounded-full border border-node-selected/45"
               initial={{ scale: 1, opacity: 0.55 }}
               animate={{ scale: 1.85, opacity: 0 }}
               transition={{
@@ -235,12 +235,12 @@ export function QuickExtendButton({
             : "pointer-events-none group-hover:pointer-events-auto"
         } ${
           hovered
-            ? "border-accent-bright bg-accent text-white shadow-[0_0_18px_-2px_color-mix(in_srgb,var(--al-accent-bright)_65%,transparent)]"
+            ? "border-node-selected bg-node-selected text-[#121217] shadow-[0_0_18px_-2px_color-mix(in_srgb,var(--al-node-border-selected)_65%,transparent)]"
             : awakened
-              ? "border-accent-bright bg-surface text-accent-bright shadow-[0_0_16px_-2px_color-mix(in_srgb,var(--al-accent-bright)_55%,transparent)]"
+              ? "border-node-selected bg-node-bg text-node-accent shadow-[0_0_16px_-2px_color-mix(in_srgb,var(--al-node-border-selected)_55%,transparent)]"
               : accentRing
-                ? "border-primary bg-[#191918] text-ink"
-                : "border-line-strong bg-surface text-muted"
+                ? "border-node-selected bg-node-bg text-node-ink"
+                : "border-node-border bg-node-bg text-node-ink-2"
         }`}
       >
         <m.span

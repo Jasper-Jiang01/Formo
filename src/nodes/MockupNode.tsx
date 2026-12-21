@@ -354,9 +354,9 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
 
   return (
     <NodeFrame node={node} selected={Boolean(selected)} subtitle={sourceLabel} disableEditDialog hideQuickExtend>
-      <div className="flex flex-col gap-2.5 p-3">
+      <div className="flex flex-col gap-2.5 px-3 pb-3 pt-0.5">
         {/* Main Stage */}
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-line bg-well">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[18px] border border-node-border/70 bg-node-dock">
           {!upstreamVisual ? (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center">
               <div className="grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-muted">
@@ -516,10 +516,10 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
                 key={scene.id}
                 type="button"
                 onClick={() => patchMockup({ sceneId: scene.id, viewMode: "single" })}
-                className={`truncate rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition ${
+                className={`truncate rounded-[12px] px-1.5 py-1.5 text-[11px] font-medium transition ${
                   active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-line bg-surface-2/70 text-ink-2 hover:border-line-strong hover:text-ink"
+                    ? "bg-primary font-semibold text-primary-foreground"
+                    : "bg-node-chip text-node-ink-2 hover:bg-node-chip-hover hover:text-node-ink"
                 }`}
               >
                 {scene.short}
@@ -528,8 +528,8 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
           })}
         </div>
 
-        {/* Minimalist control bar: Fit + Lighting + Export + AI Refine */}
-        <div className="nodrag nopan flex items-center justify-between gap-2 pt-0.5">
+        {/* 墨岩 Recessed Control Bar: Fit + Lighting + Export + AI Refine */}
+        <div className="nodrag nopan flex items-center justify-between gap-2 rounded-[16px] bg-node-dock p-1.5">
           <div className="flex items-center gap-1.5">
             {/* Fit mode toggle */}
             <button
@@ -544,7 +544,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
                   ? "当前：铺满裁切（点击切换适配）"
                   : "当前：完整适配（点击切换铺满）"
               }
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface-2/70 px-2 text-[11px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+              className="inline-flex h-8 items-center gap-1 rounded-[12px] bg-node-btn px-2.5 text-[11px] text-node-ink-2 transition hover:bg-node-btn-hover hover:text-node-ink"
             >
               {mockup.fitMode === "cover" ? (
                 <Maximize2 className="h-3 w-3" />
@@ -563,7 +563,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
                 patchMockup({ lighting: next.id as MockupLightingId });
               }}
               title="切换环境光影"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface-2/70 px-2 text-[11px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+              className="inline-flex h-8 items-center gap-1 rounded-[12px] bg-node-btn px-2.5 text-[11px] text-node-ink-2 transition hover:bg-node-btn-hover hover:text-node-ink"
             >
               <Sun className="h-3 w-3" />
               {MOCKUP_LIGHTING_PRESETS.find((p) => p.id === mockup.lighting)?.label ?? "自然柔光"}
@@ -576,7 +576,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
               type="button"
               disabled={!sourceImg || node.disabled || exporting}
               onClick={() => void handleExport()}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface-2/70 px-2.5 text-[11px] font-medium text-ink-2 transition hover:border-line-strong hover:text-ink disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-1 rounded-[12px] bg-node-btn px-2.5 text-[11px] font-medium text-node-ink transition hover:bg-node-btn-hover disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               {mockup.viewMode === "grid" ? "导出全套" : "导出"}
@@ -589,7 +589,7 @@ export const MockupNode = memo(function MockupNode({ data, selected }: AlteraNod
                 disabled={!sourceImg || node.disabled || checking || refining}
                 onClick={() => void handleAiRefine()}
                 title="使用平台默认模型精修当前样机，发送前确认积分"
-                className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1 rounded-[12px] bg-primary px-3 text-[11px] font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-40"
               >
                 {checking || refining ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

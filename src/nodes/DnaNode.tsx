@@ -97,11 +97,10 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
     <NodeFrame
       node={node}
       selected={selected}
-      subtitle={titleText}
       headerRight={
-        <div className="flex items-center gap-2 text-xs text-muted">
+        <div className="flex items-center gap-1.5 text-xs text-node-ink-2">
           {parent?.directions?.length ? (
-            <select aria-label="拆解探索方向" className="nodrag nopan rounded-md bg-well p-1 text-ink"
+            <select aria-label="拆解探索方向" className="nodrag nopan rounded-full bg-node-chip px-2.5 py-1 text-node-ink"
               disabled={analyzing || parent.disabled || parent.stale}
               value={node.upstreamDirectionLabel ?? parent.directions.find((d) => !d.error)?.label ?? ""}
               onChange={(event) => updateNode(node.id, { upstreamDirectionLabel: event.target.value })}>
@@ -109,9 +108,9 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 <option key={d.id} value={d.label} disabled={!!d.error}>方向 {d.label}</option>
               ))}
             </select>
-          ) : !analyzing && <span>{titleText}</span>}
+          ) : !analyzing && <span className="rounded-full bg-node-chip px-2.5 py-0.5 text-[11.5px]">{titleText}</span>}
           {lockedCount > 0 && (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 rounded-full bg-node-chip px-2 py-0.5 text-[11px] text-node-accent">
               <Lock className="h-3 w-3" />
               {lockedCount}
             </span>
@@ -125,9 +124,9 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 void runAnalysis();
               }}
               title={`分析 ${images.length} 张参考图`}
-              className={`nodrag nopan inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition disabled:opacity-60 ${isVlm
-                ? "bg-surface-2 text-ink-2 hover:text-ink"
-                : "bg-ink text-surface hover:opacity-85"}`}
+              className={`nodrag nopan inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition disabled:opacity-60 ${isVlm
+                ? "bg-node-btn text-node-ink hover:bg-node-btn-hover"
+                : "bg-primary text-primary-foreground hover:opacity-90"}`}
             >
               <Sparkles className={`size-3 ${analyzing ? "animate-pulse" : ""}`} />
               {analyzing ? "分析中…" : isVlm ? "重新分析" : "AI 分析"}
@@ -207,19 +206,19 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
       disableEditDialog
       widthOverride={Math.max(node.width || 320, 300)}
     >
-      <div className="text-ink">
+      <div className="text-node-ink">
         {!hasPopulatedDna ? (
-          <div className="p-3">
-            <div className="rounded-xl border border-dashed border-line-strong bg-well/60 px-3 py-6 text-center">
-              <Dna className="mx-auto mb-2 h-5 w-5 text-muted" />
-              <p className="text-[12px] font-medium text-ink">连入主图、参考或探索方向</p>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+          <div className="px-3 pb-3">
+            <div className="rounded-[18px] border border-dashed border-node-border bg-node-dock/80 px-3 py-6 text-center">
+              <Dna className="mx-auto mb-2 h-5 w-5 text-node-ink-2" />
+              <p className="text-[12px] font-medium text-node-ink">连入主图、参考或探索方向</p>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-node-ink-2">
                 自动取色，点击「AI 分析」识别画面风格
               </p>
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-line px-4 py-1.5">
+          <div className="divide-y divide-node-border/50 px-4 pb-2.5 pt-0.5">
             {entries.map((entry) => {
               const isConnected = connectedDims.has(entry.id);
               const isEditing = editingDim === entry.id;

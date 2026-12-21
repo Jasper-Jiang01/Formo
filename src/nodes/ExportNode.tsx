@@ -17,9 +17,9 @@ export const ExportNode = memo(function ExportNode({ data, selected }: AlteraNod
   };
   return (
     <NodeFrame node={node} selected={Boolean(selected)} disableEditDialog hideQuickExtend>
-      <div className="p-3 text-xs">
+      <div className="px-3 pb-3 pt-1 text-xs">
         <button type="button" onClick={openExport}
-          className="nodrag nopan w-full rounded-xl bg-primary px-3 py-2 text-primary-foreground">
+          className="nodrag nopan w-full rounded-[14px] bg-primary px-3 py-2.5 font-semibold text-primary-foreground transition hover:opacity-90">
           在顶部菜单导出来源稿
         </button>
       </div>

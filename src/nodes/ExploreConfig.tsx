@@ -1124,8 +1124,8 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
               : "本机版式预览"
             : "开始探索"}
         </span>
-        {aiConfig.enabled && !node.branchBase && (
-          <span className="text-[12px] opacity-70">· 发送前确认</span>
+        {aiConfig.enabled && !node.branchBase && estimatedUnits(count) > 0 && (
+          <span className="text-[12px] opacity-70">· 预计 {estimatedUnits(count)} 积分</span>
         )}
       </button>
     </div>

@@ -107,7 +107,7 @@ export function AssetAdjustPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg p-4 text-xs text-node-ink shadow-[var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -211,7 +211,7 @@ export function AssetCropPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg p-4 text-xs text-node-ink shadow-[var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -340,7 +340,7 @@ export function AssetColorPanel({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]"
+      className="altera-toolbar-enter nodrag nopan absolute top-0 left-[calc(100%+20px)] z-30 w-[264px] rounded-[24px] border-[1.5px] border-node-border bg-node-bg p-4 text-xs text-node-ink shadow-[var(--al-shadow-float)]"
     >
       <div className="mb-3.5 flex items-center justify-between border-b border-line pb-2.5">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -505,7 +505,7 @@ export function AssetAnalyzePanel({
       onPointerDown={(e) => e.stopPropagation()}
       className={`altera-toolbar-enter nodrag nopan absolute top-0 ${
         openLeft ? "right-[calc(100%+20px)]" : "left-[calc(100%+20px)]"
-      } z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[20px] border border-line bg-surface p-4 text-xs text-ink shadow-[var(--al-highlight),var(--al-shadow-float)]`}
+      } z-30 max-h-[82vh] w-[328px] overflow-y-auto rounded-[24px] border-[1.5px] border-node-border bg-node-bg p-4 text-xs text-node-ink shadow-[var(--al-shadow-float)]`}
     >
       <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex items-center gap-1.5">

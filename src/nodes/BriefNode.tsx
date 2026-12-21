@@ -1,5 +1,5 @@
 import { inspirationFields, inspirationText, rollInspiration } from "@core/inspiration.ts";
-import { Cloud, Dices, FileUp, Loader2, Lock, LockOpen, Sparkles } from "lucide-react";
+import { ArrowLeft, Cloud, Dices, FileUp, Loader2, Lock, LockOpen, Sparkles } from "lucide-react";
 import { memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { ASSET_CARD_MIN_WIDTH } from "@core/assetTransforms.ts";
 import type { BriefPolishStyle } from "@core/briefDocument.ts";
@@ -95,43 +95,57 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
     const start = () => startExploreFromBrief(node.id);
     return (
       <NodeFrame node={node} selected={Boolean(selected)} disableEditDialog
-        widthOverride={320} onQuickExtend={start} quickExtendTitle="用这组灵感开始探索"
-        headerRight={<span className="text-xs text-muted">本机随机 · 0 积分</span>}>
-        <div className="nodrag nopan space-y-3 p-3 text-xs">
-          <div className="divide-y divide-line rounded-xl bg-well px-2">
+        widthOverride={320} onQuickExtend={start} quickExtendTitle="用这组灵感开始探索">
+        <div className="nodrag nopan space-y-3 px-3 pb-3.5 pt-1 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              title="放弃这组灵感，返回空白设计需求（可撤销）"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-node-chip px-2.5 font-medium text-node-ink-2 transition-colors hover:bg-node-chip-hover hover:text-node-ink focus-visible:ring-2 focus-visible:ring-node-selected"
+              onClick={() => {
+                updateNode(node.id, { inspiration: undefined, text: "" });
+                requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+              }}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回设计需求
+            </button>
+            <span className="pr-1 text-node-ink-2">本机随机 · 0 积分</span>
+          </div>
+          <div className="divide-y divide-node-border/50 rounded-[18px] bg-node-dock px-2.5">
             {inspirationFields.map((field) => {
               const locked = idea.locked.includes(field);
               const Icon = locked ? Lock : LockOpen;
               return (
                 <button type="button" key={field} aria-pressed={locked}
                   aria-label={(locked ? "解锁" : "锁定") + field}
-                  className="flex w-full items-center gap-3 rounded-lg px-1.5 py-3 text-left text-muted hover:bg-fill-hover aria-pressed:text-accent-bright"
+                  className="flex w-full items-center gap-3 rounded-xl px-1.5 py-2.5 text-left text-node-ink-2 hover:bg-node-chip/50 aria-pressed:text-node-accent"
                   onClick={() => updateNode(node.id, { inspiration: { ...idea,
                     locked: locked ? idea.locked.filter((f) => f !== field) : [...idea.locked, field] } })}>
                   <span>{field}</span>
-                  <span className="flex-1 text-[13px] font-medium text-ink">{idea.values[field]}</span>
+                  <span className="flex-1 text-[13px] font-medium text-node-ink">{idea.values[field]}</span>
                   <Icon size={14} />
                 </button>
               );
             })}
           </div>
-          <div className="flex items-center justify-between px-1 text-muted">
+          <div className="flex items-center justify-between px-1 text-node-ink-2">
             <span>{frozen ? "解锁一项即可重摇" : "点击一行，锁定喜欢的条件"}</span>
-            <button type="button" className="text-ink-2 hover:text-ink"
+            <button type="button" className="text-node-accent hover:opacity-85"
               onClick={() => updateNode(node.id, { inspiration: undefined }, "已转为可编辑的需求，可撤销")}>转为需求</button>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" disabled={frozen} className="flex h-9 items-center justify-center gap-2 rounded-xl bg-surface-2 hover:bg-fill-hover disabled:opacity-40"
+            <button type="button" disabled={frozen} className="flex h-9 items-center justify-center gap-2 rounded-[14px] bg-node-btn font-medium text-node-ink hover:bg-node-btn-hover disabled:opacity-40"
               onClick={() => {
                 const inspiration = rollInspiration(idea);
                 updateNode(node.id, { inspiration, text: inspirationText(inspiration) });
               }}><Dices size={15} />再摇一次</button>
             <button type="button" disabled={node.disabled} onClick={start}
-              className="flex h-9 items-center justify-center gap-2 rounded-xl bg-primary font-medium text-primary-foreground hover:opacity-90">
+              className="flex h-9 items-center justify-center gap-2 rounded-[14px] bg-primary font-semibold text-primary-foreground hover:opacity-90">
               <Sparkles size={15} />开始探索
             </button>
           </div>
-          <p className="text-center text-muted">无主图时需联网生图，生成前会确认用量。</p>
+          <p className="text-center text-node-ink-2/75">点击即生成，云端生图将消耗积分。</p>
         </div>
       </NodeFrame>
     );
@@ -161,12 +175,12 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   );
 
   const headerRight = isBusy ? (
-    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-accent-bright">
+    <span className="inline-flex items-center gap-1 rounded-full bg-node-chip px-2.5 py-0.5 text-[11.5px] font-medium text-node-accent">
       <Loader2 className="h-3 w-3 animate-spin" />
       润色中…
     </span>
   ) : hasContent || node.savedAt ? (
-    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-muted">
+    <span className="inline-flex items-center gap-1 rounded-full bg-node-chip px-2.5 py-0.5 text-[11.5px] font-medium text-node-ink-2">
       <Cloud className="h-3 w-3" />
       已保存
     </span>
@@ -187,7 +201,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className="relative flex min-h-[320px] flex-col p-4 text-xs"
+        className="relative flex min-h-[220px] flex-col px-4 pt-1 pb-4 text-xs"
       >
         <input
           ref={fileInputRef}
@@ -198,13 +212,13 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
         />
 
         {isDraggingDoc ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-accent-bright bg-[var(--al-accent-tint)] py-10 text-center">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent/15 text-accent-bright">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-[18px] border border-dashed border-node-selected bg-node-chip/50 py-10 text-center">
+            <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-node-chip text-node-accent">
               <FileUp className="h-5 w-5" />
             </span>
             <div>
-              <div className="text-[13px] font-medium text-ink">松开以添加文档</div>
-              <div className="mt-0.5 text-[11px] text-muted">支持 MD、PDF 和 TXT</div>
+              <div className="text-[13px] font-medium text-node-ink">松开以添加文档</div>
+              <div className="mt-0.5 text-[11px] text-node-ink-2">支持 MD、PDF 和 TXT</div>
             </div>
           </div>
         ) : (
@@ -222,7 +236,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 aria-label="设计需求"
                 value={draftText}
                 placeholder="输入需求描述或关键词，也可拖入 MD / PDF / TXT 文档…"
-                rows={hasReadyDoc ? 8 : 11}
+                rows={hasReadyDoc ? 6 : 8}
                 onPointerDown={(e) => e.stopPropagation()}
                 onCompositionStart={() => {
                   isComposingRef.current = true;
@@ -245,14 +259,14 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 onSelect={syncSelection}
                 onKeyUp={syncSelection}
                 onMouseUp={syncSelection}
-                className="nodrag nopan w-full flex-1 resize-none bg-transparent text-[13px] leading-relaxed text-ink placeholder:text-muted/70 focus:outline-none"
+                className="nodrag nopan w-full flex-1 resize-none bg-transparent text-[13.5px] leading-relaxed text-node-ink placeholder:text-node-ink-2/55 focus:outline-none"
               />
               {!isBusy && !doc && !hasText && !node.title && !node.lockedCount && (
                 <button type="button" onClick={() => {
                   const inspiration = rollInspiration();
                   updateNode(node.id, { inspiration, text: inspirationText(inspiration) });
-                }} className="nodrag nopan hidden items-center gap-1.5 self-start rounded-lg bg-well px-3 py-2 text-ink-2 hover:bg-fill-hover hover:text-ink lg:flex">
-                  <Dices size={15}/>随机灵感
+                }} className="nodrag nopan hidden items-center gap-1.5 self-start rounded-full bg-node-chip px-3.5 py-2 text-[12px] font-medium text-node-accent transition hover:bg-node-chip-hover lg:flex">
+                  <Dices size={14}/>随机灵感
                 </button>
               )}
             </div>

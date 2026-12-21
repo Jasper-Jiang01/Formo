@@ -119,7 +119,7 @@ test("主图和独立编辑副本共用图片工具，调整副本保留原图",
   expect(calls).toEqual([]);
 });
 
-test("随机灵感无需主图即可进入平台生图确认，取消不提交", async ({ page }) => {
+test("随机灵感无需主图，点击开始探索直接生成一次", async ({ page }) => {
   const calls = await newCanvas(page, true);
   await page.getByRole("button", { name: "给我一点灵感" }).click();
   const card = page.locator(".react-flow__node-brief").filter({ hasText: "再摇一次" });
@@ -127,11 +127,8 @@ test("随机灵感无需主图即可进入平台生图确认，取消不提交",
   const explore = page.locator(".react-flow__node-generate");
   await expect(explore).toHaveCount(1);
   await expect(explore.getByLabel("探索输入")).toContainText("随机灵感");
-  const dialog = page.getByRole("dialog", { name: "视觉探索" });
-  await expect(dialog).toContainText("从零生图 · 3 张");
-  await dialog.getByRole("button", { name: "取消" }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(calls).toEqual([]);
+  await expect.poll(() => calls.length).toBe(1);
+  await expect(page.getByRole("dialog", { name: "视觉探索" })).toHaveCount(0);
 });
 
 test("平台离线且没有主图时保留灵感，提示本机预览条件", async ({ page }) => {
@@ -184,8 +181,28 @@ test("桌面素材菜单可搜索旧名称，空白需求可摇灵感，输入�
   await input.fill("保留这个需求");
   await expect(random).toHaveCount(0);
   await input.clear();
+  const brief = page.locator(".react-flow__node-brief");
+  const edge = page.locator(".react-flow__edge");
+  await expect(edge).toHaveCount(1);
+  const originalEdge = await edge.getAttribute("data-id");
   await random.click();
-  await expect(page.getByRole("button",{name:"再摇一次"})).toBeVisible();
+  await brief.getByRole("button", { name: "锁定主体" }).click();
+  await brief.getByRole("button", { name: "再摇一次" }).click();
+  const back = brief.getByRole("button", { name: "返回设计需求" });
+  const locked = brief.getByRole("button", { name: "解锁主体" });
+  const subject = await locked.innerText();
+  await back.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(random).toBeVisible();
+  await expect(brief).toHaveCount(1);
+  await expect(edge).toHaveAttribute("data-id", originalEdge!);
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(locked).toHaveText(subject, { useInnerText: true });
+  await back.click();
+  await input.fill("重新编辑设计需求");
+  await expect(random).toHaveCount(0);
+  await expect(input).toHaveValue("重新编辑设计需求");
   expect(calls).toHaveLength(0);
 });
 

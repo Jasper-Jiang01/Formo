@@ -47,16 +47,16 @@ export const GroupSectionNode = memo(function GroupSectionNode({
           if ((e.target as HTMLElement).closest("button, input, textarea, .nodrag")) return;
           toggleCanvasGroupCollapse(group.id);
         }}
-        className={`group/sec flex flex-col justify-center rounded-2xl border bg-surface/95 px-3.5 py-2.5 shadow-[var(--al-shadow-float)] backdrop-blur-md transition ${
+        className={`group/sec flex flex-col justify-center rounded-[28px] border-[1.5px] bg-node-bg px-3.5 py-2.5 shadow-[var(--al-shadow-float)] transition ${
           selected
-            ? "border-primary ring-2 ring-primary/20"
-            : "border-line-strong hover:border-primary/65"
+            ? "border-node-selected shadow-[0_0_0_1px_var(--al-node-border-selected),var(--al-node-ring-selected)]"
+            : "border-node-border hover:border-node-border-hover"
         }`}
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-line bg-well text-ink">
-              <Folder className="h-3.5 w-3.5" />
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-node-chip text-node-ink">
+              <Folder className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               {editing ? (
@@ -139,20 +139,22 @@ export const GroupSectionNode = memo(function GroupSectionNode({
   return (
     <div
       style={{ width, height }}
-      className={`group/sec pointer-events-none relative rounded-[22px] border transition ${
+      className={`group/sec pointer-events-none relative rounded-[28px] border-[1.5px] transition ${
         selected
-          ? "border-primary/80 bg-white/[0.035] ring-1 ring-primary/20"
-          : "border-line-strong/80 bg-white/[0.018] hover:border-line-strong"
+          ? "border-node-selected bg-node-bg/25 shadow-[0_0_0_1px_var(--al-node-border-selected),var(--al-node-ring-selected)]"
+          : "border-node-border bg-node-bg/15 hover:border-node-border-hover"
       }`}
     >
       {/* Draggable Header Bar */}
       <div
-        className={`pointer-events-auto flex h-10 cursor-grab items-center justify-between gap-2 rounded-t-[21px] border-b px-3.5 active:cursor-grabbing ${
-          selected ? "border-primary/30 bg-surface/85 backdrop-blur-md" : "border-line/70 bg-surface/65 backdrop-blur-md"
-        } backdrop-blur-sm`}
+        className={`pointer-events-auto flex h-12 cursor-grab items-center justify-between gap-2 rounded-t-[26px] border-b px-3.5 active:cursor-grabbing ${
+          selected ? "border-node-selected/35 bg-node-bg/90 backdrop-blur-md" : "border-node-border/70 bg-node-bg/80 backdrop-blur-md"
+        }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Folder className="h-3.5 w-3.5 shrink-0 text-ink-2" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-node-chip text-node-ink">
+            <Folder className="h-3.5 w-3.5" />
+          </span>
           {editing ? (
             <input
               ref={inputRef}

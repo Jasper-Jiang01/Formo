@@ -4,21 +4,22 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  border-radius: 10px;
+  border-radius: 14px;
   border: 1px solid var(--al-line);
-  background: var(--al-surface-2);
+  background: var(--al-node-btn);
   color: var(--al-ink);
   height: clamp(38px, 2.5vw, 44px);
-  padding: 0 clamp(12px, 1.15vw, 20px);
+  padding: 0 clamp(14px, 1.15vw, 20px);
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   transition:
     filter 0.18s,
+    background-color 0.18s,
     border-color 0.18s;
 }
 .studio-action:hover:enabled {
-  filter: brightness(1.13);
+  background: var(--al-node-btn-hover);
   border-color: var(--al-line-strong);
 }
 .studio-action:disabled {

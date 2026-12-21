@@ -266,13 +266,12 @@ export interface CanvasState extends CreativeGraphActions {
   applyDeconstructIntent: (id: number, intent: DeconstructIntent) => Promise<void>;
   runExplore: (
     nodeId: number,
-    automatic?: boolean,
+    trigger?: "start" | "request" | "automatic" | "local-preview",
     pending?: Snapshot & {
       selectedIds: number[];
       onAccepted?: () => void;
       onRejected?: (reason: string) => void;
     },
-    localPreview?: boolean,
   ) => Promise<void>;
   createEditCopy: (sourceId: number) => number | null;
   adoptToEdit: (genNodeId: number, overrideIdx?: number) => void;

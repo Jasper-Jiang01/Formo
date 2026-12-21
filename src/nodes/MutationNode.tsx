@@ -42,13 +42,13 @@ import type { AlteraNodeProps } from "./types.ts";
 import "./mutation.css";
 
 const small =
-  "inline-flex h-7 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-ink-2 hover:bg-fill-hover hover:text-ink disabled:opacity-40";
+  "inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-node-ink-2 hover:bg-node-chip hover:text-node-ink disabled:opacity-40";
 const primary =
-  "inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-85 disabled:opacity-40";
+  "inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40";
 const secondary =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-line-strong px-3 text-xs font-medium text-ink hover:bg-fill-hover disabled:opacity-40";
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[14px] bg-node-btn px-3 text-xs font-medium text-node-ink hover:bg-node-btn-hover disabled:opacity-40";
 const floating =
-  "inline-flex size-6 items-center justify-center rounded-full bg-surface/90 text-ink shadow-sm transition-colors hover:bg-surface";
+  "inline-flex size-6 items-center justify-center rounded-full bg-node-bg/90 text-node-ink shadow-sm transition-colors hover:bg-node-bg";
 
 export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
   const source = useCanvasStore((s) => mutationSource(s.nodes, s.edges, node.id));
@@ -159,7 +159,11 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
       selected={selected}
       disableEditDialog
       widthOverride={MUTATION_WIDTH}
-      headerRight={<span className="text-[11px] text-muted">{title}</span>}
+      headerRight={
+        <span className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${compact ? "bg-node-ok-bg text-node-ok-fg" : "bg-node-chip text-node-ink-2"}`}>
+          {title}
+        </span>
+      }
       hideQuickExtend={!published || busy}
       quickExtendTitle="用采用稿继续探索"
       onQuickExtend={() => next("generate")}
@@ -205,7 +209,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
         {!input ? (
           <>
             <div
-              className="mutation-empty relative flex h-[220px] flex-col items-center justify-end overflow-hidden rounded-xl bg-well pb-4"
+              className="mutation-empty relative flex h-[220px] flex-col items-center justify-end overflow-hidden rounded-[18px] bg-node-dock pb-4"
               onDragOver={(e) => {
                 if (!source) {
                   e.preventDefault();
@@ -359,7 +363,7 @@ export function MutationNode({ data: { node }, selected }: AlteraNodeProps) {
                     <button
                       type="button"
                       disabled={locked}
-                      className="mutation-tile block w-full overflow-hidden rounded-[12px] border border-line bg-well text-left hover:border-line-strong aria-pressed:border-ink"
+                      className="mutation-tile block w-full overflow-hidden rounded-[16px] border border-node-border/70 bg-node-chip text-left hover:border-node-border-hover aria-pressed:border-node-accent"
                       aria-label={"选择方向 " + letters[i] + " · " + c.name}
                       aria-pressed={active}
                       onClick={() => choose(i)}

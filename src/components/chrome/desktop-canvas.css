@@ -32,23 +32,23 @@
   .start-rail.start-rail,
   .studio-rail.studio-rail {
     gap: 3px;
-    border-radius: 18px;
+    border-radius: 24px;
   }
   .start-rail button,
   .studio-rail button {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: clamp(32px, 4.45dvh, 40px);
+    width: 42px;
+    height: clamp(34px, 4.45dvh, 42px);
     padding: 0;
-    border-radius: 11px;
+    border-radius: 12px;
   }
   .studio-rail > span {
     width: 24px;
   }
   .start-rail button[aria-pressed="true"] {
     background: var(--al-fill-selected);
-    color: var(--al-ink);
+    color: var(--al-accent-bright);
   }
   .canvas-action-bar {
     position: fixed;
@@ -59,9 +59,9 @@
     display: flex;
     align-items: center;
     padding: 6px;
-    gap: 3px;
-    border-radius: 18px;
-    border: 1px solid var(--al-line-strong);
+    gap: 4px;
+    border-radius: 22px;
+    border: 1.5px solid var(--al-node-border);
     color: var(--al-ink);
     box-shadow: var(--al-shadow-float);
   }
@@ -75,7 +75,7 @@
     gap: 8px;
     padding: 0 14px;
     height: 38px;
-    border-radius: 11px;
+    border-radius: 13px;
     white-space: nowrap;
     color: var(--al-ink-2);
     font-size: 13px;
@@ -123,9 +123,9 @@
   .canvas-export-menu {
     z-index: 50;
     width: 332px;
-    border: 1px solid var(--al-line-strong);
-    padding: 16px;
-    border-radius: 18px;
+    border: 1.5px solid var(--al-node-border);
+    padding: 18px;
+    border-radius: 24px;
     font-size: 13px;
     box-shadow: var(--al-shadow-float);
     color: var(--al-ink);

@@ -84,7 +84,7 @@ export function MoodboardDnaStrip({
     <div
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="nodrag nopan border-t border-line bg-well/85 text-ink"
+      className="nodrag nopan border-t border-node-border/60 bg-node-dock/80 text-node-ink"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5">

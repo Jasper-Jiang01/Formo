@@ -19,7 +19,7 @@ export function Tooltip({ label, shortcut, children, side = "bottom", className 
           side={side}
           sideOffset={8}
           className={cn(
-            "altera-glass z-50 inline-flex items-center gap-1.5 rounded-xl border border-line-strong px-2.5 py-1 text-xs font-medium tracking-[-0.01em] text-ink",
+            "altera-glass z-50 inline-flex items-center gap-1.5 rounded-full border border-node-border px-3 py-1 text-xs font-medium tracking-[-0.01em] text-node-ink",
             className,
           )}
         >

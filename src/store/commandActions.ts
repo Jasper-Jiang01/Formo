@@ -287,7 +287,7 @@ export function createCommandActions(context: ActionContext): Actions {
       const previewFirst = get().aiConfig.enabled && typeof document !== "undefined";
       const submit = (id: number, proposed: Snapshot & { selectedIds: number[] }) => {
         if (previewFirst) {
-          void get().runExplore(id, false, { ...proposed, onAccepted, onRejected });
+          void get().runExplore(id, "request", { ...proposed, onAccepted, onRejected });
           return;
         }
         set({ ...pushHistory(), ...proposed });

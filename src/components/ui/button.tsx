@@ -17,28 +17,28 @@ export const buttonVariants = cva(
         primary:
           "bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.22)] hover:opacity-92",
         secondary:
-          "border border-line bg-surface-2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-line-strong hover:bg-fill-selected",
+          "bg-node-btn text-node-ink hover:bg-node-btn-hover",
         outline:
-          "border border-line bg-transparent text-ink-2 hover:border-line-strong hover:bg-fill-hover hover:text-ink",
+          "border border-node-border bg-transparent text-node-ink-2 hover:border-node-border-hover hover:bg-node-chip/60 hover:text-node-ink",
         ghost:
-          "bg-transparent text-ink-2 hover:bg-fill-hover hover:text-ink",
+          "bg-transparent text-node-ink-2 hover:bg-node-chip/70 hover:text-node-ink",
         floating:
-          "border border-line bg-floating-control text-ink backdrop-blur-md hover:border-line-strong hover:bg-floating-control-hover",
+          "border border-node-border bg-node-bg/90 text-node-ink backdrop-blur-md hover:border-node-border-hover hover:bg-node-chip",
         destructive:
           "bg-rose-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-rose-600",
         "destructive-ghost":
           "bg-transparent text-rose-400 hover:bg-rose-500/12 hover:text-rose-300",
         link:
-          "bg-transparent text-accent-bright underline-offset-4 hover:underline",
+          "bg-transparent text-node-accent underline-offset-4 hover:underline",
       },
       size: {
-        xs: "h-7 rounded-lg px-2.5 text-[11.5px]",
-        sm: "h-8 rounded-xl px-3 text-xs",
-        md: "h-9 rounded-xl px-4 text-xs font-semibold",
-        lg: "h-10 rounded-xl px-5 text-sm font-semibold",
-        "icon-xs": "h-7 w-7 rounded-lg p-0",
-        "icon-sm": "h-8 w-8 rounded-xl p-0",
-        icon: "h-9 w-9 rounded-xl p-0",
+        xs: "h-7 rounded-full px-3 text-[11.5px]",
+        sm: "h-8 rounded-[12px] px-3 text-xs",
+        md: "h-9 rounded-[14px] px-4 text-xs font-semibold",
+        lg: "h-10 rounded-[14px] px-5 text-sm font-semibold",
+        "icon-xs": "h-7 w-7 rounded-full p-0",
+        "icon-sm": "h-8 w-8 rounded-full p-0",
+        icon: "h-9 w-9 rounded-full p-0",
       },
     },
     defaultVariants: {

@@ -146,7 +146,7 @@ test("本地自动刷新缺少主图时保持安静，手动修图只提示用�
   S.setState({ edges: [{ from: 2, to: 6 }], toast: null });
   patch(2, { role: "只作参考", dimensions: ["palette"] });
   patch(6, { note: "把杯子改成红色，背景不变", mode: "visual", status: "idle", directions: [] });
-  await state().runExplore(6, true);
+  await state().runExplore(6, "automatic");
   assert.equal(state().toast, null);
   assert.equal(gen().status, "idle");
   await state().runExplore(6);
@@ -167,7 +167,7 @@ test("平台离线且仅有文字或情绪板时保留旧稿，提供重新连�
   for (const note of ["湖边的风", ""]) {
     S.setState({ edges: note ? [] : [{ from: 3, to: 6 }], toast: null });
     patch(6, { note });
-    await state().runExplore(6, true);
+    await state().runExplore(6, "automatic");
     assert.equal(state().toast, null);
     await state().runExplore(6);
     assert.match(state().toast, /平台生图暂不可用/);

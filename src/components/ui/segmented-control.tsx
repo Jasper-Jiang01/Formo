@@ -33,7 +33,7 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "relative grid gap-1 rounded-xl border border-line bg-well p-1",
+        "relative grid gap-1 rounded-[16px] bg-node-dock p-1",
         className,
       )}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
@@ -48,9 +48,9 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             onClick={() => onValueChange(option.value)}
             className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors select-none",
+              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[12px] font-medium transition-colors select-none",
               size === "sm" ? "px-2 py-1.5 text-[11.5px]" : "px-2.5 py-2 text-xs",
-              active ? "text-ink" : "text-muted hover:text-ink-2",
+              active ? "text-node-ink" : "text-muted hover:text-node-ink-2",
               option.disabled && "cursor-not-allowed opacity-45",
             )}
           >
@@ -58,7 +58,7 @@ export function SegmentedControl<T extends string>({
               <motion.span
                 layoutId={layoutId}
                 transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                className="absolute inset-0 -z-10 rounded-lg border border-line-strong/70 bg-surface-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_3px_rgba(0,0,0,0.22)]"
+                className="absolute inset-0 -z-10 rounded-[12px] bg-node-chip shadow-[0_1px_3px_rgba(0,0,0,0.22)]"
               />
             )}
             {option.icon}

@@ -386,14 +386,14 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
         }}
       />
 
-      <div className="p-[5px]">
-        {/* 3D Viewport (active WebGL) or Lightweight Static Clay Snapshot (Figma 208:13236) */}
+      <div className="px-2.5 pb-2.5">
+        {/* 3D Viewport (active WebGL) or Lightweight Static Clay Snapshot */}
         <div
           onClick={() => {
             if (!editing3d) setEditing3d(true);
           }}
-          className={`group/m3d relative h-[232px] w-full overflow-hidden rounded-[12px] bg-gradient-to-b from-[#4c4c4c] to-[#262626] ${
-            editing3d ? "nodrag nopan nowheel ring-1 ring-ink/60" : "cursor-pointer"
+          className={`group/m3d relative h-[232px] w-full overflow-hidden rounded-[18px] bg-gradient-to-b from-[#4c4c4c] to-[#262626] ${
+            editing3d ? "nodrag nopan nowheel ring-2 ring-node-selected" : "cursor-pointer"
           }`}
         >
           {editing3d ? (
@@ -438,24 +438,24 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
           )}
         </div>
 
-        {/* Figma Compact Bottom Bar: Angle/Model | Lighting | Lock (208:13240) */}
+        {/* 墨岩 Compact Bottom Bar: Angle/Model | Lighting | Lock */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="nodrag nopan mt-1 flex h-[40px] items-center justify-between gap-2 px-2"
+          className="nodrag nopan mt-2 flex h-[42px] items-center justify-between gap-2 rounded-[16px] bg-node-dock px-2.5"
         >
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setPickerOpen((v) => !v)}
               title="切换 3D 白模预设"
-              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-ink transition hover:opacity-80"
+              className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] text-node-ink transition hover:opacity-80"
             >
-              <Orbit className="h-4 w-4 shrink-0 text-ink-2" />
+              <Orbit className="h-4 w-4 shrink-0 text-node-ink-2" />
               <span className="max-w-[64px] truncate">{editing3d ? "调角中" : "正面"}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-node-ink-2" />
             </button>
 
-            <span className="h-3.5 w-px shrink-0 bg-white/20" />
+            <span className="h-3.5 w-px shrink-0 bg-node-border" />
 
             <button
               type="button"
@@ -465,11 +465,11 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
                 if (next) void handleChangeLighting(next.id);
               }}
               title="点击切换布光方案"
-              className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-ink transition hover:opacity-80"
+              className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] text-node-ink transition hover:opacity-80"
             >
-              <Sun className="h-4 w-4 shrink-0 text-ink-2" />
+              <Sun className="h-4 w-4 shrink-0 text-node-ink-2" />
               <span className="max-w-[74px] truncate">{activeLightingLabel}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-node-ink-2" />
             </button>
           </div>
 
@@ -480,10 +480,10 @@ export const Model3dNode = memo(function Model3dNode({ data, selected }: AlteraN
               if (editing3d) commitSnapshotFromViewport();
               else setEditing3d(true);
             }}
-            className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition ${
+            className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[12px] px-3 text-[12px] font-medium transition ${
               editing3d
-                ? "bg-primary text-primary-foreground hover:opacity-90"
-                : "bg-surface-2 text-ink hover:bg-fill-hover"
+                ? "bg-primary font-semibold text-primary-foreground hover:opacity-90"
+                : "bg-node-btn text-node-ink hover:bg-node-btn-hover"
             }`}
           >
             {editing3d ? (

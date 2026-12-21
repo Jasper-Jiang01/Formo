@@ -19,7 +19,7 @@ export function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          "altera-glass z-50 w-72 rounded-2xl border border-line-strong p-3 text-ink shadow-[0_16px_44px_rgba(0,0,0,0.45)] focus:outline-none",
+          "altera-glass z-50 w-72 rounded-[22px] border-[1.5px] border-node-border bg-node-bg/96 p-3.5 text-node-ink shadow-[0_18px_48px_rgba(0,0,0,0.52)] focus:outline-none",
           className,
         )}
         {...props}

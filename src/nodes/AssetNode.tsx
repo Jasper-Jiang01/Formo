@@ -208,26 +208,26 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
     showToast(`已复制色值 ${hex}`);
   };
 
-  /* Figma Selected Floating Palette Footer (208:13167) */
+  /* 墨岩 Selected Floating Palette Footer */
   const selectedFooter = node.image ? (
     <div
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       className="nodrag nopan mt-3 space-y-2"
     >
-      <div className="flex h-[48px] items-center justify-between gap-2.5 rounded-[12px] border border-line bg-surface px-3">
+      <div className="flex h-[48px] items-center justify-between gap-2.5 rounded-[18px] border border-node-border bg-node-bg px-3 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.55)]">
         <button
           type="button"
           onClick={() => togglePanel("color")}
           title="点击调整提取色彩与锁定主色"
-          className="flex h-6 w-[150px] shrink-0 overflow-hidden rounded-[5px] bg-well transition hover:ring-1 hover:ring-white/30"
+          className="flex h-6 w-[150px] shrink-0 overflow-hidden rounded-full bg-node-dock transition hover:ring-1 hover:ring-node-selected/60"
         >
           {hasRealColors ? (
             colors.slice(0, 5).map((c, idx) => (
               <span key={`${c}-${idx}`} className="flex-1" style={{ background: c }} />
             ))
           ) : (
-            <span className="flex flex-1 items-center justify-center text-[10px] text-muted">
+            <span className="flex flex-1 items-center justify-center text-[10px] text-node-ink-2">
               {extractingColors ? "分析中…" : "等待取色"}
             </span>
           )}
@@ -237,9 +237,9 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
           type="button"
           disabled={!hasRealColors}
           onClick={() => extractPaletteFromAsset(node.id, colors, node.analyzedLock)}
-          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-surface-2 px-3 text-[12px] font-medium text-ink transition hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-node-btn px-3 text-[12px] font-medium text-node-ink transition hover:bg-node-btn-hover disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <Pipette className="h-3.5 w-3.5 shrink-0" />
+          <Pipette className="h-3.5 w-3.5 shrink-0 text-node-accent" />
           <span>{extractingColors ? "提取中…" : "提取色板"}</span>
         </button>
       </div>
@@ -312,8 +312,8 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
           onDrop={handleDrop}
         >
           {node.image ? (
-            <div>
-              {/* Full-bleed image stage adapted to natural aspect ratio so the entire image is visible */}
+            <div className="px-2.5 pb-2.5">
+              {/* Inset image stage with concentric 18px radius matching 墨岩 card */}
               <div
                 onMouseMove={(e) => void handleEyedropperMove(e)}
                 onMouseLeave={() => setEyedropperPreview(null)}
@@ -323,7 +323,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                     ? { aspectRatio: `${imageSize[0]} / ${imageSize[1]}` }
                     : undefined
                 }
-                className={`relative w-full overflow-hidden bg-well ${
+                className={`relative w-full overflow-hidden rounded-[18px] bg-node-dock ${
                   eyedropperActive ? "nodrag nopan cursor-crosshair" : ""
                 }`}
               >
@@ -417,27 +417,27 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
             </div>
           ) : (
             /* 04.02.00 Empty Upload State & 04.02.01 Drag-Over State */
-            <div className="p-3">
+            <div className="px-3 pb-3">
               <div
-                className={`flex h-[244px] flex-col items-center justify-center rounded-xl border border-dashed px-4 text-center transition ${
+                className={`flex h-[232px] flex-col items-center justify-center rounded-[18px] border border-dashed px-4 text-center transition ${
                   isDragging
-                    ? "border-accent-bright bg-[var(--al-accent-tint)]"
-                    : "border-line-strong bg-well/60"
+                    ? "border-node-selected bg-node-chip/60"
+                    : "border-node-border bg-node-dock/80"
                 }`}
               >
-                <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-surface-2 text-ink-2">
+                <span className="mb-3 grid h-12 w-12 place-items-center rounded-[16px] bg-node-chip text-node-ink-2">
                   <ImagePlus className="h-5 w-5" />
                 </span>
-                <div className="text-[14px] font-medium text-ink">
+                <div className="text-[14px] font-medium text-node-ink">
                   {isDragging ? `松开以添加${label}` : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
-                <div className="mt-1 text-[11.5px] text-muted">
+                <div className="mt-1 text-[11.5px] text-node-ink-2">
                   JPG、PNG、WebP · 每张图生成一个节点
                 </div>
                 <button
                   type="button"
                   onClick={triggerFilePicker}
-                  className="nodrag nopan mt-4 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 text-[12.5px] font-medium text-primary-foreground transition hover:opacity-90"
+                  className="nodrag nopan mt-4 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[14px] bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground transition hover:opacity-90"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   上传图片

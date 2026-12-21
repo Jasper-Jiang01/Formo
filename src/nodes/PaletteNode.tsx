@@ -257,7 +257,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
   };
 
   const customToolbar = (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
+    <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-full border border-node-border bg-node-bg/95 px-2 text-[12px] font-normal text-node-ink shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-xl">
       <button
         type="button"
         onClick={() => setSidePanel((p) => (p === "library" ? null : "library"))}
@@ -405,18 +405,18 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
         )}
         {/* STATE 04.04.00: Empty Palette */}
         {colors.length === 0 ? (
-          <div className="p-3.5">
-            <div className="flex h-[184px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-well/60 px-4 text-center">
-              <Palette className="mb-2.5 h-6 w-6 text-[#f472b6]" />
-              <div className="text-[14px] font-medium text-ink">从一个颜色开始</div>
-              <div className="mt-1 text-[11.5px] text-muted">
+          <div className="px-3 pb-3">
+            <div className="flex h-[176px] flex-col items-center justify-center rounded-[18px] border border-dashed border-node-border bg-node-dock/80 px-4 text-center">
+              <Palette className="mb-2.5 h-6 w-6 text-node-accent" />
+              <div className="text-[14px] font-medium text-node-ink">从一个颜色开始</div>
+              <div className="mt-1 text-[11.5px] text-node-ink-2">
                 手动添加颜色，或使用现成的色板
               </div>
               <div className="nodrag nopan mt-4 flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleAddColor()}
-                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-xl bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition hover:opacity-90"
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[12px] bg-primary px-3.5 text-[12px] font-semibold text-primary-foreground transition hover:opacity-90"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   添加颜色
@@ -424,7 +424,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                 <button
                   type="button"
                   onClick={() => setSidePanel("library")}
-                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-surface-2 px-3 text-[12px] text-ink-2 transition hover:border-line-strong hover:text-ink"
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[12px] bg-node-btn px-3 text-[12px] text-node-ink transition hover:bg-node-btn-hover"
                 >
                   <Palette className="h-3.5 w-3.5" />
                   选择内置色板
@@ -433,13 +433,13 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
             </div>
           </div>
         ) : (
-          <div className={selected || aiMode || sidePanel ? "p-3" : ""}>
-            {/* Connected Swatch Strip: Figma 98px full-bleed color card when unselected (209:13215) */}
+          <div className="px-3 pb-3.5 pt-1">
+            {/* Connected Swatch Strip: 墨岩 pill-rounded color bar inset inside card */}
             <div
-              className={`nodrag nopan flex overflow-hidden ${
+              className={`nodrag nopan flex overflow-hidden rounded-[18px] ${
                 selected || aiMode || sidePanel
-                  ? `rounded-[12px] border border-line ${aiMode ? "h-[74px]" : "h-[98px]"}`
-                  : "h-[98px]"
+                  ? `border border-node-border/70 ${aiMode ? "h-[68px]" : "h-[82px]"}`
+                  : "h-[48px]"
               }`}
             >
               {colors.map((rawHex, idx) => {
@@ -571,10 +571,10 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       type="button"
                       onClick={() => setSidePanel((p) => (p === "editor" ? null : "editor"))}
                       title="点击编辑当前颜色"
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-well px-2.5 font-mono text-[11.5px] text-ink transition hover:border-line-strong"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-node-chip px-2.5 font-mono text-[11.5px] text-node-ink transition hover:bg-node-chip-hover"
                     >
                       <span
-                        className="h-3.5 w-3.5 rounded border border-white/20"
+                        className="h-3.5 w-3.5 rounded-full border border-white/25"
                         style={{ background: activeHex }}
                       />
                       {activeHex}
@@ -583,10 +583,10 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                     <button
                       type="button"
                       onClick={() => setPrimaryForHex(activeHex)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 text-[11.5px] font-medium transition ${
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium transition ${
                         isActivePrimary
-                          ? "border-accent-bright/50 bg-accent/18 text-accent-bright"
-                          : "border-transparent text-ink-2 hover:bg-fill-hover hover:text-ink"
+                          ? "border-node-selected/60 bg-node-chip text-node-accent"
+                          : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
                       }`}
                     >
                       <Star className="h-3 w-3 shrink-0" />
@@ -596,10 +596,10 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                     <button
                       type="button"
                       onClick={() => toggleLockForHex(activeHex)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[11.5px] transition ${
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] transition ${
                         isActiveLocked
-                          ? "border-accent-bright/50 bg-accent/18 text-accent-bright"
-                          : "border-transparent text-ink-2 hover:bg-fill-hover hover:text-ink"
+                          ? "border-node-selected/60 bg-node-chip text-node-accent"
+                          : "border-transparent text-node-ink-2 hover:bg-node-chip hover:text-node-ink"
                       }`}
                     >
                       <Lock className="h-3 w-3 shrink-0" />
@@ -611,7 +611,7 @@ export const PaletteNode = memo(function PaletteNode({ data, selected }: AlteraN
                       onClick={() => handleCopyHex(activeHex)}
                       title="复制色值"
                       aria-label="复制色值"
-                      className="grid h-8 w-7 shrink-0 place-items-center rounded-xl text-muted transition hover:bg-fill-hover hover:text-ink"
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>

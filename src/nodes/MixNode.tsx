@@ -385,11 +385,11 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
       widthOverride={isStaleHorizontal ? 556 : Math.max(node.width || 320, 320)}
     >
       {isStaleHorizontal && node.artwork ? (
-        /* Figma Stale 2-Column Layout (210:13780): Old Preview Left + Change Summary & CTA Right */
-        <div className="nodrag nopan flex items-stretch gap-5 p-3">
-          <div className="relative w-[177px] shrink-0 overflow-hidden rounded-[9px] bg-well">
+        /* 墨岩 Stale 2-Column Layout */
+        <div className="nodrag nopan flex items-stretch gap-5 px-3 pb-3 pt-1">
+          <div className="relative w-[177px] shrink-0 overflow-hidden rounded-[18px] bg-node-dock">
             <PosterPreview art={node.artwork} />
-            <span className="absolute bottom-3 left-3 inline-flex h-[28px] items-center rounded-[10px] bg-[#171715]/92 px-3 text-[12px] font-medium text-white backdrop-blur-xs">
+            <span className="absolute bottom-3 left-3 inline-flex h-[28px] items-center rounded-full bg-[#171715]/92 px-3 text-[12px] font-medium text-white backdrop-blur-xs">
               旧融合图
             </span>
           </div>
@@ -400,14 +400,14 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                 <AlertCircle className="h-[18px] w-[18px] shrink-0" />
                 <span>{paletteSource ? "配色或输入已更新" : "上游输入已更新"}</span>
               </div>
-              <p className="text-[14px] leading-[24px] text-ink-2">
+              <p className="text-[14px] leading-[24px] text-node-ink-2">
                 当前预览仍使用上次的配置。
                 <br />
                 重新融合后将应用最新输入
                 {activeBaseTag && basePool.length > 1 ? `（底图 ${activeBaseTag}）` : ""}。
               </p>
               {paletteSource?.colors && paletteSource.colors.length > 0 && (
-                <div className="flex h-[18px] w-full overflow-hidden rounded-[5px]">
+                <div className="flex h-[18px] w-full overflow-hidden rounded-full">
                   {paletteSource.colors.slice(0, 5).map((hex, i) => (
                     <span key={`${hex}-${i}`} className="flex-1" style={{ background: hex }} />
                   ))}
@@ -421,7 +421,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                 commitNote(noteDraft);
                 void runMix(node.id);
               }}
-              className="mt-4 flex h-[42px] w-full items-center justify-center gap-2 rounded-[10px] bg-primary px-4 text-[14px] font-medium text-primary-foreground transition hover:opacity-90"
+              className="mt-4 flex h-[40px] w-full items-center justify-center gap-2 rounded-[14px] bg-primary px-4 text-[13.5px] font-semibold text-primary-foreground transition hover:opacity-90"
             >
               <RefreshCw className="h-4 w-4" />
               按新配置重新融合
@@ -429,34 +429,34 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
           </div>
         </div>
       ) : (
-        <div className="p-[7px]">
+        <div className="px-2.5 pb-2.5">
           {node.artwork ? (
             <div>
-              {/* Artwork Preview (Figma 209:13236) */}
-              <div className="relative overflow-hidden rounded-[9px] bg-well">
+              {/* 墨岩 Inset Artwork Preview */}
+              <div className="relative overflow-hidden rounded-[18px] bg-node-dock">
                 <PosterPreview art={node.artwork} />
                 {isRunning && (
                   <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-canvas/75 backdrop-blur-[3px]">
                     <ShapeFlipLoader variant={2} size="md" />
-                    <span className="text-[11.5px] font-medium text-ink">
+                    <span className="text-[11.5px] font-medium text-node-ink">
                       {node.runMessage || "正在融合生成…"}
                     </span>
                   </div>
                 )}
               </div>
 
-              {/* Figma Compact Binding Row (209:13243): [B 版式] [月夜紫] ... [Settings2] */}
+              {/* 墨岩 Compact Binding Row */}
               <div
                 onPointerDown={(e) => e.stopPropagation()}
-                className="nodrag nopan mt-1.5 flex h-[40px] items-center gap-2 px-1.5"
+                className="nodrag nopan mt-2 flex h-[38px] items-center gap-2 px-1"
               >
                 {activeBaseTag && (
                   <button
                     type="button"
                     onClick={() => setShowManifest((v) => !v)}
-                    className="inline-flex h-[30px] max-w-[116px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                    className="inline-flex h-[32px] max-w-[120px] items-center gap-1.5 rounded-full bg-node-chip px-3 text-[12px] font-medium text-node-accent transition hover:bg-node-chip-hover"
                   >
-                    <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-ink-2" />
+                    <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{activeBaseTag}</span>
                   </button>
                 )}
@@ -464,18 +464,18 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   <button
                     type="button"
                     onClick={() => setShowManifest((v) => !v)}
-                    className="inline-flex h-[30px] max-w-[116px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                    className="inline-flex h-[32px] max-w-[120px] items-center gap-1.5 rounded-full bg-node-chip px-3 text-[12px] font-medium text-node-accent transition hover:bg-node-chip-hover"
                   >
-                    <Palette className="h-3.5 w-3.5 shrink-0 text-ink-2" />
+                    <Palette className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{paletteSource.shortLabel}</span>
                   </button>
                 )}
                 {!activeBaseTag && !paletteSource && sourceNodes.length > 0 && (
-                  <span className="text-[12px] text-ink-2">{sourceNodes.length} 个来源</span>
+                  <span className="rounded-full bg-node-chip px-3 py-1 text-[12px] text-node-ink-2">{sourceNodes.length} 个来源</span>
                 )}
                 <div className="flex-1" />
                 {geneState.conflicts.length > 0 && (
-                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300">
                     {geneState.conflicts.length} 冲突
                   </span>
                 )}
@@ -484,10 +484,10 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   onClick={() => setShowManifest((v) => !v)}
                   title="展开融合设置"
                   aria-label="展开融合设置"
-                  className={`grid h-7 w-7 place-items-center rounded-lg transition ${
+                  className={`grid size-8 place-items-center rounded-full transition ${
                     showSettingsDrawer
-                      ? "bg-surface-2 text-ink"
-                      : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                      ? "bg-node-chip-hover text-node-ink"
+                      : "bg-node-chip text-node-ink-2 hover:bg-node-chip-hover hover:text-node-ink"
                   }`}
                 >
                   <Settings2 className="h-4 w-4" />
@@ -700,7 +700,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                         commitNote(noteDraft);
                         void runMix(node.id);
                       }}
-                      className="flex h-[36px] w-full items-center justify-center gap-1.5 rounded-[10px] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition hover:opacity-90"
+                      className="flex h-[38px] w-full items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3 text-[13px] font-semibold text-primary-foreground transition hover:opacity-90"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {isAiFused ? "重新融合" : "生成融合图"}
@@ -710,15 +710,15 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
               )}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line bg-well/60 px-4 py-7 text-center">
+            <div className="flex flex-col items-center justify-center rounded-[18px] border border-dashed border-node-border bg-node-dock/80 px-4 py-7 text-center">
               <img
                 src="/node-icons/mix.png"
                 alt="混搭"
                 draggable={false}
                 className="mb-2.5 h-10 w-10 rounded-xl object-contain shadow-sm"
               />
-              <p className="text-xs font-medium text-ink">多来源融合</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              <p className="text-xs font-medium text-node-ink">多来源融合</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-node-ink-2">
                 把参考图、探索或配色拖线连进来，融合成一张新图
               </p>
             </div>

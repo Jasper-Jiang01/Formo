@@ -49,7 +49,7 @@ export function BriefToolbar({
   onDelete: () => void;
 }) {
   return (
-    <div className="altera-glass nodrag nopan flex items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 px-2 py-1 text-[12px] font-normal text-ink shadow-xl">
+    <div className="nodrag nopan flex h-[40px] items-center gap-0.5 whitespace-nowrap rounded-full border border-node-border bg-node-bg/95 px-2 text-[12px] font-normal text-node-ink shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-xl">
       <Popover.Root open={polishOpen} onOpenChange={onPolishOpenChange}>
         <Popover.Trigger asChild>
           <button
@@ -227,7 +227,7 @@ export function BriefDocumentCard({
   onRemove: () => void;
 }) {
   return (
-    <div className="nodrag nopan flex items-center gap-2.5 rounded-xl border border-line bg-well px-2.5 py-2">
+    <div className="nodrag nopan flex items-center gap-2.5 rounded-[16px] border border-node-border/70 bg-node-chip/70 px-3 py-2">
       <span
         className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-bold uppercase ${
           DOC_BADGE_STYLE[doc.ext]

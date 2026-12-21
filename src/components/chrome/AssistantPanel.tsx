@@ -941,8 +941,8 @@ export function AssistantPanel({
 
   const compactTask = !skillsOpen && flow.task && !combinedMessages.length;
   const panelClassName = docked
-    ? "fixed top-[56px] right-0 bottom-0 z-30 flex w-[min(392px,100vw)] flex-col border-l border-line-strong bg-surface/96 text-ink shadow-2xl backdrop-blur-xl"
-    : `altera-glass fixed right-2.5 bottom-[64px] lg:right-7 lg:bottom-[82px] z-30 flex max-h-[min(640px,calc(100dvh-146px))] w-[min(410px,calc(100vw-20px))] flex-col overflow-hidden rounded-[22px] border border-line-strong text-ink shadow-2xl [@media(max-height:540px)]:bottom-2 [@media(max-height:540px)]:max-h-[calc(100dvh-20px)] ${start || compactTask ? "h-auto" : "h-[640px]"}`;
+    ? "fixed top-[56px] right-0 bottom-0 z-30 flex w-[min(392px,100vw)] flex-col border-l border-node-border bg-node-bg/96 text-node-ink shadow-2xl backdrop-blur-xl"
+    : `altera-glass fixed right-2.5 bottom-[64px] lg:right-7 lg:bottom-[82px] z-30 flex max-h-[min(640px,calc(100dvh-146px))] w-[min(410px,calc(100vw-20px))] flex-col overflow-hidden rounded-[28px] border-[1.5px] border-node-border bg-node-bg/96 text-node-ink shadow-2xl [@media(max-height:540px)]:bottom-2 [@media(max-height:540px)]:max-h-[calc(100dvh-20px)] ${start || compactTask ? "h-auto" : "h-[640px]"}`;
 
   return (
     <AnimatePresence>

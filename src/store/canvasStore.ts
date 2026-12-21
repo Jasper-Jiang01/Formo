@@ -6,6 +6,7 @@ import {
   capabilities,
   configForTask,
   creditShortfall,
+  needsCloudAuth,
   reportCreditShortfall,
   quote,
   preferences,
@@ -219,7 +220,6 @@ export const useCanvasStore = create<CanvasState>()(
       ) => {
         if (signal.aborted) return Promise.resolve(null);
         const service = get().service;
-        get().approval?.resolve(false);
         return new Promise<ReferencePhoto[] | null>((done) => {
           const abort = () => resolve(false);
           const resolve = (allow: boolean, chosen?: number[]) => {
@@ -243,6 +243,13 @@ export const useCanvasStore = create<CanvasState>()(
                 : null,
             );
           };
+          // Reuse the final balance check without opening or replacing a pending dialog.
+          // Login is handled by ImageApproval so it can route to the auth screen.
+          if (options.alreadyConfirmed && !needsCloudAuth(service)) {
+            resolve(true);
+            return;
+          }
+          get().approval?.resolve(false);
           signal.addEventListener("abort", abort, { once: true });
           set({
             approval: {
@@ -324,7 +331,7 @@ export const useCanvasStore = create<CanvasState>()(
         for (const gid of targetGenIds) {
           const timer = setTimeout(() => {
             autoRefreshTimers.delete(gid);
-            if (!get().aiConfig.enabled && get().nodes.find((n) => n.id === gid)?.exploreView !== "matrix") void get().runExplore(gid, true);
+            if (!get().aiConfig.enabled && get().nodes.find((n) => n.id === gid)?.exploreView !== "matrix") void get().runExplore(gid, "automatic");
           }, 240);
           autoRefreshTimers.set(gid, timer);
         }

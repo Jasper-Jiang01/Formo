@@ -36,11 +36,11 @@ import type { AlteraNodeProps } from "./types.ts";
 import "./material.css";
 
 const pill =
-  "rounded-lg bg-surface/90 border border-line px-2 py-1 text-[11px] font-medium text-ink";
+  "rounded-full bg-node-bg/90 border border-node-border px-2.5 py-1 text-[11px] font-medium text-node-ink";
 const primary =
-  "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-primary px-3 h-9 font-medium text-primary-foreground transition-opacity hover:opacity-85 disabled:opacity-40";
+  "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3 h-9 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40";
 const secondary =
-  "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-line-strong px-3 h-9 font-medium text-ink hover:bg-fill-hover disabled:opacity-40";
+  "inline-flex items-center justify-center gap-1.5 rounded-[14px] bg-node-btn px-3 h-9 font-medium text-node-ink hover:bg-node-btn-hover disabled:opacity-40";
 
 export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
   const source = useCanvasStore((s) => materialSource(s.nodes, s.edges, node.id));
@@ -254,7 +254,7 @@ export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
       disableEditDialog
       widthOverride={380}
       headerRight={
-        <span className="text-[11px] text-muted">
+        <span className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${committed ? "bg-node-ok-bg text-node-ok-fg" : "bg-node-chip text-node-ink-2"}`}>
           {busy
             ? "处理中"
             : node.stale
@@ -323,7 +323,7 @@ export function MaterialNode({ data: { node }, selected }: AlteraNodeProps) {
           }}
         />
         <div
-          className="material-stage relative flex h-[218px] items-center justify-center overflow-hidden rounded-[11px] bg-well"
+          className="material-stage relative flex h-[218px] items-center justify-center overflow-hidden rounded-[18px] bg-node-dock"
           onDoubleClick={(e) => {
             if (canEnlarge && !(e.target as HTMLElement).closest("button,select")) setLarge(true);
           }}

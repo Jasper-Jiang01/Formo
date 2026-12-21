@@ -1,6 +1,7 @@
 import { apiPort } from "./server/port.ts";
 import { serializeRequest } from "./server/requestBody.ts";
 import { createPlatform } from "./server/platform.ts";
+import { serveHealth } from "./server/http.ts";
 import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -140,10 +141,17 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
 function alteraAiProxy(env: Record<string, string>): Plugin {
   const middleware = createAiProxyMiddleware(env);
   const platform = env.ALTERA_USE_API_SERVICE === "1" ? null : createPlatform(env);
+  const mountPlatform = (middlewares: Connect.Server) => {
+    if (!platform) return;
+    middlewares.use((req, res, next) => {
+      if (!serveHealth(req, res)) next();
+    });
+    middlewares.use("/api/v1", platform);
+  };
   return {
     name: "altera-ai-proxy",
     configureServer(server) {
-      if (platform) server.middlewares.use("/api/v1", platform);
+      mountPlatform(server.middlewares);
       server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/asset-fetch", (req, res) => {
         void handleAssetFetch(req, res);
@@ -151,7 +159,7 @@ function alteraAiProxy(env: Record<string, string>): Plugin {
       server.middlewares.use("/api/ai-proxy", middleware);
     },
     configurePreviewServer(server) {
-      if (platform) server.middlewares.use("/api/v1", platform);
+      mountPlatform(server.middlewares);
       server.middlewares.use("/api/vision", localVision);
       server.middlewares.use("/api/asset-fetch", (req, res) => {
         void handleAssetFetch(req, res);
@@ -164,7 +172,7 @@ function alteraAiProxy(env: Record<string, string>): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const proxy = env.ALTERA_USE_API_SERVICE === "1"
-    ? { "/api/v1/": { target: "http://127.0.0.1:" + apiPort(env.ALTERA_API_PORT), changeOrigin: false } }
+    ? { "^/(api/v1/|healthz$)": { target: "http://127.0.0.1:" + apiPort(env.ALTERA_API_PORT), changeOrigin: false } }
     : undefined;
   return {
     plugins: [react(), tailwindcss(), alteraAiProxy(env)],
@@ -186,7 +194,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: "es2022",
-      sourcemap: true,
+      sourcemap: env.ALTERA_BUILD_SOURCEMAPS === "1",
       rolldownOptions: {
         input: {
           index: path.resolve(import.meta.dirname, "index.html"),

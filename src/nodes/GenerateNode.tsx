@@ -5,6 +5,7 @@ import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
+  CircleCheck,
   Dices,
   Layers,
   Loader2,
@@ -101,7 +102,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     setRatioOpen(false);
     setCountOpen(false);
     setStarting(true);
-    void Promise.resolve(runExplore(node.id)).finally(() => setStarting(false));
+    void runExplore(node.id, "start").finally(() => setStarting(false));
   };
   const [elapsedSec, setElapsedSec] = useState(0);
   useEffect(() => {
@@ -141,19 +142,19 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     && (emptyAsset || (!node.note?.trim() && !hasUpstreamContent(upstream)));
   const mainImage = preview?.img;
   const hasMainImage = Boolean(mainImage);
-  const estimateCreditsFor = (n: number): number | null => {
-    if (!aiEnabled) return 0;
-    if (!aiConfig.platform || !preview) return null;
+  const quoteFor = (n: number) => {
+    if (!aiEnabled || !preview) return null;
     try {
       return canvasRequest(aiConfig, preview.photos, preview.isVisual, mainImage, node.frameMode === "extend", n, {
         posterHero: !preview.isVisual && !hasMainImage,
         style: preview.styleCache,
-      }).cost ?? 0;
+      });
     } catch {
       return null;
     }
   };
-  const estimatedCredits = estimateCreditsFor(count);
+  const estimate = quoteFor(count);
+  const estimatedCredits = aiEnabled ? estimate?.cost ?? null : 0;
   const hasWideDirections =
     hasDirections &&
     directions.some(
@@ -239,6 +240,14 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       node={node}
       selected={Boolean(selected)}
       subtitle={matrixMode ? "变量矩阵" : `${count} 个方向`}
+      headerRight={
+        hasDirections && !isRunning && !node.stale && !matrixMode ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-node-ok-bg px-2.5 py-1 text-[11.5px] font-medium text-node-ok-fg">
+            <CircleCheck className="h-3.5 w-3.5 shrink-0" />
+            已生成
+          </span>
+        ) : undefined
+      }
       toolbarActions={toolbarActions}
       disableEditDialog
       widthOverride={cardWidth}
@@ -246,11 +255,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       quickExtendTitle="采用方向进入局部编辑"
     >
       {!node.branchBase && (
-        <div role="group" aria-label="探索方式" className="nodrag nopan flex items-center gap-1 px-4 pt-3 text-xs">
+        <div role="group" aria-label="探索方式" className="nodrag nopan flex items-center gap-1 px-3.5 pt-1 text-xs">
           {([["normal", "普通探索"], ["breed", desktop ? "融合对比" : "双源融合"], ["matrix", "变量矩阵"]] as const).filter(([key]) => key !== "breed" || canCompareSources).map(([key, label]) => (
             <button key={key} title={key === "breed" && desktop ? "双源融合 · 比较不同比例的多个方案" : undefined} type="button" disabled={isBusy} aria-pressed={mode === key}
               onClick={() => chooseMode(key)}
-              className="rounded-lg px-3 py-1.5 text-ink-2 hover:bg-fill-hover aria-pressed:bg-fill-selected aria-pressed:font-medium aria-pressed:text-ink disabled:opacity-60">
+              className="rounded-full px-3 py-1.5 text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink aria-pressed:bg-node-chip aria-pressed:font-medium aria-pressed:text-node-ink disabled:opacity-60">
               {label}
             </button>
           ))}
@@ -258,18 +267,18 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             <button type="button" disabled={isBusy}
               title={hasDirections ? "从当前方向创建变体分支，保留探索结果" : "从本次探索的主图试出三种变化"}
               onClick={() => create("mutation", [variantSource.id])}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-line bg-well px-3 py-1.5 text-ink-2 hover:bg-fill-hover hover:text-ink">
+              className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-node-chip px-3 py-1.5 text-node-ink-2 transition hover:bg-node-chip-hover hover:text-node-ink">
               <Dices size={14}/>生成变体
             </button>
           )}
           {mode === "normal" && <button type="button" disabled={isBusy} aria-expanded={configOpen}
-            className={`rounded-lg px-2 py-1.5 text-muted hover:bg-fill-hover hover:text-ink ${desktop && canVary ? "" : "ml-auto"}`}
+            className={`rounded-full px-2.5 py-1.5 text-node-ink-2 transition hover:bg-node-chip hover:text-node-ink ${desktop && canVary ? "" : "ml-auto"}`}
             onClick={() => setConfigOpen(!configOpen)}>{configOpen ? "收起设置" : "探索设置"}</button>}
         </div>
       )}
       {incoming.length > 0 && (
-        <div className="nodrag nopan flex flex-wrap items-center gap-1.5 px-4 pt-3 text-[11px] text-ink-2" aria-label="探索输入">
-          <span className="text-muted">输入</span>
+        <div className="nodrag nopan flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 text-[11px] text-node-ink-2" aria-label="探索输入">
+          <span className="text-node-ink-2/70">输入</span>
           {incoming.map((edge, index) => {
             const src = sources[index];
             if (!src) return null;
@@ -289,11 +298,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             const isMain = primary.some((n) => n.id === src.id) || preview?.main?.id === src.id;
             return (
               <span key={edge.from + "-" + (edge.dimension ?? "all")} title={borrowed ? name + " · " + borrowed : name}
-                className="inline-flex min-w-0 items-center gap-1 rounded-md bg-well px-2 py-1">
+                className="inline-flex min-w-0 items-center gap-1 rounded-full bg-node-chip px-2.5 py-1">
                 <span className="max-w-36 truncate">{sourceLabel}{name}</span>
                 {adjustable && (
                   <select aria-label={name + " 在此探索中的用途"} title="只影响这次探索"
-                    className="nodrag nopan cursor-pointer bg-well text-ink"
+                    className="nodrag nopan cursor-pointer bg-transparent p-0 text-[11px] leading-none text-node-accent"
                     disabled={isBusy || src.disabled}
                     value={edge.imageRole ?? (isMain || src.role === "作为主图" || src.role === "已有原稿" ? "main" : "reference")}
                     onChange={(e) => setImageRole(src.id, node.id, e.target.value === "main" ? "main" : "reference")}>
@@ -378,7 +387,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void runExplore(node.id)}
+              disabled={isBusy || conflict || missingInput}
+              onClick={startExplore}
               className="rounded-lg bg-accent-bright px-2.5 py-1 text-[11px] font-medium text-[#111110] transition hover:opacity-90"
             >
               重试
@@ -386,7 +396,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             {aiEnabled && (!isVisualMode || (hasMainImage && node.frameMode !== "extend")) && (
               <button
                 type="button"
-                onClick={() => void runExplore(node.id, false, undefined, true)}
+                onClick={() => void runExplore(node.id, "local-preview")}
                 className="rounded-lg border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] text-ink-2 transition hover:text-ink"
               >
                 先体验本机混搭
@@ -616,22 +626,25 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   : (isVisualMode ? "单击选稿，双击编辑副本" : "选中一稿，借用配色或版式")}
             </div>}
 
-            {/* Minimal Footer: Ratio + Direction Count + Credits + Explore */}
+            {estimate?.imageNotice && (
+              <p className="mx-4 mb-2 text-xs text-ink-2">{estimate.imageNotice}</p>
+            )}
+            {/* 墨岩 Recessed Action Dock: Ratio + Direction Count + Credits + Explore */}
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              className="nodrag nopan border-t border-line px-4 py-3"
+              className="nodrag nopan border-t border-node-border/75 px-3 pb-3 pt-2.5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] bg-node-dock p-2">
                 <div className="flex items-center gap-2">
                   <Popover.Root open={ratioOpen} onOpenChange={setRatioOpen}>
                     <Popover.Trigger asChild>
                       <button
                         type="button"
                         aria-label="选择图片比例"
-                        className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                        className="inline-flex h-[36px] items-center gap-1.5 rounded-[13px] bg-node-btn px-3 text-[12px] font-medium text-node-ink transition hover:bg-node-btn-hover"
                       >
-                        <RectangleHorizontal className="h-3.5 w-3.5 text-ink-2" />
+                        <RectangleHorizontal className="h-3.5 w-3.5 text-node-ink-2" />
                         {node.ratio || "自适应"}
                       </button>
                     </Popover.Trigger>
@@ -678,9 +691,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                       <button
                         type="button"
                         aria-label="选择发散数量"
-                        className="inline-flex h-[32px] items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 text-[12px] font-medium text-ink transition hover:bg-fill-hover"
+                        className="inline-flex h-[36px] items-center gap-1.5 rounded-[13px] bg-node-btn px-3 text-[12px] font-medium text-node-ink transition hover:bg-node-btn-hover"
                       >
-                        <Layers className="h-3.5 w-3.5 text-ink-2" />
+                        <Layers className="h-3.5 w-3.5 text-node-ink-2" />
                         {count} 个方向
                       </button>
                     </Popover.Trigger>
@@ -694,7 +707,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                         <div className="space-y-0.5">
                           {COUNT_OPTIONS.filter((n) => n <= maxDirections).map((n) => {
                             const active = count === n;
-                            const est = estimateCreditsFor(n);
+                            const est = aiEnabled ? quoteFor(n)?.cost ?? null : 0;
                             return (
                               <button
                                 key={n}
@@ -761,6 +774,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
+                    title={estimate?.label || "积分与生成设置"}
                     className="text-[12.5px] tabular-nums text-ink-2 transition hover:text-ink"
                   >
                     {estimatedCredits === null
@@ -778,7 +792,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                       e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
                       e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
                     }}
-                    className="altera-explore-cta inline-flex h-[42px] shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-[12px] bg-primary px-5 text-[13.5px] font-semibold tracking-[0.01em] text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    className="altera-explore-cta inline-flex h-[40px] shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-[14px] bg-primary px-5 text-[13px] font-semibold tracking-[0.01em] text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isBusy ? (
                       <>
