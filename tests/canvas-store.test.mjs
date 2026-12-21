@@ -2920,3 +2920,100 @@ test("桌面样机和变体使用选中的方向，失效后不擅自换稿", as
   }
   assert.equal(calls.length, 0);
 });
+
+function createPhotoMix() {
+  const photo = { kind: "asset", y: 0, width: 320 };
+  S.setState({
+    nodes: [
+      { ...photo, id: 1, x: 0, role: "作为主图", image: "data:image/png;base64,QUJD" },
+      { ...photo, id: 2, x: 400, role: "只作参考", image: "data:image/png;base64,REVG",
+        dimensions: ["palette", "composition", "mood"] },
+    ],
+    edges: [],
+  });
+  return state().createFromSources("mix", [1, 2]);
+}
+
+test("混搭主图不被未取色参考图替换，失败后保留重试，后续换参考只标记待更新", async () => {
+  managed({ ARK_API_KEY: "no-network" });
+  const id = createPhotoMix();
+  assert.equal(find(id).artwork.image, find(1).image);
+  const success = respond;
+  respond = () => Response.json({ error: "模拟融合出错" }, { status: 502 });
+  await state().runMix(id);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].task, "edit");
+  assert.equal(calls[0].body.image, find(1).image);
+  assert.deepEqual(calls[0].body.styleImages, [find(2).image]);
+  assert.equal(find(id).status, "error");
+  assert.match(find(id).lastRunMeta.error, /重试/);
+  assert.equal(find(id).artwork.image, find(1).image);
+  respond = success;
+  await state().runMix(id);
+  assert.equal(find(id).status, "ready");
+  assert.equal(find(id).artwork.isAiGeneratedImage, true);
+  assert.equal(find(id).stale, false);
+  const fused = find(id).artwork;
+  state().updateNode(2, { image: "data:image/png;base64,R0hJ" });
+  assert.equal(find(id).stale, true);
+  assert.equal(find(id).artwork, fused);
+  assert.equal(calls.length, 2);
+  state().updateNode(2, { image: "data:image/png;base64,REVG" });
+  assert.equal(find(id).stale, false);
+  assert.equal(calls.length, 2);
+});
+
+test("混搭重复点击只提交一次，运行中修改要求可取消并忽略迟到结果", async () => {
+  managed({ ARK_API_KEY: "no-network" });
+  const id = createPhotoMix();
+  const success = respond;
+  let finish;
+  const started = new Promise((resolve) => {
+    respond = (req) => new Promise((done) => {
+      finish = () => done(success(req));
+      resolve();
+    });
+  });
+  const pending = state().runMix(id);
+  await started;
+  assert.equal(find(id).status, "running");
+  await state().runMix(id);
+  assert.equal(calls.length, 1);
+  state().updateNode(id, { note: "改成清晨" });
+  assert.equal(find(id).status, "ready");
+  assert.equal(find(id).runMessage, undefined);
+  finish();
+  await pending;
+  assert.equal(find(id).artwork.image, find(1).image);
+  respond = success;
+  await state().runMix(id);
+  assert.equal(find(id).artwork.isAiGeneratedImage, true);
+  assert.equal(calls.length, 2);
+});
+
+test("未启用生图时混搭明确提示失败并保留底图", async () => {
+  const id = createPhotoMix();
+  await state().runMix(id);
+  assert.equal(calls.length, 0);
+  assert.equal(find(id).status, "error");
+  assert.ok(find(id).lastRunMeta.error);
+  assert.equal(find(id).artwork.image, find(1).image);
+  assert.ok(!find(id).artwork.isAiGeneratedImage);
+});
+
+test("拖线沿用所选方向，上游 AI 图片仅作本机预览，可随时切换底图", () => {
+  patch(6, { status: "ready", stale: false, directions: gen().directions.map((d) => ({
+    ...d, artwork: { ...d.artwork, mode: "visual", image: d.label, isAiGeneratedImage: true },
+  })) });
+  const [a, b] = gen().directions;
+  state().selectDirectionTarget(6, a.id);
+  const id = state().addNodeConnected(6, "mix", 500, 40);
+  assert.equal(find(id).mixPicks.image, "gen:6:" + a.id);
+  assert.equal(find(id).artwork.image, a.label);
+  assert.equal(find(id).artwork.isAiGeneratedImage, false);
+  const key = "gen:6:" + b.id;
+  state().updateNode(id, { mixPicks: { image: key, layout: key } });
+  assert.equal(find(id).artwork.image, b.label);
+  assert.equal(find(id).stale, false);
+  assert.equal(calls.length, 0);
+});

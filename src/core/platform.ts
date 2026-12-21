@@ -31,6 +31,8 @@ export type Usage = {
   limit: number;
   available: number;
   held: number;
+  /** Settled units for the entire day, independent of the recent job limit. */
+  spent?: number;
   resetsAt: string;
   recent: {
     id: string;

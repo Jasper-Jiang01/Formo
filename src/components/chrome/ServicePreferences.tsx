@@ -1,482 +1,307 @@
+import { useId, useState } from "react";
 import {
-  formatCredits,
   isUnlimitedCredits,
-  needsCloudAuth,
+  platformQuality,
   taskNames,
-  type Quality,
   type Capabilities,
+  type CloudTask,
+  type Quality,
+  type Usage,
 } from "@core/platform.ts";
-import {
-  CREDIT_COST_RULES,
-  CREDIT_PACKS,
-  formatUnitPrice,
-  MEMBERSHIP_PLANS,
-} from "@core/pricingPlans.ts";
-import { Check, Coins, Copy, Crown, ExternalLink, RefreshCw, Sparkles, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Clock3, History, Image, Info, ScanEye, WandSparkles, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/index.ts";
+import { Recharge, Membership } from "./CreditRecharge.tsx";
 
-const showPurchases = import.meta.env.VITE_ENABLE_PURCHASES === "1";
+const clock = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const number = (value: number) => value.toLocaleString("zh-CN");
 
-export const TIER_META = {
-  fast: { name: "快速预览", hint: "快速验证想法", label: "草稿", lines: 6 },
-  balanced: { name: "日常创作", hint: "兼顾质量与速度", label: "均衡", lines: 13 },
-  high: { name: "细节优先", hint: "适合定稿精修", label: "精细", lines: 24 },
-} satisfies Record<Quality, { name: string; hint: string; label: string; lines: number }>;
-
-export interface CreditCenterProps {
-  quality: Quality;
-  service?: Capabilities;
+export function CreditOverview({
+  usage,
+  error,
+  loading,
+  login,
+  onLogin,
+}: {
+  usage?: Usage;
   error?: string;
-  refresh: () => Promise<void>;
-  showToast?: (message: string) => void;
+  loading: boolean;
+  login: boolean;
+  onLogin?: () => void;
+}) {
+  const unlimited = isUnlimitedCredits(usage?.available);
+  const spent =
+    usage?.spent ??
+    (usage && !unlimited
+      ? Math.max(0, usage.limit - usage.available - (usage.held || 0))
+      : undefined);
+  const percent =
+    usage && usage.limit > 0
+      ? Math.max(0, Math.min(100, (100 * usage.available) / usage.limit))
+      : 0;
+  const reset = Date.parse(usage?.resetsAt || "");
+  return (
+    <section
+      aria-label="积分余额"
+      className="relative isolate overflow-hidden rounded-2xl border border-accent/20 bg-accent/[0.08] p-3 sm:px-5 sm:py-4"
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 208 120"
+        className="pointer-events-none absolute -top-4 -right-3 -z-10 w-[38%] text-accent opacity-40"
+      >
+        {Array.from({ length: 19 }, (_, i) => (
+          <ellipse
+            key={i}
+            cx={85 + i * 3.6}
+            cy={52 - i * 0.36}
+            rx="73"
+            ry="26"
+            transform={`rotate(${-42 + i * 3.4} ${85 + i * 3.6} 52)`}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="0.75"
+          />
+        ))}
+      </svg>
+      <div className="text-xs font-medium text-ink-2">今日可用积分</div>
+      <div className="mt-1.5 flex items-baseline gap-2 text-ink">
+        <strong className="text-[28px] leading-8 sm:text-[34px] sm:leading-10 font-semibold tracking-tight tabular-nums">
+          {usage ? (unlimited ? "无限" : number(usage.available)) : "—"}
+        </strong>
+        {usage && !unlimited && <span className="text-sm text-ink-2">/ {number(usage.limit)}</span>}
+      </div>
+      {usage ? (
+        <>
+          {!unlimited && (
+            <div
+              role="meter"
+              aria-label="剩余积分比例"
+              aria-valuenow={Math.round(percent)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="mt-2 sm:mt-3 h-1 overflow-hidden rounded-full bg-accent/20"
+            >
+              <div
+                className="h-full rounded-full bg-accent motion-safe:transition-[width]"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+          )}
+          <div className="mt-2 sm:mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-2 tabular-nums">
+            {spent !== undefined && (
+              <span>
+                已用 <b className="font-medium text-ink">{number(spent)}</b>
+              </span>
+            )}
+            <span>
+              预留中 <b className="font-medium text-ink">{number(usage.held || 0)}</b>
+            </span>
+            {!unlimited && Number.isFinite(reset) && (
+              <span className="inline-flex items-center gap-1.5 sm:ml-auto" title="北京时间">
+                <Clock3 size={13} /> 每日 {clock.format(reset)} 重置
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        <div
+          role="status"
+          className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-ink-2"
+        >
+          {login
+            ? "登录后查看个人积分和使用记录"
+            : error || (loading ? "正在读取积分…" : "积分服务暂不可用，请稍后刷新。")}
+          {login && onLogin && (
+            <Button variant="primary" onClick={onLogin}>
+              去登录
+            </Button>
+          )}
+        </div>
+      )}
+      {usage && error && (
+        <p role="alert" className="mt-2 text-xs text-ink-2">
+          刷新失败，当前为上次读取的余额。
+        </p>
+      )}
+    </section>
+  );
 }
 
 const states: Record<string, string> = {
-  ready: "完成",
+  ready: "已完成",
   running: "预留中",
   partial: "部分完成",
   failed: "未完成",
   unknown: "已释放",
   cancelled: "已取消",
 };
+const icons: Record<CloudTask, LucideIcon> = {
+  plan: WandSparkles,
+  generate: Image,
+  vision: ScanEye,
+  edit: WandSparkles,
+  extend: Image,
+  mask: WandSparkles,
+};
 
-export function ServicePreferences({ quality, service, error, refresh, showToast }: CreditCenterProps) {
-  const [refreshing, setRefreshing] = useState(false);
-
-  // Liblib-style tab: membership plans vs. one-time credit packs vs. usage history
-  const [tab, setTab] = useState<"packs" | "membership" | "rules">(showPurchases ? "packs" : "rules");
-  const [billing, setBilling] = useState<"yearly" | "monthly">("yearly");
-  const [selectedOrder, setSelectedOrder] = useState<string | null>(null);
-  const [copiedOrder, setCopiedOrder] = useState(false);
-
-  useEffect(() => {
-    if (!service && !error) void refresh();
-  }, [service, error, refresh]);
-
-  const usage = service?.maxTask ? service.usage : undefined;
+function UsageList({ usage, login }: { usage?: Usage; login: boolean }) {
   const recent = usage?.recent ?? [];
-  const unlimited = isUnlimitedCredits(usage?.available);
-  const availablePct =
-    usage && usage.limit > 0
-      ? Math.min(100, Math.max(0, (usage.available / usage.limit) * 100))
-      : 0;
-  const recentSpent = recent.reduce((sum, item) => sum + Math.max(item.units, 0), 0);
-  const spentCredits = usage
-    ? unlimited
-      ? recentSpent
-      : Math.max(0, (usage.limit ?? usage.available) - usage.available - (usage.held || 0))
-    : 0;
-  const hasRoutes = Object.keys(service?.catalog[quality] ?? {}).length > 0;
-  const status =
-    error ??
-    (!service
-      ? "正在读取积分余额…"
-      : needsCloudAuth(service)
-        ? "登录后即可使用积分进行高清 AI 生成。"
-        : !hasRoutes
-          ? "基础排版、取色与导出 0 积分；AI 生成服务即将就绪。"
-          : "失败自动退还积分；本地排版、取色与导出永久 0 积分。");
+  return recent.length ? (
+    <>
+      <p className="mb-1 text-xs text-muted">今日最近 {recent.length} 条记录 · 北京时间</p>
+      <ul className="divide-y divide-line">
+        {recent.map((record) => {
+          const Icon = icons[record.task] ?? History;
+          const running = record.status === "running";
+          return (
+            <li key={record.id} className="flex items-center gap-2.5 py-3 text-[13px] tabular-nums">
+              <span className="grid size-8 place-items-center rounded-xl bg-fill-hover text-ink-2">
+                <Icon size={15} />
+              </span>
+              <div className="flex-1">
+                <div>{taskNames[record.task] ?? "云端任务"}</div>
+                <div className="mt-0.5 text-[11px] text-muted">
+                  {Number.isFinite(record.time) && clock.format(record.time)} ·{" "}
+                  {states[record.status] ?? record.status}
+                </div>
+              </div>
+              <span className={running ? "text-accent-bright" : "text-ink"}>
+                {record.units === 0
+                  ? "未扣费"
+                  : `${running ? "预留 " : "−"}${number(record.units)} 积分`}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  ) : (
+    <div className="grid min-h-40 place-content-center justify-items-center gap-3 text-[13px] text-ink-2">
+      <History size={25} className="text-muted" />
+      {login ? "登录后查看使用记录" : usage ? "今天还没有使用记录" : "暂时无法读取使用记录"}
+    </div>
+  );
+}
 
-  const upgradeUrl = (
-    import.meta as ImportMeta & { env?: Record<string, string | undefined> }
-  ).env?.VITE_UPGRADE_URL?.trim();
-
-  const handleSelectOrder = async (summary: string) => {
-    setSelectedOrder(summary);
-    if (upgradeUrl) {
-      window.open(upgradeUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
-    const payload = [
-      "Formo 积分充值 / 套餐开通",
-      `选择方案：${summary}`,
-      `当前档位：${service?.tier?.label ?? "免费体验"}`,
-      usage ? `当前剩余：${unlimited ? "无限" : `${usage.available} / ${usage.limit} 积分`}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(payload);
-      setCopiedOrder(true);
-      showToast?.(`已复制「${summary}」充值单，发送给管理员即可到账`);
-      setTimeout(() => setCopiedOrder(false), 2500);
-    } catch {
-      setCopiedOrder(false);
-    }
-  };
-
+function CostGuide({ service, quality }: { service?: Capabilities; quality: Quality }) {
+  const tasks: CloudTask[] = ["generate", "edit", "mask", "extend", "vision", "plan"];
   return (
-    <div className="space-y-4">
-      {/* Compact Account Credit Strip */}
-      <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-sm sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[14px] font-medium text-ink">我的积分</h3>
-            <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-2">
-              {service?.tier?.label ?? "免费体验"}
-            </span>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            disabled={refreshing}
-            aria-label="刷新积分"
-            onClick={async () => {
-              setRefreshing(true);
-              try {
-                await refresh();
-              } finally {
-                setRefreshing(false);
-              }
-            }}
-          >
-            <RefreshCw size={14} className={refreshing ? "motion-safe:animate-spin" : undefined} />
-          </Button>
-        </div>
-
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <div className="text-[11.5px] text-muted">当前剩余</div>
-            <div className="mt-1 text-[20px] font-semibold leading-tight tabular-nums text-ink">
-              {usage ? (unlimited ? "无限积分" : usage.available) : "--"}
-              {usage && !unlimited && (
-                <span className="ml-1 text-[12px] font-normal text-muted">/ {usage.limit}</span>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <div className="text-[11.5px] text-muted">今日已消耗</div>
-            <div className="mt-1 text-[20px] font-semibold leading-tight tabular-nums text-ink">
-              {usage ? spentCredits : "--"}
-              <span className="ml-1 text-[12px] font-normal text-muted">积分</span>
-            </div>
-          </div>
-        </div>
-
-        {usage && !unlimited && (
-          <div
-            role="meter"
-            aria-label="剩余积分比例"
-            aria-valuenow={Math.round(availablePct)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="mt-3 h-1.5 overflow-hidden rounded-full bg-line-strong"
-          >
-            <div
-              className="h-full rounded-full bg-ink motion-safe:transition-[width]"
-              style={{ width: `${availablePct}%` }}
-            />
-          </div>
-        )}
-
-        <p role="status" className="mt-2.5 text-[12px] leading-5 text-ink-2">
-          {status}
-          {usage && usage.held > 0 && ` 当前预留中 ${formatCredits(usage.held)}。`}
-        </p>
-      </section>
-
-      {showPurchases && (<>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="tablist"
-          aria-label="充值与权益对比"
-          className="inline-flex rounded-xl border border-line bg-well p-1 text-xs"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "packs"}
-            onClick={() => setTab("packs")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
-              tab === "packs"
-                ? "bg-primary text-primary-foreground"
-                : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Zap className="h-3.5 w-3.5" />
-            积分加油包
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "membership"}
-            onClick={() => setTab("membership")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
-              tab === "membership"
-                ? "bg-primary text-primary-foreground"
-                : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Crown className="h-3.5 w-3.5" />
-            会员对比
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "rules"}
-            onClick={() => setTab("rules")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
-              tab === "rules"
-                ? "bg-primary text-primary-foreground"
-                : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Coins className="h-3.5 w-3.5" />
-            消耗标准 & 明细
-          </button>
-        </div>
-
-        {tab === "membership" && (
-          <div className="inline-flex items-center rounded-xl border border-line bg-well p-0.5 text-[11.5px]">
-            <button
-              type="button"
-              onClick={() => setBilling("yearly")}
-              className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                billing === "yearly"
-                  ? "bg-surface-2 text-ink"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              按年付 · 省 25%
-            </button>
-            <button
-              type="button"
-              onClick={() => setBilling("monthly")}
-              className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                billing === "monthly"
-                  ? "bg-surface-2 text-ink"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              按月付
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* TAB 1: One-Time Credit Packs (Liblib-style tiered cards with unit price & bonus) */}
-      {tab === "packs" && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {CREDIT_PACKS.map((pack) => {
-            const total = pack.baseCredits + pack.bonusCredits;
-            const summary = `${pack.name} ¥${pack.price}（${total.toLocaleString()} 积分）`;
-            const isPicked = selectedOrder === summary;
+    <div className="text-[13px]">
+      <p className="mb-2 text-xs leading-5 text-ink-2">
+        按任务预留积分，完成后按实际用量结算，未用部分释放。多图和多步骤任务以当次报价为准。
+      </p>
+      <ul className="divide-y divide-line">
+        {service &&
+          tasks.map((task) => {
+            const route = platformQuality(service, quality, task);
+            const offer = route && service.catalog[route][task];
             return (
-              <div
-                key={pack.id}
-                className={`relative flex flex-col justify-between rounded-[14px] border p-4 transition ${
-                  pack.highlighted
-                    ? "border-line-strong bg-surface-2"
-                    : "border-line bg-well hover:border-line-strong"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13.5px] font-semibold text-ink">{pack.name}</span>
-                    {pack.badge && (
-                      <span className="rounded-full bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">
-                        {pack.badge}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-2.5 flex items-baseline gap-1.5">
-                    <span className="text-[24px] font-semibold tracking-tight tabular-nums text-ink">
-                      ¥{pack.price}
-                    </span>
-                    <span className="text-[11.5px] text-muted">{pack.validity}</span>
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-                    <span className="inline-flex items-center gap-1 font-medium tabular-nums text-ink">
-                      <Sparkles className="h-3.5 w-3.5 text-ink-2" />
-                      {total.toLocaleString()} 积分
-                    </span>
-                    {pack.bonusCredits > 0 && (
-                      <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-300">
-                        含赠 {pack.bonusCredits}
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="mt-1.5 text-[11.5px] text-muted">
-                    {formatUnitPrice(pack.price, total)} · 约可生成 {total.toLocaleString()} 张图
-                  </p>
-                </div>
-
-                <Button
-                  variant={pack.highlighted ? "primary" : "secondary"}
-                  size="sm"
-                  className="mt-3.5 w-full"
-                  onClick={() => void handleSelectOrder(summary)}
-                >
-                  {upgradeUrl ? (
-                    <>
-                      立即充值 <ExternalLink size={12} />
-                    </>
-                  ) : isPicked && copiedOrder ? (
-                    <>
-                      <Check size={13} /> 已复制充值单
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} /> 选择此积分包
-                    </>
-                  )}
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB 2: Membership Comparison (Liblib-style 3-column comparison) */}
-      {tab === "membership" && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          {MEMBERSHIP_PLANS.map((plan) => {
-            const unitPrice =
-              billing === "yearly" ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
-            const totalMonthly = plan.monthlyCredits + plan.dailyFreeCredits * 30;
-            const summary = `${plan.name}（${billing === "yearly" ? `年付 ¥${unitPrice}/月` : `月付 ¥${unitPrice}/月`}，每月 ${plan.monthlyCredits} 积分）`;
-            const isPicked = selectedOrder === summary;
-            const isCurrentPlan =
-              (plan.id === "studio" && service?.tier?.id === "team") ||
-              (plan.id === "pro" && service?.tier?.id === "pro");
-            return (
-              <div
-                key={plan.id}
-                className={`flex flex-col justify-between rounded-[14px] border p-3.5 transition ${
-                  plan.highlighted
-                    ? "border-line-strong bg-surface-2"
-                    : "border-line bg-well"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[13.5px] font-semibold text-ink">{plan.name}</span>
-                    {plan.badge && (
-                      <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground">
-                        {plan.badge}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[11px] leading-4 text-muted">{plan.tagline}</p>
-
-                  <div className="mt-3 flex items-baseline gap-1">
-                    <span className="text-[22px] font-semibold tracking-tight tabular-nums text-ink">
-                      ¥{unitPrice}
-                    </span>
-                    <span className="text-[11px] text-muted">/ 月</span>
-                    {billing === "yearly" && plan.monthlyPrice > plan.yearlyMonthlyPrice && (
-                      <span className="ml-1 text-[11px] text-muted line-through">
-                        ¥{plan.monthlyPrice}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-1.5 text-[11px] text-ink-2">
-                    {plan.monthlyCredits > 0
-                      ? `${formatUnitPrice(unitPrice, plan.monthlyCredits)} · 含月度 ${plan.monthlyCredits.toLocaleString()} 积分`
-                      : `最高月享 ${totalMonthly.toLocaleString()} 免费积分`}
-                  </div>
-
-                  <ul className="mt-3 space-y-1.5 border-t border-line pt-3 text-[11.5px] text-ink-2">
-                    {plan.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-1.5 leading-4">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {isCurrentPlan ? (
-                  <div className="mt-3.5 flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface py-2 text-center text-[11.5px] font-medium text-ink">
-                    <Check size={13} /> 当前已开通
-                  </div>
-                ) : plan.monthlyPrice > 0 ? (
-                  <Button
-                    variant={plan.highlighted ? "primary" : "secondary"}
-                    size="sm"
-                    className="mt-3.5 w-full"
-                    onClick={() => void handleSelectOrder(summary)}
-                  >
-                    {upgradeUrl ? (
-                      <>
-                        立即开通 <ExternalLink size={12} />
-                      </>
-                    ) : isPicked && copiedOrder ? (
-                      <>
-                        <Check size={13} /> 已复制方案
-                      </>
-                    ) : (
-                      `开通 ${plan.name}`
-                    )}
-                  </Button>
-                ) : (
-                  <div className="mt-3.5 rounded-lg border border-line bg-surface py-2 text-center text-[11.5px] text-muted">
-                    当前基础权益
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      </>)}
-      {tab === "rules" && (
-        <div className="space-y-3">
-          {showPurchases && <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-xs sm:px-5">
-            <div className="text-[13px] font-medium text-ink">积分消耗对照标准</div>
-            <ul className="mt-2.5 divide-y divide-line">
-              {CREDIT_COST_RULES.map((rule) => (
-                <li
-                  key={rule.action}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-[12px]"
-                >
-                  <div>
-                    <div className="font-medium text-ink">{rule.action}</div>
-                    <div className="text-[11px] text-muted">{rule.note}</div>
-                  </div>
-                  <span className="shrink-0 rounded-lg border border-line bg-surface px-2 py-0.5 font-medium tabular-nums text-ink">
-                    {rule.costLabel}
+              offer && (
+                <li key={task} className="flex justify-between gap-2 py-2.5">
+                  <span>{taskNames[task]}</span>
+                  <span className="tabular-nums text-ink-2">
+                    {offer.units} 积分 / {task === "plan" || task === "vision" ? "次" : "张"}
                   </span>
                 </li>
-              ))}
-            </ul>
-          </section>}
-
-          <section className="rounded-[14px] border border-line bg-well px-4 py-3.5 text-xs sm:px-5">
-            <div className="flex items-center justify-between text-[13px] font-medium text-ink">
-              <span>今日消耗记录</span>
-              <span className="font-normal text-muted tabular-nums">
-                {usage ? `${recent.length} 条` : "--"}
-              </span>
-            </div>
-            {usage && recent.length > 0 ? (
-              <ul className="mt-2.5 divide-y divide-line">
-                {recent.map((r) => (
-                  <li
-                    key={r.id}
-                    className="flex items-center justify-between gap-2 py-2 text-[12.5px]"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="text-ink">{taskNames[r.task]}</span>
-                      <span className="text-muted">{states[r.status] ?? r.status}</span>
-                    </div>
-                    <span className="tabular-nums text-ink-2">-{formatCredits(r.units)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2.5 text-[12.5px] text-muted">今日暂无积分消耗记录。</p>
-            )}
-          </section>
-        </div>
-      )}
+              )
+            );
+          })}
+        <li className="flex justify-between gap-2 py-2.5">
+          <span>本机取色、排版和导出</span>
+          <span className="text-ink-2">免费</span>
+        </li>
+      </ul>
+      {!service?.maxTask && <p className="mt-2 text-xs text-muted">云端任务报价暂不可用。</p>}
     </div>
+  );
+}
+
+const tabs = [
+  { id: "packs", name: "充值积分" },
+  { id: "history", name: "使用记录" },
+  { id: "rules", name: "计费规则" },
+  ...(import.meta.env.VITE_ENABLE_PURCHASES === "1"
+    ? [{ id: "membership", name: "会员方案" }]
+    : []),
+];
+
+export function CreditSections({
+  usage,
+  service,
+  quality,
+  login,
+}: {
+  usage?: Usage;
+  service?: Capabilities;
+  quality: Quality;
+  login: boolean;
+}) {
+  const id = useId();
+  const unlimited = isUnlimitedCredits(usage?.available);
+  const [active, setActive] = useState("packs");
+  return (
+    <>
+      <div
+        role="tablist"
+        aria-label="积分服务"
+        className="mt-1 sm:mt-2 flex flex-wrap gap-x-3 border-b border-line sm:gap-x-7"
+      >
+        {tabs.map(({ id: key, name }, index) => (
+          <button
+            type="button"
+            role="tab"
+            key={key}
+            id={id + key}
+            aria-controls={id + "panel"}
+            aria-selected={active === key}
+            tabIndex={active === key ? 0 : -1}
+            className="border-b-2 border-transparent py-2.5 sm:py-3 text-xs font-medium whitespace-nowrap text-muted transition hover:text-ink aria-selected:border-ink aria-selected:text-ink sm:text-[13px]"
+            onClick={() => setActive(key)}
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+              if (!step && e.key !== "Home" && e.key !== "End") return;
+              e.preventDefault();
+              const next =
+                e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? tabs.length - 1
+                    : (index + step + tabs.length) % tabs.length;
+              const nextKey = tabs[next]!.id;
+              setActive(nextKey);
+              document.getElementById(id + nextKey)?.focus();
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        tabIndex={0}
+        id={id + "panel"}
+        aria-labelledby={id + active}
+        className="pt-3 sm:pt-4 focus-visible:outline-accent"
+      >
+        <div hidden={active !== "packs"}>
+          {unlimited ? (
+            <p className="flex min-h-36 items-center justify-center gap-2 text-[13px] text-ink-2">
+              <Info size={15} />
+              当前账号享有无限积分，无需充值。
+            </p>
+          ) : (
+            <Recharge login={login} />
+          )}
+        </div>
+        {active === "history" && <UsageList usage={usage} login={login} />}
+        {active === "rules" && <CostGuide service={service} quality={quality} />}
+        {active === "membership" && <Membership tier={service?.tier?.id} login={login} />}
+      </div>
+    </>
   );
 }

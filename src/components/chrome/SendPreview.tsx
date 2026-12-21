@@ -1,5 +1,6 @@
 import {
   formatCredits,
+  qualityNames,
   quoteExploreRun,
   taskNames,
   type Capabilities,
@@ -20,7 +21,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/index.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
-import { TIER_META } from "./ServicePreferences.tsx";
 
 const samples = [
   { name: "月夜摄影", src: "/website/figma/lunar-night.png" },
@@ -105,7 +105,7 @@ function PreviewBody({ quality }: { quality: Quality }) {
         已选 {count} / {samples.length} 张图
       </p>
       <div className="mt-6 flex min-h-[68px] flex-wrap items-center justify-between gap-2 rounded-[14px] border border-line bg-well p-4 text-sm font-medium">
-        <span>{TIER_META[quality].name}　·　3 个方向</span>
+        <span>{qualityNames[quality]}　·　3 个方向</span>
         <span aria-live="polite" className="tabular-nums sm:text-[19px]">
           {estimate(service, quality, count)}
         </span>

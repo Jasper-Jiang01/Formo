@@ -68,6 +68,9 @@ export function supportsMultiImageInput(cfg: AiConfig): boolean {
 }
 
 export type ImageOptions = {
+  /** A fusion is a new artwork. Keep the full returned frame even if the provider
+   * rounded or changed its aspect ratio. In-place edits still require an exact match. */
+  acceptNewFrame?: boolean;
   requireSource?: boolean;
   ratio?: string;
   frame?: FrameMode;
@@ -307,7 +310,7 @@ export async function generateImages(
       signal?.throwIfAborted();
       const img = await loadBitmap(url);
       signal?.throwIfAborted();
-      if (sourceImage && mode === "original") {
+      if (sourceImage && mode === "original" && !options.acceptNewFrame) {
         const original = await loadBitmap(sourceImage);
         if (
           Math.abs(

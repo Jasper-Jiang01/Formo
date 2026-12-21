@@ -518,7 +518,9 @@ export const useCanvasStore = create<CanvasState>()(
               patch = { ...patch, referenceOnly: patch.role === "只作参考" };
             if (target.kind === "edit" && patch.artwork && editInputChanged(patch, target))
               return notify("预览方向已变化，未覆盖当前稿件，请重新打开编辑");
-            cancel(id);
+            // The graph synchronizer cancels mix jobs on changed inputs and clears
+            // the running state together. Removing the job here would skip that reset.
+            if (target.kind !== "mix") cancel(id);
             set({
               ...pushHistory(),
               nodes: nodes.map((n) =>
@@ -753,7 +755,9 @@ export const useCanvasStore = create<CanvasState>()(
               : target?.kind === "mix" && fromNode
               ? nodes.map((n) => {
                   if (n.id !== toId) return n;
-                  const nextPicks = mixPicksForNewSource(fromNode, n.mixPicks, dimension);
+                  const selected = get().selectedDirections.filter((d) => d.nodeId === fromId);
+                  const nextPicks = mixPicksForNewSource(fromNode, n.mixPicks, dimension,
+                    selected.map((d) => d.directionId));
                   return nextPicks ? { ...n, mixPicks: nextPicks } : n;
                 })
               : target?.kind === "edit" && fromNode
@@ -1083,13 +1087,9 @@ export const useCanvasStore = create<CanvasState>()(
             }
             const dir = selected[0];
             if (kind === "mix") {
-              const picks = mixPicksForNewSource(source, result.mixPicks);
+              const picks = mixPicksForNewSource(source, result.mixPicks, undefined,
+                selected.slice(0, sources.length === 1 ? 2 : 1).map((d) => d!.id));
               if (picks) result.mixPicks = picks;
-              if (source.kind === "generate" && dir && !dir.error) {
-                const key = `gen:${source.id}:${dir.id}`;
-                result.mixPicks = { ...result.mixPicks, image: key, layout: key,
-                  ...(sources.length === 1 && selected[1] && { palette: `gen:${source.id}:${selected[1].id}` }) };
-              }
             } else if (source.kind === "generate") {
               result.upstreamDirectionLabel = dir?.label ?? source.directions?.find((d) => !d.error)?.label;
             }

@@ -692,7 +692,8 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         fromId, dimension,
         fromKind: fromNode.kind,
         screenX: Math.min(window.innerWidth - 220, Math.max(16, clientX)),
-        screenY: Math.max(16, Math.min(window.innerHeight - (48 + options.length * 36), clientY)),
+        // Keep the last action above the floating canvas controls.
+        screenY: Math.max(16, Math.min(window.innerHeight - (112 + options.length * 36), clientY)),
         flowX: Math.round(flowPos.x),
         flowY: Math.round(flowPos.y - 40),
         options,
@@ -984,7 +985,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
           {dropMenu && (
             <div
               style={{ left: dropMenu.screenX, top: dropMenu.screenY }}
-              className="altera-glass fixed z-50 max-h-[calc(100vh-32px)] overflow-y-auto min-w-[200px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
+              className="altera-glass fixed z-50 max-h-[calc(100vh-104px)] overflow-y-auto min-w-[200px] rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-2.5 py-1 text-[10.5px] font-medium text-muted">

@@ -198,7 +198,7 @@ export function CreditDialog({
           >
             {missing ? (
               <span className="inline-flex items-center gap-1.5">
-                {import.meta.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分"} <ArrowRight size={15} aria-hidden />
+                去充值 <ArrowRight size={15} aria-hidden />
               </span>
             ) : (
               confirmLabel

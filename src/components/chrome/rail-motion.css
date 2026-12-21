@@ -147,3 +147,42 @@
   59% { transform: translateY(2px) scaleY(0.84); fill: currentColor; }
   82% { transform: translateY(-1px); }
 }
+
+@keyframes rail-tab-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rail-tab-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rail-tab-slide-right {
+  animation: rail-tab-in-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.rail-tab-slide-left {
+  animation: rail-tab-in-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-tab-slide-right,
+  .rail-tab-slide-left {
+    animation: none;
+  }
+}

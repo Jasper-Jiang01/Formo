@@ -113,6 +113,10 @@ export function createExplorationActions(context: ActionContext): Actions {
       isCloud,
       preservedPrevious: Boolean(gen?.directions?.length || gen?.artwork),
     });
+    const message = gen?.kind === "mix"
+      ? `${friendly.summary.replace(/。$/, "")}。已保留当前画面，请检查输入后重试。` +
+        (isCloud ? "实际用量请查看积分记录。" : "未提交生图。")
+      : friendly.message;
     if (isCloud && typeof window !== "undefined") {
       window.dispatchEvent(new Event("altera-usage"));
     }
@@ -127,12 +131,12 @@ export function createExplorationActions(context: ActionContext): Actions {
               ...n,
               status: "error",
               runMessage: undefined,
-              lastRunMeta: { engine: "fallback", model, error: friendly.message },
+              lastRunMeta: { engine: "fallback", model, error: message },
             }
           : n,
       ),
     }));
-    notify(friendly.message);
+    notify(message);
   };
 
   return {
@@ -903,29 +907,34 @@ export function createExplorationActions(context: ActionContext): Actions {
     },
 
     runMix: async (nodeId) => {
+      const project = get().projectId;
       if (
         typeof document !== "undefined" &&
         get().serviceMode === "smart" &&
-        !get().service &&
         !get().aiConfig.enabled
       ) {
         await get().refreshPlatform();
+        if (project !== get().projectId) return;
       }
       const { nodes, edges, aiConfig: base } = get();
       const mix = nodes.find((n) => n.id === nodeId);
-      if (!mix || mix.kind !== "mix" || mix.status === "running") return;
+      if (!mix || mix.kind !== "mix" || mix.status === "running" || jobs.has(nodeId)) return;
       if (mix.disabled) return notify("请先启用该混搭节点");
 
       const candidates = collectMixCandidates(nodes, edges, nodeId);
-      const spec = buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
+      const mixOptions = {
         explicitProtectionMode: mix.productProtectionMode,
         explicitSubjectProtection: mix.subjectProtection,
         geneBindings: mix.geneBindings,
         breedConfig: mix.breedConfig,
-      });
-      if (!spec.fallbackArtwork && !spec.sourceImage) {
-        return notify("请先连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点");
+      };
+      let spec;
+      try {
+        spec = buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, mixOptions);
+      } catch (error) {
+        return failRun(nodeId, error instanceof Error ? error.message : "无法读取混搭来源");
       }
+      if (!spec.fallbackArtwork) return notify(spec.reason);
       trackEvent("mix_start", { meta: { cloud: Boolean(base.enabled) } });
 
       const primaryProductNode = nodes.find(
@@ -933,7 +942,7 @@ export function createExplorationActions(context: ActionContext): Actions {
           !n.disabled &&
           n.kind === "asset" &&
           (n.role === "作为主图" || n.role === "已有原稿") &&
-          candidates.some((c) => c.nodeId === n.id),
+          spec.resolved.image === `asset:${n.id}`,
       );
       const confirmedCutout =
         spec.productPolicy.executionMethod === "local_composite" &&
@@ -968,31 +977,12 @@ export function createExplorationActions(context: ActionContext): Actions {
       const { cfg: aiConfig, directImage } = run;
 
       if (!aiConfig.enabled) {
-        jobs.delete(nodeId);
-        if (spec.fallbackArtwork) {
-          set((s) => ({
-            ...pushHistory(),
-            nodes: s.nodes.map((n) =>
-              n.id === nodeId
-                ? {
-                    ...n,
-                    artwork: spec.fallbackArtwork,
-                    reason: spec.reason,
-                    status: "ready",
-                    stale: false,
-                    runMessage: undefined,
-                    lastRunMeta: { engine: "local" },
-                  }
-                : n,
-            ),
-            ...focusNodePatch(s.lastAddedNode, nodeId),
-          }));
-        }
-        trackEvent("mix_complete", { meta: { cloud: false } });
-        return notify("平台生图暂不可用，已在本机更新混搭预览");
+        return failRun(nodeId, get().serviceError || "平台生图暂不可用，未生成融合图");
       }
 
-      const modelRes = resolveVisualModel(aiConfig, mix, true, spec.sourceImage, spec.prompt);
+      const modelRes = resolveVisualModel(
+        aiConfig, mix, true, useLocalComposite ? undefined : spec.sourceImage, spec.prompt,
+      );
       if (!modelRes.ok) return failRun(nodeId, modelRes.error);
       const model = modelRes.model;
       if (!model) {
@@ -1025,7 +1015,7 @@ export function createExplorationActions(context: ActionContext): Actions {
       set((s) => ({
         nodes: s.nodes.map((n) =>
           n.id === nodeId
-            ? { ...n, status: "running", runMessage: "正在融合上游基因生成新图…" }
+            ? { ...n, status: "running", runMessage: "正在生成融合图…" }
             : n,
         ),
       }));
@@ -1044,19 +1034,21 @@ export function createExplorationActions(context: ActionContext): Actions {
       let actualModel: string | undefined;
       let productVerification: ProductVerificationReport | undefined;
       try {
-        const multiImageSupported = client.supportsMultiImageInput(aiConfig);
-        const finalSpec = multiImageSupported
+        const multiImageSupported =
+          !useLocalComposite && !!spec.sourceImage && client.supportsMultiImageInput(aiConfig);
+        const styleRefs = multiImageSupported
+          ? approvedPhotos.filter((p) => p.image !== spec.sourceImage)
+          : [];
+        // Re-index references after consent. An omitted photo must not leave a
+        // dangling Image 2 or make a remaining swatch refer to the wrong input.
+        const finalSpec = multiImageSupported && styleRefs.length === spec.styleImages.length
           ? spec
           : buildMixGenerationSpec(candidates, mix.mixPicks, mix.note, {
-              multiImageSupported: false,
-              explicitProtectionMode: mix.productProtectionMode,
-              explicitSubjectProtection: mix.subjectProtection,
-              geneBindings: mix.geneBindings,
-              breedConfig: mix.breedConfig,
+              ...mixOptions,
+              multiImageSupported,
+              approvedReferences: styleRefs.map((ref) => ref.image),
+              backgroundOnly: useLocalComposite,
             });
-        const styleRefs = multiImageSupported
-          ? approvedPhotos.filter((p) => useLocalComposite || p.image !== spec.sourceImage)
-          : [];
         const promptToSend = useLocalComposite
           ? buildEmptyScenePrompt(finalSpec.prompt)
           : finalSpec.prompt;
@@ -1067,6 +1059,7 @@ export function createExplorationActions(context: ActionContext): Actions {
           signal,
           {
             ratio: spec.ratio,
+            acceptNewFrame: true,
             frame: !useLocalComposite && spec.sourceImage ? "original" : "crop",
             styleImages: styleRefs,
             intent: "page_style",
@@ -1098,21 +1091,8 @@ export function createExplorationActions(context: ActionContext): Actions {
       }
 
       const latencyMs = Math.round(performance.now() - t0);
-      const baseArt = spec.fallbackArtwork ?? {
-        mode: "visual" as const,
-        layout: "hero" as const,
-        ratio: spec.ratio,
-        bg: "#161615",
-        fg: "#F5F7FF",
-        accent: "#EC4899",
-        colors: [],
-        title: "",
-        sub: "",
-        badge: "",
-        cta: "",
-      };
       const fusedArtwork = {
-        ...baseArt,
+        ...spec.fallbackArtwork,
         image: finalImage,
         nativeSize: finalSize,
         isAiGeneratedImage: true,

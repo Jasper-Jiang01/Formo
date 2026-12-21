@@ -1061,15 +1061,6 @@ export function AssistantPanel({
             </div>
           </div>
 
-          {start && (
-            <h3 className="shrink-0 px-5 pt-6 pb-1 text-[18px] font-semibold tracking-tight text-ink [@media(max-height:540px)]:hidden">
-              {hasImage
-                ? "想怎么处理图片？"
-                : scope.kind === "none"
-                  ? "今天想做什么？"
-                  : "接下来想做什么？"}
-            </h3>
-          )}
           {/* Body: Skills Library OR Chat Thread */}
           {skillsOpen ? (
             <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -1138,11 +1129,18 @@ export function AssistantPanel({
               </div>
             </div>
           ) : (
-            <div
-              className={`studio-messages min-h-0 overflow-y-auto px-4 py-3.5 ${start ? "order-last flex-auto" : "flex-auto"}`}
-            >
+            <div className="studio-messages min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
               {start ? (
-                <div className="flex flex-col gap-4">
+                <div className="flex min-h-full flex-col justify-end gap-4 pb-1">
+                  <div className="px-1 pt-2">
+                    <h3 className="text-[18px] font-semibold tracking-tight text-ink [@media(max-height:540px)]:hidden">
+                      {hasImage
+                        ? "想怎么处理图片？"
+                        : scope.kind === "none"
+                          ? "今天想做什么？"
+                          : "接下来想做什么？"}
+                    </h3>
+                  </div>
                   {scope.kind !== "none" &&
                     presentation.chips.length > 0 &&
                     attachedImages.length === 0 && (
@@ -1411,17 +1409,14 @@ export function AssistantPanel({
             </button>
           )}
           {/* Composer */}
-          <div
-            hidden={clarifying}
-            className={`relative shrink-0 ${start ? "px-4 pt-3 pb-1" : "border-t border-line p-3"}`}
-          >
+          <div hidden={clarifying} className="relative shrink-0 border-t border-line p-3">
             {/* Inline @ / # trigger popover */}
             {activeTrigger && (
               <div
                 ref={triggerListRef}
                 role="listbox"
                 aria-label={triggerHeading}
-                className={`altera-glass absolute right-3 left-3 z-40 max-h-[min(240px,30dvh)] overflow-y-auto rounded-2xl border border-line-strong p-1.5 shadow-2xl ${start ? "top-full mt-1" : "bottom-full mb-2"}`}
+                className="altera-glass absolute right-3 bottom-full left-3 z-40 mb-2 max-h-[min(240px,30dvh)] overflow-y-auto rounded-2xl border border-line-strong p-1.5 shadow-2xl"
               >
                 <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-medium text-muted">
                   <span>{triggerHeading}</span>
@@ -1548,7 +1543,7 @@ export function AssistantPanel({
 
               <textarea
                 ref={inputRef}
-                rows={start ? 3 : 2}
+                rows={2}
                 aria-label="向 AI 创意助手发送指令"
                 placeholder={
                   scope.kind === "layer" ||

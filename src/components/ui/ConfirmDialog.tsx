@@ -45,7 +45,7 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
           "，当前可用 " + formatCreditBalance(options.credits.available);
       }
       if (options.credits && creditShortfall(options.credits.cost, options.credits.available)) {
-        if (window.confirm(msg + "\n积分不足，查看积分？")) options.credits.onRecharge();
+        if (window.confirm(msg + "\n积分不足，去充值？")) options.credits.onRecharge();
         return Promise.resolve(false);
       }
       return Promise.resolve(window.confirm(msg));

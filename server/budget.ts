@@ -111,6 +111,7 @@ export class Budget implements BudgetRepository {
       limit: unlimited ? 999999 : this.personal,
       available: unlimited ? 999999 : Math.max(0, this.personal - Number(sums.used)),
       held: Number(sums.held),
+      spent: Number(sums.used) - Number(sums.held),
       resetsAt: new Date((d + 1) * DAY - 8 * 3600000).toISOString(),
       recent: recent.map((r) => ({
         id: String(r.id),

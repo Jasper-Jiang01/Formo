@@ -109,22 +109,16 @@ test("点击探索仍检查登录，未登录不提交云端任务", async ({ pa
 async function visitPacks(page: Page) {
   const dialog = page.getByRole("dialog", { name: "积分不足" });
   await expect(dialog.getByRole("button", { name: /确认生成|确认排版/ })).toHaveCount(0);
-  await dialog.getByRole("button", { name: process.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分" }).click();
+  await dialog.getByRole("button", { name: "去充值" }).click();
   await expect(dialog).toHaveCount(0);
-  const center = page.getByRole("dialog", { name: /^(我的积分|积分与生成设置)$/ });
-  await expect(center.getByRole("heading", { name: "我的积分", level: 3 })).toBeVisible();
-  const packs = center.getByRole("tab", { name: "积分加油包" });
-  if (process.env.VITE_ENABLE_PURCHASES === "1") {
-    await expect(packs).toHaveAttribute("aria-selected", "true");
-  } else {
-    await expect(packs).toHaveCount(0);
-    await expect(center.getByText("今日消耗记录")).toBeVisible();
-  }
+  const center = page.getByRole("dialog", { name: "我的积分" });
+  await expect(center.getByRole("tab", { name: "充值积分" })).toHaveAttribute("aria-selected", "true");
+  await expect(center.getByRole("radio")).toHaveCount(4);
   await center.getByRole("button", { name: "关闭" }).click();
   await expect(center).toHaveCount(0);
 }
 
-test("积分不足显示差额，取消和查看积分均不提交生成", async ({ page }) => {
+test("积分不足显示差额，取消和去充值均不提交生成", async ({ page }) => {
   const { calls, run } = await openCanvas(page, 3);
   await run.click();
   const dialog = page.getByRole("dialog", { name: "积分不足" });

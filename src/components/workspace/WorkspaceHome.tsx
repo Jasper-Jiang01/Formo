@@ -13,7 +13,7 @@ import {
   LayoutGrid,
   LayoutTemplate,
   List,
-  Settings2,
+  Coins,
   UserRound,
   LogOut,
   PanelLeft,
@@ -430,6 +430,15 @@ export function WorkspaceHome({
               })}
             </div>
           </div>
+          <button
+            type="button"
+            className={`${row} mb-2 shrink-0`}
+            onClick={() => openSettings(true)}
+          >
+            <Coins size={17} strokeWidth={1.65} />
+            我的积分
+            <span className="ml-auto text-[12px] text-accent-bright">充值</span>
+          </button>
           <Popover.Root>
             <Popover.Trigger asChild>
               <button
@@ -482,7 +491,7 @@ export function WorkspaceHome({
                     我的项目
                   </Popover.Close>
                   <Popover.Close className={row} onClick={() => openSettings(true)}>
-                    <Settings2 size={17} />
+                    <Coins size={17} />
                     我的积分
                   </Popover.Close>
                   <Popover.Close
@@ -508,7 +517,7 @@ export function WorkspaceHome({
           </Popover.Root>
           {settingsOpen && (
             <Suspense fallback={null}>
-              <Settings />
+              <Settings onOpenAuth={onOpenAuth} />
             </Suspense>
           )}
         </div>

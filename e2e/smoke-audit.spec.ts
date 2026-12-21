@@ -12,16 +12,16 @@ test.describe("Altera Studio Full-Site Smoke Audit", () => {
     await page.getByRole("button", { name: "新建项目" }).first().click();
     await expect(page.locator(".react-flow")).toBeVisible({ timeout: 15_000 });
 
-    // 2. 打开「积分与生成设置」弹窗，测试积分明细与画质档位保存
-    const settingsBtn = page.getByRole("button", { name: /积分|模型|智能选择|生成设置/ }).first();
+    // 2. 打开「我的积分」，测试充值入口与使用记录
+    const settingsBtn = page.getByRole("button", { name: /我的积分/ }).first();
     await expect(settingsBtn).toBeVisible({ timeout: 5_000 });
     await settingsBtn.click();
     const settingsDialog = page.getByRole("dialog");
     await expect(settingsDialog).toBeVisible({ timeout: 5_000 });
-    await expect(settingsDialog).toContainText("积分与生成设置");
     await expect(settingsDialog).toContainText("我的积分");
-    await settingsDialog.getByRole("button", { name: /快速预览/ }).click();
-    await settingsDialog.getByRole("button", { name: "保存设置" }).click();
+    await expect(settingsDialog.getByRole("tab", { name: "充值积分" })).toBeVisible();
+    await settingsDialog.getByRole("tab", { name: "使用记录" }).click();
+    await settingsDialog.getByRole("button", { name: "关闭" }).click();
     await expect(settingsDialog).toBeHidden();
 
     // 3. 打开「分享」弹窗并关闭

@@ -708,3 +708,55 @@ test("paletteAdherenceScore accurately scores matching vs mismatched target pale
   assert.equal(bad.score, 0);
   assert.ok(bad.meanDistance > 0.25);
 });
+
+test("混搭提交只给获准参考图编号，单维配色不附带原始照片", () => {
+  const base: CanvasNode = {
+    id: 1, x: 0, y: 0, width: 320, kind: "asset", role: "作为主图",
+    image: "base", subjectProtection: false,
+  };
+  const ref: CanvasNode = { ...base, id: 2, role: "只作参考", image: "ref" };
+  const light = { ...ref, id: 3, image: "light" };
+  const candidates = collectMixCandidates([base, ref, light], [
+    { from: 1, to: 4 }, { from: 2, to: 4 }, { from: 3, to: 4, dimension: "lighting" },
+  ], 4);
+  const all = buildMixGenerationSpec(candidates);
+  assert.deepEqual(all.styleImages.map((r) => r.image), ["light", "ref"]);
+  const approved = buildMixGenerationSpec(candidates, undefined, undefined, {
+    approvedReferences: ["ref"],
+  });
+  assert.deepEqual(approved.styleImages.map((r) => r.image), ["ref"]);
+  assert.match(approved.prompt, /Image 2/);
+  assert.doesNotMatch(approved.prompt, /Image 3/);
+  const onlyColor = { ...ref, dimensions: ["palette" as const], analyzedColors: ["#AABBCC"] };
+  const recolor = buildMixGenerationSpec(collectMixCandidates([base, onlyColor], [
+    { from: 1, to: 4 }, { from: 2, to: 4 },
+  ], 4));
+  assert.equal(recolor.sourceImage, base.image);
+  assert.ok(!recolor.styleImages.some((r) => r.image === onlyColor.image));
+  assert.match(recolor.prompt, /#AABBCC/);
+});
+
+test("混搭选定精修稿时另一张商品主图不会劫持底图或其保护策略", () => {
+  const product: CanvasNode = {
+    id: 1, x: 0, y: 0, width: 320, kind: "asset", role: "作为主图",
+    image: "product", subjectProtection: true,
+  };
+  const edited: CanvasNode = {
+    id: 2, x: 0, y: 0, width: 320, kind: "edit",
+    artwork: {
+      mode: "visual", layout: "hero", ratio: "1:1", image: "edited",
+      title: "", sub: "", badge: "", cta: "", bg: "#000000", fg: "#FFFFFF",
+      accent: "#666666", colors: ["#000000", "#FFFFFF", "#666666"],
+    },
+  };
+  const candidates = collectMixCandidates([product, edited], [
+    { from: 1, to: 3 }, { from: 2, to: 3 },
+  ], 3);
+  const spec = buildMixGenerationSpec(candidates, { image: "edit:2", layout: "edit:2" });
+  assert.equal(spec.sourceImage, edited.artwork?.image);
+  assert.equal(spec.sourceImage, spec.fallbackArtwork?.image);
+  assert.equal(spec.productPolicy.protectProductSubject, false);
+  const original = buildMixGenerationSpec(candidates, { image: "asset:1", layout: "asset:1" });
+  assert.equal(original.sourceImage, product.image);
+  assert.equal(original.productPolicy.protectProductSubject, true);
+});

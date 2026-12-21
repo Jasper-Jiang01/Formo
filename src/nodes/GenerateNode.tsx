@@ -723,7 +723,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
-                    title={estimate?.label || "积分与生成设置"}
+                    title={estimate?.label || "我的积分"}
                     className="text-[12.5px] tabular-nums text-ink-2 transition hover:text-ink"
                   >
                     {estimatedCredits === null

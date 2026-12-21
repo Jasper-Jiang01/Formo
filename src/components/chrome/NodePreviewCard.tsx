@@ -55,8 +55,8 @@ const NODE_DETAILS: Partial<Record<Kind, NodeDetailInfo>> = {
   mix: {
     subtitle: "组合不同来源，完成一份新稿",
     description:
-      "从不同方案挑选画面、版式、配色和文案，预览组合效果。可以继续微调融合比例，或把结果送去精修。",
-    hint: "点击添加「混搭」节点 · 借 A 配色 + 留 B 版式 + 换 C 画面",
+      "选一张底图，再借用其他来源的配色、构图或光影。确认来源后生成一张融合图，继续精修或导出。",
+    hint: "点击添加「混搭」节点 · 用 B 作底图，借 A 的配色",
   },
   mutation: {
     subtitle: "一份原稿，三个意外方向",
@@ -204,21 +204,15 @@ function MiniNodePreview({ kind }: { kind: Kind }) {
     return (
       <div className="w-[228px] rounded-xl border border-line-strong bg-surface p-2.5 shadow-xl">
         <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-ink">
-          <span>借 A 配色 · 留 B 版式</span>
+          <span>保留 B 的主体，借 A 的配色</span>
           <span className="rounded bg-white/12 px-1.5 py-0.5 text-[9px] text-white">混搭</span>
         </div>
         <div className="grid grid-cols-2 gap-1.5 text-[9.5px] text-ink-2">
           <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
-            版式 · B 票面秩序
+            底图 · 方向 B
           </div>
           <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
-            配色 · A 氛围沉浸
-          </div>
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
-            画面 · 月夜摄影
-          </div>
-          <div className="rounded-md border border-line bg-surface-2 px-2 py-1">
-            文案 · B 票面秩序
+            配色 · 方向 A
           </div>
         </div>
       </div>

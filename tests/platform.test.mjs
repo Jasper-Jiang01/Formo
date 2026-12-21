@@ -287,6 +287,7 @@ test("意外中断后释放过期预留，保留请求编号和平台风险用�
     const rec = { id: "a", task: "plan", user: "guest", hash: "x", model: "m", units: 1, upper: 1 };
     b.reserve(rec, time);
     assert.equal(b.usage("guest", time).held, 1);
+    assert.equal(b.usage("guest", time).spent, 0);
     assert.equal(b.usage("guest", time + 301000).held, 0);
     assert.equal(b.status("guest", "a").status, "unknown");
     assert.throws(() => b.reserve({ ...rec, id: "b" }, time + 302000), /平台/);
@@ -297,6 +298,25 @@ test("意外中断后释放过期预留，保留请求编号和平台风险用�
     b.db.close();
   }
 });
+test("无限额度的今日消耗包含前六条以外的记录，进行中金额只计入预留", () => {
+  const budget = new Budget(":memory:", { ALTERA_UNLIMITED_USERS: "studio" });
+  try {
+    const now = Date.parse("2026-12-18T04:00:00Z");
+    for (let i = 0; i < 9; i++) {
+      const record = { user: "studio", task: "plan", id: String(i), hash: "x", model: "m", units: 2, upper: 2 };
+      budget.reserve(record, now + i);
+      if (i < 8) budget.finish(record, "ready", 2, 2, "m", false);
+    }
+    const usage = budget.usage("studio", now + 10);
+    assert.equal(usage.recent.length, 6);
+    assert.equal(usage.spent, 16);
+    assert.equal(usage.held, 2);
+    assert.equal(usage.available, 999999);
+  } finally {
+    budget.db.close();
+  }
+});
+
 test("预留主备最高用量，按实际成功的模型结算", async (t) => {
   const env = { ...both, ALTERA_SF_PLAN_UNITS: "2", ALTERA_DASH_PLAN_UNITS: "6" };
   for (const fallback of [false, true]) {
@@ -306,6 +326,7 @@ test("预留主备最高用量，按实际成功的模型结算", async (t) => {
     assert.equal(f.cap.catalog.balanced.plan.units, 6);
     const { data } = await f.post(f.job());
     assert.equal(data.usage.available, fallback ? 34 : 38);
+    assert.equal(data.usage.spent, fallback ? 6 : 2);
   }
 });
 test("读图拆解只接收内嵌缩略图，按一次分析计点，拒绝远程 URL", async (t) => {

@@ -3,7 +3,7 @@ import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { m } from "motion/react";
 import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import { lazy, Suspense, useState } from "react";
-import { isUnlimitedCredits } from "@core/platform.ts";
+import { isUnlimitedCredits, needsCloudAuth } from "@core/platform.ts";
 import { confirmAction } from "@/components/ui/ConfirmDialog.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import {
@@ -49,7 +49,8 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
 
   const service = useCanvasStore((s) => s.service);
-  const usage = service?.maxTask ? service.usage : undefined;
+  const needsLogin = needsCloudAuth(service);
+  const usage = service?.maxTask && !needsLogin ? service.usage : undefined;
   const unlimited = isUnlimitedCredits(usage?.available);
   const creditLimit = usage?.limit && usage.limit > 0 ? usage.limit : 0;
   const creditAvailable = usage ? Math.max(0, usage.available) : 0;
@@ -69,7 +70,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
     ? unlimited
       ? "当前账号享有无限积分额度"
       : `今日剩余积分 ${creditAvailable} / ${creditLimit}（已用 ${creditUsed}${usage.held ? ` · 进行中 ${usage.held}` : ""}）`
-    : "正在读取积分额度";
+    : needsLogin ? "登录后查看积分" : "查看积分额度";
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
   const resetExample = useCanvasStore((s) => s.resetExample);
@@ -242,12 +243,12 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
           </button>
         </Tooltip>
         {sharing && <Suspense fallback={null}><PublishDialog onClose={() => setSharing(false)} /></Suspense>}
-        <Tooltip label={`${creditTooltip} · 查看明细与生成设置`}>
+        <Tooltip label={`${creditTooltip} · 查看明细与充值`}>
           <button
             type="button"
             data-action="settings"
             onClick={() => setSettingsOpen(true)}
-            aria-label={`积分与生成设置 · 我的积分 · ${creditTooltip}`}
+            aria-label={`我的积分 · ${creditTooltip}`}
             className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[12.5px] font-normal text-ink transition hover:bg-fill-hover"
           >
             <Coins className="h-4 w-4 shrink-0 text-ink-2" />

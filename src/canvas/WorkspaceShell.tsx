@@ -379,7 +379,7 @@ function WorkspaceShell({
           <Suspense fallback={null}>
             {imageEdit && <PrecisionEditor session={imageEdit} />}
             {editing && <NodeEditDialog />}
-            {settingsOpen && <ModelSettingsDialog />}
+            {settingsOpen && <ModelSettingsDialog onOpenAuth={onOpenAuth} />}
           </Suspense>
 
           <MixPanel />

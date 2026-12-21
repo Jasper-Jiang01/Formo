@@ -398,6 +398,7 @@ export function mixPicksForNewSource(
   fromNode: CanvasNode,
   currentPicks?: CanvasNode["mixPicks"],
   dimension?: DnaDimension,
+  selectedIds: string[] = [],
 ): CanvasNode["mixPicks"] | null {
   if ((fromNode.kind === "asset" || fromNode.kind === "dna" || fromNode.kind === "style") && dimension) {
     const prefix = fromNode.kind;
@@ -421,7 +422,12 @@ export function mixPicksForNewSource(
   if (fromNode.kind === "style") {
     return { ...currentPicks, palette: `style:${fromNode.id}` };
   }
+  if (fromNode.kind === "model3d") {
+    const key = `model3d:${fromNode.id}`;
+    return { ...currentPicks, image: key, layout: key };
+  }
   if (fromNode.kind === "asset" || fromNode.kind === "material") {
+    if (fromNode.kind === "asset" && fromNode.role === "只作参考") return null;
     const key = `asset:${fromNode.id}`;
     const hasStructuredLayout =
       currentPicks?.layout?.startsWith("gen:") || currentPicks?.layout?.startsWith("edit:");
@@ -436,13 +442,34 @@ export function mixPicksForNewSource(
     return { ...currentPicks, layout: key, image: key };
   }
   if (fromNode.kind === "generate" && fromNode.directions?.length) {
-    const withArt = fromNode.directions.filter((d) => Boolean(d.artwork));
-    const preferred = withArt.length >= 2 ? withArt[1] : withArt[0];
+    const withArt = fromNode.directions.filter((d) => d.artwork && !d.error);
+    const selected = selectedIds.map((id) => withArt.find((d) => d.id === id));
+    const preferred = selected[0] ?? withArt[1] ?? withArt[0];
     if (!preferred) return null;
     const key = `gen:${fromNode.id}:${preferred.id}`;
-    return { ...currentPicks, layout: key, image: key };
+    return {
+      ...currentPicks, layout: key, image: key,
+      ...(!currentPicks?.palette && selected[1] && { palette: `gen:${fromNode.id}:${selected[1].id}` }),
+    };
   }
   return null;
+}
+
+// References are allowed as a standalone starting point, but must not displace
+// a real subject. Typed wires can never supply a base image.
+export function mixBasePool(candidates: MixCandidate[]) {
+  const full = candidates.filter((c) => c.artwork && !c.edgeDimension);
+  const subjects = full.filter((c) => c.assetRole !== "只作参考");
+  return subjects.length ? subjects : full;
+}
+
+export function mixPalettePool(candidates: MixCandidate[]) {
+  return candidates.filter(
+    (c) =>
+      !(c.assetRole === "只作参考" && !c.edgeDimension && c.dimensions?.length && !c.dimensions.includes("palette")) &&
+      Boolean(c.colors?.length || c.bg || (c.kind !== "dna" && c.moodTags?.length)) &&
+      (!c.edgeDimension || c.edgeDimension === "palette"),
+  );
 }
 
 export function resolveMixPicks(
@@ -450,15 +477,12 @@ export function resolveMixPicks(
   picks?: CanvasNode["mixPicks"],
 ): ResolvedMixPicks {
   // Typed DNA edges (e.g. lighting/palette/material) must never hijack the primary subject image slot.
-  const layoutPool = candidates.filter(
-    (c) => Boolean(c.artwork) && (!c.edgeDimension || c.edgeDimension === "composition"),
-  );
-  const palettePool = candidates.filter(
-    (c) =>
-      Boolean(c.colors?.length || c.bg || (c.kind !== "dna" && c.moodTags?.length)) &&
-      (!c.edgeDimension || c.edgeDimension === "palette"),
-  );
-  const imagePool = candidates.filter((c) => Boolean(c.image) && !c.edgeDimension);
+  const bases = mixBasePool(candidates);
+  const layoutPool = bases.length
+    ? candidates.filter((c) => bases.includes(c) || (c.artwork && c.edgeDimension === "composition"))
+    : [];
+  const palettePool = mixPalettePool(candidates);
+  const imagePool = bases.filter((c) => c.image);
   const copyPool = candidates.filter(
     (c) =>
       c.artwork &&
@@ -488,6 +512,7 @@ export function resolveMixPicks(
     findLast(palettePool, (c) => c.kind === "palette" || c.edgeDimension === "palette") ??
     findLast(palettePool, (c) => c.kind === "style");
   const distinctColor =
+    findLast(palettePool, (c) => c.key !== layout && c.key !== picks?.image) ??
     findLast(palettePool, (c) => c.key !== layout) ?? palettePool[palettePool.length - 1];
   const palette =
     valid(palettePool, picks?.palette) ?? explicitPalette?.key ?? distinctColor?.key;
@@ -566,8 +591,8 @@ export function composeMixedArtwork(
     return {
       artwork: undefined,
       reason: candidates.length
-        ? "请连入至少一张「参考图」或已生成结果的「探索 / 编辑」节点作为构图底稿"
-        : "把 2～4 个「主图 / 探索 / 配色 / 参考」连进来，点「生成融合新图」合成 1 张终稿",
+        ? "还缺底图，请接入一张主图、可用的探索方向或编辑稿"
+        : "先接入底图，再接入配色、参考图或风格拆解，合成一张新图",
       resolved,
     };
   }
@@ -612,11 +637,18 @@ export function composeMixedArtwork(
   const rawArtwork = lockImageAtmosphere(
     {
       ...base,
+      // An AI upstream is still only a preview here. Reserve this flag for
+      // the result of this node's own fusion, while preserving full-bleed rendering.
+      isAiGeneratedImage: false,
+      originalImage: base.originalImage || base.isAiGeneratedImage,
       bg: nextBg,
       fg: nextFg,
       accent: nextAccent,
       colors: nextColors,
       ...(imageSrc?.image ? { image: imageSrc.image } : {}),
+      ...(isVisual && imageSrc?.artwork && imageSrc !== layoutSrc
+        ? { nativeSize: imageSrc.artwork.nativeSize, ratio: imageSrc.artwork.ratio }
+        : {}),
       // In local visual mode with an external palette/style, preview the target tint cleanly
       ...(isVisual && colorChanged && !base.isAiGeneratedImage
         ? {
@@ -680,6 +712,8 @@ export function composeMixedArtwork(
 
 export interface BuildMixSpecOptions {
   multiImageSupported?: boolean;
+  approvedReferences?: string[];
+  backgroundOnly?: boolean;
   strategy?: MixStrategy;
   explicitProtectionMode?: ProductProtectionMode;
   explicitSubjectProtection?: boolean;
@@ -754,7 +788,7 @@ export function resolveMixProductPolicy(
   const byKey = new Map(candidates.map((c) => [c.key, c]));
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
   const primaryAssets = findPrimaryProductCandidates(candidates);
-  const primaryAsset = primaryAssets[0];
+  const primaryAsset = primaryAssets.find((c) => c.key === resolved.image);
   const hasSceneReference = candidates.some(
     (c) =>
       c.kind === "asset" &&
@@ -843,8 +877,25 @@ export function buildMixGenerationSpec(
     Boolean(explicitPalGene) ||
     paletteSrc?.kind === "palette" ||
     paletteSrc?.edgeDimension === "palette";
+  // The selected subject stays Image 1 even if another asset has a mask.
+  const sourceImage = options?.backgroundOnly
+    ? undefined
+    : imageSrc?.image || (!layoutSrc?.edgeDimension ? layoutSrc?.image : undefined);
+  const styleImages: { image: string; scope: string; required: boolean }[] = [];
+  const seen = new Set<string>(sourceImage ? [sourceImage] : []);
+
+  const approved = (img: string) =>
+    !options?.approvedReferences || options.approvedReferences.includes(img);
+  const multiImageSupported = options?.multiImageSupported !== false && Boolean(sourceImage);
+  // A generated bitmap's theme metadata may be a placeholder. When borrowing
+  // color from another direction, the visible pixels are the source of truth.
+  const borrowDirectionColors = Boolean(
+    paletteSrc?.kind === "generate" && paletteSrc.image && paletteSrc.key !== imageSrc?.key &&
+    paletteSrc.artwork?.isAiGeneratedImage && !explicitPalGene &&
+    multiImageSupported && approved(paletteSrc.image),
+  );
   const hasExplicitPaletteTransfer = Boolean(
-    !isProductSwap &&
+    !isProductSwap && !borrowDirectionColors &&
       (explicitPalGene ||
         (paletteSrc && (explicitPaletteNode || paletteSrc.key !== layoutSrc?.key))) &&
       colors.length > 0,
@@ -852,32 +903,23 @@ export function buildMixGenerationSpec(
   const hasProtectedEnvPalette = Boolean(
     isProductSwap && explicitPalGene && colors.length > 0,
   );
-  const multiImageSupported = options?.multiImageSupported !== false;
+
   const swatch =
     (hasExplicitPaletteTransfer || hasProtectedEnvPalette) && multiImageSupported
       ? buildSwatchReference(colors, accent)
       : undefined;
   const maxNonSwatchRefs = swatch ? 2 : 3;
 
-  // In product_swap mode, ALWAYS anchor Image 1 to the primary product asset being protected.
-  const primarySubjectAsset = isProductSwap
-    ? candidates.find(
-        (c) =>
-          c.kind === "asset" &&
-          !c.edgeDimension &&
-          (c.assetRole === "作为主图" || c.assetRole === "已有原稿") &&
-          c.image,
-      )
-    : undefined;
-  const sourceImage = primarySubjectAsset?.image || imageSrc?.image || layoutSrc?.image;
-  const styleImages: { image: string; scope: string; required: boolean }[] = [];
-  const seen = new Set<string>(sourceImage ? [sourceImage] : []);
-
   const pushStyleImg = (img: string | undefined, scope: string) => {
-    if (!img || seen.has(img) || styleImages.length >= maxNonSwatchRefs) return;
+    if (!multiImageSupported || !img || !approved(img)) return;
+    if (seen.has(img) || styleImages.length >= maxNonSwatchRefs) return;
     seen.add(img);
     styleImages.push({ image: img, scope, required: false });
   };
+
+  const paletteOnly = (c: MixCandidate) =>
+    c.edgeDimension === "palette" ||
+    (!c.edgeDimension && c.dimensions?.length === 1 && c.dimensions[0] === "palette");
 
   if (isProductSwap) {
     // Pass scene/background reference assets as Image 2+ for environment & lighting transfer only.
@@ -886,7 +928,7 @@ export function buildMixGenerationSpec(
         c.kind === "asset" &&
         c.image &&
         c.image !== sourceImage &&
-        c.edgeDimension !== "palette" &&
+        !paletteOnly(c) &&
         c.edgeDimension !== "typography"
       ) {
         const scope =
@@ -904,21 +946,21 @@ export function buildMixGenerationSpec(
       layoutSrc &&
       layoutSrc.image &&
       layoutSrc.image !== sourceImage &&
-      layoutSrc.edgeDimension !== "palette"
+      !paletteOnly(layoutSrc)
     ) {
       pushStyleImg(layoutSrc.image, "场景构图与布光参考");
     }
   } else {
     // Never send the full-color original photo for a palette-only DNA wire — its OKLab swatch card carries the hues cleanly.
-    if (paletteSrc && paletteSrc.key !== imageSrc?.key && paletteSrc.edgeDimension !== "palette") {
-      pushStyleImg(paletteSrc.image, "配色与风格参考");
+    if (paletteSrc && !explicitPalGene && paletteSrc.key !== imageSrc?.key && !paletteOnly(paletteSrc)) {
+      pushStyleImg(paletteSrc.image, borrowDirectionColors ? "方向配色" : "配色与风格参考");
       for (const extra of paletteSrc.extraImages ?? []) {
         pushStyleImg(extra, "风格参考图");
       }
     }
     // When an explicit palette node is driving a recolor on an existing sourceImage,
     // avoid sending a second full-color layout photo (which reinforces the old color cast).
-    if (layoutSrc && layoutSrc.key !== imageSrc?.key && !(explicitPaletteNode && sourceImage)) {
+    if (layoutSrc && layoutSrc.key !== imageSrc?.key && !paletteOnly(layoutSrc) && !(explicitPaletteNode && sourceImage)) {
       pushStyleImg(layoutSrc.image, "构图结构参考");
     }
     // Push typed DNA visual references (lighting / material / mood) with strict single-dimension scopes
@@ -930,16 +972,27 @@ export function buildMixGenerationSpec(
     }
   }
   for (const c of candidates) {
-    if (c.kind === "style") {
+    if (c.kind === "style" && !paletteOnly(c)) {
       for (const extra of c.extraImages ?? []) {
         pushStyleImg(extra, "风格参考图");
       }
     }
   }
 
+  // A reference can have no sampled palette (e.g. an uploaded image still
+  // being analysed). Include its pixels independently of palette resolution.
+  // Never add unselected directions from an exploration or a color-only wire.
+  for (const c of candidates) {
+    if (c.edgeDimension || (c.kind !== "asset" && c.kind !== "edit" && c.kind !== "model3d")) continue;
+    if (explicitPaletteNode && sourceImage &&
+        (c.key === layoutSrc?.key || c.assetRole !== "只作参考")) continue;
+    if (paletteOnly(c)) continue;
+    pushStyleImg(c.image, isProductSwap ? "场景构图与布光参考" : "风格参考图");
+  }
+
   // Inject a rendered 256x256 color-swatch reference image so multi-image models visually see exact hues.
   let swatchImageIndex: number | undefined;
-  if (swatch) {
+  if (swatch && approved(swatch.image)) {
     swatchImageIndex = styleImages.length + 2;
     styleImages.push(swatch);
   }
@@ -974,7 +1027,7 @@ export function buildMixGenerationSpec(
     const paletteTitle = paletteSrc?.shortLabel || "custom palette";
     const leadTone = accentDesc || colorDescriptions[0] || accent || colors[0];
     segments.push(
-      `HARD COLOR-GRADING OVERRIDE: Completely recolor and re-light the entire scene from Image 1 into the "${paletteTitle}" palette (${leadTone}). Keep ONLY the physical subject silhouette, product geometry, and camera composition from Image 1. You MUST repaint the background wall, backdrop, studio lighting, tabletop/pedestal surfaces, water/reflections, and ambient shadows into ${colorDescriptions.join(", ")} — completely eliminating all original conflicting warm/orange/amber/brown color casts from Image 1.`,
+      `HARD COLOR-GRADING OVERRIDE: Completely recolor and re-light the entire scene from Image 1 into the "${paletteTitle}" palette (${leadTone}). Keep ONLY the physical subject silhouette, product geometry, and camera composition from Image 1. You MUST repaint the background wall, backdrop, studio lighting, tabletop/pedestal surfaces, water/reflections, and ambient shadows into ${colorDescriptions.join(", ")} while removing conflicting color casts from Image 1.`,
     );
   } else if (sourceImage) {
     segments.push(
@@ -986,6 +1039,10 @@ export function buildMixGenerationSpec(
 
   if (multiImageSupported) {
     const indexedStyles = styleImages.map((ref, idx) => ({ ref, num: idx + 2 }));
+    const colorRef = indexedStyles.find(({ ref }) => ref.scope === "方向配色");
+    if (colorRef) {
+      segments.push(`Borrow ONLY the visible color palette and color balance of Image ${colorRef.num}. Keep the subject and composition from Image 1. Do not copy objects, lettering, or layout from the color reference.`);
+    }
     const sceneRefs = indexedStyles.filter(({ ref }) => ref.scope === "场景构图与布光参考");
     const layoutRefs = indexedStyles.filter(({ ref }) => ref.scope === "构图结构参考");
     const lightingRefs = indexedStyles.filter(({ ref }) => ref.scope === "光影参考");
@@ -993,6 +1050,7 @@ export function buildMixGenerationSpec(
     const nonLayoutStyleRefs = indexedStyles.filter(
       ({ ref }) =>
         ref.scope !== SWATCH_SCOPE &&
+        ref.scope !== "方向配色" &&
         ref.scope !== "构图结构参考" &&
         ref.scope !== "场景构图与布光参考" &&
         ref.scope !== "光影参考" &&
@@ -1043,7 +1101,7 @@ export function buildMixGenerationSpec(
       );
     }
   }
-  if (colors.length > 0) {
+  if (colors.length > 0 && (!sourceImage || hasExplicitPaletteTransfer || explicitPaletteNode)) {
     if (isProductSwap) {
       if (explicitPaletteNode) {
         segments.push(
@@ -1198,7 +1256,8 @@ export function computeMixInputSignature(
   const paletteSrc = resolved.palette ? byKey.get(resolved.palette) : undefined;
   const imageSrc = resolved.image ? byKey.get(resolved.image) : undefined;
   const copySrc = resolved.copy ? byKey.get(resolved.copy) : undefined;
-  const primarySubjectAsset = findPrimaryProductCandidates(candidates)[0];
+  const primaryAssets = findPrimaryProductCandidates(candidates);
+  const primarySubjectAsset = primaryAssets.find((c) => c.key === resolved.image);
   const productPolicy = resolveMixProductPolicy(candidates, resolved, note, options);
   const geneState = resolveMixGeneState(
     candidates,
@@ -1253,6 +1312,9 @@ export function computeMixInputSignature(
     copySrc?.badge,
     copySrc?.cta,
     styleExtras.join("|"),
+    ...candidates.filter((c) => !c.edgeDimension && c.key !== resolved.image &&
+        (c.kind === "asset" || c.kind === "edit" || c.kind === "model3d"))
+      .map((c) => [c.key, c.assetRole, c.dimensions?.join(","), imageFingerprint(c.image)].join(":")),
     decompSigs.join("|"),
     primarySubjectAsset?.key,
     primarySubjectAsset?.assetRole,
@@ -1292,6 +1354,8 @@ function sameArtwork(a?: ArtworkSpec, b?: ArtworkSpec): boolean {
     a.fg === b.fg &&
     a.accent === b.accent &&
     a.image === b.image &&
+    !!a.isAiGeneratedImage === !!b.isAiGeneratedImage &&
+    !!a.originalImage === !!b.originalImage &&
     a.iconColorMode === b.iconColorMode &&
     a.iconTint === b.iconTint &&
     a.title === b.title &&
@@ -1334,12 +1398,16 @@ export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
     const candidates = collectMixCandidates(nodes, edges, n.id);
     const { artwork, reason, resolved } = composeMixedArtwork(candidates, n.mixPicks, n.breedConfig);
     // Preserve an AI-generated fused result unless all upstream sources were removed.
-    if (n.artwork?.isAiGeneratedImage && !artwork && edges.some((edge) => edge.to === n.id)) {
+    // Older previews could inherit the AI flag from their upstream direction.
+    const inherited = !n.lastRunInputSignature && n.lastRunMeta?.engine !== "ai" &&
+      candidates.some((c) => c.image && c.image === n.artwork?.image);
+    const fused = n.artwork?.isAiGeneratedImage && !inherited ? n.artwork : undefined;
+    if (fused && !artwork && edges.some((edge) => edge.to === n.id)) {
       if (n.stale && n.reason === reason) return n;
       changed = true;
       return { ...n, reason, stale: true };
     }
-    if (n.artwork?.isAiGeneratedImage && artwork) {
+    if (fused && artwork) {
       const currentSig = computeMixInputSignature(candidates, resolved, n.note, {
         explicitProtectionMode: n.productProtectionMode,
         explicitSubjectProtection: n.subjectProtection,
@@ -1348,22 +1416,22 @@ export function syncMixNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       });
       const inputsChanged = n.lastRunInputSignature
         ? n.lastRunInputSignature !== currentSig
-        : n.reason !== reason || !samePalette(n.artwork, artwork);
+        : n.reason !== reason || !samePalette(fused, artwork);
       if (!inputsChanged) {
-        if (n.reason === reason && !n.stale) return n;
+        if (n.reason === reason && !n.stale && n.status !== "stale") return n;
         changed = true;
-        return { ...n, reason, stale: false };
+        return { ...n, reason, stale: false, status: n.status === "stale" ? "ready" : n.status } satisfies CanvasNode;
       }
       if (n.reason === reason && n.stale) return n;
       changed = true;
       return { ...n, reason, stale: true };
     }
-    const status = artwork ? ("ready" as const) : ("idle" as const);
-    if (n.status === status && n.reason === reason && sameArtwork(n.artwork, artwork)) {
+    const status = !artwork ? "idle" : n.status === "error" ? "error" : "ready";
+    if (!n.stale && n.status === status && n.reason === reason && sameArtwork(n.artwork, artwork)) {
       return n;
     }
     changed = true;
-    return { ...n, artwork, reason, status, stale: false };
+    return { ...n, artwork, reason, status, stale: false, lastRunInputSignature: undefined } satisfies CanvasNode;
   });
   return changed ? next : nodes;
 }

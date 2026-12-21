@@ -129,7 +129,7 @@ test("AI 实景报价变化需重新确认，余额不足不发送", async ({ pa
   await button.click();
   const unavailable = page.getByRole("dialog", { name: "积分不足" });
   await expect(unavailable).toContainText("还差 4 积分");
-  await expect(unavailable.getByRole("button", { name: process.env.VITE_ENABLE_PURCHASES === "1" ? "去充值" : "查看积分" })).toBeVisible();
+  await expect(unavailable.getByRole("button", { name: "去充值" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(unavailable).toHaveCount(0);
   expect(requests).toHaveLength(0);

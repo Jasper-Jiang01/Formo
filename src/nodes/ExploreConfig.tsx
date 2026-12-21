@@ -88,7 +88,6 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
   const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
   const updateNode = useCanvasStore((s) => s.updateNode);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
-  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const showToast = useCanvasStore((s) => s.showToast);
   const [avoidDraft, setAvoidDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
@@ -592,20 +591,12 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
 
                 <div>
                   <div className="mb-1.5 text-[11.5px] text-muted">生成模型</div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdvancedOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                    className="flex h-9 w-full items-center justify-between rounded-xl border border-line bg-well px-3 text-[12px] text-ink transition hover:border-line-strong"
-                  >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <Cpu className="h-3.5 w-3.5 text-accent-bright" />
+                  <div className="flex h-9 items-center gap-1.5 rounded-xl border border-line bg-well px-3 text-[12px] text-ink">
+                    <Cpu className="h-3.5 w-3.5 shrink-0 text-accent-bright" />
+                    <span className="truncate">
                       {aiConfig.enabled ? estimate?.cfg.model || "平台自动选择" : "平台暂不可用"}
                     </span>
-                    <ChevronDown className="h-3.5 w-3.5 text-muted" />
-                  </button>
+                  </div>
                 </div>
 
                 <div>

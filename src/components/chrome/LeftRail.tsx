@@ -1,6 +1,6 @@
 import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { AnimatePresence, m } from "motion/react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ImportDialog, type ImportSelection } from "./ImportDialog.tsx";
 import { CollectionList } from "./CollectionList.tsx";
 import { NodePreviewCard } from "./NodePreviewCard.tsx";
@@ -85,6 +85,46 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
   const setToolMode = useCanvasStore((s) => s.setToolMode);
   const [preview, setPreview] = useState<{ kind: Kind; row: HTMLDivElement } | null>(null);
 
+  const tabOrder: Record<"nodes" | "assets" | "techniques", number> = {
+    nodes: 0,
+    assets: 1,
+    techniques: 2,
+  };
+  const prevTabRef = useRef(drawerTab);
+  const [tabDir, setTabDir] = useState(1);
+  const handleSwitchTab = (next: "nodes" | "assets" | "techniques") => {
+    if (next === drawerTab) return;
+    setTabDir(tabOrder[next] >= tabOrder[prevTabRef.current] ? 1 : -1);
+    prevTabRef.current = next;
+    setPreview(null);
+    setDrawerTab(next);
+  };
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [tabIndicator, setTabIndicator] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+  }>({ left: 0, width: 0, ready: false });
+
+  useLayoutEffect(() => {
+    if (!drawerOpen) {
+      setTabIndicator((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      prevTabRef.current = drawerTab;
+      return;
+    }
+    if (drawerTab !== prevTabRef.current) {
+      setTabDir(tabOrder[drawerTab] >= tabOrder[prevTabRef.current] ? 1 : -1);
+      prevTabRef.current = drawerTab;
+    }
+    const el = tabBtnRefs.current[drawerTab];
+    if (!el) return;
+    setTabIndicator((prev) => ({
+      left: el.offsetLeft,
+      width: el.offsetWidth,
+      ready: prev.width > 0 && prev.ready ? true : prev.width > 0,
+    }));
+  }, [drawerOpen, drawerTab, collectionCount, techniques.length]);
+
   const [query, setQuery] = useState("");
   const searching = Boolean(query.trim());
   const groups = desktop ? DESKTOP_ADD_GROUPS : ADD_GROUPS;
@@ -100,25 +140,18 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
           {title}
         </div>}
         <div className="flex flex-col gap-0.5">
-          {kinds.filter(matches).map((k, idx) => {
+          {kinds.filter(matches).map((k) => {
             const meta = entryCopy(k, desktop);
 
             const Icon = KIND_ICON[k];
             return (
-              <m.div
+              <div
                 key={k}
                 onMouseEnter={(event) => setPreview(k === "inspiration" ? null : { kind: k, row: event.currentTarget })}
                 onMouseLeave={() => setPreview(null)}
                 onFocus={(event) => setPreview(k === "inspiration" ? null : { kind: k, row: event.currentTarget })}
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) setPreview(null);
-                }}
-                initial={{ opacity: 0, x: -8 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{
-                  duration: 0.2,
-                  delay: Math.min(idx * 0.025, 0.16),
-                  ease: [0.22, 1, 0.36, 1],
                 }}
                 className={`flex items-center gap-1 rounded-xl transition-colors ${
                   preview?.kind === k ? "bg-fill-hover" : ""
@@ -174,7 +207,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                     <SlidersHorizontal size={16} />
                   </button>
                 )}
-              </m.div>
+              </div>
             );
           })}
         </div>
@@ -350,45 +383,57 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -12, scale: 0.96 }}
               transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-              className={`altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] max-w-[calc(100vw-82px)] origin-left overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4 transition-[width] ${
-                drawerTab === "assets" ? "w-[436px]" : "w-[384px]"
-              }`}
+              className="altera-glass pointer-events-auto relative max-h-[min(86dvh,920px)] w-[408px] max-w-[calc(100vw-82px)] origin-left overflow-x-hidden overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4"
             >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-0.5 rounded-full bg-well p-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab("nodes")}
-                  className={`rounded-full px-3 py-1 font-medium transition ${
-                    drawerTab === "nodes"
-                      ? "bg-node-chip text-node-ink shadow-sm"
-                      : "text-muted hover:text-ink"
-                  }`}
-                >
-                  节点
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab("assets")}
-                  className={`rounded-full px-3 py-1 font-medium transition ${
-                    drawerTab === "assets"
-                      ? "bg-node-chip text-node-ink shadow-sm"
-                      : "text-muted hover:text-ink"
-                  }`}
-                >
-                  资产库{collectionCount > 0 ? ` (${collectionCount})` : ""}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab("techniques")}
-                  className={`rounded-full px-3 py-1 font-medium transition ${
-                    drawerTab === "techniques"
-                      ? "bg-node-chip text-node-ink shadow-sm"
-                      : "text-muted hover:text-ink"
-                  }`}
-                >
-                  技法卡 ({techniques.length})
-                </button>
+              <div
+                role="tablist"
+                aria-label="左侧面板切换"
+                className="relative flex items-center gap-0.5 rounded-full bg-well p-1 text-xs"
+              >
+                {tabIndicator.width > 0 && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+                      width: tabIndicator.width,
+                    }}
+                    className={`pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-full bg-node-chip shadow-sm will-change-transform ${
+                      tabIndicator.ready
+                        ? "transition-[transform,width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        : ""
+                    }`}
+                  />
+                )}
+                {(
+                  [
+                    { id: "nodes" as const, label: "节点" },
+                    {
+                      id: "assets" as const,
+                      label: `资产库${collectionCount > 0 ? ` (${collectionCount})` : ""}`,
+                    },
+                    { id: "techniques" as const, label: `技法卡 (${techniques.length})` },
+                  ] as const
+                ).map((tab) => {
+                  const active = drawerTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabBtnRefs.current[tab.id] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleSwitchTab(tab.id)}
+                      className={`relative z-10 rounded-full px-3 py-1 font-medium transition-colors duration-200 active:scale-[0.97] ${
+                        active ? "text-node-ink" : "text-muted hover:text-ink"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
               <button
                 onClick={() => toggleDrawer(false)}
@@ -399,6 +444,17 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               </button>
             </div>
 
+            <div className="relative overflow-x-hidden">
+              <div
+                key={drawerTab}
+                className={
+                  tabIndicator.ready
+                    ? tabDir > 0
+                      ? "rail-tab-slide-right"
+                      : "rail-tab-slide-left"
+                    : ""
+                }
+              >
             {drawerTab === "nodes" ? (
               <>
                 <div className="lg:mt-3 lg:flex lg:items-center lg:gap-2">
@@ -562,6 +618,8 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                 ))}
               </div>
             )}
+              </div>
+            </div>
             </m.aside>
             <AnimatePresence>
               {desktop && drawerTab === "nodes" && preview && (

@@ -139,7 +139,7 @@ export const NODE_REGISTRY: Record<Kind, NodePluginDefinition> = {
     kind: "mix",
     label: "混搭",
     color: "#eeeeec",
-    tip: "从不同来源选择画面、配色、版式和文案，组合成一份新稿",
+    tip: "选一张底图，借用其他来源的配色、构图或光影，合成一张新图",
     group: "core",
     inputs: inputs.mix,
     hasExploreContent: (n) => Boolean(n.artwork),
