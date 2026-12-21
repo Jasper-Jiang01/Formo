@@ -28,14 +28,26 @@ export function createExportActions(context: ActionContext): Actions {
     exportNodeImage: async (nodeId, format, index, draft) => {
       const state = get();
       const node = draft ?? state.nodes.find((n) => n.id === nodeId);
-      const direction = index === undefined ? undefined : node?.directions?.[index];
-      const artwork = index === undefined
+      const selectedDirIndex =
+        index === undefined && node?.kind === "generate" && !node.artwork
+          ? (() => {
+              const picks = state.selectedDirections.filter((p) => p.nodeId === node.id);
+              if (picks.length === 1) {
+                const found = node.directions?.findIndex((d) => d.id === picks[0]!.directionId) ?? -1;
+                if (found >= 0) return found;
+              }
+              return undefined;
+            })()
+          : undefined;
+      const effectiveIndex = index ?? selectedDirIndex;
+      const direction = effectiveIndex === undefined ? undefined : node?.directions?.[effectiveIndex];
+      const artwork = effectiveIndex === undefined
         ? node?.artwork ?? node?.directions?.[node.keepIdx ?? 0]?.artwork
         : direction?.artwork;
       if (!artwork) return notify("当前节点暂无可导出的画面");
 
       const upstream = node ? collectUpstreamNodes(state.nodes, state.edges, node.id) : [];
-      const check = checkExportLockedFacts(node, upstream, index);
+      const check = checkExportLockedFacts(node, upstream, effectiveIndex);
       const tiny = hasSmallPosterDetails(artwork);
       if ((check.missing.length > 0 || tiny) && typeof window !== "undefined") {
         const detail = check.missing

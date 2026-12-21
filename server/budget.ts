@@ -24,6 +24,10 @@ export interface Reservation {
   model: string;
 }
 const DAY = 86400000;
+const RESULT_RETENTION_MS = DAY; // Keep persisted job results for 24h for reconnect recovery
+const SINGLE_TASK_HOLD_TTL_MS = 300000; // 5 min for single/non-batch tasks
+const MULTI_IMAGE_HOLD_TTL_MS = 1500000; // 25 min (> worst-case 12-image batch run)
+const SWEEP_INTERVAL_MS = 30000;
 function day(now: number) {
   return Math.floor((now + 8 * 3600000) / DAY);
 }
@@ -37,6 +41,7 @@ export class Budget implements BudgetRepository {
   concurrency: number;
   secret: string;
   unlimitedUsers: Set<string>;
+  private sweepTimer?: ReturnType<typeof setInterval>;
   constructor(path: string, env: Record<string, string>) {
     this.db = new DatabaseSync(path);
     this.maxTask = limit(env.ALTERA_MAX_TASK_UNITS, 120);
@@ -49,17 +54,47 @@ export class Budget implements BudgetRepository {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean),
     );
-    this.db.exec(`PRAGMA busy_timeout=3000;
+    const pragmas = path === ":memory:"
+      ? "PRAGMA busy_timeout=5000;"
+      : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+    this.db.exec(`${pragmas}
  CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
  CREATE TABLE IF NOT EXISTS jobs (
  user TEXT,id TEXT,day INTEGER,time INTEGER,task TEXT,hash TEXT,units INTEGER,exposure INTEGER,
- status TEXT,model TEXT,backup INTEGER DEFAULT 0,PRIMARY KEY(user,id));
+ status TEXT,model TEXT,backup INTEGER DEFAULT 0,result TEXT,PRIMARY KEY(user,id));
  CREATE INDEX IF NOT EXISTS by_day ON jobs(day,user);
  CREATE TABLE IF NOT EXISTS calls(user TEXT,id TEXT,model TEXT,units INTEGER,ms INTEGER,status INTEGER,input INTEGER,output INTEGER);`);
+    // Safe forward migration for existing SQLite databases created before `result` column existed.
+    const cols = this.db.prepare("PRAGMA table_info(jobs)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "result")) {
+      this.db.exec("ALTER TABLE jobs ADD COLUMN result TEXT;");
+    }
     this.db
       .prepare("INSERT OR IGNORE INTO config VALUES ('sign',?)")
       .run(randomBytes(32).toString("hex"));
     this.secret = String(this.db.prepare("SELECT v FROM config WHERE k='sign'").get()!.v);
+    if (path !== ":memory:") {
+      this.sweepTimer = setInterval(() => {
+        try {
+          this.releaseExpired(Date.now());
+        } catch {
+          // Ignore errors if DB was closed by caller.
+        }
+      }, SWEEP_INTERVAL_MS);
+      this.sweepTimer.unref?.();
+    }
+  }
+  close() {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
+    this.db.close();
+  }
+  recoverInterrupted() {
+    this.db
+      .prepare("UPDATE jobs SET status='unknown',units=0 WHERE status='running'")
+      .run();
   }
   session(raw?: string) {
     const mac = (id: string) => createHmac("sha256", this.secret).update(id).digest("hex");
@@ -81,7 +116,10 @@ export class Budget implements BudgetRepository {
       .prepare(
         "UPDATE jobs SET status='unknown',units=0 WHERE status='running' AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?))",
       )
-      .run(now - 660000, now - 300000);
+      .run(now - MULTI_IMAGE_HOLD_TTL_MS, now - SINGLE_TASK_HOLD_TTL_MS);
+    this.db
+      .prepare("UPDATE jobs SET result=NULL WHERE result IS NOT NULL AND time<?")
+      .run(now - RESULT_RETENTION_MS);
   }
   isUnlimited(user: string): boolean {
     const clean = user.trim().toLowerCase();
@@ -125,9 +163,32 @@ export class Budget implements BudgetRepository {
     };
   }
   status(user: string, id: string) {
-    return this.db
-      .prepare("SELECT id,task,units,status,model,backup,time FROM jobs WHERE user=? AND id=?")
-      .get(user, id);
+    const row = this.db
+      .prepare("SELECT id,task,units,status,model,backup,time,result FROM jobs WHERE user=? AND id=?")
+      .get(user, id) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    const { result, ...rest } = row;
+    if (typeof result === "string" && result) {
+      try {
+        return { ...rest, result: JSON.parse(result) as Record<string, unknown> };
+      } catch {
+        return rest;
+      }
+    }
+    return rest;
+  }
+  getCachedResult(user: string, id: string, hash: string): Record<string, unknown> | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT result FROM jobs WHERE user=? AND id=? AND hash=? AND status IN ('ready','partial') AND result IS NOT NULL",
+      )
+      .get(user, id, hash) as { result?: string } | undefined;
+    if (!row?.result) return undefined;
+    try {
+      return JSON.parse(row.result) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
   }
   reserve(r: Reservation, now = Date.now()) {
     const db = this.db;
@@ -199,11 +260,13 @@ export class Budget implements BudgetRepository {
     exposure: number,
     model: string,
     backup: boolean,
+    result?: Record<string, unknown>,
   ) {
+    const serialized = result ? JSON.stringify(result) : null;
     this.db
       .prepare(
-        "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=? WHERE user=? AND id=? AND status='running'",
+        "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=?,result=? WHERE user=? AND id=? AND status='running'",
       )
-      .run(status, units, exposure, model, +backup, r.user, r.id);
+      .run(status, units, exposure, model, +backup, serialized, r.user, r.id);
   }
 }

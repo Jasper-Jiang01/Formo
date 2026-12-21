@@ -129,36 +129,62 @@ export interface PaletteComplianceAudit {
   compliant: boolean;
   lockedAccent?: string;
   actualAccent: string;
+  lockedBg?: string;
+  actualBg: string;
+  bgLocked: boolean;
+  bgCompliant: boolean;
   missingHexes: string[];
 }
 
 /**
- * Post-generation color audit: verifies whether an artwork actually honors
- * locked primary accent and locked palette colors.
+ * Post-generation color audit: verifies whether an artwork's ACTUALLY RENDERED
+ * layer roles (bg / fg / accent / layerColors) honor locked primary accent,
+ * locked background role, and locked palette colors.
+ * Never trusts metadata-only `art.colors` to avoid self-verifying false positives.
  */
 export function auditArtworkPaletteCompliance(
   art: ArtworkSpec,
   locks?: PaletteLockSpec,
 ): PaletteComplianceAudit {
   const actualAccent = normalizeHex(art.layerColors?.cta || art.accent) || art.accent;
+  const actualBg = normalizeHex(art.layerColors?.bg || art.bg) || art.bg;
   if (!locks || art.mode === "visual") {
-    return { hasLocks: false, compliant: true, actualAccent, missingHexes: [] };
+    return {
+      hasLocks: false,
+      compliant: true,
+      actualAccent,
+      actualBg,
+      bgLocked: false,
+      bgCompliant: true,
+      missingHexes: [],
+    };
   }
   const locked = collectLockedHexes(locks.lockColor, locks.lockedColors);
   const lockedAccent = locks.lockColor ? normalizeHex(locks.lockColor) || undefined : undefined;
+  const firstPaletteHex = locks.paletteColors?.[0] ? normalizeHex(locks.paletteColors[0]) : null;
+  const lockedBg = firstPaletteHex && locked.has(firstPaletteHex) ? firstPaletteHex : undefined;
+
   if (!locked.size && !lockedAccent) {
-    return { hasLocks: false, compliant: true, actualAccent, missingHexes: [] };
+    return {
+      hasLocks: false,
+      compliant: true,
+      actualAccent,
+      actualBg,
+      bgLocked: false,
+      bgCompliant: true,
+      missingHexes: [],
+    };
   }
 
-  const usedHexes = new Set<string>();
+  // Only inspect actually rendered color slots — never `art.colors` metadata array.
+  const renderedHexes = new Set<string>();
   const addHex = (raw?: string) => {
     const h = raw ? normalizeHex(raw) : null;
-    if (h) usedHexes.add(h);
+    if (h) renderedHexes.add(h);
   };
   addHex(art.bg);
   addHex(art.fg);
   addHex(art.accent);
-  for (const c of art.colors ?? []) addHex(c);
   if (art.layerColors) {
     for (const v of Object.values(art.layerColors)) addHex(v);
   }
@@ -167,8 +193,12 @@ export function auditArtworkPaletteCompliance(
   if (lockedAccent && normalizeHex(art.accent) !== lockedAccent) {
     missingHexes.push(lockedAccent);
   }
+  const bgCompliant = !lockedBg || actualBg === lockedBg;
+  if (lockedBg && !bgCompliant && !missingHexes.includes(lockedBg)) {
+    missingHexes.push(lockedBg);
+  }
   for (const hex of locked) {
-    if (!usedHexes.has(hex) && !missingHexes.includes(hex)) {
+    if (!renderedHexes.has(hex) && !missingHexes.includes(hex)) {
       missingHexes.push(hex);
     }
   }
@@ -178,6 +208,10 @@ export function auditArtworkPaletteCompliance(
     compliant: missingHexes.length === 0,
     lockedAccent,
     actualAccent,
+    lockedBg,
+    actualBg,
+    bgLocked: Boolean(lockedBg),
+    bgCompliant,
     missingHexes,
   };
 }

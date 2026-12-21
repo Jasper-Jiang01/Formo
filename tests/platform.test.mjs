@@ -153,7 +153,13 @@ test("服务端固定模型和地址，拒绝越权参数，重复请求和跨�
   assert.equal(params.model, f.cap.catalog.balanced.plan.model);
   assert.doesNotMatch(f.calls[0].body, /wrong/);
   assert.equal(data.usage.available, 39);
-  assert.equal((await f.post(req)).status, 409);
+  const replay = await f.post(req);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.recovered, true);
+  assert.equal(replay.data.requestId, req.requestId);
+  assert.deepEqual(replay.data.items, data.items);
+  assert.equal(replay.data.usage.available, data.usage.available);
+  assert.equal(f.calls.length, 1);
   assert.equal((await f.post({ ...req, body: { ...body, note: "新内容" } })).status, 409);
   const path = "/explorations/" + req.requestId;
   assert.equal((await f.get(path)).status, "ready");

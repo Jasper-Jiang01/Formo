@@ -170,7 +170,17 @@ test("server OidcVerifier validates RS256 JWT via JWKS and rejects invalid token
 
 test("platform API enforces Bearer JWT when ALTERA_AUTH_REQUIRED=1 and recognizes verified OIDC user", async () => {
   const { privateKey, issuer, clientId, transport } = createMockOidcFixture();
-  const verifier = new OidcVerifier({ issuer, clientId }, transport);
+  let offline = true;
+  let keyReads = 0;
+  const verifier = new OidcVerifier({ issuer, clientId }, async (url, options) => {
+    if (offline) {
+      throw new TypeError("private diagnostic", { cause: { code: "ENOTFOUND" } });
+    }
+    if (url.endsWith("jwks.json") && ++keyReads === 1) {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    }
+    return transport(url, options);
+  });
   const now = Math.floor(Date.now() / 1000);
   const validJwt = signRs256Jwt(
     privateKey,
@@ -216,8 +226,15 @@ test("platform API enforces Bearer JWT when ALTERA_AUTH_REQUIRED=1 and recognize
       void handler(req, res);
     });
 
-  // Valid Bearer token on GET /capabilities
+  // A DNS failure must neither authorize the request as a guest nor invalidate the session.
+  const unavailable = await callApi("GET", "/capabilities", { authorization: `Bearer ${validJwt}` });
+  assert.equal(unavailable.statusCode, 503);
+  assert.match(unavailable.json.error, /登录.*ENOTFOUND/);
+  assert.doesNotMatch(unavailable.json.error, /private diagnostic/);
+  offline = false;
+  // The same token works again, even if the first public key read is reset.
   const capRes = await callApi("GET", "/capabilities", { authorization: `Bearer ${validJwt}` });
+  assert.equal(keyReads, 2);
   assert.equal(capRes.statusCode, 200);
   assert.equal(capRes.json.authenticated, true);
   assert.equal(capRes.json.authRequired, true);

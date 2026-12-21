@@ -76,7 +76,7 @@ export async function editableSvg(spec: ArtworkSpec, options?: RenderSvgOptions)
   let cleaned = markup
     .replaceAll(' style="cursor:pointer"', "")
     .replace(/data-layer="(bg|title|sub|badge|cta)"/g, 'id="altera-$1"');
-  // Mirror <image href="..."> to xlink:href="..." with xmlns:xlink for Adobe Illustrator compatibility
+  // Convert <image href="..."> to xlink:href="..." (single copy, no base64 duplication) with xmlns:xlink for Figma + Adobe Illustrator compatibility
   if (/<image\b[^>]*\shref="/.test(cleaned)) {
     if (!cleaned.includes("xmlns:xlink=")) {
       cleaned = cleaned.replace(
@@ -86,7 +86,7 @@ export async function editableSvg(spec: ArtworkSpec, options?: RenderSvgOptions)
     }
     cleaned = cleaned.replace(
       /(<image\b[^>]*?)\shref="([^"]+)"/g,
-      '$1 href="$2" xlink:href="$2"',
+      '$1 xlink:href="$2"',
     );
   }
   return cleaned;

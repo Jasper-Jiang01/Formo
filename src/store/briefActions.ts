@@ -369,7 +369,7 @@ export function createBriefActions(context: ActionContext): Actions {
       if (existingEdge === null) return;
       if (existingEdge) {
         set({ selectedIds: [existingEdge.to] });
-        void get().runExplore(existingEdge.to, "start");
+        void get().runExplore(existingEdge.to);
         return;
       }
 
@@ -394,7 +394,7 @@ export function createBriefActions(context: ActionContext): Actions {
         selectedIds: [genId],
         lastAddedNode: { id: genId, seq: (s.lastAddedNode?.seq ?? 0) + 1 },
       }));
-      void get().runExplore(genId, "start");
+      void get().runExplore(genId);
     },
   };
 }

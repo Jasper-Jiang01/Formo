@@ -140,8 +140,26 @@ test("P0 #3: initialGraph A/B/C obey locked #6247EF and color audit detects & sn
   });
   const fixedAudit = auditArtworkPaletteCompliance(snapped, { lockColor: "#6247EF" });
   assert.equal(fixedAudit.compliant, true);
+  assert.equal(fixedAudit.bgLocked, false);
   assert.equal(snapped.accent, "#6247EF");
   assert.equal(snapped.layerColors?.cta, "#6247EF");
+
+  // Regression: locked background must be audited by role, not fooled by art.colors metadata injection
+  const bgDrift: ArtworkSpec = {
+    ...snapped,
+    bg: "#00B4D8", // drifted cyan background
+    layerColors: { ...snapped.layerColors, bg: "#00B4D8" },
+    colors: ["#141413", "#6247EF", "#F5F2EB"], // metadata still claims locked bg
+  };
+  const bgAudit = auditArtworkPaletteCompliance(bgDrift, {
+    lockColor: "#6247EF",
+    lockedColors: ["#141413", "#6247EF"],
+    paletteColors: ["#141413", "#6247EF", "#F5F2EB"],
+  });
+  assert.equal(bgAudit.bgLocked, true);
+  assert.equal(bgAudit.bgCompliant, false);
+  assert.equal(bgAudit.compliant, false);
+  assert.ok(bgAudit.missingHexes.includes("#141413"));
 });
 
 test("P0 #4: estimateExportDimensions returns accurate 2x poster & native visual pixel dimensions", () => {

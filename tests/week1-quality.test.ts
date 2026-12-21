@@ -296,8 +296,9 @@ test("editableSvg includes xmlns:xlink and xlink:href for embedded images (Figma
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   });
   assert.match(svg, /xmlns:xlink="http:\/\/www\.w3\.org\/1999\/xlink"/);
-  assert.match(svg, /<image[^>]*\shref="data:image\/png;base64,/);
   assert.match(svg, /<image[^>]*\sxlink:href="data:image\/png;base64,/);
+  // Ensure embedded raster payload is written only once (no href + xlink:href double-write bloat)
+  assert.equal((svg.match(/data:image\/png;base64,/g) ?? []).length, 1);
   assert.match(svg, /id="altera-title"/);
 });
 

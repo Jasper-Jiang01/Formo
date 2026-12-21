@@ -53,7 +53,8 @@ export function CanvasExport() {
   const { nodes, node, direction, index } = useCanvasChoice();
   const items = useMemo(() => choices(nodes), [nodes]);
   const [chosen, setChosen] = useState<string>();
-  const [open, setOpen] = useState(false);
+  const open = useCanvasStore((s) => s.exportOpen);
+  const setOpen = useCanvasStore((s) => s.setExportOpen);
   const exportImage = useCanvasStore((s) => s.exportNodeImage);
   const review = useCanvasStore((s) => s.exportReviewBoard);
   const current = items.find(

@@ -427,8 +427,21 @@ export const useCanvasStore = create<CanvasState>()(
             try {
               service = await capabilities();
             } catch (err) {
-              serviceError = err instanceof Error && err.message.includes("内测邀请")
-                ? err.message : "暂时无法连接平台，仍可使用本机工具";
+              const rawMsg = err instanceof Error ? err.message : String(err ?? "");
+              if (import.meta.env?.DEV) {
+                console.warn("[refreshPlatform] failed:", err);
+              }
+              serviceError =
+                err instanceof Error &&
+                (rawMsg.includes("内测邀请") ||
+                  rawMsg.includes("登录") ||
+                  rawMsg.includes("令牌") ||
+                  rawMsg.includes("JWKS") ||
+                  rawMsg.includes("验签"))
+                  ? rawMsg
+                  : import.meta.env?.DEV && rawMsg
+                    ? `暂时无法连接平台（${rawMsg}）`
+                    : "暂时无法连接平台，仍可使用本机工具";
             }
             const { serviceMode, quality, developerConfig } = get();
             const nextAiConfig = effectiveConfig(serviceMode, quality, developerConfig, service);
@@ -446,6 +459,22 @@ export const useCanvasStore = create<CanvasState>()(
             refreshing = undefined;
           });
           return refreshing;
+        },
+        reconnectPlatform: async () => {
+          const projectId = get().projectId;
+          notify("正在重新连接平台…");
+          await get().refreshPlatform();
+          if (projectId !== get().projectId) return;
+          const { service, serviceError, aiConfig } = get();
+          if (serviceError) {
+            notify(serviceError, { label: "重新连接平台", onClick: get().reconnectPlatform });
+          } else if (needsCloudAuth(service)) {
+            notify("平台已连接，请先登录后使用 AI");
+          } else if (aiConfig.platform) {
+            notify("平台已连接，可以重新发起生成");
+          } else {
+            notify("当前没有可用的平台模型，仍可使用本机工具");
+          }
         },
         setService: (serviceMode, quality, dev) => {
           cancelAll();

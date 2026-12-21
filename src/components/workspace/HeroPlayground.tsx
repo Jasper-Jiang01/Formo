@@ -37,7 +37,7 @@ const DECONSTRUCT_SAMPLES: readonly DeconstructSample[] = [
   {
     id: "moon",
     label: "天文展览海报",
-    src: "/moon.png",
+    src: "/moon-preview.jpg",
     name: "月球漫游主视觉",
     ratio: "3:4",
     colors: ["#141735", "#303973", "#6567CB", "#ACA1FF", "#E4DFFF"],

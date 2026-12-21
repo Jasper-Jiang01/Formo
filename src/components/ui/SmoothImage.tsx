@@ -40,6 +40,7 @@ interface SmoothImageProps {
   placeholderClassName?: string;
   loading?: "eager" | "lazy";
   draggable?: boolean;
+  timeoutMs?: number;
   style?: CSSProperties;
   onLoad?: (e: SyntheticEvent<HTMLImageElement>) => void;
 }
@@ -57,6 +58,7 @@ export function SmoothImage({
   placeholderClassName = "bg-gradient-to-br from-white/[0.06] via-white/[0.11] to-white/[0.04]",
   loading = "eager",
   draggable = false,
+  timeoutMs = 15000,
   style,
   onLoad,
 }: SmoothImageProps) {
@@ -82,6 +84,20 @@ export function SmoothImage({
     }
     setLoaded(false);
   }, [src]);
+
+  useEffect(() => {
+    if (loaded || failed || !src || timeoutMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      const el = imgRef.current;
+      if (el && el.complete && el.naturalWidth > 0) {
+        markImageLoaded(src);
+        setLoaded(true);
+      } else {
+        setFailed(true);
+      }
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [src, attempt, loaded, failed, timeoutMs]);
 
   return (
     <>

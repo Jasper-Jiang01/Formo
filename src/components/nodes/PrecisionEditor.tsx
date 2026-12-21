@@ -221,9 +221,10 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
     }
   }
   let quoteError = "";
+  let editQuoteCost: number | undefined;
   if (cfg.platform) {
     try {
-      quote(cfg.platform, nativeMask ? "mask" : "edit");
+      editQuoteCost = quote(cfg.platform, nativeMask ? "mask" : "edit").cost;
     } catch (e) {
       quoteError = (e as Error).message;
     }
@@ -959,7 +960,9 @@ export function PrecisionEditor({ session }: { session: EditSession }) {
                       ? "请先在左侧涂抹选区"
                       : cutout
                         ? "一键智能抠图"
-                        : "开始 AI 精修"}
+                        : editQuoteCost
+                          ? `开始 AI 精修 · ${editQuoteCost} 积分`
+                          : "开始 AI 精修"}
                   </button>
                 )}
                 <p className="text-center text-[11px] text-ink-2/70">

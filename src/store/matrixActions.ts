@@ -36,7 +36,6 @@ import {
 } from "@core/variationMatrix.ts";
 import { safeRandomUUID } from "@core/uuid.ts";
 import { trackEvent } from "@core/telemetry.ts";
-import type { CanvasNode } from "@core/types.ts";
 
 export interface MatrixRunPlan {
   selectedCells: CompiledMatrixCell[];

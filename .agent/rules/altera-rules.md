@@ -19,7 +19,8 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit 必须 0 报错
-npm test            # node --test tests/*.test.ts tests/*.test.mjs 必须全绿（当前 28/28）
+npm run lint        # biome lint 必须 0 error
+npm test            # node --test tests/*.test.ts tests/*.test.mjs 必须全绿
 npm run build       # vite build 生产构建必须成功
 ```
 

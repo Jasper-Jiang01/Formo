@@ -3,7 +3,9 @@ import { createPublicKey, verify, type JsonWebKey, type KeyObject } from "node:c
 export interface VerifiedOidcUser {
   sub: string;
   email?: string;
+  emailVerified?: boolean;
   phone?: string;
+  phoneVerified?: boolean;
   name?: string;
   issuer: string;
 }
@@ -34,13 +36,43 @@ interface JwtClaims {
   exp?: number;
   nbf?: number;
   email?: string;
+  email_verified?: boolean;
   phone_number?: string;
+  phone_number_verified?: boolean;
   name?: string;
   nickname?: string;
 }
 
 const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const JWKS_FORCE_REFRESH_COOLDOWN_MS = 60 * 1000;
 const CLOCK_SKEW_SEC = 60;
+
+export class OidcUnavailable extends Error {}
+
+// Only retry public discovery/key reads. Never replay a model request or skip verification.
+async function readOidcDocument<T>(transport: typeof fetch, url: string, signal: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await transport(url, { cache: "no-store", signal });
+      if (!res.ok) {
+        if (!attempt && [502, 503, 504].includes(res.status)) continue;
+        throw new OidcUnavailable(`登录验证服务暂不可用（HTTP ${res.status}）`);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      if (err instanceof OidcUnavailable) throw err;
+      if (signal.aborted) throw new OidcUnavailable("登录验证超时，请检查服务器网络后重连");
+      const code = (err as { cause?: { code?: string } })?.cause?.code;
+      if (!attempt && err instanceof TypeError && (!code || /^(ECONNRESET|EAI_AGAIN|ETIMEDOUT|UND_ERR_SOCKET)$/.test(code))) continue;
+      if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+        throw new OidcUnavailable(`无法解析登录服务域名（${code}），请检查服务端 DNS`);
+      }
+      const detail = code && /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)
+        ? `（${code}）` : "";
+      throw new OidcUnavailable(`登录验证服务连接失败${detail}，请检查服务器网络后重连`);
+    }
+  }
+}
 
 const ALG_MAP: Record<string, { digest: string; dsaEncoding?: "ieee-p1363" }> = {
   RS256: { digest: "RSA-SHA256" },
@@ -101,6 +133,8 @@ export class OidcVerifier {
   private readonly transport: typeof fetch;
   private cachedJwksUri?: string;
   private cachedKeys: { fetchedAt: number; keys: JwkEntry[] } | undefined;
+  private lastForceRefreshAt = 0;
+  private inFlightJwks?: Promise<JwkEntry[]>;
 
   constructor(config: OidcVerifierConfig, transport: typeof fetch = fetch) {
     this.config = {
@@ -111,44 +145,50 @@ export class OidcVerifier {
     this.transport = transport;
   }
 
-  private async resolveJwksUri(): Promise<string> {
+  private async resolveJwksUri(signal: AbortSignal): Promise<string> {
     if (this.cachedJwksUri) return this.cachedJwksUri;
     const discoveryUrl = `${this.config.issuer}/.well-known/openid-configuration`;
-    const res = await this.transport(discoveryUrl, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) {
-      throw new Error(`OIDC discovery failed (${res.status})`);
-    }
-    const doc = (await res.json()) as { jwks_uri?: string };
-    if (!doc.jwks_uri) {
-      throw new Error("OIDC discovery missing jwks_uri");
+    const doc = await readOidcDocument<{ jwks_uri?: string }>(this.transport, discoveryUrl, signal);
+    if (!doc?.jwks_uri) {
+      throw new OidcUnavailable("登录验证服务未提供公钥地址");
     }
     this.cachedJwksUri = doc.jwks_uri;
     return doc.jwks_uri;
   }
 
   private async loadJwks(forceRefresh = false): Promise<JwkEntry[]> {
+    const now = Date.now();
     if (
       !forceRefresh &&
       this.cachedKeys &&
-      Date.now() - this.cachedKeys.fetchedAt < JWKS_CACHE_TTL_MS
+      now - this.cachedKeys.fetchedAt < JWKS_CACHE_TTL_MS
     ) {
       return this.cachedKeys.keys;
     }
-    const uri = await this.resolveJwksUri();
-    const res = await this.transport(uri, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) {
-      throw new Error(`JWKS fetch failed (${res.status})`);
+    if (forceRefresh) {
+      // Rate-limit forced refreshes on unknown kid to prevent amplification DoS against IdP.
+      if (
+        this.cachedKeys &&
+        now - this.lastForceRefreshAt < JWKS_FORCE_REFRESH_COOLDOWN_MS
+      ) {
+        return this.cachedKeys.keys;
+      }
+      this.lastForceRefreshAt = now;
     }
-    const body = (await res.json()) as { keys?: JwkEntry[] };
-    const keys = Array.isArray(body.keys) ? body.keys : [];
-    this.cachedKeys = { fetchedAt: Date.now(), keys };
-    return keys;
+    if (this.inFlightJwks) return this.inFlightJwks;
+    this.inFlightJwks = (async () => {
+      // Share the deadline so the browser's 8s capabilities request can surface the cause.
+      const signal = AbortSignal.timeout(7000);
+      const uri = await this.resolveJwksUri(signal);
+      const body = await readOidcDocument<{ keys?: JwkEntry[] }>(this.transport, uri, signal);
+      const keys = Array.isArray(body?.keys) ? body.keys : [];
+      if (!keys.length) throw new OidcUnavailable("登录验证服务未返回可用公钥");
+      this.cachedKeys = { fetchedAt: Date.now(), keys };
+      return keys;
+    })().finally(() => {
+      this.inFlightJwks = undefined;
+    });
+    return this.inFlightJwks;
   }
 
   private async findKey(kid: string | undefined): Promise<KeyObject | null> {
@@ -226,7 +266,9 @@ export class OidcVerifier {
     return {
       sub: claims.sub.trim(),
       email: typeof claims.email === "string" ? claims.email : undefined,
+      emailVerified: claims.email_verified === true,
       phone: typeof claims.phone_number === "string" ? claims.phone_number : undefined,
+      phoneVerified: claims.phone_number_verified === true,
       name:
         (typeof claims.nickname === "string" && claims.nickname) ||
         (typeof claims.name === "string" && claims.name) ||

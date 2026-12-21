@@ -143,7 +143,7 @@ export function CreditDialog({
         )}
 
         {!error && (
-          <details className="group border-t border-line pt-3.5 text-xs text-ink-2 tabular-nums">
+          <details open className="group border-t border-line pt-3.5 text-xs text-ink-2 tabular-nums">
             <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-1 rounded-sm [&::-webkit-details-marker]:hidden">
               <span className="inline-flex items-center gap-1.5">
                 {breakdown.some((item) => item.unitLabel === "步") ? "最多消耗" : "预计消耗"}{" "}
@@ -178,7 +178,9 @@ export function CreditDialog({
                   ))
                 : model && <p>{model}</p>}
               {detail && <p>{detail}</p>}
-              {cost !== undefined && <p className="text-muted">按实际完成的任务计费。</p>}
+              {cost !== undefined && (
+                <p className="text-muted">按实际完成的任务计费，生成失败或取消将自动退回积分。</p>
+              )}
             </div>
           </details>
         )}

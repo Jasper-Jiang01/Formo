@@ -29,8 +29,14 @@ const MIME: Record<string, string> = {
 };
 
 const COMPRESSIBLE_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg"]);
+const CACHEABLE_MEDIA_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".woff2"]);
 const compressedCache = new Map<string, Buffer>();
 const MAX_CACHE_BYTES = 2 * 1024 * 1024;
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
 
 function getCachedCompressed(target: string, encoding: "br" | "gzip"): Buffer | null {
   const key = `${encoding}:${target}`;
@@ -57,7 +63,7 @@ const distDir = path.resolve(import.meta.dirname,
 const server = serveDist
   ? http.createServer((req, res) => {
       const urlPath = (req.url || "/").split("?")[0] || "/";
-      if (urlPath === "/healthz" || urlPath.startsWith("/api/v1/")) {
+      if (urlPath === "/healthz" || urlPath === "/readyz" || urlPath.startsWith("/api/v1/")) {
         apiServer.emit("request", req, res);
         return;
       }
@@ -85,8 +91,16 @@ const server = serveDist
         res.end("Not Found (run npm run build first)");
         return;
       }
+      const stat = fs.statSync(target);
       const ext = path.extname(target).toLowerCase();
       const isHashedAsset = target.includes(`${path.sep}assets${path.sep}`);
+      const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+      const lastModified = stat.mtime.toUTCString();
+      const cacheControl = isHashedAsset
+        ? "public, max-age=31536000, immutable"
+        : CACHEABLE_MEDIA_EXT.has(ext)
+          ? "public, max-age=86400, stale-while-revalidate=604800"
+          : "no-cache";
       const acceptEncoding = String(req.headers["accept-encoding"] || "");
       const canCompress = COMPRESSIBLE_EXT.has(ext);
       const encoding = canCompress
@@ -97,22 +111,43 @@ const server = serveDist
             : null
         : null;
       const headers: Record<string, string> = {
+        ...SECURITY_HEADERS,
         "Content-Type": MIME[ext] || "application/octet-stream",
-        "Cache-Control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache",
+        "Cache-Control": cacheControl,
+        ETag: etag,
+        "Last-Modified": lastModified,
       };
       if (canCompress) headers["Vary"] = "Accept-Encoding";
-      if (encoding) headers["Content-Encoding"] = encoding;
-      res.writeHead(200, headers);
-      if (req.method === "HEAD") {
+      const ifNoneMatch = req.headers["if-none-match"];
+      const ifModifiedSince = req.headers["if-modified-since"];
+      const notModified =
+        ifNoneMatch === etag ||
+        (!ifNoneMatch &&
+          typeof ifModifiedSince === "string" &&
+          Date.parse(ifModifiedSince) >= Math.floor(stat.mtimeMs / 1000) * 1000);
+      if (notModified) {
+        res.writeHead(304, headers);
         res.end();
         return;
+      }
+      if (encoding) {
+        headers["Content-Encoding"] = encoding;
+      } else {
+        headers["Content-Length"] = String(stat.size);
       }
       if (encoding && isHashedAsset) {
         const cached = getCachedCompressed(target, encoding);
         if (cached) {
-          res.end(cached);
+          headers["Content-Length"] = String(cached.length);
+          res.writeHead(200, headers);
+          res.end(req.method === "HEAD" ? undefined : cached);
           return;
         }
+      }
+      res.writeHead(200, headers);
+      if (req.method === "HEAD") {
+        res.end();
+        return;
       }
       const stream = fs.createReadStream(target);
       if (encoding === "br") {

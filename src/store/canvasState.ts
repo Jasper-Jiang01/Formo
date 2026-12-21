@@ -115,6 +115,7 @@ export interface CanvasState extends CreativeGraphActions {
   service?: Capabilities;
   serviceError?: string;
   refreshPlatform: () => Promise<void>;
+  reconnectPlatform: () => Promise<void>;
   requestAi: (
     task: "plan" | "vision" | "mask" | "edit", label: string, signal: AbortSignal, image?: string,
   ) => Promise<AiConfig | null>;

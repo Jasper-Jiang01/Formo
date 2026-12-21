@@ -146,7 +146,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
               <Sparkles size={15} />开始探索
             </button>
           </div>
-          <p className="text-center text-node-ink-2/75">点击即生成，云端生图将消耗积分。</p>
+          <p className="text-center text-node-ink-2/75">点击后确认模型与积分再生成，失败自动退回。</p>
         </div>
       </NodeFrame>
     );

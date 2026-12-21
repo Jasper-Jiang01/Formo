@@ -110,19 +110,30 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
   const effectiveMode = inferExploreMode(explorationBrief(briefNode), node);
   const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
   const preview = useExplorePreview(node);
-  const estimate = useMemo(() => {
-    if (!preview) return undefined;
-    try {
-      return canvasRequest(aiConfig, preview.photos, preview.isVisual, preview.img, node.frameMode === "extend", 1, {
-        posterHero: !preview.isVisual && !preview.img, style: preview.styleCache,
-      });
-    } catch {
-      return undefined;
-    }
+  const quoteForCount = useMemo(() => {
+    const cache = new Map<number, ReturnType<typeof canvasRequest> | undefined>();
+    return (n: number) => {
+      if (!preview || n <= 0) return undefined;
+      if (cache.has(n)) return cache.get(n);
+      let res: ReturnType<typeof canvasRequest> | undefined;
+      try {
+        res = canvasRequest(aiConfig, preview.photos, preview.isVisual, preview.img, node.frameMode === "extend", n, {
+          posterHero: !preview.isVisual && !preview.img, style: preview.styleCache,
+        });
+      } catch {
+        res = undefined;
+      }
+      cache.set(n, res);
+      return res;
+    };
   }, [aiConfig, preview, node.frameMode]);
-  const perDirUnits = estimate?.breakdown.find((item) => item.unitLabel === "张")?.unitPrice ?? 0;
-  const planUnits = (estimate?.cost ?? 0) - perDirUnits;
-  const estimatedUnits = (n: number) => estimateDirectionUnits(n, planUnits, perDirUnits);
+  const estimate = quoteForCount(count);
+  const baseEstimate = quoteForCount(1);
+  const perDirUnits = baseEstimate?.breakdown.find((item) => item.unitLabel === "张")?.unitPrice ?? 0;
+  const planUnits = (baseEstimate?.cost ?? 0) - perDirUnits;
+  const estimatedUnits = (n: number) => quoteForCount(n)?.cost ?? estimateDirectionUnits(n, planUnits, perDirUnits);
+  const hasStepEstimate = Boolean(estimate?.breakdown.some((item) => item.unitLabel === "步"));
+  const costPrefix = hasStepEstimate ? "最多" : "预计";
   const availableUnits =
     aiConfig.platform && typeof serviceUsage?.available === "number"
       ? serviceUsage.available
@@ -907,7 +918,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
               <span className="truncate">
                 {count} 个方向
                 {estimatedUnits(count) > 0 && (
-                  <span className="ml-1 text-[10.5px] text-muted">· 最多 {estimatedUnits(count)} 积分</span>
+                  <span className="ml-1 text-[10.5px] text-muted">· {costPrefix} {estimatedUnits(count)} 积分</span>
                 )}
               </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
@@ -982,7 +993,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
                     <span className="inline-flex items-center gap-1.5 text-[10.5px] text-muted">
                       {est > 0 && (
                         <span className={overBudget ? "text-amber-300/80" : ""}>
-                          最多 {est} 积分
+                          {costPrefix} {est} 积分
                         </span>
                       )}
                       {!locked && !overBudget && count === n && (
@@ -1092,7 +1103,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
           </span>
           <button
             type="button"
-            onClick={() => void useCanvasStore.getState().refreshPlatform()}
+            onClick={() => void useCanvasStore.getState().reconnectPlatform()}
             className="shrink-0 font-medium text-accent-bright underline-offset-2 hover:underline"
           >
             重新连接平台
@@ -1116,7 +1127,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
             : "开始探索"}
         </span>
         {aiConfig.enabled && !node.branchBase && estimatedUnits(count) > 0 && (
-          <span className="text-[12px] opacity-70">· 预计 {estimatedUnits(count)} 积分</span>
+          <span className="text-[12px] opacity-70">· {costPrefix} {estimatedUnits(count)} 积分</span>
         )}
       </button>
     </div>

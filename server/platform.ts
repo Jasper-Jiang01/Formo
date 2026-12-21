@@ -31,7 +31,7 @@ import {
 } from "../src/core/ai/providerAdapters.ts";
 import { buildCatalog, multiImageCandidates, preferCandidateForIntent, type Candidate } from "./catalog.ts";
 import { Budget, Rejected, type Reservation } from "./budget.ts";
-import { createOidcVerifier, extractBearerToken, type OidcVerifier } from "./auth.ts";
+import { createOidcVerifier, extractBearerToken, OidcUnavailable, type OidcVerifier } from "./auth.ts";
 import { MemoryShareStore, type BudgetRepository, type ShareStore } from "./storage.ts";
 import { createLangfuseTracer, type LangfuseTracer } from "./observability.ts";
 import { isProductEventName, MetricsStore } from "./metrics.ts";
@@ -308,12 +308,13 @@ export function createPlatform(
           admitted = !inviteOnly || invited.has(verified.sub);
           user = `oidc:${verified.sub}`;
           authenticated = true;
+          const verifiedPhone = verified.phoneVerified ? verified.phone : undefined;
           const candidates = [
             verified.sub,
             user,
-            verified.email,
-            verified.phone,
-            verified.phone?.replace(/^\+86/, ""),
+            verified.emailVerified ? verified.email : undefined,
+            verifiedPhone,
+            verifiedPhone?.replace(/^\+86/, ""),
           ]
             .filter((v): v is string => Boolean(v))
             .map((v) => v.trim().toLowerCase());
@@ -329,6 +330,7 @@ export function createPlatform(
             userTierId = "pro";
           }
         } catch (err) {
+          if (err instanceof OidcUnavailable) throw new Rejected(503, err.message);
           throw new Rejected(
             401,
             err instanceof Error ? err.message : "登录态已过期，请重新登录",
@@ -954,6 +956,16 @@ export function createPlatform(
         upper: count * (routed.primary.units + (routed.backup?.units ?? 0)),
         model: routed.primary.model,
       };
+      // If client disconnected and retried the exact same requestId + payload after completion,
+      // return the persisted result idempotently with zero extra charge.
+      const cachedResult = await budget.getCachedResult?.(user, id, record.hash);
+      if (cachedResult) {
+        return send(200, {
+          ...cachedResult,
+          recovered: true,
+          usage: await budget.usage(user),
+        });
+      }
       await budget.reserve(record);
       const runStart = Date.now();
       const ctrl = new AbortController();
@@ -1157,6 +1169,9 @@ export function createPlatform(
           (usedBackup ? routed.backup?.model : undefined) ||
           routed.primary.model;
         const cappedCharge = Math.min(record.units, charge);
+        const persistedResult = successful
+          ? { requestId: id, items, model, backup: usedBackup }
+          : undefined;
         await budget.finish(
           record,
           state,
@@ -1164,6 +1179,7 @@ export function createPlatform(
           spend,
           model,
           usedBackup,
+          persistedResult,
         );
         finished = true;
         void tracer.recordGeneration({
@@ -1199,6 +1215,17 @@ export function createPlatform(
     } catch (error) {
       if (error instanceof Rejected)
         return send(error.status, { error: error.message, shortfall: error.shortfall });
+      const err = error instanceof Error ? error : new Error(String(error));
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "platform_unhandled_error",
+          time: new Date().toISOString(),
+          method: req.method,
+          path: (req.url || "").split("?")[0],
+          message: err.message,
+        }),
+      );
       send(500, { error: "平台服务暂不可用，请稍后重试" });
     }
   };

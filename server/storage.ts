@@ -8,6 +8,7 @@ export interface BudgetRepository {
   session(raw?: string): MaybePromise<{ user: string; cookie?: string }>;
   usage(user: string, now?: number): MaybePromise<Usage>;
   status(user: string, id: string): MaybePromise<Record<string, unknown> | undefined>;
+  getCachedResult?(user: string, id: string, hash: string): MaybePromise<Record<string, unknown> | undefined>;
   reserve(r: Reservation, now?: number): MaybePromise<void>;
   attempt(
     r: Reservation,
@@ -24,6 +25,7 @@ export interface BudgetRepository {
     exposure: number,
     model: string,
     backup: boolean,
+    result?: Record<string, unknown>,
   ): MaybePromise<void>;
 }
 

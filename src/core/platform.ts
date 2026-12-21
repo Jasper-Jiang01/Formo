@@ -369,8 +369,15 @@ export async function capabilities(): Promise<Capabilities> {
     headers: await authHeaders(),
     signal: AbortSignal.timeout(8000),
   });
+  if (res.status === 401) {
+    const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errBody?.error || "登录已过期，请重新登录");
+  }
   if (res.status === 403) throw new Error("该账号未获内测邀请，仍可使用本机编辑");
-  if (!res.ok) throw new Error("无法读取平台能力");
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errBody?.error || `无法读取平台能力（HTTP ${res.status}）`);
+  }
   const data = await res.json();
   if (!data.catalog || !Number.isFinite(data.usage?.available) || !Number.isFinite(data.maxTask))
     throw new Error("平台未返回有效用量或报价");

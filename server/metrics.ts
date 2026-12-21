@@ -67,12 +67,19 @@ function roundRate(num: number, den: number): number | null {
   return Math.round((num / den) * 1000) / 1000;
 }
 
+const RETENTION_DAYS = 30;
+const PRUNE_EVERY_N_WRITES = 200;
+
 export class MetricsStore {
   private db: DatabaseSync;
+  private writesSincePrune = 0;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA busy_timeout=3000;
+    const pragmas = path === ":memory:"
+      ? "PRAGMA busy_timeout=5000;"
+      : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+    this.db.exec(`${pragmas}
       CREATE TABLE IF NOT EXISTS product_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         day TEXT NOT NULL,
@@ -83,6 +90,14 @@ export class MetricsStore {
         meta TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_product_events_day_event ON product_events(day, event);`);
+  }
+
+  pruneOldEvents(now = Date.now(), retentionDays = RETENTION_DAYS): number {
+    const cutoffDay = dayKey(now - retentionDays * 86_400_000);
+    const res = this.db
+      .prepare("DELETE FROM product_events WHERE day < ?")
+      .run(cutoffDay);
+    return Number(res.changes ?? 0);
   }
 
   record(input: {
@@ -102,6 +117,11 @@ export class MetricsStore {
         "INSERT INTO product_events (day, ts, session_id, event, reason, meta) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .run(day, ts, sessionId, input.event, reason, meta);
+    this.writesSincePrune += 1;
+    if (this.writesSincePrune >= PRUNE_EVERY_N_WRITES) {
+      this.writesSincePrune = 0;
+      this.pruneOldEvents(ts);
+    }
   }
 
   dailySummary(days = 7, now = Date.now()): { today: DailyMetricsRow; days: DailyMetricsRow[] } {

@@ -11,7 +11,7 @@ import { readImages, type ImageInput } from "@core/references.ts";
 import { canvasStarter } from "./canvasStarter.ts";
 import { MAX_DIRECTIONS } from "@core/subscriptions.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
-import type { ActionContext, CanvasState } from "./canvasState.ts";
+import type { ActionContext } from "./canvasState.ts";
 import {
   collectUpstreamNodes,
   estimatedHeight,

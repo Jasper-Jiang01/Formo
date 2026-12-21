@@ -1175,10 +1175,12 @@ export function createReferenceActions(context: ActionContext): Actions {
           notify(get().serviceError || "暂时没有可用的 AI 读图模型，已保留取色和手动填写的内容");
           return;
         }
-        // The card button starts analysis directly. Check the full batch before sending any image.
         const client = loadedModelClient ?? await loadModelClient();
         if (!current()) return;
-        if (cfg.platform) {
+        if (typeof document !== "undefined") {
+          const approved = await confirmVision(cfg, [...images.values()], signal);
+          if (!approved || !current()) return;
+        } else if (cfg.platform) {
           const { cost } = quote(cfg.platform, "vision", images.size);
           if (creditShortfall(cost, get().service?.usage.available)) {
             notify("积分不足，未能分析图片");

@@ -239,7 +239,10 @@ export function createExplorationActions(context: ActionContext): Actions {
         return finishRetry((e as Error).message);
       }
       const { cfg: aiConfig, directImage } = run;
-      if (missing && !aiConfig.enabled) return finishRetry("平台生图暂不可用，请稍后重试", false);
+      if (!aiConfig.enabled && (missing || (isVisual && curDir.artwork.isAiGeneratedImage))) {
+        const error = get().serviceMode === "smart" && get().serviceError;
+        return finishRetry(error || (missing ? "平台生图暂不可用，请稍后重试" : "平台生图暂不可用，已保留原图"), false);
+      }
       const modelRes = resolveVisualModel(aiConfig, gen, isVisual, img, instruction);
       if (!modelRes.ok) return finishRetry(modelRes.error);
       let model = modelRes.model;
@@ -567,7 +570,7 @@ export function createExplorationActions(context: ActionContext): Actions {
         if (automatic) return;
         pending?.onRejected?.(reason);
         notify(reason, offerRetry
-          ? { label: "重新连接平台", onClick: () => void get().refreshPlatform() }
+          ? { label: "重新连接平台", onClick: get().reconnectPlatform }
           : undefined);
       };
 
@@ -614,13 +617,14 @@ export function createExplorationActions(context: ActionContext): Actions {
         return rejectInput((e as Error).message);
       }
       const { cfg: aiConfig, directImage } = run;
+      const serviceError = !localPreview && get().serviceMode === "smart" && get().serviceError;
       if (isVisual && gen.frameMode === "extend" && !aiConfig.enabled)
-        return rejectInput("平台扩图服务暂不可用，请稍后重试", true);
+        return rejectInput(serviceError || "平台扩图服务暂不可用，请稍后重试", true);
 
       const modelRes = resolveVisualModel(aiConfig, gen, isVisual, img, instruction, {
         requireInstruction: true,
       });
-      if (!modelRes.ok) return rejectInput(modelRes.error, true);
+      if (!modelRes.ok) return rejectInput(serviceError || modelRes.error, true);
       let model = modelRes.model;
 
       if (
@@ -628,6 +632,9 @@ export function createExplorationActions(context: ActionContext): Actions {
         !aiConfig.enabled &&
         (!img || gen.directions?.some((d) => d.artwork.isAiGeneratedImage))
       ) {
+        if (serviceError && (img || /登录|令牌|验签|JWKS|内测邀请/.test(serviceError))) {
+          return rejectInput(serviceError + (img ? "。已保留原图" : ""), true);
+        }
         return rejectInput(
           !img
             ? "平台生图暂不可用，本机预览需要主图。"

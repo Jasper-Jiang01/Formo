@@ -188,7 +188,7 @@ function ProjectCover({ project, compact = false }: { project: ProjectMeta; comp
       ) : project.template === "poster-demo" && project.id === "default" ? (
         <div
           className="absolute inset-0 flex flex-col justify-between bg-cover bg-center p-[7%] text-white"
-          style={{ backgroundImage: "linear-gradient(transparent 50%, #080a20c9),url(/moon.png)" }}
+          style={{ backgroundImage: "linear-gradient(transparent 50%, #080a20c9),url(/moon-preview.jpg)" }}
         >
           {!compact && (
             <>

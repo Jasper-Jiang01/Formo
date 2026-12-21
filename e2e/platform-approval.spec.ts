@@ -174,7 +174,7 @@ test("创意助手的生图指令仍需确认，取消不提交", async ({ page 
   expect(calls).toHaveLength(0);
 });
 
-test("分享页智能排版使用相同的积分确认，窄屏展开后可取消", async ({ page }) => {
+test("分享页智能排版默认展开积分明细，窄屏可折叠、展开和取消", async ({ page }) => {
   const id = "a".repeat(32);
   let submissions = 0;
   let available = 28;
@@ -227,6 +227,9 @@ test("分享页智能排版使用相同的积分确认，窄屏展开后可取�
   const dialog = page.getByRole("dialog", { name: "智能排版" });
   await expect(dialog).toContainText("预计消耗 2 积分");
   await expect(dialog).toContainText("当前可用 28 积分");
+  await expect(dialog.getByText(/studio-plan/)).toBeVisible();
+  await dialog.locator("summary").click();
+  await expect(dialog.getByText(/studio-plan/)).toBeHidden();
   await dialog.locator("summary").click();
   await expect(dialog.getByText(/studio-plan/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "确认排版" })).toBeInViewport();

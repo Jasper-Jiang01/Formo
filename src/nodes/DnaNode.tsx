@@ -15,6 +15,7 @@ import {
 import { memo, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { dnaImages, dnaSources, extractSixDimensionDna } from "@core/designDeconstruct.ts";
+import { quote } from "@core/platform.ts";
 import { DNA_DIMENSION_META, type DnaDimension } from "@core/types.ts";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -30,7 +31,16 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
     return edge && s.nodes.find((n) => n.id === edge.from && n.kind === "generate");
   });
   const updateNode = useCanvasStore((s) => s.updateNode);
+  const aiPlatform = useCanvasStore((s) => s.aiConfig.platform);
   const reference = images.length === 1 ? images[0] : undefined;
+  const analyzeCost = useMemo(() => {
+    if (!aiPlatform || !images.length) return undefined;
+    try {
+      return quote(aiPlatform, "vision", images.length).cost;
+    } catch {
+      return undefined;
+    }
+  }, [aiPlatform, images.length]);
   const analyzeDna = useCanvasStore((s) => s.analyzeDna);
   const [analyzing, setAnalyzing] = useState(false);
   const runAnalysis = async () => {
@@ -129,7 +139,9 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 : "bg-primary text-primary-foreground hover:opacity-90"}`}
             >
               <Sparkles className={`size-3 ${analyzing ? "animate-pulse" : ""}`} />
-              {analyzing ? "分析中…" : isVlm ? "重新分析" : "AI 分析"}
+              {analyzing
+                ? "分析中…"
+                : `${isVlm ? "重新分析" : "AI 分析"}${analyzeCost ? ` · ${analyzeCost} 积分` : ""}`}
             </button>
           )}
         </div>

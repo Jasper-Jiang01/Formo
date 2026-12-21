@@ -180,6 +180,32 @@ test("平台离线且仅有文字或情绪板时保留旧稿，提供重新连�
   assert.equal(state().aiConfig.enabled, false);
   assert.equal(calls.length, 0);
 });
+test("登录服务断网时保留 AI 原图，重连恢复模型且不自动生成", async (t) => {
+  const requests = [];
+  const error = "无法解析登录服务域名（ENOTFOUND），请检查服务端 DNS";
+  const edit = { model: "fixture", provider: "mock", version: "v1", units: 4 };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(url);
+    return requests.length === 1 ? Response.json({ error }, { status: 503 }) : Response.json({
+      catalog: { fast: {}, balanced: { edit }, high: {} },
+      maxTask: 40, usage: { available: 40 }, authRequired: true, authenticated: true,
+    });
+  });
+  S.setState({ edges: [{ from: 2, to: 6 }] });
+  patch(2, { role: "作为主图" });
+  const previous = [{ label: "A", artwork: { image: "original", isAiGeneratedImage: true } }];
+  patch(6, { mode: "visual", directions: previous, status: "ready", note: "把杯子改成红色" });
+  await state().refreshPlatform();
+  await state().runExplore(6);
+  assert.match(state().toast, /ENOTFOUND.*已保留原图/);
+  assert.equal(state().toastAction.label, "重新连接平台");
+  await state().toastAction.onClick();
+  assert.equal(state().serviceError, undefined);
+  assert.equal(state().aiConfig.imageModel, edit.model);
+  assert.match(state().toast, /平台已连接/);
+  assert.equal(gen().directions, previous);
+  assert.deepEqual(requests, ["/api/v1/capabilities", "/api/v1/capabilities"]);
+});
 test("文生图可仅用关键词、配色参考或情绪板，换版也不把参考图当成底图", async () => {
   cloud(true);
   patch(2, { role: "只作参考", dimensions: ["palette"], analyzedMoodTags: ["不该借用"] });
