@@ -6,7 +6,7 @@
 
 ## 1. Project Overview & Tech Stack
 
-- **定位**：Altera 是一款面向品牌、平面与产品设计师的 **AI 灵感探索画布**（借鉴 Flora 的画布质感与节点手感，主打可编辑、可解释、维度解耦与跨稿混搭）。
+- **定位**：Formo（Altera Studio）是一款面向品牌与视觉设计师的 **AI 品牌视觉实验室**（Design-Native 节点画布，聚焦「提案前视觉方向探索定调 → 品牌风格迁移与系列化 → 可复现、可 Fork 的脱敏视觉配方沉淀」，详见 `docs/15-竞品差异化地图与定位.md`）。
 - **前端工程**：Vite 8 + React 19 + TypeScript 5.9 + Tailwind CSS 4 (`@theme` Warm Sand Token) + Zustand 5 + `@xyflow/react` + Radix UI + Lucide React。
 - **核心领域层**：`src/features/exploration/` 与 `src/core/` 保持纯 TypeScript，**严禁引入 React / DOM 强耦合到 `src/features/exploration/`**。
 - **关键文档**：产品、节点与增长规范统一维护在 `docs/`（尤其是 `docs/07-节点系统与配置规范.md` 与 `docs/09-产品打磨与用户增长方案.md`）。

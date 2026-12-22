@@ -331,6 +331,13 @@ function renderSvg(
   const safeCta = spec.cta ? escXml(spec.cta.trim()) : "";
   const safeIdea = options?.includeDesignNote && spec.idea ? escXml(spec.idea.trim()) : "";
 
+  // Finished poster artwork (pre-rendered full poster image): display cleanly full-bleed without double-overlaying SVG controls
+  if (spec.mode === "poster" && spec.originalImage && spec.image && !selectedLayer) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <image href="${escXml(spec.image)}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>
+</svg>`;
+  }
+
   // Pure Visual / Icon Mode: NEVER overlay poster title, sub, badge, or CTA button!
   if (spec.mode === "visual") {
     // When produced by a real AI image-edit / image-gen model, display cleanly full-bleed without fake filters

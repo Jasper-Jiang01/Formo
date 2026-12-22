@@ -60,6 +60,21 @@ export interface CompileDesignIROptions {
   protectProduct?: boolean;
 }
 
+/** Called with scoped upstream inputs. Only a connected palette port carries colors. */
+export function inputPalette(active: CanvasNode[]) {
+  const dedicated = active.find((n) => n.kind === "palette" && n.colors?.length);
+  if (dedicated) return dedicated;
+  const cards = active.filter((n) => n.kind === "dna" && (n.colors?.length || n.analyzedColors?.length));
+  const card = cards.filter((n) => n.dimensions?.includes("palette")).at(-1) ?? cards.at(-1);
+  if (!card) return undefined;
+  return {
+    ...card,
+    name: card.analyzedPaletteName || card.name,
+    colors: card.colors?.length ? card.colors : card.analyzedColors,
+    lockColor: card.lockColor || card.analyzedLock,
+  };
+}
+
 /**
  * Compiles connected upstream nodes into a single conflict-free Design IR
  * using deterministic priority arbitration:
@@ -81,7 +96,7 @@ export function compileDesignIR(
   });
 
   // 1. Palette arbitration: explicit geneBinding > palette node > mix node > asset with palette dimension
-  const palNode = active.find((n) => n.kind === "palette" && n.colors?.length);
+  const palNode = inputPalette(active);
   const mixPalNode = active.find((n) => n.kind === "mix" && n.artwork?.colors?.length);
   const assetPalNodes = active.filter(
     (n) =>

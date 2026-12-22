@@ -27,7 +27,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "可以导出哪些格式？",
-    a: "支持高清 PNG、SVG 和多方向评审长图。也可以保存脱敏配方，复用设计参数和画布结构。",
+    a: "支持高清 PNG、可编辑分层 SVG（可直接导入 Figma / Illustrator）和多方向提案评审长图。也可导出经白名单脱敏的 .altera.json 视觉配方，沉淀设计参数与画布骨架供下次复用或 Fork。",
   },
 ] as const;
 
@@ -45,17 +45,17 @@ function ExampleCanvases({ openLunar }: { openLunar: () => void }) {
   const preview = useRef<HTMLDialogElement>(null);
   return (
     <section id="examples" className="site-column">
-      <span className="example-label">示例画布</span>
-      <h2>一个想法，多种可能。</h2>
+      <span className="example-label">探索与延展</span>
+      <h2>从方向定调，到系列延展。</h2>
       <p className="site-description">
-        比较同一主题的不同方向，
+        从提案方向对比，
         <br className="mobile-break" />
-        看看定稿怎样用在海报和周边上。
+        到品牌风格与周边延展。
       </p>
       <div className="example-grid">
         <button type="button" className="example-card" onClick={openLunar}>
           <span className="example-heading">同一个月亮，三种气质</span>
-          <span>月球漫游　/　方向对比</span>
+          <span>月球漫游　/　提案方向对比</span>
           <span className="example-fan" aria-hidden="true">
             <MoonPoster grain />
             <span className="lunar-type">
@@ -69,8 +69,8 @@ function ExampleCanvases({ openLunar }: { openLunar: () => void }) {
           </span>
         </button>
         <button type="button" className="example-card" onClick={() => preview.current?.showModal()}>
-          <span className="example-heading">从一张海报到一只帆布袋</span>
-          <span>高山花卉展　/　场景延展</span>
+          <span className="example-heading">从一张主视觉到一只帆布袋</span>
+          <span>高山花卉展　/　风格迁移与延展</span>
           <span className="example-fan">
             <img loading="lazy" decoding="async" src={photos.streetPoster} alt="户外海报" />
             <img loading="lazy" decoding="async" src={photos.toteBag} alt="帆布袋" />
@@ -130,7 +130,7 @@ export function OfficialWebsite({
       ?.querySelectorAll(".site-workflow, .remix-stage, .example-grid, .site-end")
       .forEach((el) => observer.observe(el));
     const originalTitle = document.title;
-    document.title = "Formo · 一张 AI 画布，混搭你的灵感";
+    document.title = "Formo · AI 品牌视觉实验室";
     const anchor = window.location.hash.slice(1);
     if (sections.some(([, id]) => id === anchor))
       document.getElementById(anchor)?.scrollIntoView({ behavior: "instant" });
@@ -201,9 +201,13 @@ export function OfficialWebsite({
             </a>
           ))}
         </nav>
-        <button type="button" className="site-login" onClick={userName ? goWorkspace : goLogin}>
-          {userName || "登录"}
-        </button>
+        {userName ? (
+          <span className="site-login">{userName}</span>
+        ) : (
+          <button type="button" className="site-login" onClick={goLogin}>
+            登录
+          </button>
+        )}
         <button type="button" className="site-pill" onClick={goWorkspace}>
           进入工作台
         </button>
@@ -241,29 +245,26 @@ export function OfficialWebsite({
             </span>
           </h1>
           <p className="site-description">
-            取一张图的配色，借另一张的构图。
-            <br className="mobile-break" />在 Formo 里，把它们混搭成新稿。
+            拆解参考基因，探索提案方向，
+            <br className="mobile-break" />沉淀可复用的品牌视觉配方。
           </p>
           <div className="hero-actions">
             {start}
-            <a className="site-demo" href="#workflow">
-              体验混搭 <ArrowRight />
-            </a>
           </div>
         </section>
         <WorkGallery onOpenLunar={goLunar} onOpenDemo={goDemo} onEnterWorkspace={goWorkspace} />
         <section id="workflow" className="site-workflow">
           <div className="workflow-copy">
-            <span className="example-label">跨稿混搭</span>
+            <span className="example-label">可控探索</span>
             <h2>
               两张参考，
               <br />
-              三种灵感。
+              三种方向。
             </h2>
             <p className="site-description">
-              换个主体，或断开雪山背景，
+              换个主体，或断开环境参考，
               <br />
-              看看三张海报会怎么变。
+              对比同一视觉下的三种方向。
             </p>
           </div>
           <Inspiration />
@@ -305,7 +306,7 @@ export function OfficialWebsite({
             <MoonPoster />
           </div>
           <h2>让灵感自由生长。</h2>
-          <p className="site-description">无需下载，打开浏览器就能开始。</p>
+          <p className="site-description">在一张画布上，探索更多设计可能。</p>
           {start}
         </section>
       </main>

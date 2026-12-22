@@ -16,11 +16,11 @@ const facts = {
 };
 
 function poster(
-  label: string, concept: string, rationale: string,
+  label: string, concept: string, rationale: string, image: string,
   style: Pick<ArtworkSpec, "layout" | "layoutVariant" | "fontPersonality" | "bg" | "fg" | "accent">,
 ): DirectionItem {
   const artwork = enforceArtworkContrast({
-    ...facts, ...style, mode: "poster", ratio: "3:4", image: flower,
+    ...facts, ...style, mode: "poster", ratio: "3:4", image, originalImage: true,
     colors: [style.bg, style.accent, style.fg], typography: "display",
   }).artwork;
   return { id: label, label, concept, rationale, artwork };
@@ -51,15 +51,15 @@ export const sceneTemplates = [
     asset: flower, assetName: "高山花卉摄影", assetRatio: "3:2",
     brief: "为 Bloom 高山花卉展设计报名海报，比较满版摄影、票面和杂志分栏。05.16 — 06.21，山野美术馆，按钮写预约看展。",
     directions: [
-      poster("A", "高山蓝", "深蓝衬托花瓣的橙色，放大展览主题。", {
+      poster("A", "高山蓝", "深蓝衬托花瓣的橙色，放大展览主题。", "/templates/scenes/bloom-alpine.jpg", {
         layout: "hero", layoutVariant: "classic", fontPersonality: "editorial",
         bg: "#102859", fg: "#FFFBEC", accent: "#FF692D",
       }),
-      poster("B", "入场票", "分离主图和参观信息，便于快速查阅日期。", {
+      poster("B", "入场票", "分离主图和参观信息，便于快速查阅日期。", "/templates/scenes/bloom-ticket.jpg", {
         layout: "ticket", layoutVariant: "center", fontPersonality: "grotesque",
         bg: "#FFF5E2", fg: "#271C19", accent: "#BD3612",
       }),
-      poster("C", "花卉图录", "用杂志分栏呈现花朵细节与展讯。", {
+      poster("C", "花卉图录", "用杂志分栏呈现花朵细节与展讯。", "/templates/scenes/bloom-editorial.jpg", {
         layout: "split", layoutVariant: "reverse", fontPersonality: "editorial",
         bg: "#842813", fg: "#FFF2DC", accent: "#FFD492",
       }),
@@ -177,5 +177,18 @@ export function buildSceneGraph(id: SceneId): Snapshot {
     }
   }
   edges.push({ from: 4, to: 5 });
-  return { nodes: syncEditInputs(syncMixNodes(nodes, edges), edges), edges };
+  const synced = syncEditInputs(syncMixNodes(nodes, edges), edges);
+  if (id === "poster-demo") {
+    for (const n of synced) {
+      if (n.id === 5 && n.kind === "mix" && n.artwork) {
+        n.artwork = {
+          ...n.artwork,
+          image: "/templates/scenes/bloom-mix.jpg",
+          originalImage: true,
+          isAiGeneratedImage: true,
+        };
+      }
+    }
+  }
+  return { nodes: synced, edges };
 }

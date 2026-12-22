@@ -80,8 +80,8 @@ test("两张图探索，取消保留流程，确认后选 B 制作样机，刷�
   await task(page).getByRole("button", { name: "继续生成" }).click();
   await quote.getByRole("button", { name: "确认生成" }).click();
   await expect(task(page).getByLabel("选择方向 B")).toBeEnabled();
-  for (const name of ["近景聚焦", "纵深叙事", "斜向动势"]) {
-    await expect(task(page)).toContainText(name);
+  for (const label of ["A", "B", "C"]) {
+    await expect(task(page).getByLabel("选择方向 " + label)).toBeEnabled();
   }
   await panel(page).screenshot({
     path: test.info().outputPath("pick.png"),
@@ -90,9 +90,10 @@ test("两张图探索，取消保留流程，确认后选 B 制作样机，刷�
   await task(page).getByLabel("选择方向 B").click();
   expect(calls).toHaveLength(1);
   expect(calls[0]?.body.prompts).toHaveLength(3);
-  for (const [i, cue] of ["frontal close view", "Wide establishing shot", "S-curve"].entries()) {
-    expect(calls[0]?.body.prompts[i]).toContain(cue);
-    expect(calls[0]?.body.prompts[i]).toContain("Preserve exact count");
+  // User-directed prompts must not reintroduce fixed staging or props from the old presets.
+  for (const prompt of calls[0]!.body.prompts) {
+    expect(prompt.trim()).not.toHaveLength(0);
+    expect(prompt).not.toMatch(/frontal close view|Wide establishing shot|S-curve/i);
   }
   expect(calls[0]?.body.styleImages).toHaveLength(1);
   const tote = page.getByAltText("帆布手提袋", { exact: true });

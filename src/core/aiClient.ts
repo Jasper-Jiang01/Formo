@@ -13,6 +13,7 @@ export {
   type DirectionInput,
 } from "./ai/directions.ts";
 export {
+  decodeImageItem,
   generateImages,
   generateImageWithAi,
   supportsMultiImageInput,

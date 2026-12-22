@@ -1,4 +1,5 @@
 import { fingerprintParts, imageFingerprint } from "./inputSignature.ts";
+import type { FontPersonality } from "./typography.ts";
 import {
   DNA_DIMENSION_META,
   DNA_DIMENSION_ORDER,
@@ -295,6 +296,54 @@ function dimensionValue(d: DesignDecomposition, dim: DnaDimension): string {
     case "material": return d.texture.material;
     case "typography": return joinKnown(d.typography.style, d.typography.hierarchy, d.typography.tone);
     case "mood": return d.texture.moodTags.join(" · ");
+  }
+}
+
+/** Projection for downstream consumers. Never forward the source subject or cutout. */
+export function scopedDna(d: DesignDecomposition, dims: DnaDimension[]): DesignDecomposition {
+  return {
+    source: d.source,
+    updatedAt: d.updatedAt,
+    palette: dims.includes("palette")
+      ? { name: d.palette.name, colors: d.palette.colors, lockColor: d.palette.lockColor }
+      : { name: "", colors: [] },
+    layout: dims.includes("composition") ? d.layout :
+      { skeleton: "", ratio: "", focalPoint: "", whitespace: "", summary: "" },
+    subject: { label: "", background: "", replaceable: false },
+    typography: dims.includes("typography") ? d.typography : { style: "", hierarchy: "", tone: "" },
+    texture: {
+      lighting: dims.includes("lighting") ? d.texture.lighting : "",
+      material: dims.includes("material") ? d.texture.material : "",
+      moodTags: dims.includes("mood") ? d.texture.moodTags : [],
+    },
+    dnaTraits: Object.fromEntries(dims.filter((dim) => d.dnaTraits?.[dim]).map((dim) => [dim, d.dnaTraits![dim]])),
+  };
+}
+
+/** Match the editable poster layer to the closest supported type family. */
+export function dnaFontPersonality(d: DesignDecomposition): FontPersonality | undefined {
+  const text = dimensionValue(d, "typography");
+  if (/等宽|打字机|mono\b|monospace/i.test(text)) return "mono";
+  if (/几何|圆体|geometric/i.test(text)) return "geometric";
+  if (/无衬线|黑体|sans|grotes[kq]/i.test(text)) return "grotesque";
+  if (/衬线|宋体|明朝|serif|editorial/i.test(text)) return "editorial";
+  return undefined;
+}
+
+/** Empty ports may be wired before analysis, but must never start a paid run silently. */
+export function dnaInputError(nodes: CanvasNode[], edges: CanvasEdge[], target: number, visual: boolean) {
+  const wires = edges.filter((edge) => edge.to === target && edge.dimension &&
+    nodes.some((node) => node.id === edge.from && !node.disabled));
+  if (visual && wires.length && wires.every((edge) => edge.dimension === "typography")) {
+    return "字体只用于海报排版，请切换到海报或断开字体连线";
+  }
+  for (const { from, dimension } of wires) {
+    if (!dimension || (visual && dimension === "typography")) continue;
+    const card = nodes.find((node) => node.id === from && node.kind === "dna");
+    if (card && (!card.decomposition || (card.dnaActiveDims && !card.dnaActiveDims.includes(dimension)) ||
+        !buildDnaDimensionDirective(card.decomposition, dimension))) {
+      return `风格拆解的「${DNA_DIMENSION_META[dimension].label}」暂无内容，请先 AI 分析、双击填写或断开该连线`;
+    }
   }
 }
 
@@ -617,7 +666,8 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
       ? [...palSrc.decomp.palette.colors]
       : undefined;
     const nextLock = palSrc?.decomp.palette.lockColor || palSrc?.src.analyzedLock;
-    const nextMoodTags = moodSrc?.decomp.texture.moodTags?.length
+    const moodOverride = preservedTraits.mood?.summary?.trim();
+    const nextMoodTags = moodOverride ? [moodOverride] : moodSrc?.decomp.texture.moodTags?.length
       ? [...moodSrc.decomp.texture.moodTags]
       : undefined;
 

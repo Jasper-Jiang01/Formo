@@ -3043,3 +3043,37 @@ test("拖线沿用所选方向，上游 AI 图片仅作本机预览，可随时�
   assert.equal(find(id).stale, false);
   assert.equal(calls.length, 0);
 });
+
+test("手动接线沿用单选方向，混搭的版式索引不能替代所选方向", () => {
+  const edit = state().addNode("edit");
+  const mockup = state().addNode("mockup");
+  const picked = gen().directions[1];
+  patch(6, { keepIdx: 0 });
+  S.setState({ selectedDirections: [{ nodeId: 6, directionId: picked.id }] });
+  state().connectNodes(6, edit);
+  assert.equal(find(edit).artwork, picked.artwork);
+  assert.equal(find(edit).editLink.directionId, picked.id);
+  state().connectNodes(6, mockup);
+  assert.equal(find(mockup).upstreamDirectionLabel, picked.label);
+  state().updateNode(6, { directions: [gen().directions[0]] });
+  assert.equal(find(edit).stale, true);
+  assert.notEqual(find(edit).artwork, gen().directions[0].artwork);
+});
+
+test("同一张主图的多个探索分支可独立改用途，支持撤销", () => {
+  const asset = state().addNode("asset");
+  const a = state().addNode("generate");
+  const b = state().addNode("generate");
+  state().connectNodes(asset, a);
+  state().connectNodes(asset, b);
+  const original = find(asset).role;
+  const wire = (to) => state().edges.find((e) => e.from === asset && e.to === to);
+  state().setExploreImageRole(asset, a, "main");
+  state().setExploreImageRole(asset, b, "reference");
+  assert.equal(wire(a).imageRole, "main");
+  assert.equal(wire(b).imageRole, "reference");
+  assert.equal(find(asset).role, original);
+  state().undo();
+  assert.equal(wire(a).imageRole, "main");
+  assert.equal(wire(b).imageRole, undefined);
+});

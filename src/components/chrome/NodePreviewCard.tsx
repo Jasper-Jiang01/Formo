@@ -274,8 +274,10 @@ export function NodePreviewCard({ kind, label, row, icon: Icon }: NodePreviewPro
 
     // Read unscaled dimensions so the entrance animation never moves the anchor.
     const align = () => {
-      const rowTop = drawer.clientTop + row.offsetTop - drawer.scrollTop;
-      const containerTop = container.getBoundingClientRect().top;
+      const anchor = container.getBoundingClientRect();
+      const containerTop = anchor.top;
+      const rowTop = row.getBoundingClientRect().top - containerTop;
+      card.style.left = drawer.getBoundingClientRect().right - anchor.left + 8 + "px";
       // Keep the preview above the canvas controls, including on short displays.
       const bottomLimit = window.innerHeight - containerTop - card.offsetHeight - 92;
       card.style.top = Math.max(16 - containerTop, Math.min(rowTop, bottomLimit)) + "px";
@@ -284,11 +286,11 @@ export function NodePreviewCard({ kind, label, row, icon: Icon }: NodePreviewPro
     const observer = new ResizeObserver(align);
     observer.observe(card);
     observer.observe(drawer);
-    drawer.addEventListener("scroll", align);
+    drawer.addEventListener("scroll", align, true);
     window.addEventListener("resize", align);
     return () => {
       observer.disconnect();
-      drawer.removeEventListener("scroll", align);
+      drawer.removeEventListener("scroll", align, true);
       window.removeEventListener("resize", align);
     };
   }, [row]);
@@ -308,7 +310,7 @@ export function NodePreviewCard({ kind, label, row, icon: Icon }: NodePreviewPro
         opacity: { duration: 0.18, ease: "easeOut" },
       }}
       exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.13, ease: "easeIn" } }}
-      className="altera-glass pointer-events-none absolute left-full z-30 ml-2 w-[384px] origin-top-left rounded-[28px] border-[1.5px] border-node-border bg-node-bg/96 p-5 text-node-ink"
+      className="altera-glass pointer-events-none absolute z-30 w-[384px] origin-top-left rounded-[28px] border-[1.5px] border-node-border bg-node-bg/96 p-5 text-node-ink"
     >
       {/* Header */}
       <div className="flex items-center gap-3">

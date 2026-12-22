@@ -141,6 +141,8 @@ interface NodeFrameProps {
   hideQuickExtend?: boolean;
   /** Disable opening the legacy NodeEditDialog on double-click / header menu (for fully inline nodes like Brief) */
   disableEditDialog?: boolean;
+  /** Hide the left kind icon and title inside the card header */
+  hideHeaderTitle?: boolean;
   /** Optional explicit card width override (e.g. image-adapted reference card width) */
   widthOverride?: number;
   details?: () => ReactNode;
@@ -160,6 +162,7 @@ export function NodeFrame({
   quickExtendTitle = "快捷延展",
   hideQuickExtend = false,
   disableEditDialog = false,
+  hideHeaderTitle = false,
   widthOverride,
   details,
   children,
@@ -382,7 +385,7 @@ export function NodeFrame({
             className={`altera-handle ${node.kind === "dna" ? "!left-0 !z-10" : "!-left-[7px]"} ${
               hasIncomingEdge || selected || edgeAwakened
                 ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100"
+                : "opacity-55 group-hover:opacity-100 hover:opacity-100"
             }`}
           />
         )}
@@ -401,23 +404,27 @@ export function NodeFrame({
           {/* Integrated 墨岩 Header Bar */}
           <div className="flex cursor-grab items-center justify-between gap-2 px-3 pt-2.5 pb-2 active:cursor-grabbing">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-node-chip text-node-ink transition-colors">
-                <KindIcon
-                  className={`h-4 w-4 shrink-0 ${
-                    node.status === "running" ? "animate-pulse text-node-accent" : ""
-                  }`}
-                />
-              </span>
-              <span className="truncate text-[14.5px] font-semibold leading-[20px] text-node-ink">
-                {desktopTitle ? (
-                  <>
-                    <span className="hidden lg:inline">{desktopTitle}</span>
-                    <span className="lg:hidden">{node.inspiration ? "灵感随机" : label}</span>
-                  </>
-                ) : (
-                  label
-                )}
-              </span>
+              {!hideHeaderTitle && (
+                <>
+                  <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-node-chip text-node-ink transition-colors">
+                    <KindIcon
+                      className={`h-4 w-4 shrink-0 ${
+                        node.status === "running" ? "animate-pulse text-node-accent" : ""
+                      }`}
+                    />
+                  </span>
+                  <span className="truncate text-[14.5px] font-semibold leading-[20px] text-node-ink">
+                    {desktopTitle ? (
+                      <>
+                        <span className="hidden lg:inline">{desktopTitle}</span>
+                        <span className="lg:hidden">{node.inspiration ? "灵感随机" : label}</span>
+                      </>
+                    ) : (
+                      label
+                    )}
+                  </span>
+                </>
+              )}
               {subtitle && (
                 <span className="max-w-[140px] truncate text-[12px] font-normal leading-[18px] text-node-ink-2">
                   {subtitle}
@@ -510,15 +517,11 @@ export function NodeFrame({
             type="source"
             position={Position.Right}
             title={node.kind === "dna" ? "拖出整张风格卡" : undefined}
-            style={
-              node.kind === "dna" && (node.dnaActiveDims?.length ?? 6) % 2
-                ? { top: "calc(50% + 20px)" }
-                : undefined
-            }
+            style={node.kind === "dna" ? { top: 26 } : undefined}
             className={`altera-handle ${node.kind === "dna" ? "!right-0" : "!-right-[7px]"} ${
               hasOutgoingEdge || selected || edgeAwakened
                 ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100"
+                : "opacity-55 group-hover:opacity-100 hover:opacity-100"
             }`}
           />
         )}

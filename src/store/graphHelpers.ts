@@ -1,4 +1,6 @@
 import { resolvedBriefLocks } from "@core/briefFacts.ts";
+import { buildDnaDimensionDirective, dnaFontPersonality, scopedDna } from "@core/designDeconstruct.ts";
+import { DNA_DIMENSION_META, DNA_DIMENSION_ORDER } from "@core/types.ts";
 import type { MatrixFixedBase } from "@core/variationMatrix.ts";
 import { MUTATION_WIDTH, mutationAsset } from "@core/mutation.ts";
 import { defaultDimensions } from "@core/references.ts";
@@ -93,12 +95,13 @@ export function collectUpstreamNodes(
     result.push({
       ...base, ...scoped,
       role: "只作参考",
-      image: dimensions.length ? base.image : undefined,
+      image: base.kind !== "dna" && dimensions.length ? base.image : undefined,
       colors: palette ? base.colors : undefined,
       lockColor: palette ? base.lockColor : undefined,
       tags: mood ? base.tags : undefined,
-      dnaActiveDims: dims,
-      decomposition: undefined,
+      dnaActiveDims: base.kind === "dna" && base.dnaActiveDims
+        ? dims.filter((dim) => base.dnaActiveDims!.includes(dim)) : dims,
+      decomposition: base.kind === "dna" && base.decomposition ? scopedDna(base.decomposition, dims) : undefined,
       dnaOverrides: undefined,
       dnaAnalysis: undefined,
       styleDna: undefined,
@@ -195,8 +198,30 @@ export function buildMatrixFixedBase(gen: CanvasNode, upstream: CanvasNode[]) {
   const brief = upstream.find((n) => n.kind === "brief");
   const locks = resolvedBriefLocks(brief);
   const poster = gen.matrix?.template === "poster_layout";
+  const axes = [gen.matrix?.rowAxis.kind, gen.matrix?.colAxis.kind];
+  const cards = upstream.filter((n) => n.kind === "dna" && !n.disabled && n.decomposition);
+  const directives: string[] = [];
+  const ignored: string[] = [];
+  let fontPersonality = artwork?.fontPersonality;
+  for (const dim of DNA_DIMENSION_ORDER) {
+    const sources = cards.filter((n) => !n.dnaActiveDims || n.dnaActiveDims.includes(dim));
+    const card = sources.find((n) => n.dimensions) ?? sources.at(-1);
+    if (!card?.decomposition) continue;
+    const text = buildDnaDimensionDirective(card.decomposition, dim);
+    if (!text) continue;
+    if (poster && dim === "typography") {
+      fontPersonality = dnaFontPersonality(card.decomposition) ?? fontPersonality;
+    } else if (poster || dim === "typography" ||
+        ((dim === "palette" || dim === "lighting") && axes.includes(dim))) {
+      ignored.push(DNA_DIMENSION_META[dim].label);
+    } else {
+      directives.push(text);
+    }
+  }
   const fixedBase: MatrixFixedBase = {
     mode: poster ? "poster" : "visual",
+    dnaInstruction: directives.join("\n") || undefined,
+    fontPersonality: poster ? fontPersonality : undefined,
     ratio: gen.ratio || artwork?.ratio || (poster ? "3:4" : "1:1"),
     baseImage: primary?.kind === "asset" ? primary.image : artwork?.image || primary?.image,
     productName: primary?.name,
@@ -207,7 +232,10 @@ export function buildMatrixFixedBase(gen: CanvasNode, upstream: CanvasNode[]) {
     badge: locks?.badge || artwork?.badge,
     cta: locks?.cta || artwork?.cta,
   };
-  return { fixedBase, mainAsset };
+  const dnaNotice = ignored.length
+    ? `当前矩阵未使用风格拆解的「${ignored.join("、")}」。矩阵行列优先，海报预览仅借用字体，商品场景不加字。`
+    : undefined;
+  return { fixedBase, mainAsset, dnaNotice };
 }
 
 export function isIconColorRepairIntent(brief?: CanvasNode, gen?: CanvasNode): boolean {

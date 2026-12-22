@@ -35,6 +35,7 @@ import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { collectBreedParents, hasActiveBreedWeights } from "@core/breedEngine.ts";
+import { dnaInputError } from "@core/designDeconstruct.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps) {
@@ -83,7 +84,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
     [candidates, node.geneBindings, productPolicy.protectProductSubject],
   );
   const connectedUpstreamNodes = useMemo(() => {
-    const ids = new Set(candidates.map((c) => c.nodeId));
+    const ids = new Set(candidates.filter((c) => !c.edgeDimension).map((c) => c.nodeId));
     return nodes.filter((n) => ids.has(n.id) && !n.disabled);
   }, [candidates, nodes]);
   const mixBreedPair = useMemo(
@@ -142,6 +143,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
   const activeBase =
     basePool.find((c) => c.key === resolved.image) ??
     basePool.find((c) => c.key === resolved.layout);
+  const dnaError = dnaInputError(nodes, edges, node.id, node.artwork?.mode !== "poster");
   const runLabel =
     node.status === "error"
       ? "重试"
@@ -599,6 +601,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   className="min-w-0 flex-1 rounded-[10px] border border-line bg-well/60 px-2.5 py-1.5 text-[11.5px] text-ink placeholder:text-muted focus:border-white/40 focus:outline-none"
                 />
               </div>
+              {dnaError && <p role="alert" className="text-xs text-amber-500">{dnaError}</p>}
               {!isRunning && (
                 <button
                   type="button"
@@ -606,7 +609,7 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                     commitNote(noteDraft);
                     void runMix(node.id);
                   }}
-                  disabled={!activeBase || node.disabled}
+                  disabled={!activeBase || node.disabled || !!dnaError}
                   className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-[13px] font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
                 >
                   <Sparkles className="size-3.5" />

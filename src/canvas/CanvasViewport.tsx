@@ -53,6 +53,8 @@ import { indexNodes } from "@/store/graphIndex.ts";
 import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
 import { AlteraEdge, type AlteraFlowEdge } from "@/canvas/AlteraEdge.tsx";
+import { AlteraConnectionLine } from "@/canvas/AlteraConnectionLine.tsx";
+import { evaluateConnectionConflict } from "@core/connectionConflict.ts";
 import { NODE_TYPES } from "@/nodes/registry.ts";
 import type { AlteraFlowNode, AnyCanvasFlowNode } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -688,6 +690,28 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
           ? event.changedTouches[0].clientY
           : (event as globalThis.MouseEvent).clientY;
       const flowPos = screenToFlowPosition({ x: clientX, y: clientY });
+      // If the user released on or right next to a conflicting node (e.g. duplicate category),
+      // let the red repulsion wire retract cleanly instead of popping up the empty-canvas menu.
+      if (connectionState.toNode) return;
+      const liveNodes = useCanvasStore.getState().nodes;
+      const liveEdges = useCanvasStore.getState().edges;
+      const targetBoxes = getNodes().map((rn) => ({
+        id: Number(rn.id),
+        x: rn.position.x,
+        y: rn.position.y,
+        width: rn.measured?.width ?? 280,
+        height: rn.measured?.height ?? 160,
+      })).filter((b) => Number.isFinite(b.id));
+      const droppedConflict = evaluateConnectionConflict(
+        fromId,
+        dimension,
+        flowPos.x,
+        flowPos.y,
+        targetBoxes,
+        liveNodes,
+        liveEdges,
+      );
+      if (droppedConflict && droppedConflict.tension > 0.55) return;
       setDropMenu({
         fromId, dimension,
         fromKind: fromNode.kind,
@@ -699,7 +723,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         options,
       });
     },
-    [screenToFlowPosition],
+    [screenToFlowPosition, getNodes],
   );
 
   const isValidConnection = useCallback<IsValidConnection<AlteraFlowEdge>>(
@@ -716,7 +740,9 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         if (target?.kind === "asset") return true;
       }
       const result = connection(nodes, edges, fromId, toId, dim);
-      return !("error" in result && result.error);
+      if ("error" in result && result.error) return false;
+      if ("replace" in result && result.replace) return false;
+      return true;
     },
     [],
   );
@@ -842,6 +868,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
             onConnectStart={handleConnectStart}
             onConnectEnd={handleConnectEnd}
             isValidConnection={isValidConnection}
+            connectionLineComponent={AlteraConnectionLine}
             onInit={(inst) => {
               const vp = inst.getViewport();
               setViewportState([vp.x, vp.y], vp.zoom);

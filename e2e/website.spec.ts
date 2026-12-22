@@ -226,9 +226,7 @@ test("节点连线和三张海报联动，连续切换保持最后一次选择",
 });
 
 test("横竖布局切换保留混搭状态，减少动态效果时可直接进入画布", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "体验混搭" }).click();
-  await expect(page).toHaveURL(/#workflow$/);
+  await page.goto("/#workflow");
   const demo = page.getByRole("group", { name: "灵感混搭" });
   const snow = demo.getByRole("button", { name: "雪山背景" });
   await snow.click();

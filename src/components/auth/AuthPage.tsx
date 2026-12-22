@@ -103,13 +103,13 @@ function AuthIcon({ name }: { name: "wechat" | "qq" | "expired" | "network" }) {
 }
 
 const screens = {
-  login: ["欢迎来到 Formo", "登录后即可使用云端生图和视觉分析。"],
+  login: ["欢迎来到 Formo", "请先注册或登录账号，进入工作台开始创作。"],
   callback: ["正在登录", "正在确认你的身份，完成后会自动进入工作台。"],
-  help: ["登录遇到问题？", "试试以下方法，或先用本机模式继续。"],
-  local: ["在本机开始创作", "不用注册，随时可以开始第一个项目。"],
-  expired: ["登录链接已过期", "重新登录即可继续，本机项目不受影响。"],
-  cancelled: ["已取消登录", "你可以换一种登录方式，也可以直接在本机创作。"],
-  network: ["暂时无法连接", "请检查网络后重试，或先在本机继续创作。"],
+  help: ["登录遇到问题？", "试试以下方法，或切换其他登录方式。"],
+  local: ["当前未配置账号服务", "请联系管理员配置登录服务后使用。"],
+  expired: ["登录链接已过期", "请重新登录以进入工作台。"],
+  cancelled: ["已取消登录", "请先完成注册或登录，才能进入工作台。"],
+  network: ["暂时无法连接", "请检查网络后重试登录。"],
   error: ["登录未完成", "请重新登录，或选择其他登录方式。"],
 };
 type View = keyof typeof screens;
@@ -265,7 +265,7 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           </button>
           <button type="button" className="auth-link" onClick={returnToWorkspace}>
             <ArrowLeft aria-hidden="true" />
-            返回工作台
+            {configured ? "返回官网" : "返回工作台"}
           </button>
         </header>
         <AuthArtwork />
@@ -380,13 +380,13 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
                 <ArrowRight aria-hidden="true" />
               </button>
             )}
-            {(view === "help" || view === "expired" || view === "error") && (
+            {!configured && (view === "help" || view === "expired" || view === "error") && (
               <button type="button" className="auth-link" onClick={() => setView("local")}>
                 <Monitor aria-hidden="true" />
                 查看本机模式
               </button>
             )}
-            {(view === "cancelled" || view === "network") && (
+            {!configured && (view === "cancelled" || view === "network") && (
               <button type="button" className="auth-link" onClick={returnToWorkspace}>
                 <Monitor aria-hidden="true" />
                 以本机模式继续

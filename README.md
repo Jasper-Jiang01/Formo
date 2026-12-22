@@ -8,14 +8,14 @@
   <img alt="Formo" src="docs/assets/formo-logo/Formo-ink.svg" height="44" />
 </picture>
 
-<h3>一张 AI 画布，混搭你的灵感</h3>
+<h3>AI 品牌视觉实验室</h3>
 
 <p>
-  <strong>拆解参考图基因，跨稿混搭配色与构图，一键延展成完整的视觉系列。</strong>
+  <strong>拆解参考图设计基因，控制变量探索提案方向，将定调后的品牌视觉沉淀为可复用配方。</strong>
 </p>
 
 <p>
-  <em>An AI-native visual design exploration workbench (Formo / Altera Studio) — deconstruct references into 6-dimension Design DNA, remix across directions in 3-step Focus Mode or a strict WYSIWYG node canvas, collaborate with an embedded Canvas AI Assistant, and ship live-synced multi-format series with editable SVG/PNG export.</em>
+  <em>An AI Brand Visual Lab (Formo / Altera Studio) — deconstruct references into 6-dimension Design DNA, explore pitch directions with orthogonal variable matrices and a Design-Native WYSIWYG node canvas, transfer brand styles across series, and package reusable, forkable visual recipes (.altera.json).</em>
 </p>
 
 <br />
@@ -42,16 +42,15 @@
 
 ## 产品理念
 
-用 AI 做视觉设计时，创作者很少对整张图完全满意——更常见的诉求是**保留 A 的配色、借用 B 的构图、沿用 C 的字体气质**。传统对话框生图只能整张重抽，难以定向控制；生成的海报文字也常出现乱码与不可编辑问题。
+用 AI 做品牌与视觉设计时，专业设计师最痛的从来不是“画不出一张好看的图”，而是**方向不可控、风格留不住、换个产品就得重新抽卡**——更真实的诉求是**保留 A 的配色、借用 B 的构图、锁定商品结构、把客户拍板的视觉方法沉淀下来反复复用**。
 
-**Formo（Altera Studio）** 将「**拆解 — 混搭 — 精修 — 系列延展 — 可编辑交付**」沉淀为确定性的设计工作流：
+**Formo（Altera Studio）** 定位为面向品牌与视觉设计师的 **AI 品牌视觉实验室**，聚焦「**提案探索定调（A）→ 风格迁移与系列化（C）→ 配方沉淀与 Fork**」的完整工作流：
 
-- **零门槛官网与 3 步聚焦混搭**：新用户可直接从官网进入 3 步聚焦模式，90 秒完成 `A + B = D` 跨稿混搭并对比验收，随时一键展开完整节点画布继续深化。
-- **6 维设计基因定向移植（Design DNA）**：将任意参考图拆解为 **配色、构图、光影、材质、字体、氛围** 6 个可独立连线的维度，精准迁移且互不串扰。
+- **Design-Native 原生设计节点画布**：节点不是底层模型参数，而是设计师真正思考的维度——**6 维设计基因（配色、构图、光影、材质、字体、氛围）**、色板资产、正交变量矩阵与 3D 白模机位，严格所连即所得、维度解耦互不串扰。
+- **控制变量探索提案方向**：支持 `2×3` / `3×3` 正交变量矩阵并行对比（单行换色只标旧对应行）与 `A + B = D` 跨稿混搭，让每一套提案方向都讲得清变量差异；亦提供快速聚焦入口，60 秒体验可控混搭后一键展开完整画布。
+- **3D 产品棚拍与风格系列延展**：内置 Three.js 3D 白模机位控制与商品主体保护蒙版，锁定产品结构探索光影与材质；并支持将定调后的品牌视觉稳定迁移到不同主题、载体与画幅，导出高清 PNG 与**分层可编辑 SVG** 无缝衔接 Figma / Illustrator。
 - **画布内置 AI 助手（`@` / `/` / `#`）**：在画布内通过 `@节点` 引用上下文、`/` 调用技能、`#` 套用视觉技法卡，直接驱动构图拆解、参考图分析与多方向探索。
-- **变量矩阵与 3D 产品棚拍**：支持 `2×3` / `3×3` 正交变量矩阵并行对比（单行换色只标旧对应行）；内置 Three.js 3D 白模机位控制与商品主体保护蒙版。
-- **双模式严格隔离 & 多尺寸系列联动**：**纯视觉模式**绝不强行叠加海报文案；**版式海报模式**逐字锁定核心事实、自动校验 WCAG 4.5:1 对比度，一键同步延展 `3:4` / `16:9` / `1:1` / `9:16` 四尺寸并导出**分层可编辑 SVG** 与高清 PNG。
-- **Local-First 与隐私优先**：画布、版本树与跨项目资产库默认保存在浏览器 IndexedDB；导出 `.altera.json` 配方与只读分享链接经严格白名单脱敏，绝不泄露原图、私密文案或 API Key。
+- **视觉配方沉淀与 Local-First 隐私保护**：画布、版本树与跨项目资产库默认保存在浏览器 IndexedDB，严守商业客户素材隐私；一键导出经正白名单脱敏的 `.altera.json` 视觉配方与只读 Fork 链接，绝不泄露原图、私密文案或 API Key，让好方法真正可复现、可分享。
 
 ---
 

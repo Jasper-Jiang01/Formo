@@ -121,7 +121,7 @@ function defaultUnits(id: Provider, quality: Quality, task: CloudTask): number {
   if (task === "plan") return isProOverseas ? 3 : 1;
   if (task === "vision") return isProOverseas ? 4 : 2;
   if (id === "or") return quality === "fast" ? 4 : quality === "balanced" ? 6 : 10;
-  if (id === "ark" && quality === "high") return 8;
+  if (id === "ark" && quality === "high") return 10;
   return id === "openai" ? 10 : 5;
 }
 function providerOrder(quality: Quality, task: CloudTask): Provider[] {
@@ -219,9 +219,12 @@ function candidate(
       }`,
     );
   }
+  // A shared Ark image model carries the same default price across legacy quality slots.
+  const sameImageModel = id === "ark" && quality === "high" && (task === "edit" || task === "generate") &&
+    model === (env[prefix + "_BALANCED"] ?? env[prefix] ?? defaultModel(id, "balanced", task))?.trim();
   const units = limit(
-    env[slot + "_UNITS"] ?? env[prefix + "_UNITS"],
-    defaultUnits(id, quality, task),
+    env[slot + "_UNITS"] ?? (sameImageModel ? env[prefix + "_BALANCED_UNITS"] : undefined) ?? env[prefix + "_UNITS"],
+    defaultUnits(id, sameImageModel ? "balanced" : quality, task),
   );
   if (!units) return;
   const jsonSchema = (task === "plan" || task === "vision") &&

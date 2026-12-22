@@ -45,7 +45,7 @@ export function VariationMatrixPanel({
     [node.matrix, node.mode],
   );
 
-  const { fixedBase } = useMemo(() => buildMatrixFixedBase({ ...node, matrix }, upstreamNodes),
+  const { fixedBase, dnaNotice } = useMemo(() => buildMatrixFixedBase({ ...node, matrix }, upstreamNodes),
     [node, matrix, upstreamNodes]);
   const needsImage = matrix.template === "product_scene" && !fixedBase.baseImage;
   const canAdopt = (cell: CompiledMatrixCell) => !needsImage && !isRunning &&
@@ -68,6 +68,7 @@ export function VariationMatrixPanel({
     [selectedCells],
   );
   const pendingRunCount = selectedCells.length - reusableCount;
+  const checking = selectedCells.some((cell) => cell.status === "queued" || cell.status === "running");
 
   const handleSelectAll = () => {
     const allIds = cells.map((c) => c.cellId);
@@ -115,6 +116,7 @@ export function VariationMatrixPanel({
           : matrix.template === "product_scene" ? "本机仅预览配色，场景需选择格子并确认用量后生成。"
           : "本机预览配色与版式。选择两格可并排对比，采用后生成独立编辑副本。"}
       </p>
+      {dnaNotice && <p className="text-xs text-amber-500">{dnaNotice}</p>}
       {/* Header controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/45 px-3 py-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -243,7 +245,7 @@ export function VariationMatrixPanel({
                 </div>
                 <div className="flex items-center justify-between gap-1">
                   <span className="truncate text-[9.5px] text-muted" title={cell.result?.error}>
-                    {cell.status === "failed" && cell.result?.error
+                    {(cell.status === "failed" || cell.status === "review") && cell.result?.error
                       ? cell.result.error
                       : cell.diffSummary.join(" / ")}
                   </span>
@@ -306,12 +308,12 @@ export function VariationMatrixPanel({
             onRunSelectedCloud && (
               <button
                 type="button"
-                disabled={needsImage || pendingRunCount === 0}
+                disabled={needsImage || pendingRunCount === 0 || checking}
                 onClick={() => onRunSelectedCloud(selectedCells.map((c) => c.cellId))}
                 className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-40"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {pendingRunCount > 0
+                {checking ? "核对上次任务中…" : pendingRunCount > 0
                   ? `查看用量并生成 ${pendingRunCount} 格`
                   : selectedCells.length > 0
                     ? "已全部复用"

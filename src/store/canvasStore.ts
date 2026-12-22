@@ -19,7 +19,7 @@ import { canFollowEdit, editInputChanged, snapshotOrigin, syncEditInputs } from 
 import { liveCreativeTask } from "@core/creativeTask.ts";
 import { normalizeDirectionLabels } from "@core/explorationSettings.ts";
 import { mixInputStamp, mixPicksForNewSource, syncMixNodes } from "@core/mixEngine.ts";
-import { syncDnaNodes } from "@core/designDeconstruct.ts";
+import { syncDnaNodes, dnaInputError } from "@core/designDeconstruct.ts";
 import { temporal } from "zundo";
 import { create } from "zustand";
 import { loadAiConfig, saveAiConfig } from "@core/aiConfig.ts";
@@ -189,8 +189,9 @@ export const useCanvasStore = create<CanvasState>()(
         });
       const initial = createInitialGraph();
       const developerConfig = loadAiConfig();
-      // Legacy device preferences still provide quality, never the provider for a new canvas session.
-      const { quality: preferredQuality } = preferences(developerConfig);
+      // The old quality selector has been retired. Never revive a hidden premium selection.
+      const savedQuality = preferences(developerConfig).quality;
+      const preferredQuality = savedQuality === "high" ? "balanced" : savedQuality;
       let refreshing: Promise<void> | undefined;
 
       // Keep requests and delayed refreshes outside the persisted document.
@@ -353,6 +354,10 @@ export const useCanvasStore = create<CanvasState>()(
 
       const context: ActionContext = {
         get, set, pushHistory, notify, begin, cancel, jobs, fileReads, getRevision: () => revision,
+        flushWorkspace: async () => {
+          await workspaceSave.flush();
+          if (get().saveError) throw new Error("任务编号保存失败，未提交生成。请检查本机存储空间");
+        },
         approve, exploreTarget, afterQuickConnect, scheduleDownstreamExplore,
       };
       return {
@@ -772,12 +777,15 @@ export const useCanvasStore = create<CanvasState>()(
             : [...edges];
           nextEdges.push(dimension ? { from: fromId, to: toId, dimension } : { from: fromId, to: toId });
           const fromNode = nodes.find((n) => n.id === fromId);
+          const selectedSlot = fromNode?.directions?.find((dir) =>
+            get().selectedDirections.some((sel) => sel.nodeId === fromId && sel.directionId === dir.id));
+          // keepIdx is the mix layout pick, not the user's current canvas selection.
+          const preferred = selectedSlot ?? (target?.kind === "mockup" ? fromNode?.directions?.[fromNode.keepIdx ?? 0] : undefined);
+          const slot = preferred ?? fromNode?.directions?.find((d) => !d.error);
           const nextNodes =
-            (target?.kind === "material" || target?.kind === "mutation" || ((target?.kind === "generate" || target?.kind === "dna") && fromNode?.kind === "generate")) && fromNode
+            (target?.kind === "material" || target?.kind === "mutation" || ((target?.kind === "generate" || target?.kind === "dna" || target?.kind === "mockup") && fromNode?.kind === "generate")) && fromNode
               ? nodes.map((n) => n.id === toId ? {
-                  ...n, upstreamDirectionLabel: fromNode.directions?.find((dir) =>
-                    get().selectedDirections.some((sel) => sel.nodeId === fromId && sel.directionId === dir.id)
-                  )?.label ?? fromNode.directions?.find((d) => !d.error)?.label,
+                  ...n, upstreamDirectionLabel: slot?.label,
                 } : n)
               : target?.kind === "mockup" && target.upstreamDirectionLabel
               ? nodes.map((n) => n.id === toId ? { ...n, upstreamDirectionLabel: undefined } : n)
@@ -796,7 +804,7 @@ export const useCanvasStore = create<CanvasState>()(
                           ...n,
                           artwork: n.editLink?.sourceId === fromNode.id ? n.artwork : undefined,
                           image: undefined,
-                          editLink: { sourceId: fromNode.id },
+                          editLink: { sourceId: fromNode.id, label: slot?.label, directionId: slot?.id },
                         }
                       : n,
                   )
@@ -809,7 +817,8 @@ export const useCanvasStore = create<CanvasState>()(
           const toNode = nodes.find((n) => n.id === toId);
           if (dimension && fromNode && toNode) {
             const dimLabel = DNA_DIMENSION_META[dimension].label;
-            notify(`已移植「${dimLabel}」基因 →「${NODE_META[toNode.kind].label}」`);
+            const hint = dnaInputError(nodes, [{ from: fromId, to: toId, dimension }], toId, false);
+            notify(hint ?? `已连接「${dimLabel}」到「${NODE_META[toNode.kind].label}」${dimension === "typography" ? "，仅海报模式生效" : ""}`);
           } else if (toNode?.kind === "edit") {
             notify(get().nodes.find((n) => n.id === toId)?.reason || "已连接编辑预览");
           } else if (toNode?.kind === "palette") {
@@ -843,8 +852,7 @@ export const useCanvasStore = create<CanvasState>()(
               nodes.some((n) => n.id === e.to && n.kind === "mix"),
           );
           if (existingMixEdge) {
-            get().connectNodes(fromId, existingMixEdge.to, dimension);
-            return existingMixEdge.to;
+            return get().connectNodes(fromId, existingMixEdge.to, dimension) ? existingMixEdge.to : null;
           }
           const mixId = Math.max(0, ...nodes.map((n) => n.id)) + 1;
           const mixX = targetAsset.x + (targetAsset.width || 280) + 110;
@@ -870,9 +878,8 @@ export const useCanvasStore = create<CanvasState>()(
             ],
             selectedIds: [mixId],
           });
-          notify(
-            `已将「${DNA_DIMENSION_META[dimension].label}」基因移植到「${targetAsset.name || "目标设计"}」，可继续拖入其他维度或点击融合`,
-          );
+          const hint = dnaInputError(nodes, [{ from: fromId, to: mixId, dimension }], mixId, true);
+          notify(hint ?? `已连接「${DNA_DIMENSION_META[dimension].label}」到混搭，可继续拖入其他分项或点击融合`);
           scheduleDownstreamExplore([mixId]);
           return mixId;
         },

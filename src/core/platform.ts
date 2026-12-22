@@ -33,6 +33,8 @@ export type Usage = {
   held: number;
   /** Settled units for the entire day, independent of the recent job limit. */
   spent?: number;
+  /** Permanent purchased credit balance that does not reset daily. */
+  purchasedBalance?: number;
   resetsAt: string;
   recent: {
     id: string;
@@ -44,6 +46,7 @@ export type Usage = {
     time: number;
   }[];
 };
+export type PaymentChannel = "alipay" | "wxpay";
 export interface Capabilities {
   catalog: Catalog;
   usage: Usage;
@@ -51,6 +54,11 @@ export interface Capabilities {
   agentPlan?: boolean;
   authRequired?: boolean;
   authenticated?: boolean;
+  payments?: {
+    enabled: boolean;
+    provider?: "zpay";
+    channels: PaymentChannel[];
+  };
   tier?: {
     id: SubscriptionTierId;
     label: string;
@@ -596,6 +604,7 @@ export async function runAssistantWithPlatform(
 }
 
 export interface PlatformJobStatus {
+  result?: { requestId?: string; items?: PlatformResult["items"] };
   id: string;
   task: CloudTask;
   units: number;
@@ -629,5 +638,71 @@ export async function fetchExplorationJobStatus(
     return { found: true, job: (await res.json()) as PlatformJobStatus };
   } catch {
     return { found: false, error: "网络异常，暂时无法核对服务端状态" };
+  }
+}
+
+export interface CreatedPaymentOrder {
+  orderId: string;
+  packId: string;
+  packName: string;
+  credits: number;
+  amount: number;
+  channel: PaymentChannel;
+  tradeNo?: string;
+  payUrl?: string;
+  qrCode?: string;
+  qrImage?: string;
+}
+
+export interface PaymentOrderStatus {
+  orderId: string;
+  status: "pending" | "paid" | "failed";
+  credits: number;
+  amount: number;
+  channel: PaymentChannel;
+  paidAt?: number;
+}
+
+export async function createPaymentOrder(
+  packId: string,
+  channel: PaymentChannel,
+): Promise<{ order?: CreatedPaymentOrder; error?: string }> {
+  try {
+    const res = await fetch("/api/v1/payments/create", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify({ packId, channel }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as CreatedPaymentOrder & { error?: string };
+    if (!res.ok) {
+      return { error: json.error || `创建支付订单失败（HTTP ${res.status}）` };
+    }
+    return { order: json };
+  } catch (err) {
+    return {
+      error: err instanceof Error ? `创建支付订单失败：${err.message}` : "网络异常，请稍后重试",
+    };
+  }
+}
+
+export async function fetchPaymentOrderStatus(
+  orderId: string,
+): Promise<{ status?: PaymentOrderStatus; error?: string }> {
+  try {
+    const res = await fetch(`/api/v1/payments/status?orderId=${encodeURIComponent(orderId)}`, {
+      method: "GET",
+      redirect: "error",
+      headers: await authHeaders(),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as PaymentOrderStatus & { error?: string };
+    if (!res.ok) {
+      return { error: json.error || `查询订单状态失败（HTTP ${res.status}）` };
+    }
+    return { status: json };
+  } catch {
+    return { error: "网络异常，暂时无法查询支付状态" };
   }
 }

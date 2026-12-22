@@ -22,11 +22,9 @@ import { buildLocalDecomposition, mergeVlmDecomposition, updateDnaTrait } from "
 import { analyzeImageSource } from "@core/imageAnalyzer.ts";
 import { asReference, boardItems, replaceBoardImage } from "@core/references.ts";
 import type { DnaDimension } from "@core/types.ts";
-import { BoardImages } from "@/components/nodes/BoardImages.tsx";
 import { MoodboardDnaStrip, type MoodboardDnaDim } from "@/nodes/MoodboardDnaStrip.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { QuickExtendButton } from "@/nodes/QuickExtendButton.tsx";
-import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { SmoothImage } from "@/components/ui/SmoothImage.tsx";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -256,7 +254,8 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                 <button
                   type="button"
                   disabled={analyzing}
-                  onClick={() => void runInlineAnalyze()}
+                  title="创建独立的风格拆解卡，可编辑特征并连入多个方案"
+                  onClick={() => extractStyle(node.id)}
                   className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-ink transition hover:bg-white/[0.08] disabled:opacity-60"
                 >
                   {analyzing ? (
@@ -265,15 +264,6 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                     <Wand2 className="h-3.5 w-3.5" />
                   )}
                   {analyzing ? "分析中…" : <><span className="hidden lg:inline">分析风格</span><span className="lg:hidden">智能分析</span></>}
-                </button>
-                <button
-                  type="button"
-                  disabled={analyzing}
-                  title="创建独立的风格拆解卡，可编辑特征并连入多个方案"
-                  onClick={() => extractStyle(node.id)}
-                  className="inline-flex h-7 items-center rounded-full px-2 text-ink-2 hover:bg-fill-hover"
-                >
-                  提取风格
                 </button>
                 {sampled?.length ? <button type="button"
                   onClick={() => useCanvasStore.getState().extractPaletteFromAsset(node.id, sampled, primaryItem?.analyzedLock)}
@@ -382,29 +372,6 @@ export const StyleNode = memo(function StyleNode({ data, selected }: AlteraNodeP
                   }}
                 />
               )}
-              <SmoothCollapse open={Boolean(selected)}>
-                  <div
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    className="nodrag nopan border-t border-node-border/60 bg-node-dock/50 px-3.5 py-2.5"
-                  >
-                    <div className="mb-2 flex items-center justify-between text-[11px] text-node-ink-2">
-                      借用这些特征，保留主图主体
-                      {primaryItem && <button type="button" title="创建一张独立主图，保留当前参考和连线"
-                        className="hidden rounded-full bg-node-chip px-2.5 py-1 text-node-ink-2 hover:bg-node-chip-hover hover:text-node-ink lg:block"
-                        onClick={() => useCanvasStore.getState().insertImages(
-                          [{ ...primaryItem, role: "作为主图", dimensions: [] }],
-                          { x: node.x + Math.max(380, node.width) + 80, y: node.y },
-                        )}>另作主图</button>}
-                    </div>
-                    <BoardImages
-                      compact
-                      hideSingleThumbnail
-                      node={node}
-                      update={(patch) => updateNode(node.id, patch)}
-                    />
-                  </div>
-              </SmoothCollapse>
             </div>
           )}
         </div>

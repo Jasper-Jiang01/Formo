@@ -48,7 +48,7 @@ async function fixture(t, env = both, callback = ok) {
     calls.push({ url, ...options });
     return callback(calls.length, options);
   };
-  const server = createAiServer(env, { file: ":memory:", transport });
+  const server = createAiServer({ ALTERA_DAILY_GUEST_UNITS: "40", ...env }, { file: ":memory:", transport });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -287,7 +287,7 @@ test("锁定单次、每日、平台预算和并发，运行中的占用可查�
   assert.equal(global.calls.length, 1);
 });
 test("意外中断后释放过期预留，保留请求编号和平台风险用量，按北京时间换日", () => {
-  const b = new Budget(":memory:", { ALTERA_DAILY_PLATFORM_UNITS: "1" });
+  const b = new Budget(":memory:", { ALTERA_DAILY_PLATFORM_UNITS: "1", ALTERA_DAILY_GUEST_UNITS: "40" });
   try {
     const time = Date.parse("2026-12-13T15:53:00Z");
     const rec = { id: "a", task: "plan", user: "guest", hash: "x", model: "m", units: 1, upper: 1 };
@@ -971,4 +971,42 @@ test("多图编辑不会在主备切换时丢掉风格图，单图平台预留�
   await multi.post(multi.job("edit", body, "balanced"));
   assert.equal(multi.calls.length, 1);
   assert.deepEqual(JSON.parse(multi.calls[0].body).image, [png, png]);
+});
+
+test("图片结算按实际字节去重，原样 JPEG 不扣费，同型号方舟默认同价", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const jpeg = readFileSync("public-assets/website/previews/poppy.jpg").toString("base64");
+  const env = {
+    ALTERA_PLATFORM_ENABLED: "1", ARK_API_KEY: "fixture",
+    ALTERA_ARK_EDIT: "doubao-seedream-4-0-20260415",
+    ALTERA_ARK_GENERATE: "doubao-seedream-4-0-20260415",
+  };
+  const f = await fixture(t, env, (i) => Response.json({
+    data: [{ b64_json: i <= 3 ? jpeg.replace(/=+$/, "") : img }],
+  }));
+  for (const task of ["edit", "generate"]) {
+    assert.equal(f.cap.catalog.high[task].units, 5);
+    assert.equal(f.cap.catalog.balanced[task].units, 5);
+  }
+  const source = "data:image/jpeg;base64," + jpeg;
+  const before = (await f.get()).available;
+  for (const quality of ["balanced", "high"]) {
+    const job = f.job("edit", { prompts: ["换背景"], image: source }, quality);
+    assert.equal((await f.post(job)).status, 502);
+    const status = await f.get("/explorations/" + job.requestId);
+    assert.equal(status.status, "failed");
+    assert.equal(status.units, 0);
+  }
+  assert.equal((await f.get()).available, before);
+  const batch = f.job("edit", { prompts: ["蓝", "白", "红"], image: source });
+  const result = await f.post(batch);
+  assert.equal(result.status, 200);
+  assert.equal(result.data.items.filter((item) => item.data).length, 1);
+  assert.equal((await f.get("/explorations/" + batch.requestId)).status, "partial");
+  assert.equal((await f.get()).available, before - 5);
+  // The same different-aspect PNG is not usable for a strict original-frame edit.
+  const strict = f.job("edit", { prompts: ["保留比例"], image: source, preserveAspect: true });
+  assert.equal((await f.post(strict)).status, 502);
+  assert.equal((await f.get()).available, before - 5);
+  assert.equal(JSON.parse(f.calls.at(-1).body).preserveAspect, undefined);
 });

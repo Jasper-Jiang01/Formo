@@ -14,7 +14,7 @@ async function add(page: Page, name: string, x: number, y: number) {
   await page.getByRole("menuitem", { name: new RegExp("^" + name) }).click();
 }
 
-async function wire(source: Locator, target: Locator) {
+async function wire(source: Locator, target: Locator, dimension?: string) {
   // The first canvas fit runs again after measuring the uploaded image.
   const viewport = source.page().locator(".react-flow__viewport");
   await expect.poll(async () => {
@@ -22,10 +22,47 @@ async function wire(source: Locator, target: Locator) {
     await source.page().waitForTimeout(220);
     return before === await viewport.getAttribute("style");
   }).toBe(true);
-  await source.locator(".react-flow__handle.source").first().dragTo(
+  await source.locator(dimension ? `[data-handleid="dna:${dimension}"]` : ".react-flow__handle.source").first().dragTo(
     target.locator(".react-flow__handle.target").first(), { steps: 18 },
   );
 }
+
+test("拖线过程中主图与风格分项均有可见描边，松手后可继续创建节点", async ({ page }) => {
+  await add(page, "主图", 186, 132);
+  const asset = page.locator(".react-flow__node-asset").first();
+  await asset.locator("input[type=file]").first().setInputFiles("public-assets/website/previews/poppy.jpg");
+  await expect(asset.getByRole("img").first()).toBeVisible();
+
+  const drag = async (handle: Locator, x: number, y: number) => {
+    await handle.hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 14 });
+    // An SVG path can exist and have a bounding box even if it paints no stroke.
+    const line = page.locator(".react-flow__connection path").last();
+    await expect(line).toBeVisible();
+    await expect(line).toHaveCSS("stroke", /^rgb\(/);
+    await expect(page.locator(".react-flow__connection circle").last()).toHaveCSS("fill", /^rgb\(/);
+    await page.mouse.up();
+    await expect(line).toHaveCount(0);
+  };
+
+  await drag(asset.locator(".react-flow__handle.source").first(), 1000, 365);
+  await page.getByRole("button", { name: "提取风格", exact: true }).click();
+  const dna = page.locator(".react-flow__node-dna");
+  await expect(dna).toContainText("已取色");
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await drag(dna.locator('[data-handleid="dna:palette"]'), 1580, 670);
+  await page.getByRole("button", { name: "混搭", exact: true }).click();
+  const mix = page.locator(".react-flow__node-mix");
+  await expect(mix).toBeVisible();
+  const from = await dna.getAttribute("data-id");
+  const to = await mix.getAttribute("data-id");
+  await expect(page.locator(`.react-flow__edge[data-id="${from}->${to}:palette"]`)).toBeVisible();
+  for (const dimension of ["composition", "lighting", "material", "typography", "mood"]) {
+    await wire(dna, mix, dimension);
+    await expect(page.locator(`.react-flow__edge[data-id="${from}->${to}:${dimension}"]`)).toBeVisible();
+  }
+});
 
 test("混搭能从空白画布创建，侧栏也有快捷入口", async ({ page }) => {
   await add(page, "混搭", 220, 180);

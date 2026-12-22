@@ -65,31 +65,30 @@ export function App() {
   }, []);
 
   if (route.view === "landing") {
+    const enterOrLogin = (hash: string, nextRoute: StudioRoute) => {
+      if (!cachedName) {
+        goHash("#/login");
+        setRoute({ view: "auth" });
+        return;
+      }
+      goHash(hash);
+      setRoute(nextRoute);
+    };
     return (
       <ErrorBoundary>
         <Suspense fallback={<div className="h-screen w-screen bg-white" />}>
           <OfficialWebsite
             userName={cachedName}
-            onEnterWorkspace={() => {
-              goHash("#/workspace");
-              setRoute({ view: "workspace" });
-            }}
+            onEnterWorkspace={() => enterOrLogin("#/workspace", { view: "workspace" })}
             onOpenLogin={() => {
               goHash("#/login");
               setRoute({ view: "auth" });
             }}
-            onOpenDemo={() => {
-              goHash("#/demo");
-              setRoute({ view: "focus", demo: true });
-            }}
-            onOpenFocus={() => {
-              goHash("#/focus");
-              setRoute({ view: "focus" });
-            }}
-            onOpenLunarProject={() => {
-              goHash("#/project/default");
-              setRoute({ view: "canvas", projectId: "default" });
-            }}
+            onOpenDemo={() => enterOrLogin("#/demo", { view: "focus", demo: true })}
+            onOpenFocus={() => enterOrLogin("#/focus", { view: "focus" })}
+            onOpenLunarProject={() =>
+              enterOrLogin("#/project/default", { view: "canvas", projectId: "default" })
+            }
           />
         </Suspense>
       </ErrorBoundary>

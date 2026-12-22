@@ -1,3 +1,4 @@
+import { inputPalette } from "./designIr.ts";
 import type { CanvasNode, LockedFacts } from "./types.ts";
 import type { ExploreMode } from "./posterSvg.ts";
 import {
@@ -132,7 +133,7 @@ export function compileBriefPacket(
     // Text-to-image routes can use the selected features without uploading a source image.
     const active = upstream.filter((n) => !n.disabled);
     const { color, composition, moods } = referencePlan(active, gen.upstreamDirectionLabel);
-    const palette = active.find((n) => n.kind === "palette" && n.colors?.length);
+    const palette = inputPalette(active);
     const colors = palette?.colors ?? color?.analyzedColors;
     const tags = [...new Set([...moods, ...active.flatMap((n) => n.kind === "style" ? n.tags ?? [] : [])])];
     const features = [

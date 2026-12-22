@@ -179,7 +179,7 @@ export function CreditDialog({
                 : model && <p>{model}</p>}
               {detail && <p>{detail}</p>}
               {cost !== undefined && (
-                <p className="text-muted">按实际完成的任务计费，生成失败或取消将自动退回积分。</p>
+                <p className="text-muted">按服务端成功返回的有效结果计费。失败、取消或原样返回的图片不计费，已结算结果可在用量记录中核对。</p>
               )}
             </div>
           </details>

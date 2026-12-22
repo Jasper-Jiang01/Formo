@@ -11,6 +11,7 @@
  */
 
 import type { ActionContext, CanvasState } from "./canvasState.ts";
+import { dnaInputError } from "@core/designDeconstruct.ts";
 import { buildMatrixFixedBase, collectUpstreamNodes, inputConflict } from "./graphHelpers.ts";
 import { canvasRequest, resolveVisualModel } from "./explorationPipeline.ts";
 import { loadModelClient } from "./loadModelClient.ts";
@@ -115,6 +116,9 @@ export function buildMatrixCellPrompt(
   if (lightVal?.lightingDesc) {
     parts.push(`Lighting direction: ${lightVal.lightingDesc}.`);
   }
+  if (fixedBase.dnaInstruction) {
+    parts.push("Use the following constraints in preference to incidental scene styling.", fixedBase.dnaInstruction);
+  }
   parts.push("High-craft commercial product photography. Do not add any text, letters, logos, or watermarks.");
 
   const basePrompt = parts.join(" ");
@@ -159,9 +163,29 @@ type MatrixActions = Pick<
   "runMatrixCells" | "retryMatrixCell" | "reconcileMatrixPendingCells"
 >;
 
+async function matrixArtwork(
+  cell: CompiledMatrixCell,
+  image: string,
+  size?: [number, number],
+  cutout?: string,
+) {
+  let verification: ProductVerificationReport | undefined;
+  if (cutout && typeof document !== "undefined") {
+    const comp = await compositeProductOnCanvas(image, cutout);
+    image = comp.dataUrl;
+    size = [comp.width, comp.height];
+    verification = comp.report;
+  }
+  return {
+    artwork: { ...cell.previewArtwork, image, nativeSize: size, isAiGeneratedImage: true, productVerification: verification },
+    status: verification && verification.status !== "verified" ? ("review" as const) : ("done" as const),
+  };
+}
+
 export function createMatrixActions(context: ActionContext): MatrixActions {
   const { get, set, pushHistory, notify, begin, jobs, approve } = context;
 
+  const checking = new Set<string>();
   const patchCellState = (
     genNodeId: number,
     cellId: string,
@@ -186,9 +210,11 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
 
   return {
     runMatrixCells: async (genNodeId, cellIds, options) => {
+      const generation = context.getRevision();
       if (get().aiConfig.platform || (typeof document !== "undefined" && !get().aiConfig.enabled)) {
         await get().refreshPlatform();
       }
+      if (context.getRevision() !== generation) return;
       const { nodes, edges, aiConfig: base } = get();
       const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
       if (!gen?.matrix || gen.status === "running" || jobs.has(genNodeId)) return;
@@ -196,12 +222,18 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       if (gen.disabled) return notify("请先启用该探索节点");
 
       const upstream = collectUpstreamNodes(nodes, edges, genNodeId);
+      const dnaError = dnaInputError(upstream, edges, genNodeId, true);
+      if (dnaError) return notify(dnaError);
       const conflict = inputConflict(upstream, gen.upstreamDirectionLabel);
       if (conflict) return notify(conflict);
       const { fixedBase, mainAsset } = buildMatrixFixedBase(gen, upstream);
       if (!fixedBase.baseImage) return notify("请先连接一张商品主图或有底图的画稿");
       const plan = planMatrixRun(gen.matrix, fixedBase, cellIds, options);
 
+      if (plan.selectedCells.some((cell) => cell.status === "running" || cell.status === "queued")) {
+        notify("正在核对上次任务，请稍后查看结果，未重复提交");
+        return get().reconcileMatrixPendingCells(genNodeId);
+      }
       if (plan.selectedCells.length === 0) {
         return notify("请先勾选至少一个矩阵格");
       }
@@ -300,7 +332,9 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
               run.cost,
               {
                 title: "商品场景矩阵",
-                description: `生成 ${plan.runnableCells.length} 张场景图${reuseSuffix}`,
+                description: plan.runnableCells.some((cell) => cell.status === "review")
+                  ? "所选任务可能已结算，请先核对积分记录。继续会产生新的生成费用。"
+                  : `生成 ${plan.runnableCells.length} 张场景图${reuseSuffix}`,
                 fullImage: directImage,
                 breakdown: run.breakdown,
               },
@@ -342,7 +376,8 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
               status: "queued",
               artwork: prev?.artwork,
               runId,
-              requestId: safeRandomUUID(),
+              requestId: aiConfig.platform ? safeRandomUUID() : undefined,
+              composite: useLocalComposite,
             };
           }
           return {
@@ -358,32 +393,29 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
       const concurrency = aiConfig.platform ? 1 : 2;
       let succeeded = 0;
       let failed = 0;
+      let needsRecovery = false;
 
       await runMatrixQueue(
         plan.runnableCells,
         concurrency,
         async (cell) => {
           if (signal.aborted) return;
-          patchCellState(genNodeId, cell.cellId, (prev) => ({
-            cellId: cell.cellId,
-            version: prev?.version ?? 1,
-            inputSignature: cell.inputSignature,
-            backgroundSignature: cell.backgroundSignature,
-            status: "running",
-            artwork: prev?.artwork,
-            runId,
-            requestId: prev?.requestId,
-          }));
+          const queued = get().nodes.find((n) => n.id === genNodeId)?.matrix?.results[cell.cellId];
+          if (!queued || queued.runId !== runId) return;
+          patchCellState(genNodeId, cell.cellId, () => ({ ...queued, status: "running" }));
 
           const prompt = buildMatrixCellPrompt(cell, fixedBase, policy);
           const swatch = swatches.get(cell.cellId);
           try {
+            if (queued.requestId) await context.flushWorkspace();
+            if (signal.aborted) return;
             const res = await client.generateImageWithAi(
               prompt,
               aiConfig,
               useLocalComposite ? undefined : fixedBase.baseImage,
               signal,
               {
+                requestId: queued.requestId,
                 ratio: fixedBase.ratio || "1:1",
                 frame: !useLocalComposite && fixedBase.baseImage ? "original" : "crop",
                 styleImages: swatch ? [swatch] : [],
@@ -392,29 +424,17 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
             );
             if (signal.aborted) return;
             if (!res.data) {
+              // A lost response may still have been billed. Resolve via GET before offering retry.
+              if (queued.requestId) {
+                needsRecovery = true;
+                patchCellState(genNodeId, cell.cellId, () => ({ ...queued, status: "running", error: res.error }));
+                return;
+              }
               throw new Error(res.error || "该格生图失败");
             }
 
-            let finalImg = res.data;
-            let finalSize = res.size;
-            let verification: ProductVerificationReport | undefined;
-            if (useLocalComposite && confirmedCutout && typeof document !== "undefined") {
-              const comp = await compositeProductOnCanvas(res.data, confirmedCutout);
-              finalImg = comp.dataUrl;
-              finalSize = [comp.width, comp.height];
-              verification = comp.report;
-            }
-
-            const nextArtwork = {
-              ...cell.previewArtwork,
-              image: finalImg,
-              nativeSize: finalSize,
-              isAiGeneratedImage: true,
-              productVerification: verification,
-            };
-
-            const nextStatus =
-              verification && verification.status !== "verified" ? ("review" as const) : ("done" as const);
+            const result = await matrixArtwork(cell, res.data, res.size, confirmedCutout);
+            if (signal.aborted) return;
 
             // Race-safe commit: re-check current compiled signature before writing
             set((s) => ({
@@ -427,6 +447,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
                 );
                 if (!latestCell) return n;
                 const prev = n.matrix.results[cell.cellId];
+                if (prev?.runId !== runId || prev.version !== queued.version) return n;
                 const updatedMatrix = commitMatrixCellResult(
                   n.matrix,
                   {
@@ -434,8 +455,7 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
                     version: prev?.version ?? 1,
                     inputSignature: cell.inputSignature,
                     backgroundSignature: cell.backgroundSignature,
-                    status: nextStatus,
-                    artwork: nextArtwork,
+                    ...result,
                     runId,
                     requestId: prev?.requestId,
                   },
@@ -465,12 +485,15 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
         signal,
       );
 
-      // Clean up queued cells if user aborted mid-run
+      // A cancelled task must not release a newer run or update a different project.
+      if (generation !== context.getRevision() ||
+          (jobs.has(genNodeId) && jobs.get(genNodeId)?.signal !== signal)) return;
       jobs.delete(genNodeId);
       set((s) => ({
         nodes: s.nodes.map((n) => {
           if (n.id !== genNodeId || !n.matrix) return n;
           const nextResults = { ...n.matrix.results };
+          if (!Object.values(nextResults).some((r) => r.runId === runId)) return n;
           if (signal.aborted) {
             for (const [cid, ref] of Object.entries(nextResults)) {
               if (ref.runId === runId && (ref.status === "queued" || ref.status === "running")) {
@@ -493,6 +516,8 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
 
       if (signal.aborted) {
         notify(`已停止矩阵生成：已完成 ${succeeded} 格，未提交的剩余格子未扣费`);
+      } else if (needsRecovery) {
+        await get().reconcileMatrixPendingCells(genNodeId);
       } else if (failed > 0) {
         notify(`矩阵完成 ${succeeded} 格，${failed} 格失败（成功结果已保留，可单格重试）`);
       } else {
@@ -505,31 +530,87 @@ export function createMatrixActions(context: ActionContext): MatrixActions {
     },
 
     reconcileMatrixPendingCells: async (genNodeId) => {
-      const { nodes, aiConfig } = get();
-      const gen = nodes.find((n) => n.id === genNodeId && n.kind === "generate");
-      if (!gen?.matrix) return;
-      const pending = Object.values(gen.matrix.results).filter(
-        (r) => r.status === "running" || r.status === "queued",
-      );
-      if (pending.length === 0) return;
-
-      for (const ref of pending) {
-        if (aiConfig.platform && ref.requestId) {
-          const check = await fetchExplorationJobStatus(ref.requestId);
-          if (check.found && check.job?.status === "ok") {
-            patchCellState(genNodeId, ref.cellId, (prev) => ({
-              ...(prev ?? ref),
-              status: "review",
-              error: "服务端已结算，请核对用量记录后决定是否重新生成",
-            }));
+      const { nodes, projectId, aiConfig, service } = get();
+      const generation = context.getRevision();
+      const matrix = nodes.find((n) => n.id === genNodeId && n.kind === "generate")?.matrix;
+      if (!matrix || jobs.has(genNodeId)) return;
+      for (const ref of Object.values(matrix.results)) {
+        if (ref.status !== "running" && ref.status !== "queued") continue;
+        const key = [generation, projectId, genNodeId, ref.cellId, ref.requestId].join("/");
+        if (checking.has(key)) continue;
+        // Re-read after every await. Reused node IDs and edited inputs invalidate a pending write.
+        const current = () => {
+          const state = get();
+          if (generation !== context.getRevision() || state.projectId !== projectId || jobs.has(genNodeId)) return;
+          const node = state.nodes.find((n) => n.id === genNodeId);
+          if (!node?.matrix || node.matrix.id !== matrix.id) return;
+          const prev = node.matrix.results[ref.cellId];
+          if (!prev || prev.version !== ref.version || prev.requestId !== ref.requestId ||
+              prev.runId !== ref.runId || prev.status !== ref.status || prev.inputSignature !== ref.inputSignature) return;
+          const upstream = collectUpstreamNodes(state.nodes, state.edges, genNodeId);
+          const { fixedBase, mainAsset } = buildMatrixFixedBase(node, upstream);
+          const cell = compileMatrixCells(node.matrix, fixedBase).find((c) => c.cellId === ref.cellId);
+          return { cell, fixedBase, mainAsset };
+        };
+        const finish = (patch: Partial<MatrixCellResultRef>) => {
+          const live = current();
+          if (!live) return;
+          const next = live.cell?.inputSignature === ref.inputSignature
+            ? { ...ref, error: undefined, ...patch }
+            : { ...ref, status: "stale" as const, error: "输入已改变，未应用旧任务" };
+          patchCellState(genNodeId, ref.cellId, () => next);
+        };
+        if (!current()) continue;
+        if (ref.status === "queued" || !ref.requestId) {
+          finish({ status: "failed", error: ref.status === "queued" ? "刷新前尚未提交" : "本机任务已中断" });
+          continue;
+        }
+        if (!aiConfig.platform || (service?.authRequired && !service.authenticated)) continue;
+        checking.add(key);
+        try {
+          const { job, error } = await fetchExplorationJobStatus(ref.requestId);
+          const live = current();
+          if (!live) continue;
+          if (error && !/^[\da-f-]{36}$/i.test(ref.requestId)) {
+            finish({ status: "review", error });
             continue;
           }
+          if (error || job?.status === "running" || job?.status === "queued") {
+            if (error && ref.error !== error) notify(error + "，稍后自动核对，未重新生成");
+            if (ref.error !== error) finish({ status: "running", error });
+            continue;
+          }
+          if (job?.status === "cancelled" || job?.status === "failed") {
+            finish({ status: "failed", error: ref.error || "上次任务未完成，未自动重试" });
+            continue;
+          }
+          const item = job?.result?.items?.[0];
+          if (!job || !["ready", "partial"].includes(job.status) || !item ||
+              (job.id && job.id !== ref.requestId) ||
+              (job.result?.requestId && job.result.requestId !== ref.requestId) ||
+              (job.task && job.task !== (ref.composite ? "generate" : "edit"))) {
+            finish({ status: "review", error: ref.error || "未取到上次结果，请核对积分记录后再生成" });
+            continue;
+          }
+          if (!live.cell || live.cell.inputSignature !== ref.inputSignature) {
+            finish({ status: "stale" });
+            continue;
+          }
+          const cutout = ref.composite ? live.mainAsset?.productMask?.foregroundCutout : undefined;
+          if (ref.composite && (!cutout || !live.mainAsset?.productMask?.confirmed)) {
+            finish({ status: "stale", error: "商品蒙版已改变，未套用旧背景" });
+            continue;
+          }
+          const client = await loadModelClient();
+          const image = await client.decodeImageItem(item, cutout ? undefined : live.fixedBase.baseImage,
+            { frame: cutout ? "crop" : "original", ratio: live.fixedBase.ratio || "1:1" });
+          if (!image.data) throw new Error(image.error || "无法读取任务结果");
+          finish(await matrixArtwork(live.cell, image.data, image.size, cutout));
+        } catch (err) {
+          finish({ status: "review", error: err instanceof Error ? err.message : "结果恢复失败，请核对积分记录" });
+        } finally {
+          checking.delete(key);
         }
-        patchCellState(genNodeId, ref.cellId, (prev) => ({
-          ...(prev ?? ref),
-          status: "failed",
-          error: "状态待确认（刷新前任务中断，未自动重试以避免重复扣费）",
-        }));
       }
     },
   };

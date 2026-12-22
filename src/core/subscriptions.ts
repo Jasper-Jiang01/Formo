@@ -25,7 +25,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTier> = 
     allowedQualities: ["fast"],
     maxDirections: 3,
     monthlyUnits: 120,
-    dailyLimit: 40,
+    dailyLimit: 0,
     maxTask: 30,
     maxConcurrency: 1,
   },

@@ -1,3 +1,4 @@
+import { DIRECTION_BATCH_SIZE, MAX_DIRECTIONS } from "../core/subscriptions.ts";
 import { sceneDirection } from "../core/sceneDirections.ts";
 import {
   assignLayoutVariants,
@@ -20,7 +21,7 @@ import type {
   VisualTreatment,
 } from "../core/posterSvg.ts";
 import type { FontPersonality } from "../core/typography.ts";
-import { DNA_DIMENSION_ORDER, type CanvasEdge, type CanvasNode, type DirectionItem, type StyleDna } from "../core/types.ts";
+import { DNA_DIMENSION_ORDER, type DnaDimension, type CanvasEdge, type CanvasNode, type DirectionItem, type StyleDna } from "../core/types.ts";
 import {
   collectUpstreamNodes,
   inputConflict,
@@ -31,7 +32,7 @@ import { CONCEPT_INFO, ICON_COLOR_INFO, LAYOUT_MAP, VISUAL_TREATMENT_INFO } from
 import { hasDefaultDimensions, referencePlan, type ReferencePhoto } from "../core/references.ts";
 import { planLayouts } from "../core/directions.ts";
 import { applyLockedPaletteToArtwork } from "../core/artworkQuality.ts";
-import { buildDnaDimensionDirective, buildLocalDecomposition } from "../core/designDeconstruct.ts";
+import { buildDnaDimensionDirective, buildLocalDecomposition, dnaFontPersonality, dnaInputError } from "../core/designDeconstruct.ts";
 import { resolveProductPolicy } from "../core/productProtection.ts";
 import {
   buildLocalDirectionMeta,
@@ -51,7 +52,7 @@ import { hexToHsv } from "../core/paletteTools.ts";
 import { compileBriefPacket, type BriefPacket } from "../core/briefPacket.ts";
 import type { SmartCompositionAnalysis } from "../core/smartLayout.ts";
 import { hasUpstreamContent } from "../core/nodeRegistry.ts";
-import { compileDesignIR } from "../core/designIr.ts";
+import { compileDesignIR, inputPalette } from "../core/designIr.ts";
 import { buildModel3dRenderDirective } from "../core/model3d.ts";
 import { buildSwatchReference, SWATCH_SCOPE } from "../core/paletteSwatch.ts";
 import {
@@ -210,6 +211,7 @@ export function explorationImagePrompt(
   const request = scene
     ? [instruction, version > 1 ? "New take " + version + ". Vary the backdrop details within this staging." : ""].filter(Boolean).join("\n")
     : visualRequest(instruction, slot, treatment, version, {
+        dnaDimensions: inputs.dnaDimensions,
         dimension: gen.exploreDimension,
         divergence: gen.divergence,
         scope,
@@ -219,6 +221,7 @@ export function explorationImagePrompt(
       });
   return imageInstruction(request, scope, !!img, slot, {
     ...job.styleContext,
+    dnaDimensions: inputs.dnaDimensions,
     scenePrompt: scene?.prompt,
   });
 }
@@ -242,11 +245,12 @@ export function canvasRequest(
   img?: string,
   extend = false,
   count = 1,
-  extras?: { posterHero?: boolean; style?: CanvasNode },
+  extras?: { posterHero?: boolean; style?: CanvasNode; reserveSwatch?: boolean },
 ) {
   const task = visual ? (extend ? "extend" : img ? "edit" : "generate") : refs.length ? "vision" : "plan";
   const references = refs.filter((ref) => ref.image !== img);
-  if (task === "edit" && references.length > 3) {
+  const capacity = extras?.reserveSwatch ? 2 : 3;
+  if (task === "edit" && references.length > capacity) {
     references.sort((a, b) => Number(b.scope.startsWith("情绪板")) - Number(a.scope.startsWith("情绪板")));
   }
   base = configForTask(base, task);
@@ -259,7 +263,7 @@ export function canvasRequest(
   if (!p || !base.enabled) {
     const photos = !base.enabled ? refs : !visual ? planningPhotos
       : img ? [{ image: img, scope: "主图", required: true },
-          ...(task === "edit" && supportsMultiImageModel(base.baseUrl, base.imageModel) ? references.slice(0, 3) : [])]
+          ...(task === "edit" && supportsMultiImageModel(base.baseUrl, base.imageModel) ? references.slice(0, capacity) : [])]
       : [];
     const skipped = refs.filter((r) => !photos.some((sent) => sent.image === r.image)).length;
     return { cfg: base, photos, label: "", directImage: false, breakdown: [] as CreditBreakdownItem[],
@@ -296,13 +300,15 @@ export function canvasRequest(
     const { offer, breakdown } = quoted;
     const canMultiImage = task === "edit" && Boolean(multiImageEdit(offer));
     const styleRefs = canMultiImage
-      ? references.slice(0, 3).map((r) => ({ ...r, required: false }))
+      ? references.slice(0, capacity).map((r) => ({ ...r, required: false }))
       : [];
     const photos = img ? [{ image: img, scope: "主图", required: true }, ...styleRefs] : [];
     const imageNotice = !references.length ? undefined
       : !img ? "未指定主图，本次仅按文字和提取的特征生成，不发送参考图。"
       : !canMultiImage ? "当前模型仅接收主图，风格参考图不会发送。"
-      : references.length > styleRefs.length ? `最多发送 3 张风格参考图，另有 ${references.length - styleRefs.length} 张未选用。`
+      : references.length > styleRefs.length ? (extras?.reserveSwatch
+        ? `为目标色卡保留一张，未发送第 ${capacity + 1} 张及之后的参考图（共 ${references.length - capacity} 张）。`
+        : `最多发送 3 张风格参考图，另有 ${references.length - styleRefs.length} 张未选用。`)
       : undefined;
     if (extras?.style && styleRefs.length && configForTask(base, "vision").platform?.routes.vision &&
         extras.style.styleDna?.sourceHash !== computeStyleSourceHash(styleRefs.map((r) => r.image))) {
@@ -336,17 +342,20 @@ export function canvasRequest(
 
 /** Prepare optional derived images only for a real run, never while rendering a price preview. */
 export function exploreRequest(base: AiConfig, inputs: ExploreInputs, gen: CanvasNode, retry = false) {
-  const { isVisual, img, photos, pal, main, brief } = inputs;
+  const { isVisual, img, photos, swatchPalette } = inputs;
+  const plan = directionPlan(gen, base);
+  if (!retry && inputs.count > plan.limit) throw new Error(plan.error ?? "请调整探索方向数量");
   const run = canvasRequest(base, photos, isVisual, img, gen.frameMode === "extend",
-    retry ? 1 : inputs.count, retry ? undefined : { posterHero: !isVisual && !img, style: inputs.styleCache });
+    retry ? 1 : inputs.count, {
+      reserveSwatch: Boolean(swatchPalette),
+      ...(!retry && { posterHero: !isVisual && !img, style: inputs.styleCache }),
+    });
   if (!isVisual || !img || gen.frameMode === "extend" || run.photos.length >= 4) return run;
   const multi = run.cfg.platform ? multiImageEdit(run.cfg.platform.routes.edit)
     : supportsMultiImageModel(run.cfg.baseUrl, run.cfg.imageModel);
-  if (!multi || (!pal && !gen.geneBindings)) return run;
-  const { palette } = compileDesignIR([...(pal ? [pal] : []), ...inputs.references, ...(main ? [main] : [])],
-    { isVisual: true, brief, geneBindings: gen.geneBindings });
-  const card = palette?.explicitOverride && buildSwatchReference(palette.colors, palette.accent);
-  return card ? { ...run, photos: [...run.photos, card] } : run;
+  if (!multi || !swatchPalette) return run;
+  const card = buildSwatchReference(swatchPalette.colors, swatchPalette.accent);
+  return card ? { ...run, photos: [...run.photos, { ...card, required: true }] } : run;
 }
 
 export function resolveVisualModel(
@@ -429,6 +438,7 @@ export interface ExploreInputs {
   references: CanvasNode[];
   /** Cache a composite analysis on this exploration, never on an independent input. */
   styleCache?: CanvasNode;
+  swatchPalette?: { colors: string[]; accent?: string };
   colorAsset?: ReturnType<typeof referencePlan>["color"];
   compAsset?: ReturnType<typeof referencePlan>["composition"];
   planRefs: ReturnType<typeof referencePlan>["refs"];
@@ -446,6 +456,9 @@ export interface ExploreInputs {
   scope: BriefPacket["scope"];
   instruction: string;
   dnaInstruction?: string;
+  visualDnaInstruction?: string;
+  dnaDimensions?: DnaDimension[];
+  dnaFont?: FontPersonality;
   requiresSource: boolean;
   isModel3dSource: boolean;
   img?: string;
@@ -464,6 +477,16 @@ export interface ExploreInputs {
     parentB: BreedParent;
     ratios: number[];
   };
+}
+
+/** Shared by the card and every launch path. Keep saved counts intact across tier changes. */
+export function directionPlan(gen: CanvasNode, config?: AiConfig) {
+  const count = Math.max(1, Math.min(MAX_DIRECTIONS,
+    Math.round(gen.directionCount || gen.directions?.length || 3)));
+  const limit = config?.enabled
+    ? Math.min(DIRECTION_BATCH_SIZE, config.platform?.tier?.maxDirections ?? MAX_DIRECTIONS)
+    : MAX_DIRECTIONS;
+  return { count, limit, error: count > limit ? `当前最多 ${limit} 个方向，请调整数量后再探索` : undefined };
 }
 
 export function collectExploreInputs(
@@ -511,9 +534,11 @@ export function collectExploreInputs(
   if (rawBrief && fileReads.has(rawBrief.id)) return { ok: false, error: "文档读取中，请稍后再试" };
   const briefPacket = compileBriefPacket(rawBrief, gen, upstream);
   const brief = briefPacket.brief;
-  const pal = upstream.find((n) => n.kind === "palette");
+  const dnaError = dnaInputError(upstream, edges, gen.id, briefPacket.isVisual);
+  if (dnaError) return { ok: false, error: dnaError };
+  const pal = inputPalette(upstream);
   const dnaNodes = upstream.filter((n) => n.kind === "dna");
-  const primaryDna = dnaNodes.slice().reverse().find((n) => n.colors?.length || n.analyzedColors?.length);
+  const compositionCard = dnaNodes.find((n) => n.analyzedLayouts?.length);
   const lay = upstream.find((n) => n.kind === "layout");
   const style = boards.length === 1 ? boards[0] : undefined;
   const boardTags = boards.flatMap((board) => board.tags ?? []);
@@ -533,12 +558,7 @@ export function collectExploreInputs(
     .filter(Boolean)
     .join("\n");
   const inferredSemantic = inferSemanticPalette(semanticQuery);
-  const dnaColors = primaryDna?.colors?.length
-    ? primaryDna.colors
-    : primaryDna?.analyzedColors?.length
-      ? primaryDna.analyzedColors
-      : undefined;
-  const hasLockedPalette = Boolean(pal?.colors?.length || dnaColors?.length);
+  const hasLockedPalette = Boolean(pal?.colors?.length);
   const hasRefColor = Boolean(colorAsset?.analyzedColors?.length);
   // Priority: 1. Locked palette / DNA node > 2. Explicit user color/style constraint > 3. Reference image color > 4. Genre default > 5. Fallback
   const useExplicitSemantic = !hasLockedPalette && inferredSemantic.priority === "explicit";
@@ -546,26 +566,25 @@ export function collectExploreInputs(
     hasLockedPalette || (hasRefColor && !useExplicitSemantic) ? undefined : inferredSemantic;
   const baseColors = pal?.colors?.length
     ? pal.colors
-    : dnaColors?.length
-      ? dnaColors
-      : useExplicitSemantic
-        ? inferredSemantic.colors
-        : colorAsset?.analyzedColors?.length
-          ? colorAsset.analyzedColors
+    : useExplicitSemantic
+      ? inferredSemantic.colors
+      : colorAsset?.analyzedColors?.length
+        ? colorAsset.analyzedColors
         : inferredSemantic.colors;
   const accent =
-    pal?.lockColor || primaryDna?.lockColor || primaryDna?.analyzedLock ||
+    pal?.lockColor || (pal?.colors?.length ? pal.colors[2] || pal.colors[0] : undefined) ||
     (useExplicitSemantic ? inferredSemantic.accent : undefined) ||
     colorAsset?.analyzedLock ||
     semanticPalette?.accent ||
     baseColors[2] ||
     "#8B74FF";
   const ratio = gen.ratio || lay?.ratio || compAsset?.analyzedRatio || "3:4";
+  const suggestedLayouts = compositionCard?.analyzedLayouts ?? compAsset?.analyzedLayouts;
   const hasLockedOrAnalyzedLayouts = Boolean(
-    gen.layouts?.length || lay?.layouts?.length || compAsset?.analyzedLayouts?.length,
+    gen.layouts?.length || lay?.layouts?.length || suggestedLayouts?.length,
   );
   const layoutSequence = hasLockedOrAnalyzedLayouts
-    ? allowedLayouts(gen, lay, compAsset?.analyzedLayouts)
+    ? allowedLayouts(gen, lay, suggestedLayouts)
     : inferSemanticLayoutOrder(semanticQuery);
 
   if (
@@ -583,32 +602,37 @@ export function collectExploreInputs(
   const resolvedMode = briefPacket.mode;
   const isVisual = resolvedMode === "visual";
   const { main, scope, requiresSource } = briefPacket;
-  const typedDnaDirectives: string[] = [];
+  const directives: { dim: DnaDimension; text: string }[] = [];
+  let dnaFont: FontPersonality | undefined;
+  const addDirective = (decomp: NonNullable<CanvasNode["decomposition"]>, dim: DnaDimension, sourceLabel?: string) => {
+    const text = buildDnaDimensionDirective(decomp, dim, { isVisual, sourceLabel });
+    if (!text) return;
+    directives.push({ dim, text });
+    if (dim === "typography") dnaFont = dnaFontPersonality(decomp);
+  };
   for (const card of dnaNodes) {
     if (!directIds.has(card.id) || !card.decomposition) continue;
     for (const dim of card.dnaActiveDims ?? DNA_DIMENSION_ORDER) {
-      if (dim === "palette" && (pal?.colors?.length || primaryDna?.id !== card.id)) continue;
+      if (dim === "palette" && pal && pal.id !== card.id) continue;
       if (edges.some((edge) => edge.to === gen.id && edge.dimension === dim &&
           upstream.some((n) => n.id === edge.from))) continue;
-      const directive = buildDnaDimensionDirective(card.decomposition, dim, { isVisual });
-      if (directive) typedDnaDirectives.push(directive);
+      addDirective(card.decomposition, dim);
     }
   }
   for (const edge of edges) {
     if (edge.to !== gen.id || !edge.dimension) continue;
     // The original trait is needed only for this explicit wire, after membership and pause filtering.
     if (!upstream.some((n) => n.id === edge.from)) continue;
-    const src = nodes.find((n) => n.id === edge.from && ["asset", "style", "dna"].includes(n.kind));
+    const src = dnaNodes.find((n) => n.id === edge.from) ??
+      nodes.find((n) => n.id === edge.from && ["asset", "style"].includes(n.kind));
     if (!src) continue;
-    if (edge.dimension === "palette" && pal?.colors?.length) continue;
+    if (edge.dimension === "palette" && pal && pal.id !== src.id) continue;
     if (src.kind === "dna" && (!src.decomposition || (src.dnaActiveDims && !src.dnaActiveDims.includes(edge.dimension)))) continue;
     const decomp = src.decomposition ?? buildLocalDecomposition(src);
-    const directive = buildDnaDimensionDirective(decomp, edge.dimension, {
-      isVisual,
-      sourceLabel: src.name?.replace(/\.[^.]+$/, ""),
-    });
-    if (directive) typedDnaDirectives.push(directive);
+    // A card name can be auto-derived from the palette, even on a non-color port.
+    addDirective(decomp, edge.dimension, src.kind === "dna" ? undefined : src.name?.replace(/\.[^.]+$/, ""));
   }
+  const typedDnaDirectives = directives.map((d) => d.text);
   const baseInstruction = briefPacket.visualInstruction;
   const instruction = [
     model3dNode ? buildModel3dRenderDirective(model3dNode.model3d) : "",
@@ -617,7 +641,7 @@ export function collectExploreInputs(
   ]
     .filter(Boolean)
     .join("\n");
-  const count = Math.max(1, Math.min(100, gen.directionCount || gen.directions?.length || 3));
+  const { count } = directionPlan(gen);
   const breed =
     breedPair?.ready && breedPair.parentA && breedPair.parentB
       ? {
@@ -680,6 +704,10 @@ export function collectExploreInputs(
     (p) => p.image !== effectiveImg && !style.images?.includes(p.image),
   ));
   const styleCache = composite ? gen : style;
+  const palette = isVisual && effectiveImg && gen.frameMode !== "extend" && (pal || gen.geneBindings)
+    ? compileDesignIR([...(pal ? [pal] : []), ...boards, ...(main ? [main] : [])],
+        { isVisual: true, brief, geneBindings: gen.geneBindings }).palette
+    : undefined;
   const locked = briefPacket.lockedFacts;
   const fallbackNameFromUpstream = gen.note?.slice(0, 12);
   const { title, sub, badge: badgeDefault, cta: ctaDefault, idea } = briefPacket.posterCopy;
@@ -704,6 +732,7 @@ export function collectExploreInputs(
       style,
       references: boards,
       styleCache,
+      swatchPalette: palette?.explicitOverride ? palette : undefined,
       colorAsset,
       compAsset,
       planRefs,
@@ -729,6 +758,9 @@ export function collectExploreInputs(
       scope,
       instruction: effectiveInstruction,
       dnaInstruction: typedDnaDirectives.join("\n"),
+      visualDnaInstruction: directives.filter((d) => d.dim !== "typography").map((d) => d.text).join("\n"),
+      dnaDimensions: directives.map((d) => d.dim),
+      dnaFont,
       requiresSource: effectiveRequiresSource,
       isModel3dSource: Boolean(model3dNode),
       img: effectiveImg,
@@ -1243,9 +1275,8 @@ export function buildExploreDirections(params: {
         : !isVisual && !isColorOnlyExplore
           ? typographyCycle[i % typographyCycle.length]
           : undefined);
-    const resolvedPersonality = !isVisual && !isColorOnlyExplore
-      ? personalityCycle[i % personalityCycle.length]
-      : undefined;
+    const resolvedPersonality = isVisual ? undefined : inputs.dnaFont ??
+      (isColorOnlyExplore ? undefined : personalityCycle[i % personalityCycle.length]);
     const smartComp = smartCompositions?.[i] ?? null;
     const assetCrop = !isVisual && finalImg && !aiImg ? main?.analyzedCrop : undefined;
     const assetQuietZone = !isVisual && finalImg && !aiImg ? main?.analyzedQuietZone : undefined;

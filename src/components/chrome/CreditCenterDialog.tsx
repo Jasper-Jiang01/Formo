@@ -80,7 +80,13 @@ export function CreditCenterDialog({
             error={error}
             loading={!service && !error}
           />
-          <CreditSections usage={usage} service={service} quality={quality} login={login} />
+          <CreditSections
+            usage={usage}
+            service={service}
+            quality={quality}
+            login={login}
+            onRefresh={refresh}
+          />
         </div>
       </DialogContent>
     </Dialog>

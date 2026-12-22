@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   ChevronRight,
   Copy,
+  FlaskConical,
   FolderClosed,
   FolderOpen,
   House,
@@ -22,6 +23,7 @@ import {
   Search,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -33,6 +35,7 @@ import type {
   ProjectTemplate,
 } from "@core/projects.ts";
 import type { CanvasEdge, CanvasNode } from "@core/types.ts";
+import { materializeRecipeGraph, parseRecipeJson } from "@core/recipe.ts";
 import { sceneTemplates } from "@core/sceneTemplates.ts";
 import { trackEvent } from "@core/telemetry.ts";
 import { ProjectTile } from "./ProjectTile.tsx";
@@ -75,8 +78,28 @@ const pages = [
   { title: "首页", icon: House },
   { title: "我的项目", icon: FolderClosed },
   { title: "已收藏", icon: Star },
+  { title: "视觉配方", icon: FlaskConical },
   { title: "画布模板", icon: LayoutTemplate },
 ] as const;
+
+const RECIPE_SCENARIO_BADGE: Record<string, { stage: string; summary: string }> = {
+  "poster-demo": {
+    stage: "提案方向定调",
+    summary: "拆解参考图配色与版式基因，并行对比 3 套视觉方向并混搭收敛",
+  },
+  "ecommerce-scene": {
+    stage: "品牌棚拍控光",
+    summary: "锁定商品主体结构，控制布光与环境材质变量探索高定商业主图",
+  },
+  "ip-style": {
+    stage: "风格迁移与系列化",
+    summary: "固定角色与品牌视觉语法，稳定延展系列画面并预览周边应用",
+  },
+  "icon-color": {
+    stage: "材质与配色实验",
+    summary: "在同一图形骨架上正交对比配色与材质表面，快速定调品牌视觉符号",
+  },
+};
 
 const favoritesKey = workspaceKey("altera_favorites_v1");
 function readFavorites(): string[] {
@@ -120,6 +143,7 @@ export function WorkspaceHome({
   const [notice, setNotice] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLElement>(null);
+  const recipeInput = useRef<HTMLInputElement>(null);
   const home = page === "首页";
   const keyword = query.trim().toLowerCase();
   const filtered = projects.filter(
@@ -134,7 +158,7 @@ export function WorkspaceHome({
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.title = "Formo · AI 探索工作台";
+      document.title = "Formo · AI 品牌视觉实验室";
     }
     trackEvent("landing_view");
     function keydown(e: KeyboardEvent) {
@@ -180,6 +204,29 @@ export function WorkspaceHome({
       localStorage.setItem(favoritesKey, JSON.stringify(next));
     } catch {
       setError("浏览器存储不可用，收藏仅在本次浏览中有效。");
+    }
+  }
+
+  async function importRecipeFromFile(file: File) {
+    if (creating) return;
+    setCreating(true);
+    setError("");
+    try {
+      const text = await file.text();
+      const recipe = parseRecipeJson(text);
+      const { nodes, edges } = materializeRecipeGraph(recipe);
+      trackEvent("demo_interact", {
+        meta: { action: "recipe_import", nodeCount: nodes.length, edgeCount: edges.length },
+      });
+      await onCreateFromGraph(recipe.name || "导入配方", nodes, edges);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "无法读取该配方文件，请确认它是有效的 .altera.json。",
+      );
+      main.current?.scrollTo(0, 0);
+    } finally {
+      setCreating(false);
+      if (recipeInput.current) recipeInput.current.value = "";
     }
   }
 
@@ -234,7 +281,7 @@ export function WorkspaceHome({
           aria-label="每行项目数"
           aria-valuetext={`每行 ${columns} 个项目`}
           onChange={(e) => setColumns(e.currentTarget.valueAsNumber)}
-          className="project-density mr-2 hidden @[760px]:block"
+          className="project-density mr-2 hidden @[660px]:block"
         />
       )}
       {[LayoutGrid, List].map((Icon, i) => (
@@ -568,7 +615,7 @@ export function WorkspaceHome({
                 type="button"
                 disabled={creating}
                 onClick={() => onOpenFocusMode()}
-                title="写下主题，比较三种方向，混搭配色与版式"
+                title="写下品牌主题，拆解设计基因并对比多个提案方向"
                 className="hidden h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[13px] text-ink hover:bg-fill-hover md:flex"
               >
                 从我的需求开始 <ArrowUpRight size={15} />
@@ -618,7 +665,7 @@ export function WorkspaceHome({
                   从我的需求开始 <ArrowUpRight size={15} />
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-2 @[420px]:grid-cols-2 @[520px]:gap-3 @[980px]:grid-cols-4 @[980px]:gap-4">
+              <div className="grid grid-cols-1 gap-2 @[420px]:grid-cols-2 @[520px]:gap-3 @[660px]:grid-cols-4 @[980px]:gap-4">
                 {sceneTemplates.map((tpl) => (
                   <button
                     key={tpl.id}
@@ -633,13 +680,13 @@ export function WorkspaceHome({
                       <span className="block whitespace-nowrap text-[13px] font-medium @[380px]:text-sm 2xl:text-base">
                         {tpl.label}
                       </span>
-                      <span className="mt-1 block text-xs text-ink-2 @max-[380px]:hidden">
+                      <span className="mt-1 block truncate text-xs text-ink-2 @max-[380px]:hidden">
                         {tpl.tag}
                       </span>
                     </span>
                     <ArrowUpRight
                       size={17}
-                      className="ml-auto shrink-0 text-ink-2 group-hover:text-ink @max-[380px]:hidden"
+                      className="ml-auto shrink-0 text-ink-2 group-hover:text-ink @max-[380px]:hidden @[660px]:@max-[840px]:hidden"
                     />
                   </button>
                 ))}
@@ -655,15 +702,98 @@ export function WorkspaceHome({
                 <p className="mt-1.5 text-[13px] 2xl:text-[14px] leading-5 text-ink-2">
                   {keyword
                     ? "按名称查找本机项目与模板"
-                    : page === "画布模板"
-                      ? "选择一个起点，在副本中继续创作。"
-                      : page === "已收藏"
-                        ? `${visible.length} 个收藏项目`
-                        : `${projects.length} 个本机项目   ·   按最近编辑排序`}
+                    : page === "视觉配方"
+                      ? "沉淀可复用的品牌视觉骨架：导入脱敏 .altera.json 或一键 Fork 实验室精选配方。"
+                      : page === "画布模板"
+                        ? "选择一个起点，在副本中继续创作。"
+                        : page === "已收藏"
+                          ? `${visible.length} 个收藏项目`
+                          : `${projects.length} 个本机项目   ·   按最近编辑排序`}
                 </p>
               </div>
-              {visible.length > 0 && (keyword || page !== "画布模板") && viewControls}
+              {visible.length > 0 && (keyword || (page !== "画布模板" && page !== "视觉配方")) && viewControls}
             </div>
+          )}
+          {page === "视觉配方" && !keyword && (
+            <section aria-label="视觉配方库" className="space-y-6">
+              <div className="flex flex-col gap-4 rounded-[18px] border border-line bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-medium text-ink">
+                    <FlaskConical size={16} className="shrink-0 text-ink-2" />
+                    <span>导入脱敏视觉配方（.altera.json）</span>
+                  </div>
+                  <p className="mt-1.5 text-[13px] leading-5 text-ink-2">
+                    仅还原节点骨架、基因连线与设计规则，不含客户原图或私密文案。在任意画布顶栏可一键导出自己的品牌配方。
+                  </p>
+                </div>
+                <div className="shrink-0">
+                  <input
+                    ref={recipeInput}
+                    type="file"
+                    accept=".json,.altera.json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void importRecipeFromFile(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => recipeInput.current?.click()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Upload size={14} /> 导入配方创建画布
+                  </button>
+                </div>
+              </div>
+              <div>
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-base font-medium text-ink">实验室精选配方 · 一键 Fork</h3>
+                  <span className="text-xs text-muted">提案探索定调 · 风格迁移与系列化</span>
+                </div>
+                <div className="grid grid-cols-1 gap-x-[26px] gap-y-4 sm:gap-y-7 lg:grid-cols-2">
+                  {sceneTemplates.map((tpl) => {
+                    const meta = RECIPE_SCENARIO_BADGE[tpl.id];
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        disabled={creating}
+                        onClick={() => void create(tpl.id, `${tpl.label} · 配方副本`)}
+                        title={meta?.summary ?? tpl.desc}
+                        className="group min-w-0 rounded-[18px] border border-line bg-surface p-[9px] text-left transition hover:border-line-strong hover:bg-surface-2"
+                      >
+                        <ScenePreview scene={tpl} />
+                        <div className="flex items-center justify-between gap-3 px-2 pt-3 pb-2 sm:px-3.5 sm:pt-4">
+                          <div className="min-w-0">
+                            <span className="inline-flex items-center rounded-md border border-line bg-fill-hover px-2 py-0.5 text-[11px] font-medium text-ink-2">
+                              {meta?.stage ?? tpl.tag}
+                            </span>
+                            <h4 className="mt-2 text-base font-medium leading-7 xl:text-[18px]">
+                              {tpl.title}
+                            </h4>
+                            <p className="mt-1 text-[13px] leading-5 text-muted">
+                              {meta?.summary ?? tpl.desc}
+                            </p>
+                          </div>
+                          <span className="hidden shrink-0 sm:inline-flex">
+                            <span className="studio-action">
+                              <ArrowUpRight size={16} />
+                              Fork 配方
+                            </span>
+                          </span>
+                          <ArrowUpRight
+                            size={16}
+                            className="mt-1 shrink-0 self-start text-ink-2 sm:hidden"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
           )}
           {((keyword && templates.length > 0) || (!keyword && page === "画布模板")) && (
             <section
@@ -734,7 +864,7 @@ export function WorkspaceHome({
               </Suspense>
             </div>
           )}
-          {(page !== "画布模板" || keyword) &&
+          {((page !== "画布模板" && page !== "视觉配方") || keyword) &&
             !(keyword && templates.length && !visible.length) && (
               <section
                 aria-label={recent ? "最近项目" : undefined}
@@ -848,11 +978,11 @@ export function WorkspaceHome({
                   className={
                     list
                       ? ""
-                      : `grid grid-cols-1 gap-x-3 gap-y-4 @[420px]:grid-cols-2 @[680px]:grid-cols-3 @[760px]:gap-x-3.5 @[980px]:gap-x-4 @[980px]:gap-y-5 ${
+                      : `grid grid-cols-2 gap-x-3 gap-y-3 @[510px]:grid-cols-3 @[760px]:gap-x-3.5 @[980px]:gap-x-4 @[980px]:gap-y-5 ${
                           columns === 5
-                            ? "@[1180px]:grid-cols-5 @[980px]:grid-cols-4"
+                            ? "@[660px]:grid-cols-5"
                             : columns === 4
-                              ? "@[980px]:grid-cols-4"
+                              ? "@[660px]:grid-cols-4"
                               : ""
                         }`
                   }

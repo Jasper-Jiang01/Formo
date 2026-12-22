@@ -101,6 +101,12 @@ export function CreditOverview({
             <span>
               预留中 <b className="font-medium text-ink">{number(usage.held || 0)}</b>
             </span>
+            {!unlimited && (usage.purchasedBalance ?? 0) > 0 && (
+              <span>
+                永久积分{" "}
+                <b className="font-medium text-ink">{number(usage.purchasedBalance || 0)}</b>
+              </span>
+            )}
             {!unlimited && Number.isFinite(reset) && (
               <span className="inline-flex items-center gap-1.5 sm:ml-auto" title="北京时间">
                 <Clock3 size={13} /> 每日 {clock.format(reset)} 重置
@@ -235,11 +241,13 @@ export function CreditSections({
   service,
   quality,
   login,
+  onRefresh,
 }: {
   usage?: Usage;
   service?: Capabilities;
   quality: Quality;
   login: boolean;
+  onRefresh?: () => Promise<void>;
 }) {
   const id = useId();
   const unlimited = isUnlimitedCredits(usage?.available);
@@ -295,7 +303,7 @@ export function CreditSections({
               当前账号享有无限积分，无需充值。
             </p>
           ) : (
-            <Recharge login={login} />
+            <Recharge login={login} payments={service?.payments} onPaid={onRefresh} />
           )}
         </div>
         {active === "history" && <UsageList usage={usage} login={login} />}

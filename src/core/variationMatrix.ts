@@ -59,6 +59,8 @@ export interface MatrixCellResultRef {
   error?: string;
   runId?: string;
   requestId?: string;
+  /** True when the returned background still needs the local product cutout. */
+  composite?: boolean;
 }
 
 export interface VariationMatrixConfig {
@@ -73,6 +75,8 @@ export interface VariationMatrixConfig {
 
 export interface MatrixFixedBase {
   mode: "visual" | "poster";
+  dnaInstruction?: string;
+  fontPersonality?: ArtworkSpec["fontPersonality"];
   ratio: string;
   baseImage?: string;
   productName?: string;
@@ -302,6 +306,7 @@ export function computeMatrixCellSignatures(params: {
     fixedBase.productMaskVersion ?? "",
     sortedAxes[0],
     sortedAxes[1],
+    ...(fixedBase.dnaInstruction ? [fixedBase.dnaInstruction] : []),
   ]);
 
   const inputSignature = fingerprintParts([
@@ -311,6 +316,7 @@ export function computeMatrixCellSignatures(params: {
     fixedBase.mode === "poster" ? fixedBase.sub ?? "" : "",
     fixedBase.mode === "poster" ? fixedBase.badge ?? "" : "",
     fixedBase.mode === "poster" ? fixedBase.cta ?? "" : "",
+    ...(fixedBase.fontPersonality ? [fixedBase.fontPersonality] : []),
   ]);
 
   return { inputSignature, backgroundSignature };
@@ -341,6 +347,7 @@ function buildLocalCellArtwork(
     return {
       mode: "poster",
       layout: layoutVal?.layout || "hero",
+      fontPersonality: fixedBase.fontPersonality,
       ratio: fixedBase.ratio || "3:4",
       bg,
       fg,

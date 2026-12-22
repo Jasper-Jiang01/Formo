@@ -330,6 +330,7 @@ export interface ActionContext {
   jobs: Map<number, AbortController>;
   fileReads: Map<number, symbol>;
   getRevision: () => number;
+  flushWorkspace: () => Promise<void>;
   approve: (
     photos: ReferencePhoto[], signal: AbortSignal, model: string,
     estimate: number | undefined, options: ApprovalOptions,

@@ -1,4 +1,4 @@
-import type { CanvasNode, DirectionItem, VisualTarget } from "./types.ts";
+import type { CanvasNode, DirectionItem, DnaDimension, VisualTarget } from "./types.ts";
 import type { LayerKey } from "./posterSvg.ts";
 import { describeHexColor, describePalette, SWATCH_SCOPE } from "./paletteSwatch.ts";
 import {
@@ -438,6 +438,7 @@ export function visualRequest(
     divergence?: string;
     scope?: EditScope;
     paletteLocked?: boolean;
+    dnaDimensions?: DnaDimension[];
     isModel3dSource?: boolean;
     breedDirective?: string;
   },
@@ -563,6 +564,15 @@ export function visualRequest(
       : options?.divergence === "bold"
         ? "Push visual contrast and creative distinction boldly across directions while preserving core subject identity."
         : "Make this direction clearly distinguishable in lighting, surface finish, or atmosphere from sibling directions.";
+  // Generic treatments and retry lights can directly contradict a wired trait.
+  if (options?.dnaDimensions?.length) {
+    return [
+      text,
+      options.breedDirective,
+      `Direction ${variant + 1}, take ${version}. Keep the supplied DNA constraints fixed across all variations. Vary only unconstrained details.`,
+      `Exploration focus: ${dimKey}. Divergence: ${options.divergence ?? "balanced"}.`,
+    ].filter(Boolean).join("\n");
+  }
   const variation = [
     "Soft frontal illumination.",
     "Diffused side lighting.",
@@ -598,6 +608,7 @@ export function isPageStructureChangeRequest(text: string): boolean {
 }
 
 export interface ImageStyleContext {
+  dnaDimensions?: DnaDimension[];
   /** Staging instructions for a single smart exploration slot. */
   scenePrompt?: string;
   styleRefCount?: number;
@@ -644,6 +655,7 @@ export function isProductSubjectProtectionActive(
 }
 
 export function buildPosterHeroPrompt(params: {
+  visualDnaInstruction?: string;
   title: string;
   sub?: string;
   idea?: string;
@@ -672,6 +684,7 @@ export function buildPosterHeroPrompt(params: {
     layoutSpaceHint[params.layout],
     colorDesc,
     moodDesc,
+    params.visualDnaInstruction,
     `Visual direction variation ${params.variantIndex + 1}.`,
     "STRICT RULE: Pure photography / key visual ONLY. Do NOT include any text, letters, numbers, logos, labels, buttons, watermarks, or poster typography.",
   ]
@@ -783,10 +796,12 @@ export function imageInstruction(
   const allDims = parseRefDimensions(scopesText);
   const forceTextureTransfer = hasNonSwatchStyleRefs && !isPage && (explicitTextureIntent.test(text) || isModel3d);
   const wantsTextureTransfer = hasNonSwatchStyleRefs && !isPage && (allDims.texture || forceTextureTransfer);
-  const wantsComposition = !isModel3d && hasNonSwatchStyleRefs && !isPage && allDims.composition;
+  const compositionDna = styleContext?.dnaDimensions?.includes("composition");
+  const wantsComposition = !isModel3d && !isPage && (compositionDna || (hasNonSwatchStyleRefs && allDims.composition));
   const paletteOnlyFromRef =
     !isModel3d &&
     !hasNonSwatchStyleRefs &&
+    !styleContext?.dnaDimensions?.some((dim) => dim !== "palette") &&
     !scene &&
     hasSource &&
     !isPage &&
@@ -800,7 +815,9 @@ export function imageInstruction(
   const area = isModel3d
     ? "CRITICAL — 3D CLAY-TO-RENDER MATERIALIZATION: Image 1 is ONLY an untextured grey/white 3D clay proxy mesh defining the exact 3D silhouette, proportions, and camera angle. COMPLETELY REPLACE the raw flat white/grey clay material and plain neutral viewport background with photorealistic physical materials, realistic surface micro-texture, specular reflections, ambient occlusion, and grounded contact shadows inside a cohesive lit environment inspired by the references and palette. NEVER leave the object as flat white clay and NEVER paste it as a cutout collage."
     : wantsComposition && hasSource && !scene
-      ? "Recompose Image 1's subject into the composition, camera perspective, pose, and spatial framing of the composition reference."
+      ? compositionDna
+        ? "Recompose Image 1's subject using the specified Composition DNA, keeping the subject identity intact."
+        : "Recompose Image 1's subject into the composition, camera perspective, pose, and spatial framing of the composition reference."
       : paletteOnlyFromRef
         ? "Recolor Image 1 using the target color palette while preserving Image 1's original composition, pose, and rendering style."
         : {
@@ -937,6 +954,8 @@ export function imageInstruction(
         ? "Actively reorganize the page layout, section order, and component arrangement to match the requested structure, while keeping Image 1's real product/content information and readable interface copy."
         : isPage
           ? "Keep the core page layout hierarchy, product/content structure, and readable interface copy from Image 1 while thoroughly restyling its colors, cards, buttons, and visual language."
+          : compositionDna
+            ? "Adapt framing, subject placement and negative space to the specified composition. Preserve aspect ratio."
           : wantsTextureTransfer && wantsComposition
             ? "Keep Image 1's recognizable core subject identity while completely re-rendering its surface material, texture, shading medium, and spatial framing to match the style reference. Preserve aspect ratio."
             : wantsTextureTransfer

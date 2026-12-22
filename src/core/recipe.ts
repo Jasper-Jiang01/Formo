@@ -1,8 +1,9 @@
-import { mutationState } from "./mutation.ts";
+import { EXPLORATION_CARD_WIDTH } from "./canvasGroups.ts";
+import { mutationState, MUTATION_WIDTH } from "./mutation.ts";
 import { MATERIALS, materialSettings } from "./material.ts";
 import { z } from "zod/mini";
 import { template, inputs, inputLimit } from "./graph.ts";
-import type { AlteraRecipeFile, CanvasEdge, CanvasNode } from "./types.ts";
+import type { AlteraRecipeFile, BorrowDimension, CanvasEdge, CanvasNode } from "./types.ts";
 
 /**
  * Local-First .altera.json 配方序列化：
@@ -353,4 +354,83 @@ export function parseRecipeJson(rawText: string): AlteraRecipeFile {
     exportedAt: result.data.exportedAt || new Date().toISOString(),
     ...withoutSeries(graph.nodes, graph.edges),
   };
+}
+
+/**
+ * 将已解析的脱敏配方还原为可直接创建新画布的节点与连线骨架。
+ */
+export function materializeRecipeGraph(
+  recipe: AlteraRecipeFile,
+): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
+  const idMap = new Map<number, number>();
+  const nodes: CanvasNode[] = recipe.nodes.map((rn, idx) => {
+    const nid = idx + 1;
+    idMap.set(rn.id, nid);
+    return {
+      id: nid,
+      kind: rn.kind,
+      x: rn.x,
+      y: rn.y,
+      width:
+        rn.kind === "generate"
+          ? EXPLORATION_CARD_WIDTH
+          : rn.kind === "material"
+            ? 380
+            : rn.kind === "mutation"
+              ? MUTATION_WIDTH
+              : 260,
+      ...(rn.kind === "brief" && {
+        title: `${recipe.name} · 新需求`,
+        text: "请补齐本次项目的品牌主题与必留信息，再触发探索。",
+        lockedCount: 0,
+        ideas: ["沉浸氛围", "秩序排版", "复古拼贴", "极简留白"],
+      }),
+      ...(rn.kind === "asset" && {
+        name: "待补齐参考图",
+        role: "只作参考",
+        dimensions: ["palette", "composition", "mood"] as BorrowDimension[],
+      }),
+      ...(rn.kind === "palette" && {
+        name: "品牌色板",
+        colors: ["#0D1229", "#24306B", "#6247EF", "#A594FF", "#EEF0FF"],
+        lockColor: "#6247EF",
+      }),
+      ...(rn.kind === "style" && {
+        name: `${recipe.name} · 参考`,
+        images: [],
+        tags: ["极简留白"],
+        strength: "适中融合",
+      }),
+      ...(rn.kind === "generate" && {
+        source: `配方自「${recipe.name}」`,
+        ratio: "3:4",
+        layouts: ["大图沉浸", "票面分区", "杂志分栏"],
+        status: "idle",
+        directions: [],
+        borrowIdx: 0,
+        keepIdx: 0,
+      }),
+      ...decodeConfiguration(rn),
+      ...(rn.kind === "edit" && { reason: "等待上游方案", verifiedCount: 0 }),
+    };
+  });
+  const edges: CanvasEdge[] = recipe.edges
+    .map((re) => {
+      const from = idMap.get(re.from);
+      const to = idMap.get(re.to);
+      return from !== undefined && to !== undefined
+        ? {
+            from,
+            to,
+            ...(re.dimension && { dimension: re.dimension }),
+            ...(re.imageRole && { imageRole: re.imageRole }),
+          }
+        : null;
+    })
+    .filter((e): e is CanvasEdge => Boolean(e));
+
+  if (edges.length !== recipe.edges.length || !validGraph(nodes, edges, true)) {
+    throw new Error("配方连线结构无效，无法创建画布");
+  }
+  return { nodes, edges };
 }

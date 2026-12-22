@@ -627,12 +627,21 @@ select:focus-visible {
   border-radius: 9999px;
   background: var(--al-node-port-bg);
   border: 2.5px solid var(--al-node-port-stroke);
+  cursor: crosshair;
+  z-index: 20;
   transition:
     scale 150ms var(--ease-ui),
     border-color 150ms var(--ease-ui),
     background-color 150ms var(--ease-ui),
     box-shadow 150ms var(--ease-ui),
     opacity 150ms var(--ease-ui);
+}
+
+.react-flow__handle.altera-handle::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
 }
 
 .react-flow__handle.altera-handle:hover,

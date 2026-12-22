@@ -181,6 +181,26 @@ function WorkspaceShell({
 
   useEffect(() => watchPageLifecycle(workspaceSave, checkpointCurrentWorkspace), []);
 
+  // Poll only interrupted matrix cells. Live workers own running nodes, and recovery never POSTs.
+  const service = useCanvasStore((s) => s.service);
+  const needsRecovery = useCanvasStore((s) => s.nodes.some((n) =>
+    n.matrix && n.status !== "running" && Object.values(n.matrix.results).some((r) =>
+      r.status === "queued" || r.status === "running")));
+  useEffect(() => {
+    if (!needsRecovery || !hydrated || storeProjectId !== projectId) return;
+    const check = () => {
+      const state = useCanvasStore.getState();
+      if (state.projectId !== projectId) return;
+      for (const node of state.nodes) {
+        if (node.matrix && node.status !== "running") void state.reconcileMatrixPendingCells(node.id);
+      }
+    };
+    check();
+    if (!service || (service.authRequired && !service.authenticated)) return;
+    const timer = window.setInterval(check, 8000);
+    return () => window.clearInterval(timer);
+  }, [needsRecovery, hydrated, storeProjectId, projectId, service]);
+
   const refreshPlatform = useCanvasStore((s) => s.refreshPlatform);
   useEffect(() => {
     const refresh = () => void refreshPlatform();
@@ -282,6 +302,13 @@ function WorkspaceShell({
       }
     };
 
+    const onWindowBlur = () => {
+      if (prevModeBeforeSpace) {
+        setToolMode(prevModeBeforeSpace);
+        prevModeBeforeSpace = null;
+      }
+    };
+
     const onCopy = (e: ClipboardEvent) => {
       const state = useCanvasStore.getState();
       if (
@@ -305,10 +332,12 @@ function WorkspaceShell({
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("copy", onCopy);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("copy", onCopy);
     };
   }, [undo, redo, deleteSelected, handleFit, setToolMode, focusPromptBar]);

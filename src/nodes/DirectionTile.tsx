@@ -27,9 +27,9 @@ export function ArtworkStage({
   activeLayer?: LayerKey | null;
 }) {
   const isRawVisual =
-    artwork.mode === "visual" &&
     Boolean(artwork.image) &&
-    Boolean(artwork.isAiGeneratedImage || artwork.originalImage || artwork.nativeSize);
+    (Boolean(artwork.originalImage) ||
+      (artwork.mode === "visual" && Boolean(artwork.isAiGeneratedImage || artwork.nativeSize)));
 
   const needsRatioDetect =
     artwork.mode === "visual" && Boolean(artwork.image) && !isRawVisual;

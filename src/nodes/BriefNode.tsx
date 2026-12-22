@@ -1,6 +1,7 @@
-import { inspirationFields, inspirationText, rollInspiration, type Inspiration } from "@core/inspiration.ts";
+import { inspirationFields, inspirationText, rollInspiration } from "@core/inspiration.ts";
 import { ArrowLeft, Cloud, Dices, FileUp, Loader2, Lock, LockOpen, Sparkles } from "lucide-react";
 import { memo, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { inspirationQuote } from "@/store/briefActions.ts";
 import { ASSET_CARD_MIN_WIDTH } from "@core/assetTransforms.ts";
 import type { BriefPolishStyle } from "@core/briefDocument.ts";
 import { BriefDocumentCard, BriefToolbar } from "@/nodes/BriefSubcomponents.tsx";
@@ -24,7 +25,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isComposingRef = useRef(false);
   const lastCommittedRef = useRef(node.text || "");
-  const lastRollRef = useRef<Inspiration | undefined>(undefined);
+
   const [draftText, setDraftText] = useState(node.text || "");
   const [isDraggingDoc, setIsDraggingDoc] = useState(false);
   const [selectedSnippet, setSelectedSnippet] = useState("");
@@ -91,6 +92,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   };
 
   const idea = node.inspiration;
+  const estimate = useCanvasStore((s) => idea ? inspirationQuote(s, node.id) : undefined);
   if (idea) {
     const frozen = idea.locked.length === inspirationFields.length;
     const start = () => startExploreFromBrief(node.id);
@@ -146,7 +148,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
               <Sparkles size={15} />开始探索
             </button>
           </div>
-          <p className="text-center text-node-ink-2/75">点击后确认模型与积分再生成，失败自动退回。</p>
+          <p className="text-center text-node-ink-2/75">{estimate ?? "重摇免费，生成前请核对探索设置。"}</p>
         </div>
       </NodeFrame>
     );
@@ -262,22 +264,17 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 onMouseUp={syncSelection}
                 className="nodrag nopan w-full flex-1 resize-none bg-transparent text-[13.5px] leading-relaxed text-node-ink placeholder:text-node-ink-2/55 focus:outline-none"
               />
-              {!isBusy && !doc && (
+              {!isBusy && !doc && !hasText && (
                 <button
                   type="button"
                   onClick={() => {
-                    const next = rollInspiration(lastRollRef.current);
-                    lastRollRef.current = next;
-                    const text = inspirationText(next);
-                    lastCommittedRef.current = text;
-                    setDraftText(text);
-                    setSelectedSnippet("");
-                    updateBriefText(node.id, text);
+                    const inspiration = rollInspiration();
+                    updateNode(node.id, { inspiration, text: inspirationText(inspiration) });
                   }}
                   className="nodrag nopan inline-flex items-center gap-1.5 self-start rounded-full bg-node-chip px-3.5 py-2 text-[12px] font-medium text-node-accent transition hover:bg-node-chip-hover"
                 >
                   <Dices size={14} />
-                  {hasText ? "换一组灵感" : "随机灵感"}
+                  随机灵感
                 </button>
               )}
             </div>

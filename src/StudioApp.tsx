@@ -5,6 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   hasOidcCallbackParams,
   getAuthSession,
+  isAuthConfigured,
   onAuthChange,
   signOutAuth,
   type AuthUser,
@@ -90,8 +91,12 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
     if (route.view !== "canvas") dismissStart();
   }, [route.view, dismissStart]);
 
+  const authRequired = isAuthConfigured();
   const [projects, setProjects] = useState<ProjectMeta[]>(() => listProjects());
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(
+    () => !authRequired || hasOidcCallbackParams(),
+  );
   const [forkError, setForkError] = useState("");
   const [focusDemoPreset, setFocusDemoPreset] = useState<HeroRemixPreset | undefined>(() =>
     initialRoute.view === "focus" && initialRoute.demo
@@ -161,21 +166,26 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
             switching = false;
             return; // The canvas shows the failure and the unload guard stays active.
           }
-          window.history.replaceState(null, "", "#/workspace");
+          window.history.replaceState(null, "", nextUser ? "#/workspace" : "#/login");
           window.location.reload();
         });
         return;
       }
       setUser(nextUser);
+      setAuthChecked(true);
       if (nextUser && parseStudioHashRoute()?.view === "auth") {
         const next: StudioRoute = { view: "workspace" };
+        writeStudioHashRoute(next);
+        setRoute(next);
+      } else if (!nextUser && authRequired && parseStudioHashRoute()?.view !== "auth") {
+        const next: StudioRoute = { view: "auth" };
         writeStudioHashRoute(next);
         setRoute(next);
       }
     };
     if (!hasOidcCallbackParams()) void getAuthSession().then(syncAccount);
     return onAuthChange(syncAccount);
-  }, []);
+  }, [authRequired]);
 
   const navigate = useCallback((next: StudioRoute) => {
     writeStudioHashRoute(next);
@@ -289,17 +299,40 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
   const handleSignOut = useCallback(async () => {
     await signOutAuth();
     setUser(null);
-  }, []);
+    if (authRequired) {
+      writeStudioHashRoute({ view: "auth" });
+      setRoute({ view: "auth" });
+    }
+  }, [authRequired]);
 
   const activeMeta =
     route.view === "canvas" ? projects.find((p) => p.id === route.projectId) : undefined;
+  const mustLogin = authRequired && !user;
+  const goLanding = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.location.hash = "";
+    }
+  }, []);
 
   return (
     <>
       <MotionConfig reducedMotion="user">
         <LazyMotion features={domAnimation}>
           <RadixTooltip.Provider>
-            {route.view === "fork" ? (
+            {authRequired && !authChecked ? (
+              <AlteraLogoLoader title="正在校验登录状态" subtitle="请稍候…" />
+            ) : mustLogin || route.view === "auth" ? (
+              <Suspense fallback={<AlteraLogoLoader title="账号登录" subtitle="正在加载登录页…" />}>
+                <AuthPage
+                  onSuccess={(signedInUser) => {
+                    setUser(signedInUser);
+                    setAuthChecked(true);
+                    navigate({ view: "workspace" });
+                  }}
+                  onContinueLocal={authRequired ? goLanding : () => navigate({ view: "workspace" })}
+                />
+              </Suspense>
+            ) : route.view === "fork" ? (
               <AlteraLogoLoader
                 title="正在 Fork 灵感思考轨迹"
                 subtitle="自动脱敏原图与私密文案，正在构建可复用节点骨架…"
@@ -307,16 +340,6 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
                 onRetry={() => navigate({ view: "workspace" })}
                 retryLabel="返回工作台"
               />
-            ) : route.view === "auth" ? (
-              <Suspense fallback={<AlteraLogoLoader title="账号登录" subtitle="正在加载登录页…" />}>
-                <AuthPage
-                  onSuccess={(signedInUser) => {
-                    setUser(signedInUser);
-                    navigate({ view: "workspace" });
-                  }}
-                  onContinueLocal={() => navigate({ view: "workspace" })}
-                />
-              </Suspense>
             ) : route.view === "focus" ? (
               <Suspense
                 fallback={

@@ -1,11 +1,13 @@
 import { ShareRepository } from "./shares.ts";
 import { prepareChat, responseFormat, validatedContent, type ChatPlan } from "./prompts/v1.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { RequestListener } from "node:http";
 import type { AssistantAgentRequest } from "../src/core/assistantAgent.ts";
-import { qualityNames, type CloudTask, type EditIntent, type Quality } from "../src/core/platform.ts";
+import { qualityNames, type CloudTask, type EditIntent, type PaymentChannel, type Quality } from "../src/core/platform.ts";
+import { CREDIT_PACKS } from "../src/core/pricingPlans.ts";
+import { createZpayOrder, parseMoneyToCents, parseZpayConfig, verifyZpaySign } from "./zpay.ts";
 import { runChatAgent } from "./harness/chatAgent.ts";
 import {
   COMMAND_ROUTER_SYSTEM_PROMPT,
@@ -24,6 +26,7 @@ import {
   adaptImagePayload,
   arkOriginalSize,
   buildOpenRouterImagePayload,
+  decodeBase64DataUrl,
   extractOpenRouterImage,
   imageDataUrlDimensions,
   isChatImageModel,
@@ -168,6 +171,14 @@ export function detectPlaceholderImagePayload(value: ReturnType<typeof output>):
   return null;
 }
 
+// Compare the exact bytes before settlement, independent of the provider's MIME label.
+function imageIdentity(value: string, rawBase64 = false) {
+  const match = /^data:image\/[\w.+-]+;base64,/i.exec(value);
+  if (!match && !rawBase64) return value;
+  const bytes = Buffer.from(value.slice(match?.[0].length ?? 0), "base64");
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 export function createPlatform(
   env: Record<string, string>,
   options: {
@@ -209,6 +220,10 @@ export function createPlatform(
         }
       : undefined;
   const transport = options.transport ?? fetch;
+  const zpayConfig = parseZpayConfig(env);
+  const paymentsMeta = zpayConfig
+    ? { enabled: true as const, provider: "zpay" as const, channels: zpayConfig.channels }
+    : { enabled: false as const, channels: [] as PaymentChannel[] };
   const tracer = options.tracer ?? createLangfuseTracer(env, transport);
   const oidcVerifier =
     options.oidcVerifier !== undefined ? options.oidcVerifier : createOidcVerifier(env, transport);
@@ -231,6 +246,61 @@ export function createPlatform(
     const post = req.method === "POST";
     try {
       if (!post && req.method !== "GET") throw new Rejected(405, "请求方法无效");
+      // Server-to-server Zpay async notification (GET query or POST form, no Origin header).
+      if (url === "/webhooks/zpay") {
+        const sendText = (code: number, text: string) => {
+          if (!res.destroyed) {
+            res.setHeader("Content-Type", "text/plain; charset=utf-8");
+            res.statusCode = code;
+            res.end(text);
+          }
+        };
+        if (!zpayConfig) return sendText(404, "fail");
+        const params: Record<string, string> = {};
+        const queryStr = req.url?.split("?")[1] ?? "";
+        for (const [k, v] of new URLSearchParams(queryStr)) params[k] = v;
+        if (post) {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          for await (const chunk of req) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += buf.length;
+            if (total > 32 * 1024) return sendText(413, "fail");
+            chunks.push(buf);
+          }
+          const rawBody = Buffer.concat(chunks).toString("utf8").trim();
+          if (rawBody) {
+            if (req.headers["content-type"]?.includes("application/json")) {
+              try {
+                const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+                for (const [k, v] of Object.entries(parsed)) {
+                  if (v !== undefined && v !== null) params[k] = String(v);
+                }
+              } catch {
+                return sendText(400, "fail");
+              }
+            } else {
+              for (const [k, v] of new URLSearchParams(rawBody)) params[k] = v;
+            }
+          }
+        }
+        if (
+          params.pid !== zpayConfig.pid ||
+          !verifyZpaySign(params, zpayConfig.pkey) ||
+          params.trade_status !== "TRADE_SUCCESS"
+        ) {
+          return sendText(400, "fail");
+        }
+        const outTradeNo = params.out_trade_no?.trim();
+        const tradeNo = params.trade_no?.trim() || "";
+        const paidCents = parseMoneyToCents(params.money);
+        if (!outTradeNo || paidCents <= 0) return sendText(400, "fail");
+        const webhookBudget = (tracker ??= new Budget(options.file ?? storagePath(env.ALTERA_USAGE_DB), env));
+        if (!(webhookBudget instanceof Budget)) return sendText(503, "fail");
+        const settled = webhookBudget.markOrderPaidAndCredit(outTradeNo, tradeNo, paidCents);
+        if (!settled.ok) return sendText(400, "fail");
+        return sendText(200, "success");
+      }
       const host = req.headers.host || "";
       if (
         (req.headers.origin &&
@@ -372,9 +442,26 @@ export function createPlatform(
             agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
             authRequired,
             authenticated,
+            payments: paymentsMeta,
             ...(tierMeta ? { tier: tierMeta } : {}),
           });
         if (url === "/usage") return send(200, await budget.usage(user));
+        if (url === "/payments/status") {
+          if (!(budget instanceof Budget)) throw new Rejected(503, "当前存储后端不支持订单查询");
+          const queryStr = req.url?.split("?")[1] ?? "";
+          const orderId = new URLSearchParams(queryStr).get("orderId")?.trim();
+          valid(orderId && orderId.length <= 64, "缺少订单号");
+          const order = budget.getPaymentOrder(orderId);
+          if (!order || order.user !== user) throw new Rejected(404, "未找到该支付订单");
+          return send(200, {
+            orderId: order.id,
+            status: order.status,
+            credits: order.credits,
+            amount: order.amountCents / 100,
+            channel: order.channel,
+            paidAt: order.paidAt,
+          });
+        }
         const id = url.match(/^\/explorations\/([\da-f-]{36})$/i)?.[1];
         const row = id && (await budget.status(user, id));
         if (!row) throw new Rejected(404, "没有找到该任务");
@@ -401,6 +488,76 @@ export function createPlatform(
           },
         };
       };
+      if (url === "/payments/create") {
+        if (!zpayConfig) throw new Rejected(503, "在线支付尚未开通，请先配置 Zpay 商户参数");
+        if (!(budget instanceof Budget)) throw new Rejected(503, "当前存储后端不支持在线支付");
+        let paySize = 0;
+        const payChunks: Buffer[] = [];
+        for await (const b of req) {
+          paySize += b.length;
+          if (paySize > 8 * 1024) throw new Rejected(413, "请求体过大");
+          payChunks.push(b);
+        }
+        let body: { packId?: unknown; channel?: unknown };
+        try {
+          body = JSON.parse(Buffer.concat(payChunks).toString("utf8"));
+        } catch {
+          throw new Rejected(400, "支付请求格式无效");
+        }
+        const pack = CREDIT_PACKS.find((p) => p.id === body?.packId);
+        valid(pack, "未知的积分包方案");
+        const channel = body?.channel === "wxpay" ? "wxpay" : "alipay";
+        valid(zpayConfig.channels.includes(channel), "当前支付方式未开通");
+        const credits = pack.baseCredits + pack.bonusCredits;
+        const orderId = `FM${Date.now()}${randomBytes(4).toString("hex")}`;
+        const proto =
+          (typeof req.headers["x-forwarded-proto"] === "string"
+            ? req.headers["x-forwarded-proto"].split(",")[0]?.trim()
+            : undefined) ||
+          (req.headers.origin?.startsWith("https://") ? "https" : "http");
+        const publicBase = zpayConfig.notifyBaseUrl || `${proto}://${host}`;
+        const clientIp =
+          (typeof req.headers["x-forwarded-for"] === "string"
+            ? req.headers["x-forwarded-for"].split(",")[0]?.trim()
+            : undefined) ||
+          req.socket?.remoteAddress?.replace(/^::ffff:/, "") ||
+          "127.0.0.1";
+        budget.createPaymentOrder({
+          id: orderId,
+          user,
+          provider: "zpay",
+          channel,
+          packId: pack.id,
+          credits,
+          amountCents: Math.round(pack.price * 100),
+          createdAt: Date.now(),
+        });
+        const gateway = await createZpayOrder(
+          zpayConfig,
+          {
+            outTradeNo: orderId,
+            channel,
+            name: `Formo ${pack.name} (${credits}积分)`,
+            moneyYuan: pack.price,
+            notifyUrl: `${publicBase}/api/v1/webhooks/zpay`,
+            returnUrl: `${publicBase}/#/workspace`,
+            clientIp,
+          },
+          transport,
+        );
+        return send(200, {
+          orderId,
+          packId: pack.id,
+          packName: pack.name,
+          credits,
+          amount: pack.price,
+          channel,
+          tradeNo: gateway.tradeNo,
+          payUrl: gateway.payUrl,
+          qrCode: gateway.qrCode,
+          qrImage: gateway.qrImage,
+        });
+      }
       if (url === "/command-route") {
         let routeSize = 0;
         const routeChunks: Buffer[] = [];
@@ -1062,7 +1219,9 @@ export function createPlatform(
               `[platform] upstream failed: provider=${candidate.provider} model=${candidate.model} status=${status} kind=${classified.kind}${classified.code ? ` code=${classified.code}` : ""}`,
             );
           }
+          let invalidSchema = false;
           const result = output(raw, work.chat, (reason) => {
+            invalidSchema = true;
             try {
               getMetrics().record({
                 sessionId: "server",
@@ -1074,7 +1233,17 @@ export function createPlatform(
               // Observability must never fail the main request
             }
           });
+          if (task === "vision" && !result) {
+            const stage = classified ? "upstream" : invalidSchema ? "schema" : "content";
+            console.warn(`[vision] job=${id} model=${candidate.model} stage=${stage} status=${status} ms=${Date.now() - start}`);
+          }
           return { result, status, classified, model: candidate.model, units: candidate.units };
+        } catch (error) {
+          if (task === "vision") {
+            const stage = ctrl.signal.aborted ? "cancelled" : status ? "decode" : "transport";
+            console.warn(`[vision] job=${id} model=${candidate.model} stage=${stage} status=${status} ms=${Date.now() - start}`);
+          }
+          throw error;
         } finally {
           await budget.attempt(
             record,
@@ -1143,14 +1312,23 @@ export function createPlatform(
           Array.from({ length: Math.min(poolLimit, work.bodies.length) }, () => worker()),
         );
         const seen = new Set<string>();
+        if (typeof body.image === "string") seen.add(imageIdentity(body.image));
+        const originalSize = body.preserveAspect === true && typeof body.image === "string"
+          ? imageDataUrlDimensions(body.image) : null;
         const items = answers.map((answer) => {
           if (!answer.value) return { error: answer.error };
           if ("data" in answer.value && answer.value.data) {
             const file = answer.value.data[0]!;
-            const token = "url" in file ? file.url : file.b64_json;
-            if (seen.has(token) || body.image === "data:image/png;base64," + token)
+            const token = "url" in file ? imageIdentity(file.url) : imageIdentity(file.b64_json, true);
+            if (seen.has(token))
               return { error: "结果与原图或其他方向重复" };
             seen.add(token);
+            if (originalSize && "b64_json" in file) {
+              const returnedSize = imageDataUrlDimensions(decodeBase64DataUrl(file.b64_json));
+              if (returnedSize && Math.abs((returnedSize[0] / returnedSize[1]) /
+                  (originalSize[0] / originalSize[1]) - 1) > 0.015)
+                return { error: "模型未保留原图比例，已拒绝套用" };
+            }
           }
           names.add(answer.model);
           charge += answer.units;

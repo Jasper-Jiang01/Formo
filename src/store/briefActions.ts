@@ -1,4 +1,6 @@
 import type { ActionContext, CanvasState } from "./canvasState.ts";
+import { resolvePacketMode } from "@core/briefPacket.ts";
+import { canvasRequest, directionPlan } from "./explorationPipeline.ts";
 import { configForTask, quote } from "@core/platform.ts";
 import { loadedModelClient, loadModelClient } from "./loadModelClient.ts";
 import type { CanvasNode } from "@core/types.ts";
@@ -27,6 +29,25 @@ type Actions = Pick<CanvasState,
   | "polishBrief"
   | "startExploreFromBrief"
 >;
+
+/** Only a simple, priced text-to-image launch can skip a second confirmation. */
+export function inspirationQuote(state: CanvasState, id: number): string | undefined {
+  const { aiConfig, edges, nodes } = state;
+  if (!aiConfig.enabled) return;
+  const targets = edges.filter((edge) => edge.from === id);
+  if (targets.length > 1) return;
+  const gen = targets[0] && nodes.find((node) => node.id === targets[0]?.to);
+  if (gen && (gen.kind !== "generate" || gen.branchBase || gen.exploreView === "matrix" ||
+      resolvePacketMode(nodes.find((n) => n.id === id), gen) !== "visual" ||
+      edges.some((edge) => edge.to === gen.id && edge.from !== id))) return;
+  const count = gen ? directionPlan(gen, aiConfig).count : 3;
+  try {
+    const run = canvasRequest(aiConfig, [], true, undefined, false, count);
+    if (run.cfg.enabled && run.cost) return `探索 ${count} 个方向 · 预计 ${run.cost} 积分`;
+  } catch {
+    // Missing route or over budget. The normal run path reports the specific reason.
+  }
+}
 
 export function createBriefActions(context: ActionContext): Actions {
   const {
@@ -369,7 +390,7 @@ export function createBriefActions(context: ActionContext): Actions {
       if (existingEdge === null) return;
       if (existingEdge) {
         set({ selectedIds: [existingEdge.to] });
-        void get().runExplore(existingEdge.to);
+        void get().runExplore(existingEdge.to, target.inspiration && inspirationQuote(get(), id) ? "start" : undefined);
         return;
       }
 
@@ -394,7 +415,7 @@ export function createBriefActions(context: ActionContext): Actions {
         selectedIds: [genId],
         lastAddedNode: { id: genId, seq: (s.lastAddedNode?.seq ?? 0) + 1 },
       }));
-      void get().runExplore(genId);
+      void get().runExplore(genId, target.inspiration && inspirationQuote(get(), id) ? "start" : undefined);
     },
   };
 }

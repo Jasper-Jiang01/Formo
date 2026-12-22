@@ -23,6 +23,19 @@ export interface Reservation {
   upper: number;
   model: string;
 }
+export interface PaymentOrder {
+  id: string;
+  user: string;
+  provider: string;
+  channel: "alipay" | "wxpay";
+  packId: string;
+  credits: number;
+  amountCents: number;
+  status: "pending" | "paid" | "failed";
+  tradeNo?: string;
+  createdAt: number;
+  paidAt?: number;
+}
 const DAY = 86400000;
 const RESULT_RETENTION_MS = DAY; // Keep persisted job results for 24h for reconnect recovery
 const SINGLE_TASK_HOLD_TTL_MS = 300000; // 5 min for single/non-batch tasks
@@ -38,6 +51,7 @@ export class Budget implements BudgetRepository {
   maxTask: number;
   global: number;
   personal: number;
+  welcomeCredits: number;
   concurrency: number;
   secret: string;
   unlimitedUsers: Set<string>;
@@ -46,6 +60,7 @@ export class Budget implements BudgetRepository {
     this.db = new DatabaseSync(path);
     this.maxTask = limit(env.ALTERA_MAX_TASK_UNITS, 120);
     this.personal = limit(env.ALTERA_DAILY_GUEST_UNITS, SUBSCRIPTION_TIERS.free.dailyLimit);
+    this.welcomeCredits = limit(env.ALTERA_WELCOME_CREDITS, 15);
     this.global = limit(env.ALTERA_DAILY_PLATFORM_UNITS, 400);
     this.concurrency = limit(env.ALTERA_MAX_CONCURRENT, 4);
     this.unlimitedUsers = new Set(
@@ -61,13 +76,22 @@ export class Budget implements BudgetRepository {
  CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
  CREATE TABLE IF NOT EXISTS jobs (
  user TEXT,id TEXT,day INTEGER,time INTEGER,task TEXT,hash TEXT,units INTEGER,exposure INTEGER,
- status TEXT,model TEXT,backup INTEGER DEFAULT 0,result TEXT,PRIMARY KEY(user,id));
+ status TEXT,model TEXT,backup INTEGER DEFAULT 0,result TEXT,wallet_deducted INTEGER DEFAULT 0,PRIMARY KEY(user,id));
  CREATE INDEX IF NOT EXISTS by_day ON jobs(day,user);
- CREATE TABLE IF NOT EXISTS calls(user TEXT,id TEXT,model TEXT,units INTEGER,ms INTEGER,status INTEGER,input INTEGER,output INTEGER);`);
-    // Safe forward migration for existing SQLite databases created before `result` column existed.
+ CREATE TABLE IF NOT EXISTS calls(user TEXT,id TEXT,model TEXT,units INTEGER,ms INTEGER,status INTEGER,input INTEGER,output INTEGER);
+ CREATE TABLE IF NOT EXISTS credit_wallets(user TEXT PRIMARY KEY,balance INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS payment_orders(
+ id TEXT PRIMARY KEY,user TEXT NOT NULL,provider TEXT NOT NULL,channel TEXT NOT NULL,
+ pack_id TEXT NOT NULL,credits INTEGER NOT NULL,amount_cents INTEGER NOT NULL,
+ status TEXT NOT NULL,trade_no TEXT,created_at INTEGER NOT NULL,paid_at INTEGER);
+ CREATE INDEX IF NOT EXISTS payment_orders_user ON payment_orders(user,created_at);`);
+    // Safe forward migration for existing SQLite databases created before `result` / `wallet_deducted` existed.
     const cols = this.db.prepare("PRAGMA table_info(jobs)").all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === "result")) {
       this.db.exec("ALTER TABLE jobs ADD COLUMN result TEXT;");
+    }
+    if (!cols.some((c) => c.name === "wallet_deducted")) {
+      this.db.exec("ALTER TABLE jobs ADD COLUMN wallet_deducted INTEGER DEFAULT 0;");
     }
     this.db
       .prepare("INSERT OR IGNORE INTO config VALUES ('sign',?)")
@@ -92,9 +116,23 @@ export class Budget implements BudgetRepository {
     this.db.close();
   }
   recoverInterrupted() {
-    this.db
-      .prepare("UPDATE jobs SET status='unknown',units=0 WHERE status='running'")
-      .run();
+    const now = Date.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const interrupted = this.db
+        .prepare("SELECT user, SUM(COALESCE(wallet_deducted,0)) AS refund FROM jobs WHERE status='running' AND COALESCE(wallet_deducted,0)>0 GROUP BY user")
+        .all() as Array<{ user: string; refund: number }>;
+      for (const row of interrupted) {
+        this.adjustWallet(row.user, Number(row.refund), now);
+      }
+      this.db
+        .prepare("UPDATE jobs SET status='unknown',units=0,wallet_deducted=0 WHERE status='running'")
+        .run();
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
   session(raw?: string) {
     const mac = (id: string) => createHmac("sha256", this.secret).update(id).digest("hex");
@@ -112,14 +150,126 @@ export class Budget implements BudgetRepository {
     };
   }
   releaseExpired(now: number) {
+    const multiCutoff = now - MULTI_IMAGE_HOLD_TTL_MS;
+    const singleCutoff = now - SINGLE_TASK_HOLD_TTL_MS;
+    const expiredWallets = this.db
+      .prepare(
+        "SELECT user, SUM(COALESCE(wallet_deducted,0)) AS refund FROM jobs WHERE status='running' AND COALESCE(wallet_deducted,0)>0 AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?)) GROUP BY user",
+      )
+      .all(multiCutoff, singleCutoff) as Array<{ user: string; refund: number }>;
+    for (const row of expiredWallets) {
+      this.adjustWallet(row.user, Number(row.refund), now);
+    }
     this.db
       .prepare(
-        "UPDATE jobs SET status='unknown',units=0 WHERE status='running' AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?))",
+        "UPDATE jobs SET status='unknown',units=0,wallet_deducted=0 WHERE status='running' AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?))",
       )
-      .run(now - MULTI_IMAGE_HOLD_TTL_MS, now - SINGLE_TASK_HOLD_TTL_MS);
+      .run(multiCutoff, singleCutoff);
     this.db
       .prepare("UPDATE jobs SET result=NULL WHERE result IS NOT NULL AND time<?")
       .run(now - RESULT_RETENTION_MS);
+  }
+  ensureWelcomeCredits(user: string, now = Date.now()) {
+    if (this.welcomeCredits <= 0) return;
+    this.db
+      .prepare("INSERT OR IGNORE INTO credit_wallets(user,balance,updated_at) VALUES (?,?,?)")
+      .run(user, this.welcomeCredits, now);
+  }
+  walletBalance(user: string): number {
+    const row = this.db
+      .prepare("SELECT balance FROM credit_wallets WHERE user=?")
+      .get(user) as { balance?: number } | undefined;
+    return Math.max(0, Number(row?.balance ?? 0));
+  }
+  private adjustWallet(user: string, delta: number, now = Date.now()) {
+    if (!delta) return;
+    this.db
+      .prepare(
+        "INSERT INTO credit_wallets(user,balance,updated_at) VALUES (?,MAX(0,?),?) ON CONFLICT(user) DO UPDATE SET balance=MAX(0,balance+?),updated_at=?",
+      )
+      .run(user, delta, now, delta, now);
+  }
+  grantCredits(user: string, amount: number, now = Date.now()): number {
+    this.ensureWelcomeCredits(user, now);
+    const clean = Math.max(0, Math.floor(amount));
+    if (clean > 0) this.adjustWallet(user, clean, now);
+    return this.walletBalance(user);
+  }
+  createPaymentOrder(order: Omit<PaymentOrder, "status" | "paidAt" | "tradeNo">): PaymentOrder {
+    this.db
+      .prepare(
+        "INSERT INTO payment_orders(id,user,provider,channel,pack_id,credits,amount_cents,status,created_at) VALUES (?,?,?,?,?,?,?,'pending',?)",
+      )
+      .run(
+        order.id,
+        order.user,
+        order.provider,
+        order.channel,
+        order.packId,
+        order.credits,
+        order.amountCents,
+        order.createdAt,
+      );
+    return { ...order, status: "pending" };
+  }
+  getPaymentOrder(id: string): PaymentOrder | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT id,user,provider,channel,pack_id,credits,amount_cents,status,trade_no,created_at,paid_at FROM payment_orders WHERE id=?",
+      )
+      .get(id) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return {
+      id: String(row.id),
+      user: String(row.user),
+      provider: String(row.provider),
+      channel: row.channel === "wxpay" ? "wxpay" : "alipay",
+      packId: String(row.pack_id),
+      credits: Number(row.credits),
+      amountCents: Number(row.amount_cents),
+      status:
+        row.status === "paid" ? "paid" : row.status === "failed" ? "failed" : "pending",
+      tradeNo: typeof row.trade_no === "string" && row.trade_no ? row.trade_no : undefined,
+      createdAt: Number(row.created_at),
+      paidAt: typeof row.paid_at === "number" ? row.paid_at : undefined,
+    };
+  }
+  markOrderPaidAndCredit(
+    orderId: string,
+    tradeNo: string,
+    paidAmountCents: number,
+    now = Date.now(),
+  ): { ok: true; alreadyPaid: boolean; order: PaymentOrder } | { ok: false; reason: string } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const order = this.getPaymentOrder(orderId);
+      if (!order) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "order_not_found" };
+      }
+      if (order.amountCents !== paidAmountCents) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "amount_mismatch" };
+      }
+      if (order.status === "paid") {
+        this.db.exec("COMMIT");
+        return { ok: true, alreadyPaid: true, order };
+      }
+      this.db
+        .prepare("UPDATE payment_orders SET status='paid',trade_no=?,paid_at=? WHERE id=? AND status='pending'")
+        .run(tradeNo, now, orderId);
+      this.ensureWelcomeCredits(order.user, now);
+      this.adjustWallet(order.user, order.credits, now);
+      this.db.exec("COMMIT");
+      return {
+        ok: true,
+        alreadyPaid: false,
+        order: { ...order, status: "paid", tradeNo, paidAt: now },
+      };
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
   isUnlimited(user: string): boolean {
     const clean = user.trim().toLowerCase();
@@ -133,10 +283,11 @@ export class Budget implements BudgetRepository {
   }
   usage(user: string, now = Date.now()): Usage {
     this.releaseExpired(now);
+    this.ensureWelcomeCredits(user, now);
     const d = day(now);
     const sums = this.db
       .prepare(
-        "SELECT SUM(units) AS used,SUM(CASE WHEN status='running' THEN units ELSE 0 END) AS held FROM jobs WHERE user=? AND day=?",
+        "SELECT SUM(units) AS used,SUM(CASE WHEN status='running' THEN units ELSE 0 END) AS held,SUM(units - COALESCE(wallet_deducted,0)) AS daily_used,SUM(COALESCE(wallet_deducted,0)) AS wallet_used FROM jobs WHERE user=? AND day=?",
       )
       .get(user, d)!;
     const recent = this.db
@@ -145,11 +296,18 @@ export class Budget implements BudgetRepository {
       )
       .all(user, d);
     const unlimited = this.isUnlimited(user);
+    const purchased = this.walletBalance(user);
+    const dailyUsed = Number(sums.daily_used) || 0;
+    const walletUsed = Number(sums.wallet_used) || 0;
+    const dailyRemaining = Math.max(0, this.personal - dailyUsed);
+    const totalAvailable = dailyRemaining + purchased;
+    const totalLimit = this.personal + purchased + walletUsed;
     return {
-      limit: unlimited ? 999999 : this.personal,
-      available: unlimited ? 999999 : Math.max(0, this.personal - Number(sums.used)),
-      held: Number(sums.held),
-      spent: Number(sums.used) - Number(sums.held),
+      limit: unlimited ? 999999 : totalLimit,
+      available: unlimited ? 999999 : totalAvailable,
+      held: Number(sums.held) || 0,
+      spent: (Number(sums.used) || 0) - (Number(sums.held) || 0),
+      purchasedBalance: purchased,
       resetsAt: new Date((d + 1) * DAY - 8 * 3600000).toISOString(),
       recent: recent.map((r) => ({
         id: String(r.id),
@@ -218,14 +376,25 @@ export class Budget implements BudgetRepository {
         throw new Rejected(429, "已有任务运行或平台繁忙，请稍后重试");
       if (Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
+      let walletHold = 0;
       if (!unlimited) {
-        const { available } = this.usage(r.user, now);
+        this.ensureWelcomeCredits(r.user, now);
+        const dailyRow = db
+          .prepare("SELECT SUM(units - COALESCE(wallet_deducted,0)) AS daily_used FROM jobs WHERE user=? AND day=?")
+          .get(r.user, d) as { daily_used?: number };
+        const dailyRemaining = Math.max(0, this.personal - (Number(dailyRow?.daily_used) || 0));
+        const purchased = this.walletBalance(r.user);
+        const available = dailyRemaining + purchased;
         if (available < r.units)
           throw new Rejected(429, "今日可用积分不足，仍可使用本机编辑", { cost: r.units, available });
+        walletHold = Math.max(0, r.units - dailyRemaining);
+        if (walletHold > 0) {
+          this.adjustWallet(r.user, -walletHold, now);
+        }
       }
       db.prepare(
-        "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model) VALUES (?,?,?,?,?,?,?,?,'running',?)",
-      ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model);
+        "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model,wallet_deducted) VALUES (?,?,?,?,?,?,?,?,'running',?,?)",
+      ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model, walletHold);
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -263,10 +432,32 @@ export class Budget implements BudgetRepository {
     result?: Record<string, unknown>,
   ) {
     const serialized = result ? JSON.stringify(result) : null;
-    this.db
-      .prepare(
-        "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=?,result=? WHERE user=? AND id=? AND status='running'",
-      )
-      .run(status, units, exposure, model, +backup, serialized, r.user, r.id);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.db
+        .prepare("SELECT units, COALESCE(wallet_deducted,0) AS wallet_deducted FROM jobs WHERE user=? AND id=? AND status='running'")
+        .get(r.user, r.id) as { units?: number; wallet_deducted?: number } | undefined;
+      if (!existing) {
+        this.db.exec("COMMIT");
+        return;
+      }
+      const originalUnits = Number(existing.units) || 0;
+      const originalWallet = Number(existing.wallet_deducted) || 0;
+      const dailyHold = Math.max(0, originalUnits - originalWallet);
+      const finalWallet = Math.min(originalWallet, Math.max(0, units - dailyHold));
+      const refund = originalWallet - finalWallet;
+      if (refund > 0) {
+        this.adjustWallet(r.user, refund, Date.now());
+      }
+      this.db
+        .prepare(
+          "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=?,result=?,wallet_deducted=? WHERE user=? AND id=? AND status='running'",
+        )
+        .run(status, units, exposure, model, +backup, serialized, finalWallet, r.user, r.id);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 }

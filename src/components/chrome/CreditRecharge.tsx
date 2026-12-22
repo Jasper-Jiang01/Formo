@@ -1,5 +1,12 @@
-import { useState } from "react";
-import { ArrowUpRight, Check, CircleCheck, Copy, Info } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, Check, CircleCheck, Copy, Info, Loader2, RefreshCw } from "lucide-react";
+import {
+  createPaymentOrder,
+  fetchPaymentOrderStatus,
+  type Capabilities,
+  type CreatedPaymentOrder,
+  type PaymentChannel,
+} from "@core/platform.ts";
 import { CREDIT_PACKS, MEMBERSHIP_PLANS, formatUnitPrice } from "@core/pricingPlans.ts";
 import { Button } from "@/components/ui/index.ts";
 
@@ -86,9 +93,183 @@ function OrderAction({
 
 const count = (n: number) => n.toLocaleString("zh-CN");
 
-export function Recharge({ login }: { login: boolean }) {
+const CHANNEL_LABELS: Record<PaymentChannel, string> = {
+  alipay: "支付宝",
+  wxpay: "微信支付",
+};
+
+export function Recharge({
+  login,
+  payments,
+  onPaid,
+}: {
+  login: boolean;
+  payments?: Capabilities["payments"];
+  onPaid?: () => Promise<void>;
+}) {
   const [selected, setSelected] = useState(CREDIT_PACKS[0]!);
+  const availableChannels = payments?.enabled && payments.channels.length ? payments.channels : [];
+  const [channel, setChannel] = useState<PaymentChannel>(availableChannels[0] ?? "alipay");
+  const [creating, setCreating] = useState(false);
+  const [payError, setPayError] = useState<string>();
+  const [activeOrder, setActiveOrder] = useState<CreatedPaymentOrder>();
+  const [orderStatus, setOrderStatus] = useState<"pending" | "paid" | "failed">("pending");
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    if (availableChannels.length && !availableChannels.includes(channel)) {
+      setChannel(availableChannels[0]!);
+    }
+  }, [availableChannels, channel]);
+
+  useEffect(() => {
+    if (!activeOrder || orderStatus === "paid") return;
+    let cancelled = false;
+    const poll = async () => {
+      const res = await fetchPaymentOrderStatus(activeOrder.orderId);
+      if (cancelled || !res.status) return;
+      if (res.status.status === "paid") {
+        setOrderStatus("paid");
+        void onPaid?.();
+      } else if (res.status.status === "failed") {
+        setOrderStatus("failed");
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeOrder, orderStatus, onPaid]);
+
   const total = selected.baseCredits + selected.bonusCredits;
+  const zpayEnabled = Boolean(payments?.enabled && availableChannels.length > 0);
+
+  const handleCreateOrder = async () => {
+    setPayError(undefined);
+    setCreating(true);
+    try {
+      const res = await createPaymentOrder(selected.id, channel);
+      if (res.error || !res.order) {
+        setPayError(res.error || "创建支付订单失败，请稍后重试");
+        return;
+      }
+      setActiveOrder(res.order);
+      setOrderStatus("pending");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleManualCheck = async () => {
+    if (!activeOrder) return;
+    setChecking(true);
+    try {
+      const res = await fetchPaymentOrderStatus(activeOrder.orderId);
+      if (res.error) {
+        setPayError(res.error);
+        return;
+      }
+      if (res.status?.status === "paid") {
+        setOrderStatus("paid");
+        await onPaid?.();
+      } else {
+        setPayError("暂未检测到到账，如已完成付款请稍候 3 秒再点刷新。");
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  if (activeOrder) {
+    const payLink = activeOrder.payUrl || activeOrder.qrCode;
+    return (
+      <div className="rounded-2xl border border-line bg-well/60 p-4">
+        {orderStatus === "paid" ? (
+          <div className="flex flex-col items-center py-4 text-center">
+            <CircleCheck size={36} className="text-emerald-500" />
+            <p className="mt-2.5 text-sm font-semibold text-ink">
+              支付成功，已到账 +{count(activeOrder.credits)} 永久积分
+            </p>
+            <p className="mt-1 text-xs text-ink-2">
+              订单号：{activeOrder.orderId} · ¥{activeOrder.amount}
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              className="mt-4"
+              onClick={() => {
+                setActiveOrder(undefined);
+                setPayError(undefined);
+              }}
+            >
+              继续创作
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center text-center">
+            <div className="text-xs font-medium text-ink-2">
+              {CHANNEL_LABELS[activeOrder.channel]}支付 · {activeOrder.packName}（
+              {count(activeOrder.credits)} 积分）
+            </div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-ink">
+              ¥{activeOrder.amount}
+            </div>
+            {activeOrder.qrImage ? (
+              <div className="mt-3 rounded-xl bg-white p-2.5 shadow-sm">
+                <img
+                  src={activeOrder.qrImage}
+                  alt={`${CHANNEL_LABELS[activeOrder.channel]}收款二维码`}
+                  className="size-44 object-contain"
+                />
+              </div>
+            ) : null}
+            <p className="mt-3 text-xs text-ink-2">
+              {activeOrder.qrImage
+                ? `请使用${CHANNEL_LABELS[activeOrder.channel]}扫描上方二维码完成付款，到账后自动加积分。`
+                : `请点击下方按钮前往${CHANNEL_LABELS[activeOrder.channel]}收银台完成付款，到账后自动加积分。`}
+            </p>
+            {payError && <p className="mt-2 text-xs text-amber-500">{payError}</p>}
+            <div className="mt-3.5 flex w-full flex-wrap items-center justify-center gap-2">
+              {payLink && (
+                <Button asChild variant="primary" size="sm" className="min-w-32">
+                  <a href={payLink} target="_blank" rel="noopener noreferrer">
+                    打开{CHANNEL_LABELS[activeOrder.channel]}支付
+                    <ArrowUpRight size={14} />
+                  </a>
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={checking}
+                onClick={() => void handleManualCheck()}
+              >
+                <RefreshCw size={13} className={checking ? "animate-spin" : undefined} />
+                已付款，刷新状态
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setActiveOrder(undefined);
+                  setPayError(undefined);
+                }}
+              >
+                返回重选
+              </Button>
+            </div>
+            <p className="mt-2.5 text-[11px] text-muted">
+              订单号：{activeOrder.orderId} · 自动检测付款状态中...
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <>
       <fieldset className="grid min-w-0 grid-cols-2 gap-2.5">
@@ -147,12 +328,62 @@ export function Recharge({ login }: { login: boolean }) {
           </strong>
         </span>
       </div>
-      <OrderAction
-        key={selected.id}
-        summary={`${selected.name} · ${count(total)} 积分（含赠 ${count(selected.bonusCredits)}）· ¥${selected.price}`}
-        login={login}
-        label="充值"
-      />
+      {zpayEnabled && !login ? (
+        <div className="mt-2.5 border-t border-line pt-2.5 sm:mt-3.5 sm:pt-3.5">
+          {availableChannels.length > 1 && (
+            <div className="mb-2.5 flex items-center gap-2">
+              <span className="text-xs text-ink-2">支付方式：</span>
+              {availableChannels.map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannel(ch)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                    channel === ch
+                      ? "border-accent bg-accent/15 text-ink"
+                      : "border-line bg-well/50 text-ink-2 hover:border-line-strong"
+                  }`}
+                >
+                  {CHANNEL_LABELS[ch]}
+                </button>
+              ))}
+            </div>
+          )}
+          {payError && (
+            <p className="mb-2 text-xs text-amber-500" role="alert">
+              {payError}
+            </p>
+          )}
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            disabled={creating}
+            onClick={() => void handleCreateOrder()}
+          >
+            {creating ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                正在创建订单...
+              </>
+            ) : (
+              <>
+                使用{CHANNEL_LABELS[channel]}支付 ¥{selected.price}
+              </>
+            )}
+          </Button>
+          <p className="mt-2 text-center text-[11px] text-muted">
+            充值积分永久有效，不按日清零，失败自动退还。
+          </p>
+        </div>
+      ) : (
+        <OrderAction
+          key={selected.id}
+          summary={`${selected.name} · ${count(total)} 积分（含赠 ${count(selected.bonusCredits)}）· ¥${selected.price}`}
+          login={login}
+          label="充值"
+        />
+      )}
     </>
   );
 }

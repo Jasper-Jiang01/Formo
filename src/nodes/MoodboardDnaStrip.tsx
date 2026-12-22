@@ -1,6 +1,6 @@
-import { Handle, Position } from "@xyflow/react";
+import { Handle, Position, useNodeId, useUpdateNodeInternals } from "@xyflow/react";
 import { ChevronDown, ChevronUp, Loader2, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DNA_DIMENSION_META,
   type DesignDecomposition,
@@ -71,6 +71,11 @@ export function MoodboardDnaStrip({
   const [draft, setDraft] = useState("");
 
   const isOpen = !collapsed || connectedDims.size > 0 || analyzing;
+  const nodeId = useNodeId();
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (nodeId) updateNodeInternals(nodeId);
+  }, [nodeId, isOpen, updateNodeInternals]);
   const isVlm = decomposition?.source === "vlm";
   const swatches = decomposition?.palette.colors.slice(0, 4) ?? [];
 
@@ -82,8 +87,12 @@ export function MoodboardDnaStrip({
 
   return (
     <div
-      onPointerDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (!(e.target as HTMLElement | null)?.closest(".react-flow__handle")) e.stopPropagation();
+      }}
+      onMouseDown={(e) => {
+        if (!(e.target as HTMLElement | null)?.closest(".react-flow__handle")) e.stopPropagation();
+      }}
       className="nodrag nopan border-t border-node-border/60 bg-node-dock/80 text-node-ink"
     >
       {/* Header */}

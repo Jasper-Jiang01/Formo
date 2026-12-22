@@ -33,13 +33,14 @@ function usage(db: DatabaseSync, now: number) {
     .prepare(`SELECT
     coalesce(sum(exposure),0) AS exposure,
     coalesce(sum(CASE WHEN status='running' THEN 0 ELSE units END),0) AS charged,
+    count(*) FILTER(WHERE status IN ('ready','partial')) AS done,
     count(*) FILTER(WHERE status='running') AS running,
     count(*) FILTER(WHERE status='unknown') AS unknown,
     count(*) FILTER(WHERE status='failed') AS failed,
     count(*) FILTER(WHERE backup=1) AS backup,
-    count(*) FILTER(WHERE task='generate' AND status='ready') AS ok,
-    count(*) FILTER(WHERE task='generate' AND status='partial') AS partial,
-    count(*) FILTER(WHERE task='generate' AND status='failed') AS bad
+    count(*) FILTER(WHERE task IN ('generate','edit','mask','extend') AND status='ready') AS ok,
+    count(*) FILTER(WHERE task IN ('generate','edit','mask','extend') AND status='partial') AS partial,
+    count(*) FILTER(WHERE task IN ('generate','edit','mask','extend') AND status='failed') AS bad
     FROM jobs WHERE day=?`)
     .get(day) as Record<string, number>;
   const recent = db
@@ -52,12 +53,13 @@ function usage(db: DatabaseSync, now: number) {
     count(DISTINCT j.rowid) FILTER(WHERE c.status=429 AND j.status='failed') AS limitedFailures,
     count(*) FILTER(WHERE c.status BETWEEN 500 AND 599) AS upstream
     FROM jobs j JOIN calls c ON j.user=c.user AND j.id=c.id
-    WHERE j.day=? AND j.task='generate'`)
+    WHERE j.day=? AND j.task IN ('generate','edit','mask','extend')`)
     .get(day) as Record<string, number | null>;
   const {
     ok = 0,
     partial = 0,
     bad = 0,
+    done = 0,
     charged = 0,
     exposure = 0,
     running = 0,
@@ -69,6 +71,7 @@ function usage(db: DatabaseSync, now: number) {
     ok,
     partial,
     bad,
+    done,
     charged,
     exposure,
     running,
@@ -137,7 +140,7 @@ export function report(data: Snapshot, health?: string) {
     if (s.bad) lines.push(`失败的 ${s.bad} 个生图任务中，${s.limitedFailures} 个出现过 HTTP 429。`);
     lines.push(`平台积分预算占用 ${s.exposure}/${ceiling}（含预留）· 用户结算 ${s.charged} 积分`);
     lines.push(
-      `全平台任务 · 失败 ${s.failed}，状态未知 ${s.unknown}，切换备用 ${s.backup}，运行中 ${s.running}`,
+      `全平台任务 · 完成 ${s.done}，失败 ${s.failed}，状态未知 ${s.unknown}，切换备用 ${s.backup}，运行中 ${s.running}`,
     );
   } else if (!error) lines.push("任务表尚未初始化，暂无积分和生图统计。");
   if (e)

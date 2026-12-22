@@ -175,7 +175,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                       }
                       if (k === "dna") {
                         addNode("style");
-                        state.showToast("添加参考图后，点击「分析风格」或「提取风格」");
+                        state.showToast("添加参考图后，点击「分析风格」提取独立风格卡");
                         return;
                       }
                     }
@@ -340,24 +340,6 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             </button>
           </Tooltip>
 
-          <Tooltip label="我的技法卡 (Techniques)" side="right">
-            <button
-              onClick={() =>
-                drawerOpen && drawerTab === "techniques"
-                  ? toggleDrawer(false)
-                  : toggleDrawer(true, "techniques")
-              }
-              aria-label="技法卡"
-              className={`grid h-10 w-10 place-items-center rounded-2xl transition ${
-                drawerOpen && drawerTab === "techniques"
-                  ? "bg-fill-selected text-accent-bright"
-                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
-              }`}
-            >
-              <Wand2 className="h-[18px] w-[18px]" />
-            </button>
-          </Tooltip>
-
           <span className="my-0.5 h-px w-5 bg-line" />
 
           <Tooltip label="导出 .altera.json 配方收藏" side="right">
@@ -373,17 +355,17 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
         </div>
       )}
 
-      {/* Floating Node & Techniques Picker Popover */}
+      {/* Floating Node & Techniques Picker Popover — vertically aligned with the centered left rail */}
       <AnimatePresence>
         {drawerOpen && (
-          <div className="pointer-events-none fixed top-[68px] left-[74px] z-30 lg:top-[84px] lg:left-[90px]">
+          <div className="pointer-events-none fixed top-1/2 left-[74px] z-30 -translate-y-1/2 lg:left-[92px]">
             <m.aside
               key="left-rail-drawer"
               initial={{ opacity: 0, x: -16, scale: 0.94 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -12, scale: 0.96 }}
               transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-              className="altera-glass pointer-events-auto relative max-h-[min(calc(100dvh-84px),860px)] w-[408px] max-w-[calc(100vw-86px)] origin-top-left overflow-x-hidden overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4 lg:max-h-[min(calc(100dvh-108px),860px)] lg:max-w-[calc(100vw-114px)]"
+              className="altera-glass pointer-events-auto relative max-h-[min(calc(100dvh-148px),760px)] w-[408px] max-w-[calc(100vw-86px)] origin-left overflow-x-hidden overflow-y-auto rounded-[28px] border-[1.5px] border-node-border p-4 lg:max-h-[min(calc(100dvh-180px),760px)] lg:max-w-[calc(100vw-116px)]"
             >
             <div className="flex items-center justify-between gap-2">
               <div

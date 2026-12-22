@@ -30,12 +30,13 @@ import { explorationBrief } from "@core/briefFacts.ts";
 import {
   calculateAffordableDirections,
   estimateDirectionUnits,
+  DIRECTION_BATCH_SIZE,
   FREE_MAX_DIRECTIONS,
   MAX_DIRECTIONS,
 } from "@core/subscriptions.ts";
 import { createInputSelector, inferExploreMode } from "@/store/graphHelpers.ts";
 import { useExplorePreview } from "./useExplorePreview.ts";
-import { canvasRequest } from "@/store/explorationPipeline.ts";
+import { canvasRequest, directionPlan } from "@/store/explorationPipeline.ts";
 import { pickUpstreamDirection } from "@core/imageTask.ts";
 import { LAYOUT_MAP } from "@/store/initialGraph.ts";
 import {
@@ -86,7 +87,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const serviceUsage = useCanvasStore((s) => s.service?.usage);
   const updateGenerateConstraint = useCanvasStore((s) => s.updateGenerateConstraint);
-  const updateNode = useCanvasStore((s) => s.updateNode);
+  const setExploreImageRole = useCanvasStore((s) => s.setExploreImageRole);
   const removeEdge = useCanvasStore((s) => s.removeEdge);
   const showToast = useCanvasStore((s) => s.showToast);
   const [avoidDraft, setAvoidDraft] = useState<string | null>(null);
@@ -97,18 +98,14 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
   const [countOpen, setCountOpen] = useState(false);
   const [customCountDraft, setCustomCountDraft] = useState("");
   const tier = aiConfig.platform?.tier;
-  const CLOUD_MAX_DIRECTIONS = 12;
-  const maxDirections = Math.min(
-    tier?.maxDirections ?? MAX_DIRECTIONS,
-    aiConfig.enabled ? CLOUD_MAX_DIRECTIONS : MAX_DIRECTIONS,
-  );
+  const { count, limit: maxDirections } = directionPlan(node, aiConfig);
   const directions = node.directions || [];
   const hasDirections = directions.length > 0;
   const inputs = useMemo(() => createInputSelector(node.id), [node.id]);
   const upstream = useCanvasStore(useShallow((s) => inputs(s)));
   const briefNode = upstream.find((n) => n.kind === "brief");
   const effectiveMode = inferExploreMode(explorationBrief(briefNode), node);
-  const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
+
   const preview = useExplorePreview(node);
   const quoteForCount = useMemo(() => {
     const cache = new Map<number, ReturnType<typeof canvasRequest> | undefined>();
@@ -118,7 +115,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
       let res: ReturnType<typeof canvasRequest> | undefined;
       try {
         res = canvasRequest(aiConfig, preview.photos, preview.isVisual, preview.img, node.frameMode === "extend", n, {
-          posterHero: !preview.isVisual && !preview.img, style: preview.styleCache,
+          posterHero: !preview.isVisual && !preview.img, style: preview.styleCache, reserveSwatch: Boolean(preview.swatchPalette),
         });
       } catch {
         res = undefined;
@@ -645,33 +642,13 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
             const visibleUpstream = upstream.filter(
               (u) => !(u.kind === "asset" && u.groupId && upstreamIds.has(u.groupId) && !directSet.has(u.id)),
             );
-            const hasEditPrimary = upstream.some(
-              (n) =>
-                (n.kind === "edit" && Boolean(n.artwork?.image || n.image)) ||
-                (n.kind === "generate" && Boolean(pickUpstreamDirection(n, node.upstreamDirectionLabel)?.artwork?.image)),
-            );
-            const toggleAssetPrimaryRole = (target: CanvasNode) => {
-              const isPrimaryNow = preview?.main?.id === target.id || target.role === "作为主图" || target.role === "已有原稿";
-              if (isPrimaryNow) {
-                updateNode(target.id, { role: "只作参考" }, `已将「${target.name || "图片"}」切为参考风格`);
-                return;
-              }
-              if (hasEditPrimary) {
-                showToast("当前已连接编辑节点作为主图；如需改用此图为主图，请先移除编辑节点连线");
-                return;
-              }
-              // Mutually exclusive switch among connected assets so users never hit multi-primary conflict
-              for (const other of upstream) {
-                if (
-                  other.id !== target.id &&
-                  other.kind === "asset" &&
-                  (other.role === "作为主图" || other.role === "已有原稿")
-                ) {
-                  updateNode(other.id, { role: "只作参考" });
-                }
-              }
-              updateNode(target.id, { role: "作为主图" }, `已将「${target.name || "图片"}」设为唯一主图`);
+            const isPrimaryAsset = (target: CanvasNode) => {
+              const role = directIncomingEdges.find((edge) => edge.from === target.id && !edge.dimension)?.imageRole;
+              return role ? role === "main" : preview?.main?.id === target.id ||
+                target.role === "作为主图" || target.role === "已有原稿";
             };
+            const toggleAssetPrimaryRole = (target: CanvasNode) =>
+              setExploreImageRole(target.id, node.id, isPrimaryAsset(target) ? "reference" : "main");
             return visibleUpstream.map((u) => {
               const Icon = upstreamIcon(u.kind);
               const isDirect = directSet.has(u.id);
@@ -683,7 +660,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
               const isGeneratePrimary =
                 u.kind === "generate" && Boolean(pickedUpstreamDir?.artwork?.image);
               const isAssetPrimary =
-                u.kind === "asset" && (preview?.main?.id === u.id || u.role === "作为主图" || u.role === "已有原稿");
+                u.kind === "asset" && isPrimaryAsset(u);
               const isAssetRef = u.kind === "asset" && !isAssetPrimary && u.role !== "Logo";
               const memberCount =
                 u.kind === "style"
@@ -1012,8 +989,8 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
                   }
                   if (customTierLocked) {
                     showToast(
-                      aiConfig.enabled && (!tier || tier.maxDirections > CLOUD_MAX_DIRECTIONS)
-                        ? `云端单次最多生成 ${CLOUD_MAX_DIRECTIONS} 个方向`
+                      aiConfig.enabled && (!tier || tier.maxDirections > DIRECTION_BATCH_SIZE)
+                        ? `云端单次最多生成 ${DIRECTION_BATCH_SIZE} 个方向`
                         : `当前「${tier?.label ?? "免费体验"}」单次最多支持 ${maxDirections} 个方向，请分批生成`,
                     );
                     return;
@@ -1051,7 +1028,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
                   <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px]">
                     {customTierLocked ? (
                       <span className="text-amber-300">
-                        免费版单次限 {maxDirections} 个 · 需 Pro
+                        当前单次限 {maxDirections} 个方向
                       </span>
                     ) : customOverBudget && availableUnits !== undefined && affordableMax !== undefined ? (
                       <>
@@ -1082,7 +1059,7 @@ export default function ExploreConfig({ node, onClose, onRun, compact, disabled 
               </form>
               {tier && maxDirections < MAX_DIRECTIONS && (
                 <div className="mt-1 px-1.5 pb-0.5 text-[10px] text-muted">
-                  免费版限 {maxDirections} 个 · Pro 按积分不限数量
+                  当前每次最多 {maxDirections} 个方向
                 </div>
               )}
             </Popover.Content>

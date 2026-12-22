@@ -1,4 +1,4 @@
-import { Handle, Position } from "@xyflow/react";
+import { Handle, Position, useNodeId, useUpdateNodeInternals } from "@xyflow/react";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -8,7 +8,7 @@ import {
   Sparkles,
   Unlock,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { extractSixDimensionDna } from "@core/designDeconstruct.ts";
 import { DNA_DIMENSION_META, type CanvasNode, type DnaDimension } from "@core/types.ts";
 
@@ -44,6 +44,11 @@ export function AssetDnaStrip({
 
   const entries = extractSixDimensionDna(node);
   const isOpen = expanded || connectedDims.size > 0;
+  const nodeId = useNodeId();
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (nodeId) updateNodeInternals(nodeId);
+  }, [nodeId, isOpen, updateNodeInternals]);
   const isVlm = node.decomposition?.source === "vlm";
   const paletteEntry = entries.find((e) => e.id === "palette");
   const swatches = paletteEntry?.swatches?.length
@@ -68,7 +73,9 @@ export function AssetDnaStrip({
 
   return (
     <div
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (!(e.target as HTMLElement | null)?.closest(".react-flow__handle")) e.stopPropagation();
+      }}
       className="border-t border-line bg-surface/95 text-ink"
     >
       {/* Collapsed View: 2 clean rows — (1) Color + 1-line style summary, (2) 2 clear non-competing actions */}

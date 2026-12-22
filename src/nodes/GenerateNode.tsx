@@ -4,6 +4,7 @@ import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
+  ChevronDown,
   Dices,
   Layers,
   Loader2,
@@ -21,9 +22,10 @@ import { hasUpstreamContent } from "@core/nodeRegistry.ts";
 import { entryCopy } from "@core/graph.ts";
 import { BORROW_DIMENSION_META, DNA_DIMENSION_META } from "@core/types.ts";
 import { boardItems } from "@core/references.ts";
+import { dnaInputError } from "@core/designDeconstruct.ts";
 import { useExplorePreview } from "./useExplorePreview.ts";
-import { canvasRequest } from "@/store/explorationPipeline.ts";
-import { MAX_DIRECTIONS } from "@core/subscriptions.ts";
+import { canvasRequest, directionPlan } from "@/store/explorationPipeline.ts";
+
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -32,7 +34,6 @@ import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { continueCreativeTask } from "@/store/creativeRuntime.ts";
 import { DirectionTile } from "./DirectionTile.tsx";
 
-import { createDefaultMatrix } from "@core/variationMatrix.ts";
 import { DeferredPanel } from "@/components/ui/DeferredPanel.tsx";
 
 const ExploreConfig = lazy(() => import("./ExploreConfig.tsx"));
@@ -62,22 +63,18 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const selectDirectionTarget = useCanvasStore((s) => s.selectDirectionTarget);
   const selectedDirections = useCanvasStore(useShallow((s) =>
     s.selectedDirections.filter((d) => d.nodeId === node.id)));
-  const [configOpen, setConfigOpen] = useState(false);
   const matrixMode = node.exploreView === "matrix";
   const breedMode = !matrixMode && node.exploreDimension === "breed";
-  const mode = matrixMode ? "matrix" : breedMode ? "breed" : "normal";
   const [ratioOpen, setRatioOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
+  const [roleMenuEdgeKey, setRoleMenuEdgeKey] = useState<string | null>(null);
   const [customCountDraft, setCustomCountDraft] = useState("");
   const [galleryView, setGalleryView] = useState<"auto" | "compact" | "full">("auto");
   const [onlySelected, setOnlySelected] = useState(false);
   const [starting, setStarting] = useState(false);
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const aiEnabled = aiConfig.enabled;
-  const maxDirections = Math.min(
-    aiConfig.platform?.tier?.maxDirections ?? MAX_DIRECTIONS,
-    aiEnabled ? 12 : MAX_DIRECTIONS,
-  );
+  const { count, limit: maxDirections, error: countError } = directionPlan(node, aiConfig);
 
   const directions = node.directions || [];
   const creativeTask = useCanvasStore((s) => s.creativeTask?.genId === node.id ? s.creativeTask : undefined);
@@ -97,6 +94,11 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const isBusy = isRunning || starting;
   const startExplore = () => {
     if (isBusy || conflict || missingInput) return;
+    if (countError) {
+      useCanvasStore.getState().showToast(countError);
+      setCountOpen(true);
+      return;
+    }
     setRatioOpen(false);
     setCountOpen(false);
     setStarting(true);
@@ -117,7 +119,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     }, 1000);
     return () => clearInterval(timer);
   }, [isRunning]);
-  const count = Math.min(node.directionCount || directions.length || 3, maxDirections);
+
   const inputSelector = useMemo(() => createInputSelector(node.id), [node.id]);
   const upstream = useCanvasStore(useShallow((s) => inputSelector(s)));
   const briefNode = upstream.find((n) => n.kind === "brief");
@@ -125,6 +127,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const isVisualMode = effectiveMode === "visual";
   const incoming = useCanvasStore(useShallow((s) => s.edges.filter((e) => e.to === node.id)));
   const sources = useCanvasStore(useShallow((s) => incoming.map((edge) => s.nodes.find((n) => n.id === edge.from))));
+  const dnaError = dnaInputError(sources.filter((n) => n !== undefined), incoming, node.id,
+    matrixMode ? node.matrix?.template === "product_scene" : isVisualMode);
   const primary = primaryInputs(upstream, node.upstreamDirectionLabel);
   const conflict = primary.length > 1 && !breedMode;
   const parent = upstream.find((n) => n.kind === "generate");
@@ -141,13 +145,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     try {
       return canvasRequest(aiConfig, preview.photos, preview.isVisual, mainImage, node.frameMode === "extend", n, {
         posterHero: !preview.isVisual && !hasMainImage,
-        style: preview.styleCache,
+        style: preview.styleCache, reserveSwatch: Boolean(preview.swatchPalette),
       });
     } catch {
       return null;
     }
   };
-  const estimate = quoteFor(count);
+  const estimate = countError ? null : quoteFor(count);
   const estimatedCredits = aiEnabled ? estimate?.cost ?? null : 0;
   const hasWideDirections =
     hasDirections &&
@@ -167,20 +171,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
 
   const cardWidth = adaptedWidth ?? Math.max(node.width, EXPLORATION_CARD_WIDTH);
 
-  const chooseMode = (next: "normal" | "breed" | "matrix") => {
-    if (isBusy || node.branchBase || mode === next) return;
-    setConfigOpen(false);
-    if (next === "matrix") {
-      updateNode(node.id, {
-        exploreView: "matrix",
-        matrix: node.matrix ?? createDefaultMatrix(isVisualMode ? "product_scene" : "poster_layout"),
-      });
-    } else {
-      updateNode(node.id, {
-        exploreView: "normal",
-        exploreDimension: next === "breed" ? "breed" : node.exploreDimension === "breed" ? "smart" : node.exploreDimension,
-      });
-    }
+  const resetToNormal = () => {
+    if (isBusy || node.branchBase) return;
+    updateNode(node.id, {
+      exploreView: "normal",
+      exploreDimension: node.exploreDimension === "breed" ? "smart" : node.exploreDimension,
+    });
   };
   const create = useCanvasStore((s) => s.createFromSources);
   const current = selectedIndex >= 0 ? directions[selectedIndex] : directions.find((d) => !d.error);
@@ -236,9 +232,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
       onQuickExtend={matrixMode ? undefined : () => adoptToEdit(node.id)}
       quickExtendTitle="采用方向进入局部编辑"
     >
-      {incoming.length > 0 && (
+      {(incoming.length > 0 || matrixMode || breedMode || node.matrix) && (
         <div className="nodrag nopan flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 text-[11px] text-node-ink-2" aria-label="探索输入">
-          <span className="text-node-ink-2/70">输入</span>
+          {!!incoming.length && <span className="text-node-ink-2/70">输入</span>}
           {incoming.map((edge, index) => {
             const src = sources[index];
             if (!src) return null;
@@ -257,12 +253,87 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             const showAssetRole = !breedMode && src.kind === "asset" && src.role !== "Logo" && !edge.dimension && !node.branchBase;
             const isMain = primary.some((n) => n.id === src.id) || preview?.main?.id === src.id;
             const assetRoleText = (edge.imageRole ?? (isMain || src.role === "作为主图" || src.role === "已有原稿" ? "main" : "reference")) === "main" ? "主图" : "参考";
+            const edgeKey = edge.from + "-" + (edge.dimension ?? "all");
+            const currentAssetRole: "main" | "reference" = assetRoleText === "主图" ? "main" : "reference";
             return (
-              <span key={edge.from + "-" + (edge.dimension ?? "all")} title={borrowed ? name + " · " + borrowed : name}
+              <span key={edgeKey} title={borrowed ? name + " · " + borrowed : name}
                 className="inline-flex min-w-0 items-center gap-1 rounded-full bg-node-chip px-2.5 py-1">
                 <span className="max-w-36 truncate">{sourceLabel}{name}</span>
                 {showAssetRole && (
-                  <span className="shrink-0 text-node-accent">· {assetRoleText}</span>
+                  <Popover.Root
+                    open={roleMenuEdgeKey === edgeKey}
+                    onOpenChange={(open) => setRoleMenuEdgeKey(open ? edgeKey : null)}
+                  >
+                    <Popover.Trigger asChild>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={name + " 在此探索中的用途"}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        className="nodrag nopan inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full px-1 py-0.5 text-node-accent transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <span>{assetRoleText}</span>
+                        <ChevronDown className="h-3 w-3 opacity-80" />
+                      </button>
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Content
+                        sideOffset={6}
+                        align="start"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onCloseAutoFocus={(e) => e.preventDefault()}
+                        className="nodrag nopan altera-glass z-50 w-44 rounded-2xl border border-line-strong p-1.5 text-xs text-ink shadow-2xl"
+                      >
+                        {(
+                          [
+                            {
+                              id: "main" as const,
+                              label: "主图",
+                              desc: "在此图基础上修改或延展",
+                            },
+                            {
+                              id: "reference" as const,
+                              label: "参考",
+                              desc: "仅借用风格、配色或构图",
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = currentAssetRole === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                useCanvasStore.getState().setExploreImageRole(src.id, node.id, opt.id);
+                                setRoleMenuEdgeKey(null);
+                              }}
+                              className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                                active
+                                  ? "bg-fill-selected text-ink"
+                                  : "text-ink-2 hover:bg-fill-hover hover:text-ink"
+                              }`}
+                            >
+                              <span className="mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center">
+                                {active && <Check className="h-3.5 w-3.5 text-accent-bright" />}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[12px] font-medium leading-tight">
+                                  {opt.label}
+                                </span>
+                                <span className="mt-0.5 block text-[10.5px] leading-snug text-muted">
+                                  {opt.desc}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </Popover.Content>
+                    </Popover.Portal>
+                  </Popover.Root>
                 )}
                 {photo && " · " + (borrowed || "未选维度")}
                 {edge.dimension && " · " + DNA_DIMENSION_META[edge.dimension].label}
@@ -270,6 +341,12 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               </span>
             );
           })}
+          {!node.branchBase && (breedMode || matrixMode) && (
+            <div className="ml-auto flex items-center gap-2.5 text-node-accent">
+              <button type="button" disabled={isBusy} onClick={resetToNormal}>普通探索</button>
+            </div>
+          )}
+          {dnaError && <span role="alert" className="w-full text-amber-500">{dnaError}</span>}
           {conflict && (
             <span role="alert" className="w-full text-amber-500">
               只保留一张主图。请将其他图片改为参考，或断开多余连线。
@@ -286,10 +363,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           ) : null}
         </div>
       )}
+      {!matrixMode && estimate?.imageNotice && preview?.swatchPalette && (
+        <p className="px-3.5 pt-2 text-xs text-node-ink-2">{estimate.imageNotice}</p>
+      )}
       {matrixMode ? (
         <div className="nodrag nopan p-4">
           {matrixError ? <p className="text-xs text-amber-500">{matrixError}</p> : (
-            <DeferredPanel onClose={() => chooseMode("normal")}>
+            <DeferredPanel onClose={resetToNormal}>
               <VariationMatrixPanel node={node} upstreamNodes={upstream} isRunning={isBusy}
                 onUpdateMatrix={(matrix, message) => updateNode(node.id, { matrix }, message)}
                 onAdoptCell={(cellId) => useCanvasStore.getState().adoptMatrixCellToEdit(node.id, cellId)}
@@ -300,13 +380,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
           )}
         </div>
       ) : <>
-      {!isBusy && (breedMode || configOpen) && (
-        <DeferredPanel onClose={() => { setConfigOpen(false); chooseMode("normal"); }}>
-          <ExploreConfig node={node} compact={breedMode} disabled={conflict || missingInput} onClose={() => setConfigOpen(false)}
-            onRun={() => { setConfigOpen(false); startExplore(); }} />
+      {!isBusy && breedMode && (
+        <DeferredPanel onClose={resetToNormal}>
+          <ExploreConfig node={node} compact disabled={conflict || missingInput} onClose={resetToNormal}
+            onRun={startExplore} />
         </DeferredPanel>
       )}
-      {(!configOpen || breedMode || isBusy) && <>
+      {<>
       {creativeTask && !creativeTask.outputId && !creativeTask.editing &&
         !node.stale && !isBusy && selectedIndex >= 0 && !directions[selectedIndex]?.error && (
           <button
@@ -726,7 +806,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                     title={estimate?.label || "我的积分"}
                     className="text-[12.5px] tabular-nums text-ink-2 transition hover:text-ink"
                   >
-                    {estimatedCredits === null
+                    {countError ? `最多 ${maxDirections} 个方向` : estimatedCredits === null
                       ? "暂无报价"
                       : estimatedCredits === 0
                         ? "0 积分 · 本地"

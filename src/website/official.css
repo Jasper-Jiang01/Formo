@@ -68,7 +68,7 @@
 .site-menu {
   display: none;
 }
-.site-nav :is(a, .site-login):hover,
+.site-nav :is(a, button.site-login):hover,
 .formo-site footer a:hover {
   color: var(--site-link);
 }

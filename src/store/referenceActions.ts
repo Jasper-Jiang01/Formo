@@ -87,12 +87,12 @@ export function createReferenceActions(context: ActionContext): Actions {
       model: base.platform.routes.vision?.model ?? "",
     };
   };
-  const confirmVision = (cfg: AiConfig, images: string[], signal: AbortSignal) => {
+  const confirmVision = (cfg: AiConfig, images: string[], signal: AbortSignal, alreadyConfirmed = false) => {
     const price = cfg.platform ? quote(cfg.platform, "vision", images.length) : undefined;
     return approve(
       images.map((image) => ({ image, scope: "风格拆解参考图", required: true })),
       signal, price?.label ?? cfg.model, price?.cost,
-      { title: "画面分析", description: `发送 ${images.length} 张缩略图，分析画面风格`, confirmLabel: "确认分析" },
+      { title: "画面分析", alreadyConfirmed, description: `发送 ${images.length} 张缩略图，分析画面风格`, confirmLabel: "确认分析" },
     );
   };
   const decomposeOne = async (id: number, cfg: AiConfig, spawnNodes: boolean) => {
@@ -1178,7 +1178,7 @@ export function createReferenceActions(context: ActionContext): Actions {
         const client = loadedModelClient ?? await loadModelClient();
         if (!current()) return;
         if (typeof document !== "undefined") {
-          const approved = await confirmVision(cfg, [...images.values()], signal);
+          const approved = await confirmVision(cfg, [...images.values()], signal, true);
           if (!approved || !current()) return;
         } else if (cfg.platform) {
           const { cost } = quote(cfg.platform, "vision", images.size);

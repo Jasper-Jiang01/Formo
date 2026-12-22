@@ -115,7 +115,9 @@ test("材质转换 · 明确确认才发送单图，失败可恢复，不自动�
   const dialog = page.getByRole("dialog", { name: /AI 重塑/ });
   await expect(dialog).toContainText("预计消耗 4 积分");
   await expect(dialog.getByAltText("待发送图片")).toBeVisible();
-  await dialog.locator("summary").click();
+  if (!(await dialog.locator("details").evaluate((el) => el.hasAttribute("open")))) {
+    await dialog.locator("summary").click();
+  }
   await expect(dialog.getByText("test-edit")).toBeVisible();
   await dialog.getByRole("button", { name: "取消" }).click();
   expect(calls).toHaveLength(0);

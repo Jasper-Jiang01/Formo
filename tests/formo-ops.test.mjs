@@ -68,6 +68,23 @@ test("运维统计按北京时间对齐预算，严格分开积分、预留和�
   assert.match(report(snapshot({ ALTERA_USAGE_DB: missing }, now)), /统计不可用/);
   assert.equal(existsSync(missing), false);
 });
+test("原图编辑、选区重绘与扩图计入生图统计，全平台任务包含已完成数", (t) => {
+  const { env, add } = fixture(t);
+  add("edit-ok", "ready", now, "edit");
+  add("mask-ok", "ready", now, "mask");
+  add("extend-fail", "failed", now, "extend");
+  add("vision-ok", "ready", now, "vision");
+  const data = snapshot(env, now);
+  assert.equal(data.stats.ok, 2);
+  assert.equal(data.stats.bad, 1);
+  assert.equal(data.stats.done, 3);
+  assert.equal(data.stats.limited, 1);
+  assert.equal(data.stats.limitedFailures, 1);
+  assert.equal(data.stats.latency, 500);
+  const text = report(data);
+  assert.match(text, /生图任务 3 次 · 全部成功率 66\.7%/);
+  assert.match(text, /全平台任务 · 完成 3，失败 1/);
+});
 test("健康检查不把 Vite HTML、重定向或错误码当作可用服务", async () => {
   assert.match(
     await probe("https://example.invalid", async () => Response.json({ ok: true })),

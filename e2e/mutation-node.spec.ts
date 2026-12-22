@@ -150,7 +150,9 @@ test("灵感突变 · 取消不扣费，确认只发原图与单个方向，不�
   await ai.click();
   await expect(dialog).toContainText("预计消耗 4 积分");
   await expect(dialog.getByAltText("待发送图片")).toBeVisible();
-  await dialog.locator("summary").click();
+  if (!(await dialog.locator("details").evaluate((el) => el.hasAttribute("open")))) {
+    await dialog.locator("summary").click();
+  }
   await expect(dialog.getByText("test-edit")).toBeVisible();
   await dialog.getByRole("button", { name: "取消" }).click();
   expect(calls).toHaveLength(0);

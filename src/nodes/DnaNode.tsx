@@ -1,4 +1,4 @@
-import { Handle, Position } from "@xyflow/react";
+import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import {
   ArrowUpRight,
   Dna,
@@ -12,7 +12,7 @@ import {
   Type,
   Unlock,
 } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { dnaImages, dnaSources, extractSixDimensionDna } from "@core/designDeconstruct.ts";
 import { quote } from "@core/platform.ts";
@@ -32,7 +32,6 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
   });
   const updateNode = useCanvasStore((s) => s.updateNode);
   const aiPlatform = useCanvasStore((s) => s.aiConfig.platform);
-  const reference = images.length === 1 ? images[0] : undefined;
   const analyzeCost = useMemo(() => {
     if (!aiPlatform || !images.length) return undefined;
     try {
@@ -79,6 +78,11 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
     const all = extractSixDimensionDna(node);
     return activeDimsSet ? all.filter((e) => activeDimsSet.has(e.id)) : all;
   }, [hasPopulatedDna, node, activeDimsSet]);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handleLayoutKey = hasPopulatedDna ? entries.map((e) => e.id).join(",") : "";
+  useEffect(() => {
+    updateNodeInternals(String(node.id));
+  }, [node.id, handleLayoutKey, updateNodeInternals]);
   const isVlm = node.decomposition?.source === "vlm";
   const paletteEntry = entries.find((e) => e.id === "palette");
   const swatches = paletteEntry?.swatches?.length
@@ -87,13 +91,7 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
       ? (node.colors?.slice(0, 5) ?? node.analyzedColors?.slice(0, 5) ?? [])
       : [];
   const lockedCount = entries.filter((e) => e.locked).length;
-  const populated = entries.filter((entry) => entry.summary).length;
   const canAnalyze = images.length > 0 && hasPopulatedDna;
-  const titleText = !hasPopulatedDna
-    ? "待连入参考图"
-    : isVlm || entries.some((entry) => entry.source === "user")
-      ? `${populated}/${entries.length} 项`
-      : swatches.length ? "已取色" : canAnalyze ? "待分析" : "可手动填写";
 
   const commitEdit = (dim: DnaDimension) => {
     const trimmed = draftValue.trim();
@@ -107,6 +105,7 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
     <NodeFrame
       node={node}
       selected={selected}
+      hideHeaderTitle
       headerRight={
         <div className="flex items-center gap-1.5 text-xs text-node-ink-2">
           {parent?.directions?.length ? (
@@ -118,7 +117,7 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 <option key={d.id} value={d.label} disabled={!!d.error}>方向 {d.label}</option>
               ))}
             </select>
-          ) : !analyzing && <span className="rounded-full bg-node-chip px-2.5 py-0.5 text-[11.5px]">{titleText}</span>}
+          ) : null}
           {lockedCount > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-node-chip px-2 py-0.5 text-[11px] text-node-accent">
               <Lock className="h-3 w-3" />
@@ -133,6 +132,8 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 event.stopPropagation();
                 void runAnalysis();
               }}
+              aria-label={analyzing ? "分析中" : isVlm ? "重新分析" : "AI 分析"}
+              aria-description={analyzeCost ? `预计 ${analyzeCost} 积分` : undefined}
               title={`分析 ${images.length} 张参考图`}
               className={`nodrag nopan inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition disabled:opacity-60 ${isVlm
                 ? "bg-node-btn text-node-ink hover:bg-node-btn-hover"
@@ -159,61 +160,6 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
             </button>
           )}
         </>
-      }
-      details={
-        hasPopulatedDna
-          ? () => (
-              <div className={reference ? "grid gap-6 md:grid-cols-[2fr_3fr]" : ""}>
-                {reference && (
-                  <img
-                    src={reference}
-                    alt="上游参考图"
-                    className="h-full max-h-96 w-full rounded-xl bg-well object-contain"
-                  />
-                )}
-                <div>
-                  <h3 className="mb-4 text-base font-medium">
-                    锁定需要保留的设计特征
-                    <span className="float-right text-xs text-muted">
-                      {titleText}
-                    </span>
-                  </h3>
-                  <p className="mb-3 text-xs leading-relaxed text-muted">
-                    色值从原图取样。点击卡片上的「AI 分析」识别风格，双击可手动填写或修改。
-                  </p>
-                  <div className="space-y-2">
-                    {entries.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        disabled={!entry.summary}
-                        aria-pressed={entry.locked}
-                        className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-line bg-well px-4 py-2 text-left hover:bg-fill-hover aria-pressed:border-line-strong"
-                        onClick={() =>
-                          updateAssetDnaTrait(node.id, entry.id, { locked: !entry.locked })
-                        }
-                      >
-                        {entry.locked ? (
-                          <Lock size={16} className="shrink-0 text-jade" />
-                        ) : (
-                          <Unlock size={16} className="shrink-0 text-muted" />
-                        )}
-                        <span className="mr-auto shrink-0">{entry.label}</span>
-                        {entry.id === "palette" && (
-                          <span className="flex overflow-hidden rounded">
-                            {swatches.map((color, i) => (
-                              <span key={i} className="size-5" style={{ backgroundColor: color }} />
-                            ))}
-                          </span>
-                        )}
-                        <span className="min-w-0 break-words text-right text-xs text-ink-2">{entry.summary || (isVlm ? "未识别" : "待填写")}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )
-          : undefined
       }
       disableEditDialog
       widthOverride={Math.max(node.width || 320, 300)}
@@ -334,14 +280,17 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                     id={`dna:${entry.id}`}
                     type="source"
                     position={Position.Right}
-                    isConnectableStart={Boolean(entry.summary)}
-                    title={entry.summary ? `拖出「${entry.label}」（${DNA_DIMENSION_META[entry.id].hint}）` : "先填写或分析此项"}
+                    title={
+                      entry.summary
+                        ? `拖出「${entry.label}」（${DNA_DIMENSION_META[entry.id].hint}）`
+                        : `拖出「${entry.label}」（点击「AI 分析」或双击填写后生效）`
+                    }
                     style={isConnected && entry.summary ? {
                       backgroundColor: entry.color,
                       borderColor: entry.color,
                       boxShadow: `0 0 0 3px ${entry.color}30`,
                     } : undefined}
-                    className={`altera-handle !-right-[17px] ${entry.summary ? "!cursor-crosshair" : "!cursor-default !border-dashed !border-line-strong"}`}
+                    className={`altera-handle !-right-[17px] !z-10 !cursor-crosshair ${entry.summary ? "" : "!border-dashed !border-line-strong"}`}
                   />
                 </div>
               );

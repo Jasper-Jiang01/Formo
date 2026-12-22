@@ -25,6 +25,7 @@ import { classifyIntentWithPlatform, configForTask } from "@core/platform.ts";
 import { recordVersion } from "@core/versions.ts";
 import { explorationBrief } from "@core/briefFacts.ts";
 import { buildMixGenerationSpec, collectMixCandidates } from "@core/mixEngine.ts";
+import { dnaInputError } from "@core/designDeconstruct.ts";
 import {
   buildEmptyScenePrompt,
   compositeProductOnCanvas,
@@ -40,6 +41,7 @@ import {
   buildExploreDirections,
   explorationImagePrompt,
   canvasRequest,
+  directionPlan,
   collectExploreInputs,
   exploreRequest,
   planDirectionsStage,
@@ -473,7 +475,8 @@ export function createExplorationActions(context: ActionContext): Actions {
           mode: isVisual ? "visual" : "poster",
           visualTreatment: isVisual ? nextTreat : curDir.artwork.visualTreatment,
           layout: layKey,
-          typography: gen.typography,
+          typography: gen.typography ?? curDir.artwork.typography,
+          fontPersonality: isVisual ? undefined : collected.data.dnaFont ?? curDir.artwork.fontPersonality,
           bg: nextTheme.bg,
           fg: nextTheme.fg,
           accent: pal?.lockColor || nextTheme.accent,
@@ -574,6 +577,9 @@ export function createExplorationActions(context: ActionContext): Actions {
           : undefined);
       };
 
+      const quantity = directionPlan(gen, base);
+      if (quantity.error) return rejectInput(quantity.error);
+
       // Stage 1: L1 + L2 Hybrid Intent Resolution & Upstream Input Collection
       // Skip slow remote L2 intent classification when the node already has an explicit/resolved mode (e.g. re-explore).
       let effectiveGen = gen;
@@ -656,7 +662,7 @@ export function createExplorationActions(context: ActionContext): Actions {
                 title: isVisual ? (gen.frameMode === "extend" ? "AI 扩图" : "视觉探索") : "海报设计",
                 description: `生成 ${count} 个${isVisual ? "视觉" : "海报"}方向`,
                 // A canvas click is consent for this run only. Still check login and credits.
-                alreadyConfirmed: trigger === "start" && !pending,
+                alreadyConfirmed: trigger === "start" && !pending && base === initialBase && effectiveGen === gen,
                 fullImage: directImage,
                 attachment: brief?.document?.status === "ready" ? brief.document.name : undefined,
                 breakdown: run.breakdown,
@@ -793,6 +799,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               paletteName: inputs.pal?.name || inputs.semanticPalette?.name,
               paletteColors: inputs.baseColors,
               moodTags: inputs.uniqueMoodTags,
+              visualDnaInstruction: inputs.visualDnaInstruction,
               layout: assignedLayouts[i] ?? "hero",
               variantIndex: i,
             }),
@@ -941,6 +948,8 @@ export function createExplorationActions(context: ActionContext): Actions {
       } catch (error) {
         return failRun(nodeId, error instanceof Error ? error.message : "无法读取混搭来源");
       }
+      const dnaError = dnaInputError(nodes, edges, nodeId, spec.isVisual);
+      if (dnaError) return notify(dnaError);
       if (!spec.fallbackArtwork) return notify(spec.reason);
       trackEvent("mix_start", { meta: { cloud: Boolean(base.enabled) } });
 

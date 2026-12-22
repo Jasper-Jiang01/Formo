@@ -11,6 +11,8 @@ import {
 import {
   buildDecompositionPromptDirectives,
   buildDnaDimensionDirective,
+  dnaFontPersonality,
+  scopedDna,
   buildLocalDecomposition,
 } from "./designDeconstruct.ts";
 import {
@@ -185,9 +187,10 @@ export function collectMixCandidates(
       });
     } else if (src.kind === "dna") {
       if (edge.dimension && src.dnaActiveDims && !src.dnaActiveDims.includes(edge.dimension)) continue;
-      const decomp = src.decomposition ?? buildLocalDecomposition(src);
+      if (!src.decomposition) continue;
+      const decomp = edge.dimension ? scopedDna(src.decomposition, [edge.dimension]) : src.decomposition;
       if (edge.dimension && !buildDnaDimensionDirective(decomp, edge.dimension)) continue;
-      const colors = src.colors?.length
+      const colors = edge.dimension && edge.dimension !== "palette" ? [] : src.colors?.length
         ? src.colors
         : src.analyzedColors?.length
           ? src.analyzedColors
@@ -203,12 +206,12 @@ export function collectMixCandidates(
           ? `${dimLabel} · ${src.name || decomp.palette.name || "风格拆解"}`
           : `风格拆解 · ${src.name || decomp.palette.name || "参考图"}`,
         shortLabel: src.name || decomp.palette.name || "参考图",
-        image: src.image,
+        image: dim ? undefined : src.image,
         bg,
         fg: bg ? contrastInkFor(bg) : undefined,
-        accent: src.lockColor || src.analyzedLock || decomp.palette.lockColor || colors[2],
+        accent: colors.length ? src.lockColor || src.analyzedLock || decomp.palette.lockColor || colors[2] : undefined,
         colors,
-        moodTags: src.tags?.length ? src.tags : src.analyzedMoodTags ?? decomp.texture.moodTags,
+        moodTags: dim && dim !== "mood" ? undefined : src.tags?.length ? src.tags : src.analyzedMoodTags ?? decomp.texture.moodTags,
         dimensions: src.dimensions,
         edgeDimension: dim,
         decomposition: decomp,
@@ -540,6 +543,7 @@ function resolveMixBreedPair(
 ): { parentA?: BreedParent; parentB?: BreedParent } {
   const uniqueByNode = new Map<number, MixCandidate>();
   for (const c of candidates) {
+    if (c.edgeDimension) continue;
     if (!uniqueByNode.has(c.nodeId)) uniqueByNode.set(c.nodeId, c);
   }
   const pool = [...uniqueByNode.values()];
@@ -563,13 +567,13 @@ function resolveMixBreedPair(
   });
   const srcA =
     (breedConfig?.parentAId ? uniqueByNode.get(breedConfig.parentAId) : undefined) ??
-    layoutSrc ??
+    (layoutSrc?.edgeDimension ? undefined : layoutSrc) ??
     pool[0]!;
   const srcB =
     (breedConfig?.parentBId && breedConfig.parentBId !== srcA.nodeId
       ? uniqueByNode.get(breedConfig.parentBId)
       : undefined) ??
-    (paletteSrc && paletteSrc.nodeId !== srcA.nodeId ? paletteSrc : undefined) ??
+    (paletteSrc && !paletteSrc.edgeDimension && paletteSrc.nodeId !== srcA.nodeId ? paletteSrc : undefined) ??
     pool.find((c) => c.nodeId !== srcA.nodeId);
   if (!srcB) return {};
   return { parentA: toParent(srcA), parentB: toParent(srcB) };
@@ -599,6 +603,9 @@ export function composeMixedArtwork(
 
   const base = layoutSrc.artwork;
   const isVisual = base.mode === "visual";
+  const typeSource = !isVisual && (candidates.find((c) => c.edgeDimension === "typography") ??
+    candidates.find((c) => c.kind === "dna" && !c.edgeDimension));
+  const font = typeSource && typeSource.decomposition && dnaFontPersonality(typeSource.decomposition);
   const colorChanged = Boolean(paletteSrc && paletteSrc.key !== layoutSrc.key && paletteSrc.accent);
 
   const breedPair = resolveMixBreedPair(candidates, layoutSrc, paletteSrc, breedConfig);
@@ -674,7 +681,7 @@ export function composeMixedArtwork(
   // Quality gatekeeper: auto-verify WCAG 4.5:1 text & >= 3.0:1 UI contrast on every poster mix.
   const checked = isVisual
     ? { artwork: rawArtwork, contrastFixes: 0 }
-    : enforceArtworkContrast(rawArtwork);
+    : enforceArtworkContrast(font ? { ...rawArtwork, fontPersonality: font } : rawArtwork);
   const artwork = checked.artwork;
 
   const parts: string[] = [];
@@ -701,6 +708,7 @@ export function composeMixedArtwork(
 
   const dnaParts = candidates
     .filter((c): c is MixCandidate & { edgeDimension: DnaDimension } => Boolean(c.edgeDimension))
+    .filter((c) => !isVisual || c.edgeDimension !== "typography")
     .map((c) => `移植「${DNA_DIMENSION_META[c.edgeDimension].label}」`);
 
   return {
@@ -997,11 +1005,12 @@ export function buildMixGenerationSpec(
     styleImages.push(swatch);
   }
   const moodTags = [
-    ...(paletteSrc?.moodTags ?? []),
+    ...(paletteSrc?.edgeDimension ? [] : paletteSrc?.moodTags ?? []),
     ...candidates.filter((c) => c.kind === "style").flatMap((c) => c.moodTags ?? []),
   ].slice(0, 6);
   const isVisual = (artwork?.mode ?? "visual") === "visual";
 
+  const hasComposition = candidates.some((c) => c.edgeDimension === "composition");
   const segments: string[] = [];
   if (isModel3dSource && sourceImage) {
     segments.push(
@@ -1027,11 +1036,13 @@ export function buildMixGenerationSpec(
     const paletteTitle = paletteSrc?.shortLabel || "custom palette";
     const leadTone = accentDesc || colorDescriptions[0] || accent || colors[0];
     segments.push(
-      `HARD COLOR-GRADING OVERRIDE: Completely recolor and re-light the entire scene from Image 1 into the "${paletteTitle}" palette (${leadTone}). Keep ONLY the physical subject silhouette, product geometry, and camera composition from Image 1. You MUST repaint the background wall, backdrop, studio lighting, tabletop/pedestal surfaces, water/reflections, and ambient shadows into ${colorDescriptions.join(", ")} while removing conflicting color casts from Image 1.`,
+      `HARD COLOR-GRADING OVERRIDE: Completely recolor and re-light the entire scene from Image 1 into the "${paletteTitle}" palette (${leadTone}). Keep ONLY the physical subject silhouette, product geometry${hasComposition ? "" : ", and camera composition"} from Image 1. You MUST repaint the background wall, backdrop, studio lighting, tabletop/pedestal surfaces, water/reflections, and ambient shadows into ${colorDescriptions.join(", ")} while removing conflicting color casts from Image 1.`,
     );
   } else if (sourceImage) {
     segments.push(
-      "Fuse the provided references into one cohesive, high-craft design. Preserve the core subject silhouette and layout structure from the primary image (Image 1).",
+      hasComposition
+        ? "Recompose the primary subject from Image 1 according to the specified composition, preserving its identity."
+        : "Fuse the provided references into one cohesive, high-craft design. Preserve the core subject silhouette and layout structure from the primary image (Image 1).",
     );
   } else {
     segments.push("Create one cohesive, high-craft visual design combining the specified design genes.");
@@ -1125,16 +1136,21 @@ export function buildMixGenerationSpec(
     geneState.entries.composition?.explicit &&
       geneState.entries.composition.status !== "source_missing",
   );
+  const explicitDirectives: string[] = [];
   const decompDirectives: string[] = [];
   for (const c of candidates) {
     if ((c.kind === "asset" || c.kind === "dna") && c.decomposition) {
       if (c.edgeDimension) {
         const single = buildDnaDimensionDirective(c.decomposition, c.edgeDimension, {
           isVisual,
-          sourceLabel: c.shortLabel,
+          sourceLabel: c.kind === "dna" ? undefined : c.shortLabel,
         });
-        if (single) decompDirectives.push(single);
+        if (single && (c.edgeDimension !== "palette" || (!explicitPalGene && (!paletteSrc || paletteSrc === c)))) {
+          explicitDirectives.push(single);
+        }
       } else {
+        // An analyzed base must not override traits wired separately by the user.
+        if (c === imageSrc && candidates.some((other) => other.edgeDimension)) continue;
         const baseDims: BorrowDimension[] = c.dimensions ?? [
           "palette",
           "composition",
@@ -1154,9 +1170,7 @@ export function buildMixGenerationSpec(
       }
     }
   }
-  if (decompDirectives.length > 0) {
-    segments.push(...decompDirectives.slice(0, 6));
-  }
+  segments.push(...explicitDirectives, ...decompDirectives.slice(0, 6 - explicitDirectives.length));
   if (note?.trim()) {
     segments.push(`Additional user direction: ${note.trim()}.`);
   }
@@ -1274,14 +1288,14 @@ export function computeMixInputSignature(
   const decompSigs = candidates
     .filter((c) => (c.kind === "asset" || c.kind === "dna") && c.decomposition)
     .map((c) => {
-      const trait = c.edgeDimension ? c.decomposition?.dnaTraits?.[c.edgeDimension] : undefined;
+      if (c.edgeDimension && c.decomposition) {
+        return [c.key, buildDnaDimensionDirective(c.decomposition, c.edgeDimension),
+          c.edgeDimension === "palette" ? "" : imageFingerprint(c.image)].join(":");
+      }
       return [
         c.key,
-        c.edgeDimension ?? "",
-        c.edgeDimension && c.edgeDimension !== "palette" ? imageFingerprint(c.image) : "",
-        trait?.summary ?? "",
-        trait?.locked ? "L" : "",
-        !c.edgeDimension && c.kind === "dna" ? JSON.stringify(c.decomposition?.dnaTraits) : "",
+        JSON.stringify(c.decomposition?.dnaTraits),
+        c.decomposition?.texture.moodTags.join(","),
         c.decomposition?.layout.summary,
         c.dimensions?.join(",") ?? "",
         c.decomposition?.layout.skeleton,

@@ -123,6 +123,7 @@ test("随机灵感无需主图，点击开始探索直接生成一次", async ({
   const calls = await newCanvas(page, true);
   await page.getByRole("button", { name: "给我一点灵感" }).click();
   const card = page.locator(".react-flow__node-brief").filter({ hasText: "再摇一次" });
+  await expect(card).toContainText("探索 3 个方向 · 预计 12 积分");
   await card.getByRole("button", { name: "开始探索", exact: true }).click();
   const explore = page.locator(".react-flow__node-generate");
   await expect(explore).toHaveCount(1);
