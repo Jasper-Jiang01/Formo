@@ -69,9 +69,11 @@ export class Budget implements BudgetRepository {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean),
     );
+    // Keep DELETE journal mode so read-only bind-mounted sidecars (e.g. formo-ops) can query
+    // the SQLite file without needing write permission to create WAL `-shm` files.
     const pragmas = path === ":memory:"
       ? "PRAGMA busy_timeout=5000;"
-      : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+      : "PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
     this.db.exec(`${pragmas}
  CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
  CREATE TABLE IF NOT EXISTS jobs (

@@ -76,9 +76,11 @@ export class MetricsStore {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    // Keep DELETE journal mode so read-only bind-mounted sidecars (e.g. formo-ops) can query
+    // the SQLite file without needing write permission to create WAL `-shm` files.
     const pragmas = path === ":memory:"
       ? "PRAGMA busy_timeout=5000;"
-      : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+      : "PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
     this.db.exec(`${pragmas}
       CREATE TABLE IF NOT EXISTS product_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
