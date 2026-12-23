@@ -1,0 +1,29 @@
+services:
+  formo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: formo-studio:latest
+    container_name: formo-studio
+    restart: unless-stopped
+    ports:
+      - "${ALTERA_API_PORT:-8787}:8787"
+    environment:
+      ALTERA_API_HOST: "0.0.0.0"
+      ALTERA_API_PORT: "8787"
+      ALTERA_SERVE_DIST: "1"
+      ALTERA_USAGE_DB: "/data/altera-usage.sqlite"
+      ALTERA_PLATFORM_ENABLED: "${ALTERA_PLATFORM_ENABLED:-0}"
+      ALTERA_AUTH_REQUIRED: "${ALTERA_AUTH_REQUIRED:-0}"
+      # Optional: bring your own gateway or provider keys via .env
+      ALTERA_GATEWAY_URL: "${ALTERA_GATEWAY_URL:-}"
+      ALTERA_GATEWAY_KEY: "${ALTERA_GATEWAY_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ARK_API_KEY: "${ARK_API_KEY:-}"
+      DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
+    volumes:
+      - formo-data:/data
+
+volumes:
+  formo-data:

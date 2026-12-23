@@ -18,6 +18,10 @@
   <em>An AI Brand Visual Lab (Formo / Altera Studio) — deconstruct references into 6-dimension Design DNA, explore pitch directions with orthogonal variable matrices and a Design-Native WYSIWYG node canvas, transfer brand styles across series, and package reusable, forkable visual recipes (.altera.json).</em>
 </p>
 
+<p>
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
+</p>
+
 <br />
 
 [![React 19](https://img.shields.io/badge/React-19-111110?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
@@ -27,6 +31,7 @@
 [![Node >= 22.18](https://img.shields.io/badge/Node-%3E%3D22.18-111110?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Tests](https://img.shields.io/badge/Unit%20Tests-463%20passing-12a57d?style=flat-square)](#测试与质量保障)
 [![Local-First](https://img.shields.io/badge/Storage-Local--First%20IndexedDB-111110?style=flat-square)](docs/06-设计资产库与云端存储架构.md)
+[![License](https://img.shields.io/badge/License-AGPL--3.0%20%7C%20Commercial-111110?style=flat-square)](LICENSE)
 
 <br />
 
@@ -229,7 +234,14 @@ VITE_AUTHING_CLIENT_ID=
 
 ### 3. Docker 一键生产部署
 
-项目内置多阶段 [Dockerfile](Dockerfile)，打包后由 `server/start.ts` 同时托管前端静态资源（内置内存 Brotli / Gzip 缓存与静态资源 404 防护）及 `/api/v1` 接口：
+项目内置 [docker-compose.yml](docker-compose.yml) 与多阶段 [Dockerfile](Dockerfile)，一条命令即可启动私有化自部署（默认监听 `8787` 端口，数据持久化在 `/data`）：
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+如需手动构建镜像并传入 Authing OIDC 参数：
 
 ```bash
 # 1. 构建镜像（若启用 Authing 登录，请传入 VITE_AUTHING_* 构建参数）
@@ -280,4 +292,13 @@ npm run typecheck && npm test && npm run build
 
 - **工程与节点规范**：[AGENTS.md](AGENTS.md) · [节点系统与配置规范](docs/07-节点系统与配置规范.md) · [设计基因与变量矩阵方案](docs/16-设计基因、变量矩阵与商品保护落地方案.md) · [画布状态与回归验证](docs/10-画布状态与回归验证.md)
 - **架构与存储设计**：[前端工程化架构](docs/08-V1前端工程化架构方案.md) · [设计资产库与存储架构](docs/06-设计资产库与云端存储架构.md) · [M1 技术架构](docs/04-M1技术架构与开发清单.md)
-- **部署与运维手册**：[内测上线部署清单](docs/12-内测上线部署清单.md) · [AI 模型接入](docs/05-AI模型接入.md) · [统一网关配置](docs/gateway-new-api.md) · [10 人内测与云端基线手册](docs/13-10人内测与云端基线执行手册.md)
+- **部署与运维手册**：[AI 模型接入](docs/05-AI模型接入.md) · [统一网关配置](docs/gateway-new-api.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
+
+---
+
+## 开源协议（Dual License）
+
+Formo 采用 **用户分层双协议（参考 Cherry Studio 模式）**，详见 [LICENSE](LICENSE)：
+
+- **社区开源版（AGPL-3.0）**：个人用户及 **10 人及以下** 的小团队可免费按 [GNU AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.txt) 使用、修改与自部署；若修改后对外提供网络服务（SaaS），须同样以 AGPL-3.0 开源全部修改代码。
+- **商业与企业授权（Commercial License）**：超过 10 人的组织、需要闭源二次开发/白标托管，或需要企业级权限与共享品牌资产库时，须获取商业授权。商务与授权联系：`jwz727501@gmail.com`。

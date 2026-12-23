@@ -35,19 +35,6 @@ interface DeconstructSample {
 
 const DECONSTRUCT_SAMPLES: readonly DeconstructSample[] = [
   {
-    id: "moon",
-    label: "天文展览海报",
-    src: "/moon-preview.jpg",
-    name: "月球漫游主视觉",
-    ratio: "3:4",
-    colors: ["#141735", "#303973", "#6567CB", "#ACA1FF", "#E4DFFF"],
-    lockColor: "#ACA1FF",
-    paletteName: "月夜摄影",
-    layouts: ["大图沉浸"],
-    moodTags: ["中心构图", "冷调逆光", "银盐颗粒"],
-    subjectLabel: "月球环形山主体",
-  },
-  {
     id: "ecommerce",
     label: "护肤精华主图",
     src: "/templates/ecommerce-hero.jpg",
@@ -61,6 +48,19 @@ const DECONSTRUCT_SAMPLES: readonly DeconstructSample[] = [
     subjectLabel: "琥珀磨砂滴管瓶",
   },
   {
+    id: "bloom",
+    label: "高山花卉展览",
+    src: "/website/bloom.jpg",
+    name: "Bloom 高山花卉主视觉",
+    ratio: "3:4",
+    colors: ["#102859", "#24478F", "#FF692D", "#FFD492", "#FFF5E2"],
+    lockColor: "#FF692D",
+    paletteName: "高山蓝橙",
+    layouts: ["大图沉浸"],
+    moodTags: ["冷暖撞色", "编辑感构图", "高定纸感"],
+    subjectLabel: "橙红罂粟花主体",
+  },
+  {
     id: "ip",
     label: "潮玩角色视觉",
     src: "/templates/ip-character.jpg",
@@ -72,6 +72,19 @@ const DECONSTRUCT_SAMPLES: readonly DeconstructSample[] = [
     layouts: ["模块网格"],
     moodTags: ["柔光棚拍", "哑光材质", "克制留白"],
     subjectLabel: "宇航头盔角色主体",
+  },
+  {
+    id: "moon",
+    label: "天文展览海报",
+    src: "/moon-preview.jpg",
+    name: "月球漫游主视觉",
+    ratio: "3:4",
+    colors: ["#141735", "#303973", "#6567CB", "#ACA1FF", "#E4DFFF"],
+    lockColor: "#ACA1FF",
+    paletteName: "月夜摄影",
+    layouts: ["大图沉浸"],
+    moodTags: ["中心构图", "冷调逆光", "银盐颗粒"],
+    subjectLabel: "月球环形山主体",
   },
 ];
 

@@ -61,8 +61,8 @@ const KIND_ICON: Record<AddEntry, typeof Image> = {
 export function LeftRail({ starting = false, revealed = true }: { starting?: boolean; revealed?: boolean }) {
   const desktop = useDesktopCanvas();
   const shortcuts = desktop
-    ? (["asset", "brief", "style", "palette", "generate"] as const)
-    : (["asset", "style", "brief", "palette", "generate"] as const);
+    ? (["asset", "style", "generate", "mix"] as const)
+    : (["asset", "style", "generate", "mix"] as const);
   const nodeLabel = (kind: AddEntry) => entryCopy(kind, desktop).label;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [selection, setSelection] = useState<ImportSelection | null>(null);
@@ -298,9 +298,8 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
             const label = {
               asset: "新增主图",
               style: "新增参考",
-              brief: "新增需求",
-              palette: "新增配色",
               generate: "新增探索",
+              mix: "新增混搭",
             }[kind];
             return (
               <Tooltip key={kind} label={label} side="right">
@@ -469,7 +468,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                 {groups.map(({ title, items }) => renderGroup(title, items))}
                 {desktop && (searching ? (
                   <>
-                    {renderGroup("更多工具", DESKTOP_TOOLS)}
+                    {renderGroup("进阶实验室", DESKTOP_TOOLS)}
                     {renderGroup("快捷操作", DESKTOP_ACTIONS)}
                   </>
                 ) : (
@@ -481,7 +480,7 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
                         if (!toolsOpen) requestAnimationFrame(() => section?.scrollIntoView({ block: "nearest" }));
                       }}
                       className="flex h-10 w-full items-center gap-2.5 rounded-xl px-2 text-sm text-ink-2 hover:bg-fill-hover hover:text-ink">
-                      <Ellipsis size={18} className="mx-[11px]"/>更多工具
+                      <Ellipsis size={18} className="mx-[11px]"/>进阶实验室
                       <span className="ml-auto text-xs text-muted">3D 模型 · 样机</span>
                       <ChevronDown size={15} className={`transition-transform ${toolsOpen ? "rotate-180" : ""}`} />
                     </button>

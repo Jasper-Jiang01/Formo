@@ -20,12 +20,14 @@ design/
 docs/01-*.md
 docs/02-*.md
 docs/03-*.md
+Formo-自动规划*.md
 *.fig
 # Local tools
 .DS_Store
 node_modules/
 coverage/
 dist/
+dist-oss/
 playwright-report/
 test-results/
 *.tsbuildinfo

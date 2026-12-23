@@ -2,13 +2,23 @@
   "name": "ai-canvas-exploration",
   "version": "0.2.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
-  "description": "Altera 独立 AI 设计探索画布",
+  "description": "Formo (Altera Studio) — AI Brand Visual Lab & Design-Native Node Canvas",
+  "homepage": "https://github.com/Jasper-Jiang01/Formo#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jasper-Jiang01/Formo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Jasper-Jiang01/Formo/issues"
+  },
   "scripts": {
     "dev": "vite",
     "start:api": "node --env-file-if-exists=.env.local server/start.ts",
     "ops": "node --env-file-if-exists=.env.local server/ops/main.mjs",
     "ops:pack": "node scripts/pack-ops.mjs",
+    "oss:export": "node scripts/export-oss.mjs",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5179",
     "dev:legacy": "node legacy/server.mjs",

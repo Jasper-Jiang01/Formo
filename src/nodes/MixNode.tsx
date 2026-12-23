@@ -2,6 +2,7 @@ import { ArtworkTools } from "./ArtworkTools.tsx";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  Columns2,
   Download,
   Lock,
   Pencil,
@@ -31,6 +32,7 @@ import {
 import { PosterPreview } from "@/components/chrome/CanvasPanels.tsx";
 import { ShapeFlipLoader } from "@/components/ui/ShapeFlipLoader.tsx";
 import { BreedWeightsControl } from "@/nodes/BreedWeightsControl.tsx";
+import { MixCompareOverlay } from "@/nodes/MixCompareOverlay.tsx";
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
 import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
@@ -51,6 +53,8 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
   const [noteDraft, setNoteDraft] = useState(node.note ?? "");
   const [showSettings, setShowSettings] = useState(false);
   const [showBreedWeights, setShowBreedWeights] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareSplit, setCompareSplit] = useState(50);
   const composingRef = useRef(false);
 
   useEffect(() => {
@@ -506,10 +510,47 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
       <div className="px-2.5 pb-2.5">
         {node.artwork ? (
           <div>
-            {/* 墨岩 Inset Artwork Preview */}
+            {/* 墨岩 Inset Artwork Preview (with interactive Before/After swipe compare) */}
             <div className="relative overflow-hidden rounded-[18px] bg-node-dock">
-              <PosterPreview art={node.artwork} />
-              {!isRunning && (node.stale || !isAiFused) && (
+              {compareOpen && activeBase?.artwork && !isRunning ? (
+                <MixCompareOverlay
+                  beforeArt={activeBase.artwork}
+                  afterArt={node.artwork}
+                  beforeLabel={`底图 · ${sourceLabel(activeBase)}`}
+                  afterLabel={isAiFused ? "AI 混搭新稿" : "混搭预览"}
+                  split={compareSplit}
+                  onSplitChange={setCompareSplit}
+                />
+              ) : (
+                <PosterPreview art={node.artwork} />
+              )}
+              {!isRunning &&
+                activeBase?.artwork &&
+                (isAiFused ||
+                  node.artwork.image !== activeBase.artwork.image ||
+                  node.artwork.accent !== activeBase.artwork.accent ||
+                  node.artwork.bg !== activeBase.artwork.bg ||
+                  node.artwork.layout !== activeBase.artwork.layout) && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCompareOpen((v) => !v);
+                    }}
+                    aria-pressed={compareOpen}
+                    aria-label={compareOpen ? "退出原图对比" : "滑动对比原图"}
+                    className={`nodrag nopan absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition ${
+                      compareOpen
+                        ? "bg-white text-black shadow-sm"
+                        : "bg-black/55 text-white/90 hover:bg-black/75"
+                    }`}
+                  >
+                    <Columns2 className="size-3" />
+                    {compareOpen ? "退出对比" : "对比原图"}
+                  </button>
+                )}
+              {!isRunning && !compareOpen && (node.stale || !isAiFused) && (
                 <span className="absolute bottom-2 left-2 rounded-full bg-node-dock px-2.5 py-1 text-[11px] text-node-ink">
                   {node.stale ? "旧融合图" : "本机预览"}
                 </span>
@@ -533,6 +574,46 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
               )}
             </div>
 
+            {!isRunning && (activeBase || paletteSource || referenceLabels.length > 0) && (
+              <div
+                aria-label="基因来源解剖"
+                className="mt-2 flex flex-wrap items-center gap-1.5 px-0.5 text-[10.5px] text-node-ink-2"
+              >
+                {activeBase && (
+                  <span className="inline-flex max-w-[46%] items-center gap-1 rounded-full bg-node-chip/80 px-2 py-0.5">
+                    <span className="text-muted">底图</span>
+                    <span className="truncate font-medium text-node-ink">
+                      {sourceLabel(activeBase)}
+                    </span>
+                  </span>
+                )}
+                {paletteSource && paletteSource.key !== activeBase?.key && (
+                  <span className="inline-flex max-w-[48%] items-center gap-1 rounded-full bg-node-chip/80 px-2 py-0.5">
+                    <span className="flex shrink-0 items-center -space-x-0.5">
+                      {(node.artwork.colors ?? []).slice(0, 3).map((hex, idx) => (
+                        <span
+                          key={`${hex}-${idx}`}
+                          className="size-2.5 rounded-full ring-1 ring-black/25"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                    <span className="truncate font-medium text-node-ink">
+                      {sourceLabel(paletteSource)}
+                    </span>
+                  </span>
+                )}
+                {referenceLabels.slice(0, 2).map((refLabel) => (
+                  <span
+                    key={refLabel}
+                    className="inline-flex max-w-[44%] items-center gap-1 rounded-full bg-node-chip/60 px-2 py-0.5 text-node-ink-2"
+                  >
+                    <span className="truncate">+ {refLabel}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div onPointerDown={(e) => e.stopPropagation()} className="nodrag nopan mt-2 space-y-2">
               {sources}
               {conflicts}
@@ -555,6 +636,19 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   </button>
                 </div>
               )}
+              <SmoothCollapse
+                open={
+                  Boolean(selected) ||
+                  isRunning ||
+                  Boolean(node.stale) ||
+                  node.status === "error" ||
+                  Boolean(dnaError) ||
+                  !node.artwork ||
+                  showSettings ||
+                  geneState.conflicts.length > 0
+                }
+              >
+              <div className="space-y-2 pt-0.5">
               <div className="flex items-center gap-1.5">
                 {Boolean(hasSettings) && (
                   <button
@@ -616,6 +710,8 @@ export const MixNode = memo(function MixNode({ data, selected }: AlteraNodeProps
                   {runLabel}
                 </button>
               )}
+              </div>
+              </SmoothCollapse>
             </div>
           </div>
         ) : (

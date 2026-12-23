@@ -1,0 +1,53 @@
+Formo (Altera Studio) — Dual License Agreement
+
+Copyright (c) 2026 Formo / Altera Studio Contributors. All rights reserved.
+
+Formo is available under a User-Segmented Dual License model:
+
+------------------------------------------------------------------------
+1. Community Edition — GNU Affero General Public License v3.0 (AGPL-3.0)
+------------------------------------------------------------------------
+
+Individuals and organizations where TEN (10) OR FEWER total individuals
+access, operate, or benefit from this software may use, copy, modify,
+and redistribute this software under the terms of the GNU Affero General
+Public License version 3.0 (AGPL-3.0) as published by the Free Software
+Foundation:
+
+  https://www.gnu.org/licenses/agpl-3.0.txt
+
+Key obligations under AGPL-3.0:
+- Any modified version distributed or made available to users over a
+  network (including SaaS, hosted web apps, or internal network services)
+  MUST make the complete corresponding source code publicly available
+  under AGPL-3.0.
+- Original copyright notices, license notices, and attribution to Formo
+  must be preserved.
+
+------------------------------------------------------------------------
+2. Commercial License (Enterprise & Proprietary Use)
+------------------------------------------------------------------------
+
+A separate Commercial License is REQUIRED if any of the following apply:
+- Your organization has MORE THAN TEN (10) individuals accessing,
+  operating, or benefiting from Formo; OR
+- You wish to integrate, modify, white-label, or host Formo as a
+  proprietary service without disclosing your modifications under
+  AGPL-3.0; OR
+- You require Enterprise Edition features (centralized team model
+  management, shared brand asset libraries, SSO/RBAC, or dedicated SLA).
+
+To obtain a Commercial or Enterprise License, please contact:
+  jwz727501@gmail.com
+
+------------------------------------------------------------------------
+3. Disclaimer of Warranty
+------------------------------------------------------------------------
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -173,11 +173,17 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
       }
       setUser(nextUser);
       setAuthChecked(true);
-      if (nextUser && parseStudioHashRoute()?.view === "auth") {
+      const currentRoute = parseStudioHashRoute();
+      if (nextUser && currentRoute?.view === "auth") {
         const next: StudioRoute = { view: "workspace" };
         writeStudioHashRoute(next);
         setRoute(next);
-      } else if (!nextUser && authRequired && parseStudioHashRoute()?.view !== "auth") {
+      } else if (
+        !nextUser &&
+        authRequired &&
+        currentRoute?.view !== "auth" &&
+        !(currentRoute?.view === "focus" && currentRoute.demo)
+      ) {
         const next: StudioRoute = { view: "auth" };
         writeStudioHashRoute(next);
         setRoute(next);
@@ -307,7 +313,8 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
 
   const activeMeta =
     route.view === "canvas" ? projects.find((p) => p.id === route.projectId) : undefined;
-  const mustLogin = authRequired && !user;
+  const isGuestDemo = route.view === "focus" && Boolean(route.demo);
+  const mustLogin = authRequired && !user && !isGuestDemo;
   const goLanding = useCallback(() => {
     if (typeof window !== "undefined") {
       window.location.hash = "";
@@ -352,7 +359,7 @@ export function StudioApp({ initialRoute }: { initialRoute: StudioRoute }) {
                   demoSession={
                     route.demo ? buildIsolatedDemoFocusState(focusDemoPreset) : undefined
                   }
-                  onBack={() => navigate({ view: "workspace" })}
+                  onBack={() => (authRequired && !user ? goLanding() : navigate({ view: "workspace" }))}
                   onOpenAuth={() => navigate({ view: "auth" })}
                   onOpenInCanvas={async ({ name, nodes, edges, focusNodeId, accent }) => {
                     const { meta, projects: next } = await createProjectFromGraph(

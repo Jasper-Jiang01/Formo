@@ -185,6 +185,17 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
             </div>
           </div>
         ) : (
+          <div>
+            {swatches.length > 0 && (
+              <div
+                aria-hidden="true"
+                className="mx-4 mb-1.5 mt-1 flex h-[6px] overflow-hidden rounded-full ring-1 ring-white/10"
+              >
+                {swatches.slice(0, 5).map((hex, idx) => (
+                  <span key={`${hex}-${idx}`} className="flex-1" style={{ backgroundColor: hex }} />
+                ))}
+              </div>
+            )}
           <div className="divide-y divide-node-border/50 px-4 pb-2.5 pt-0.5">
             {entries.map((entry) => {
               const isConnected = connectedDims.has(entry.id);
@@ -205,10 +216,26 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
               return (
                 <div
                   key={entry.id}
-                  className="group/dna relative flex h-[40px] items-center gap-2.5"
+                  className={`group/dna relative flex h-[40px] items-center gap-2.5 transition-colors ${
+                    isConnected ? "text-ink" : ""
+                  }`}
                 >
-                  <DimIcon className="h-4 w-4 shrink-0 text-ink-2" />
+                  <DimIcon
+                    className="h-4 w-4 shrink-0 text-ink-2 transition-colors"
+                    style={isConnected && entry.summary ? { color: entry.color } : undefined}
+                  />
                   <span className="shrink-0 text-[14px] font-medium text-ink">{entry.label}</span>
+                  {isConnected && entry.summary && (
+                    <span
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium"
+                      style={{
+                        backgroundColor: `${entry.color}20`,
+                        color: entry.color,
+                      }}
+                    >
+                      已连出
+                    </span>
+                  )}
 
                   <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                     {isPalette && !isEditing && swatches.length > 0 && (
@@ -304,6 +331,7 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
                 </div>
               );
             })}
+          </div>
           </div>
         )}
       </div>

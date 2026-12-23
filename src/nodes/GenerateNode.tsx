@@ -28,6 +28,7 @@ import { useExplorePreview } from "./useExplorePreview.ts";
 import { canvasRequest, directionPlan } from "@/store/explorationPipeline.ts";
 
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { SmoothCollapse } from "@/nodes/SmoothCollapse.tsx";
 import { WorkflowPreflightDialog } from "@/components/chrome/WorkflowPreflightDialog.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
@@ -666,20 +667,34 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
               </div>
             )}
 
-            {desktop && hasDirections && !node.stale && <div className="canvas-directions-hint">
+            {desktop && hasDirections && !node.stale && (Boolean(selected) || selectedDirections.length > 0) && <div className="canvas-directions-hint">
               <span>{node.lastRunMeta?.engine === "local" ? (isVisualMode ? "本机预览" : "本地排版") : node.lastRunMeta?.engine === "ai" ? "AI 生成" : "方向对比"}</span>
               {selectedDirections.length > 1 ? "已选 " + selectedDirections.length + " 稿"
                 : selectedDirections.length === 1 ? "按住 Shift 再选一稿，可对比或混搭"
                   : (isVisualMode ? "单击选稿，双击编辑副本" : "选中一稿，借用配色或版式")}
             </div>}
 
-            {desktop && !node.stale && !node.disabled && !isBusy && hasDirections && selectedDirections.length <= 1 && (
+            {desktop && !node.stale && !node.disabled && !isBusy && hasDirections && selectedDirections.length <= 1 && (Boolean(selected) || selectedDirections.length > 0) && (
               <DirectionReview key={directions[selectedIndex]?.id ?? "summary"} node={node} index={selectedIndex} />
             )}
-            {estimate?.imageNotice && (
+            {estimate?.imageNotice && (Boolean(selected) || !hasDirections || Boolean(node.stale)) && (
               <p className="mx-4 mb-2 text-xs text-ink-2">{estimate.imageNotice}</p>
             )}
             {/* 墨岩 Recessed Action Dock: Ratio + Direction Count + Credits + Explore */}
+            <SmoothCollapse
+              open={
+                Boolean(selected) ||
+                !hasDirections ||
+                isBusy ||
+                Boolean(node.stale) ||
+                conflict ||
+                missingInput ||
+                ratioOpen ||
+                countOpen ||
+                selectedDirections.length > 0 ||
+                Boolean(countError)
+              }
+            >
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
@@ -875,6 +890,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                 </div>
               </div>
             </div>
+            </SmoothCollapse>
           </div>
         )}
       </>}
