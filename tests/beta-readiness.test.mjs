@@ -66,7 +66,7 @@ test("个人免扣账号仍受单次、全站和重复任务约束", () => {
     ALTERA_UNLIMITED_USERS: "owner", ALTERA_MAX_TASK_UNITS: "6", ALTERA_DAILY_PLATFORM_UNITS: "8",
   });
   try {
-    assert.equal(b.usage("normal").limit, 10);
+    assert.equal(b.usage("oidc:normal").limit, 15);
     const job = { id: "task", user: "oidc:owner", hash: "h", model: "local", task: "edit", units: 5, upper: 5 };
     assert.equal(b.isUnlimited(job.user), true);
     assert.throws(() => b.reserve({...job, units: 7, upper: 7}), /单次/);
@@ -127,5 +127,5 @@ test("辅助模型调用占用全站预算，用户不扣分，超限不再请�
   assert.equal(calls(), 1);
   const usage = await (await request("usage","CaseA")).json();
   assert.equal(usage.held,0);
-  assert.equal(usage.available, 10);
+  assert.equal(usage.available, 15);
 });

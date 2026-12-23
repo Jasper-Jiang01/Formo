@@ -61,8 +61,8 @@ const KIND_ICON: Record<AddEntry, typeof Image> = {
 export function LeftRail({ starting = false, revealed = true }: { starting?: boolean; revealed?: boolean }) {
   const desktop = useDesktopCanvas();
   const shortcuts = desktop
-    ? (["asset", "brief", "style", "palette", "generate", "mix"] as const)
-    : (["asset", "style", "brief", "palette", "generate", "mix"] as const);
+    ? (["asset", "brief", "style", "palette", "generate"] as const)
+    : (["asset", "style", "brief", "palette", "generate"] as const);
   const nodeLabel = (kind: AddEntry) => entryCopy(kind, desktop).label;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [selection, setSelection] = useState<ImportSelection | null>(null);
@@ -301,7 +301,6 @@ export function LeftRail({ starting = false, revealed = true }: { starting?: boo
               brief: "新增需求",
               palette: "新增配色",
               generate: "新增探索",
-              mix: "新增混搭",
             }[kind];
             return (
               <Tooltip key={kind} label={label} side="right">

@@ -9,7 +9,6 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
-  CircleHelp,
   Clock3,
   Cloud,
   HardDrive,
@@ -19,24 +18,15 @@ import {
   Monitor,
   RefreshCw,
   ScanLine,
-  ShieldCheck,
-  Smartphone,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FormoKineticMark } from "@/components/ui/AlteraLogoLoader.tsx";
-import { FormoLogo } from "@/components/ui/FormoLogo.tsx";
 import "./auth.css";
 
 interface AuthPageProps {
   onSuccess: (user: AuthUser) => void;
   onContinueLocal: () => void;
 }
-
-const channels = [
-  { channel: "wechat", label: "微信扫码" },
-  { channel: "phone", label: "手机号" },
-  { channel: "qq", label: "QQ 登录" },
-] as const;
 
 function AuthArtwork() {
   const art = useRef<HTMLDivElement>(null);
@@ -190,6 +180,26 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
   const page = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => request.current?.abort(), []);
+  // Reset stuck "正在跳转登录" state when user navigates back from external OIDC page (bfcache / tab return)
+  useEffect(() => {
+    if (busyChannel === null) return;
+    const resetBusy = () => {
+      request.current?.abort();
+      request.current = null;
+      setBusyChannel(null);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") resetBusy();
+    };
+    window.addEventListener("pageshow", resetBusy);
+    document.addEventListener("visibilitychange", onVisibility);
+    const safetyTimer = window.setTimeout(resetBusy, 8000);
+    return () => {
+      window.removeEventListener("pageshow", resetBusy);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearTimeout(safetyTimer);
+    };
+  }, [busyChannel]);
   const focusHeading = useCallback((node: HTMLHeadingElement | null) => {
     if (!node) return;
     page.current?.scrollTo(0, 0);
@@ -245,9 +255,26 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
   }
 
   const busy = busyChannel !== null;
+  const onPrimaryPointerMove = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType !== "mouse") return;
+    const el = event.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const nx = (x / rect.width) * 2 - 1;
+    const ny = (y / rect.height) * 2 - 1;
+    el.style.setProperty("--mx", `${x.toFixed(1)}px`);
+    el.style.setProperty("--my", `${y.toFixed(1)}px`);
+    el.style.setProperty("--mag-x", `${(nx * 3.5).toFixed(2)}px`);
+    el.style.setProperty("--mag-y", `${(ny * 2.2).toFixed(2)}px`);
+  }, []);
+  const onPrimaryPointerLeave = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    const el = event.currentTarget;
+    el.style.removeProperty("--mag-x");
+    el.style.removeProperty("--mag-y");
+  }, []);
   const guide = view === "help" || view === "local";
   const failed = !guide && view !== "login" && view !== "callback";
-  const showHelp = configured && view !== "help" && view !== "callback";
   const [title, description] = screens[view];
   const spinner = <Loader2 className="motion-safe:animate-spin" aria-hidden="true" />;
 
@@ -255,14 +282,6 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
     <div className="auth-page" ref={page}>
       <div className="auth-layout">
         <header className="auth-header">
-          <button
-            type="button"
-            className="auth-brand"
-            aria-label="Formo 工作台"
-            onClick={returnToWorkspace}
-          >
-            <FormoLogo decorative className="auth-logo" />
-          </button>
           <button type="button" className="auth-link" onClick={returnToWorkspace}>
             <ArrowLeft aria-hidden="true" />
             {configured ? "返回官网" : "返回工作台"}
@@ -270,6 +289,15 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
         </header>
         <AuthArtwork />
         <main className="auth-body" key={view} data-view={view}>
+          {view === "login" && (
+            <>
+              <span className="auth-stage-backdrop" aria-hidden="true" />
+              <span className="auth-frame-corner auth-frame-tl" aria-hidden="true" />
+              <span className="auth-frame-corner auth-frame-tr" aria-hidden="true" />
+              <span className="auth-frame-corner auth-frame-bl" aria-hidden="true" />
+              <span className="auth-frame-corner auth-frame-br" aria-hidden="true" />
+            </>
+          )}
           {(failed || view === "callback") && (
             <div className="auth-ring" aria-hidden="true">
               <div className="auth-disc">
@@ -285,7 +313,13 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
           )}
           <div className="auth-heading" role={failed ? "alert" : undefined}>
             <h1 ref={focusHeading} tabIndex={-1}>
-              {title}
+              {view === "login" ? (
+                <>
+                  欢迎来到 <span className="auth-brand-accent">Formo</span>
+                </>
+              ) : (
+                title
+              )}
             </h1>
             <p>
               {view === "local" && !configured
@@ -299,43 +333,32 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
               <>
                 <button
                   type="button"
-                  className="studio-action studio-primary"
+                  aria-label={busyChannel === "unified" ? "正在跳转登录" : "登录 / 注册"}
+                  className="studio-action studio-primary auth-cta-kinetic"
                   disabled={busy}
+                  onPointerMove={onPrimaryPointerMove}
+                  onPointerLeave={onPrimaryPointerLeave}
                   onClick={() => void handleLogin("unified")}
                 >
+                  <span className="auth-cta-glow" aria-hidden="true" />
+                  <span className="auth-cta-sheen" aria-hidden="true" />
                   {busyChannel === "unified" ? (
-                    <>正在跳转登录{spinner}</>
+                    <span className="auth-cta-inner">
+                      正在跳转登录{spinner}
+                    </span>
                   ) : (
-                    <>
-                      登录 / 注册
-                      <ArrowRight aria-hidden="true" />
-                    </>
+                    <span className="auth-cta-inner">
+                      <span className="auth-cta-roll">
+                        <span className="auth-cta-label">登录 / 注册</span>
+                        <span className="auth-cta-alt" aria-hidden="true">进入创作画布</span>
+                      </span>
+                      <span className="auth-cta-portal" aria-hidden="true">
+                        <ArrowRight className="auth-cta-arrow auth-cta-arrow-out" />
+                        <ArrowRight className="auth-cta-arrow auth-cta-arrow-in" />
+                      </span>
+                    </span>
                   )}
                 </button>
-                <div className="auth-divider">快捷登录</div>
-                <div className="auth-channels">
-                  {channels.map(({ channel, label }) => (
-                    <button
-                      key={channel}
-                      type="button"
-                      className="studio-action"
-                      disabled={busy}
-                      onClick={() => void handleLogin(channel)}
-                    >
-                      {busyChannel === channel ? (
-                        spinner
-                      ) : channel === "phone" ? (
-                        <Smartphone aria-hidden="true" />
-                      ) : (
-                        <AuthIcon name={channel} />
-                      )}
-                      <ResponsiveText
-                        desktop={label}
-                        mobile={channel === "wechat" ? "微信登录" : undefined}
-                      />
-                    </button>
-                  ))}
-                </div>
               </>
             )}
             {view === "callback" && (
@@ -400,25 +423,6 @@ export function AuthPage({ onSuccess, onContinueLocal }: AuthPageProps) {
             )}
           </div>
         </main>
-        <footer className="auth-privacy">
-          <p>
-            <ShieldCheck aria-hidden="true" />
-            <a href="/beta-terms.html" target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:underline">
-              <ResponsiveText desktop="项目保存在当前浏览器 · 内测与隐私说明" mobile="内测与隐私说明" />
-            </a>
-          </p>
-          {showHelp && (
-            <button
-              type="button"
-              className="auth-link"
-              disabled={busy}
-              onClick={() => setView("help")}
-            >
-              <CircleHelp aria-hidden="true" />
-              登录帮助
-            </button>
-          )}
-        </footer>
       </div>
     </div>
   );

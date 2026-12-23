@@ -16,6 +16,7 @@ import { restoreGraph, restoreSeriesArtwork, validGraph } from "./recipe.ts";
 import type { CanvasEdge, CanvasGroup, CanvasNode, CrossMixState, TechniqueItem } from "./types.ts";
 
 export interface PersistedWorkspace {
+  agentNotes?: import("../core/agentAssist.ts").AgentNotes;
   creativeTask?: CreativeTask;
   schema: "altera.workspace.v1";
   graphVersion?: 1 | 2;

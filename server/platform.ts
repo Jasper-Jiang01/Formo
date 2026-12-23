@@ -7,7 +7,8 @@ import type { RequestListener } from "node:http";
 import type { AssistantAgentRequest } from "../src/core/assistantAgent.ts";
 import { qualityNames, type CloudTask, type EditIntent, type PaymentChannel, type Quality } from "../src/core/platform.ts";
 import { CREDIT_PACKS } from "../src/core/pricingPlans.ts";
-import { createZpayOrder, parseMoneyToCents, parseZpayConfig, verifyZpaySign } from "./zpay.ts";
+import { createReconciler, publicOrder } from "./payments.ts";
+import { ZpayOrderRejected, createZpayOrder, parseMoneyToCents, parseZpayConfig, verifyZpaySign } from "./zpay.ts";
 import { runChatAgent } from "./harness/chatAgent.ts";
 import {
   COMMAND_ROUTER_SYSTEM_PROMPT,
@@ -136,7 +137,8 @@ function output(raw: Dict, chat?: ChatPlan, onSchemaMismatch?: (reason: string) 
       return { data: [{ url: image.url }] };
   }
 }
-function storagePath(customFile?: string) {
+export function storagePath(customFile?: string) {
+  if (customFile === ":memory:") return customFile;
   if (customFile?.trim()) {
     const resolved = path.resolve(customFile.trim());
     mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
@@ -228,6 +230,17 @@ export function createPlatform(
   const oidcVerifier =
     options.oidcVerifier !== undefined ? options.oidcVerifier : createOidcVerifier(env, transport);
   let tracker: BudgetRepository | undefined = options.budget;
+  let reconciler: ReturnType<typeof createReconciler> | undefined;
+  const getBudget = () => {
+    tracker ??= new Budget(options.file ?? storagePath(env.ALTERA_USAGE_DB), env);
+    if (!reconciler && zpayConfig && tracker instanceof Budget) {
+      reconciler = createReconciler(tracker, zpayConfig, transport);
+      tracker.onSweep = reconciler.sweep;
+    }
+    return tracker;
+  };
+  // The API server owns its live DB. Vite can load this module during a static build.
+  if (tracker) getBudget();
   let shares: ShareRepository | undefined = options.shareStore
     ? new ShareRepository(options.shareStore)
     : undefined;
@@ -294,10 +307,10 @@ export function createPlatform(
         const outTradeNo = params.out_trade_no?.trim();
         const tradeNo = params.trade_no?.trim() || "";
         const paidCents = parseMoneyToCents(params.money);
-        if (!outTradeNo || paidCents <= 0) return sendText(400, "fail");
-        const webhookBudget = (tracker ??= new Budget(options.file ?? storagePath(env.ALTERA_USAGE_DB), env));
+        if (!outTradeNo || !tradeNo || !params.type || paidCents <= 0) return sendText(400, "fail");
+        const webhookBudget = getBudget();
         if (!(webhookBudget instanceof Budget)) return sendText(503, "fail");
-        const settled = webhookBudget.markOrderPaidAndCredit(outTradeNo, tradeNo, paidCents);
+        const settled = webhookBudget.markOrderPaidAndCredit(outTradeNo, tradeNo, paidCents, Date.now(), params.type);
         if (!settled.ok) return sendText(400, "fail");
         return sendText(200, "success");
       }
@@ -356,14 +369,18 @@ export function createPlatform(
         return send(200, getMetrics().dailySummary(days));
       }
       const sharing = url === "/shares" || url.startsWith("/shares/");
-      if (!plans.size && !sharing) {
-        const usage = { limit: 0, available: 0, held: 0, resetsAt: "", recent: [] };
-        if (!post && url === "/capabilities") return send(200, { catalog, usage, maxTask: 0 });
-        if (!post && url === "/usage") return send(200, usage);
-        throw new Rejected(503, "平台模型尚未接入，可继续在本机编辑");
-      }
-      const budget = (tracker ??= new Budget(options.file ?? storagePath(env.ALTERA_USAGE_DB), env));
       const bearer = extractBearerToken(req.headers.authorization);
+      const paymentRoute = url.startsWith("/payments/");
+      if (paymentRoute && !bearer) throw new Rejected(401, "请先登录后管理充值订单");
+      if (!plans.size && !sharing && !paymentRoute) {
+        if (post) throw new Rejected(503, "平台模型尚未接入，可继续在本机编辑");
+        if (!bearer && !req.headers.cookie?.includes("altera_guest=")) {
+          const usage = { limit: 0, available: 0, held: 0, resetsAt: "", recent: [] };
+          if (url === "/capabilities") return send(200, { catalog, usage, maxTask: 0, authRequired, authenticated: false, payments: paymentsMeta });
+          if (url === "/usage") return send(200, usage);
+        }
+      }
+      const budget = getBudget();
       let user: string;
       let cookie: string | undefined;
       let authenticated = false;
@@ -425,6 +442,7 @@ export function createPlatform(
         if (!authenticated) throw new Rejected(401, "请先登录内测账号");
         if (!admitted) throw new Rejected(403, "该账号未获内测邀请，仍可使用本机编辑");
       }
+      if (paymentRoute && !authenticated) throw new Rejected(401, "请先登录后管理充值订单");
       const tierId = userTierId;
       const tierMeta = buildTierMeta(tierId);
       if (sharing) {
@@ -437,15 +455,19 @@ export function createPlatform(
         if (url === "/capabilities")
           return send(200, {
             catalog,
-            usage: await budget.usage(user),
-            maxTask: budget.maxTask,
+            usage: await budget.usage(user, Date.now(), tierId),
+            maxTask: plans.size ? budget.maxTask : 0,
             agentPlan: env.ALTERA_AGENT_HARNESS !== "0",
             authRequired,
             authenticated,
             payments: paymentsMeta,
             ...(tierMeta ? { tier: tierMeta } : {}),
           });
-        if (url === "/usage") return send(200, await budget.usage(user));
+        if (url === "/usage") return send(200, await budget.usage(user, Date.now(), tierId));
+        if (url === "/payments/history") {
+          if (!(budget instanceof Budget)) throw new Rejected(503, "当前存储后端不支持订单查询");
+          return send(200, { orders: budget.recentOrders(user).map(order => publicOrder(order)), ledger: budget.recentCredits(user) });
+        }
         if (url === "/payments/status") {
           if (!(budget instanceof Budget)) throw new Rejected(503, "当前存储后端不支持订单查询");
           const queryStr = req.url?.split("?")[1] ?? "";
@@ -453,14 +475,9 @@ export function createPlatform(
           valid(orderId && orderId.length <= 64, "缺少订单号");
           const order = budget.getPaymentOrder(orderId);
           if (!order || order.user !== user) throw new Rejected(404, "未找到该支付订单");
-          return send(200, {
-            orderId: order.id,
-            status: order.status,
-            credits: order.credits,
-            amount: order.amountCents / 100,
-            channel: order.channel,
-            paidAt: order.paidAt,
-          });
+          const warning = await reconciler?.check(order);
+          const current = budget.getPaymentOrder(order.id)!;
+          return send(200, { ...publicOrder(current), warning: current.status === "paid" ? undefined : warning });
         }
         const id = url.match(/^\/explorations\/([\da-f-]{36})$/i)?.[1];
         const row = id && (await budget.status(user, id));
@@ -475,7 +492,7 @@ export function createPlatform(
       // provider exposure and honour platform concurrency before sending anything.
       const reserveHelper = async (primary: Candidate, backup?: Candidate) => {
         const record: Reservation = {
-          id: randomUUID(), user, task: "plan", hash: url, units: 1,
+          id: randomUUID(), user, task: "plan", hash: url, units: 0, freeHelper: true,
           upper: primary.units + (backup?.units ?? 0), model: primary.model,
         };
         await budget.reserve(record);
@@ -544,7 +561,16 @@ export function createPlatform(
             clientIp,
           },
           transport,
-        );
+        ).catch((error: unknown) => {
+          if (error instanceof ZpayOrderRejected) {
+            budget.failOrder(orderId);
+            throw new Rejected(502, "支付平台拒绝创建订单，请重选支付方式");
+          }
+          throw new Rejected(502, "暂时无法确认下单结果，请先查看充值记录，勿重复支付");
+        });
+        if (gateway.tradeNo && !budget.bindReceipt(orderId, gateway.tradeNo)) {
+          throw new Rejected(502, "支付流水异常，请联系管理员核实");
+        }
         return send(200, {
           orderId,
           packId: pack.id,
@@ -905,6 +931,7 @@ export function createPlatform(
         const maxSteps = Math.min(5, Math.max(1, Math.round(input.maxSteps ?? 3)));
         const maxUnits = plan.offer.units * maxSteps;
         const record: Reservation = {
+          tier: tierId,
           id,
           user,
           task: hasRefs ? "vision" : "plan",
@@ -1015,7 +1042,7 @@ export function createPlatform(
           return send(200, {
             requestId: id,
             result,
-            usage: await budget.usage(user),
+            usage: await budget.usage(user, Date.now(), tierId),
           });
         } catch (err) {
           await budget.finish(record, "failed", 0, spend, activeCandidate.model, usedAgentBackup);
@@ -1105,6 +1132,7 @@ export function createPlatform(
       }
       const count = work.bodies.length;
       const record: Reservation = {
+        tier: tierId,
         id,
         user,
         task,
@@ -1120,7 +1148,7 @@ export function createPlatform(
         return send(200, {
           ...cachedResult,
           recovered: true,
-          usage: await budget.usage(user),
+          usage: await budget.usage(user, Date.now(), tierId),
         });
       }
       await budget.reserve(record);
@@ -1385,7 +1413,7 @@ export function createPlatform(
           items,
           model,
           backup: usedBackup,
-          usage: await budget.usage(user),
+          usage: await budget.usage(user, Date.now(), tierId),
         });
       } finally {
         if (!finished) await budget.finish(record, "failed", 0, spend, record.model, usedBackup);

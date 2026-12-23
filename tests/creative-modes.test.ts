@@ -16,10 +16,10 @@ function node(id: number, kind: Kind, fields: Partial<CanvasNode> = {}): CanvasN
 
 test("菜单常用六项，编辑只从可用来源进入", () => {
   assert.deepEqual(DESKTOP_ADD_GROUPS.map((g) => g.items), [
-    ["asset", "brief", "style", "palette"], ["generate", "mix"],
+    ["asset", "brief", "style", "palette"], ["generate"],
   ]);
   assert.deepEqual(DESKTOP_TOOLS, ["model3d", "mockup"]);
-  assert.deepEqual(ADD_GROUPS[0]?.items, ["asset", "style", "brief", "palette", "generate", "mix"]);
+  assert.deepEqual(ADD_GROUPS[0]?.items, ["asset", "style", "brief", "palette", "generate"]);
   const items = ADD_GROUPS.flatMap((group) => group.items);
   assert.equal(new Set(items).size, items.length);
   assert.ok(items.includes("inspiration"));

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Online hot backup for Altera SQLite ledger (WAL-safe via sqlite3 .backup)
-DB_PATH="${ALTERA_USAGE_DB:-runtime/usage.sqlite}"
+DB_PATH="${ALTERA_USAGE_DB:-runtime/altera-usage.sqlite}"
 BACKUP_DIR="${ALTERA_BACKUP_DIR:-runtime/backups}"
 RETENTION_DAYS="${ALTERA_BACKUP_RETENTION_DAYS:-14}"
 

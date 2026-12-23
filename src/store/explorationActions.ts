@@ -1,3 +1,4 @@
+import { feedbackOptions } from "@core/agentAssist.ts";
 import { sceneDirection } from "../core/sceneDirections.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import {
@@ -230,6 +231,8 @@ export function createExplorationActions(context: ActionContext): Actions {
 
       const collected = collectExploreInputs(nodes, edges, gen, fileReads);
       if (!collected.ok) return finishRetry(collected.error, false);
+      const rating = get().agentNotes?.feedback?.find(f => f.nodeId === genNodeId && f.directionId === curDir.id);
+      const adjustment = rating && feedbackOptions[rating.reason]?.[1];
       const { upstream, brief, pal, style, isVisual, main, scope, instruction, requiresSource,
         img, uniqueMoodTags, colorAsset, layoutSequence: allLayouts, isModel3dSource } = collected.data;
       const locked = isVisual ? undefined : collected.data.locked;
@@ -275,7 +278,7 @@ export function createExplorationActions(context: ActionContext): Actions {
               run.cost,
               {
                 title: "方向换版",
-                description: `重新生成方向 ${curDir.label}，保留其他方向`,
+                description: `重新生成方向 ${curDir.label}，保留其他方向` + (adjustment ? "。反馈要求：" + adjustment : ""),
                 fullImage: directImage,
                 attachment: brief?.document?.status === "ready" ? brief.document.name : undefined,
                 breakdown: run.breakdown,
@@ -333,7 +336,7 @@ export function createExplorationActions(context: ActionContext): Actions {
             briefTitle: isVisual
               ? "无字视觉探索"
               : locked?.title || brief?.title || curDir.artwork.title,
-            briefText: isVisual ? instruction : brief?.text || curDir.artwork.sub,
+            briefText: [isVisual ? instruction : brief?.text || curDir.artwork.sub, adjustment].filter(Boolean).join("\n"),
             idea: isVisual ? "" : brief?.idea || curDir.artwork.idea || "换个比喻",
             note: isVisual
               ? "探索另一种视觉处理，禁止新增文字"
@@ -397,7 +400,7 @@ export function createExplorationActions(context: ActionContext): Actions {
           mainAssetNode: main,
         });
         const image = await client!.generateImageWithAi(
-          explorationImagePrompt(collected.data, gen, job, promptSlot, nextTreat, (curDir.version ?? 1) + 1),
+          [explorationImagePrompt(collected.data, gen, job, promptSlot, nextTreat, (curDir.version ?? 1) + 1), adjustment].filter(Boolean).join("\n"),
           aiConfig,
           img,
           signal,

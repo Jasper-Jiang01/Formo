@@ -139,7 +139,7 @@ function PreviewBody({ quality }: { quality: Quality }) {
               );
             })}
           </ul>
-          单次上限 {formatCredits(service.maxTask)} · 每日北京时间零点重置 · 失败自动退回
+          单次上限 {formatCredits(service.maxTask)} · 优先使用限时额度 · 失败自动退回
         </details>
       )}
     </div>

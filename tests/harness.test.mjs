@@ -198,6 +198,7 @@ test("Pi Harness: 上游模型报错时透明抛出错误，绝不静默吞错",
 test("POST /api/v1/agent/plan 端到端联调：按实际轮次结算积分，失败零扣点", async (t) => {
   const env = {
     ALTERA_PLATFORM_ENABLED: "1",
+    ALTERA_DAILY_GUEST_UNITS: "15",
     OPENROUTER_API_KEY: "or-test-only",
   };
   let shouldFail = false;
@@ -295,6 +296,7 @@ test("客户端 generateDirectionsWithAi 在均衡档无参考图时静默走 /a
   const { effectiveConfig } = await import("../src/core/platform.ts");
   const env = {
     ALTERA_PLATFORM_ENABLED: "1",
+    ALTERA_DAILY_GUEST_UNITS: "15",
     OPENROUTER_API_KEY: "or-test-only",
   };
   const agentStreamFn = scriptedStream([
@@ -518,6 +520,7 @@ test("客户端 generateDirectionsWithAi 带参考图时走 /api/v1/agent/plan (
   const langfusePayloads = [];
   const env = {
     ALTERA_PLATFORM_ENABLED: "1",
+    ALTERA_DAILY_GUEST_UNITS: "15",
     OPENROUTER_API_KEY: "or-test-only",
     LANGFUSE_PUBLIC_KEY: "pk-test",
     LANGFUSE_SECRET_KEY: "sk-test",
@@ -754,6 +757,7 @@ test("Pi Harness: commit_design_plan 校验闸门拦截数量/重复/锁定事�
 test("POST /api/v1/agent/plan 未提交有效方案时零扣点，避免回退单发被双重计费", async (t) => {
   const env = {
     ALTERA_PLATFORM_ENABLED: "1",
+    ALTERA_DAILY_GUEST_UNITS: "15",
     OPENROUTER_API_KEY: "or-test-only",
   };
   const agentStreamFn = scriptedStream([

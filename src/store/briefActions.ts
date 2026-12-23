@@ -1,3 +1,7 @@
+import { planBrief, rememberStyle } from "@core/agentAssist.ts";
+import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
+import { connection } from "@core/graph.ts";
+import { collectUpstreamNodes, estimatedHeight, freeSlot } from "./graphHelpers.ts";
 import type { ActionContext, CanvasState } from "./canvasState.ts";
 import { resolvePacketMode } from "@core/briefPacket.ts";
 import { canvasRequest, directionPlan } from "./explorationPipeline.ts";
@@ -27,6 +31,7 @@ type Actions = Pick<CanvasState,
   | "lockBriefSnippet"
   | "unlockBriefSnippet"
   | "polishBrief"
+  | "wireBrief" | "saveProjectDna" | "rateDirection"
   | "startExploreFromBrief"
 >;
 
@@ -372,6 +377,86 @@ export function createBriefActions(context: ActionContext): Actions {
         text, adoptedSuggestion: true,
       });
       notify(aiConfig.enabled ? "已完成润色" : "已完成润色（本机模式）");
+    },
+
+    rateDirection: (nodeId, directionId, reason) => {
+      const { nodes, agentNotes } = get();
+      const node = nodes.find(n => n.id === nodeId && n.kind === "generate");
+      if (!node || node.stale || !node.directions?.some(d => d.id === directionId)) return;
+      const previous = agentNotes?.feedback ?? [];
+      const other = previous.filter(f => f.nodeId !== nodeId || f.directionId !== directionId);
+      if (!previous.some(f => f.nodeId === nodeId && f.directionId === directionId && f.reason === reason)) {
+        other.push({ nodeId, directionId, reason, time: Date.now() });
+      }
+      set({ agentNotes: { ...agentNotes, feedback: other.slice(-200) } });
+    },
+
+    saveProjectDna: (id) => {
+      const { nodes, agentNotes } = get();
+      const card = nodes.find(n => n.id === id && n.kind === "dna");
+      const memory = card && rememberStyle(card);
+      if (id !== undefined && !memory) return notify("请先补充可用的风格特征");
+      set({ agentNotes: { ...agentNotes, memory } });
+      notify(memory ? "已记住本项目的风格，可在需求卡上选择使用" : "已清除项目记忆，已连线的副本保留");
+    },
+
+    wireBrief: (id, useMemory = false, automatic = false) => {
+      const { nodes, edges, agentNotes } = get();
+      const brief = nodes.find(n => n.id === id && n.kind === "brief");
+      if (!brief || brief.disabled || brief.status === "running" || fileReads.has(id) ||
+          (!brief.text?.trim() && brief.document?.status !== "ready")) return;
+      if (automatic && edges.some(e => e.from === id) && (edges.filter(e => e.from === id).length !== 1 ||
+          !nodes.some(n => n.kind === "generate" && !n.directions?.length && !n.disabled && !n.branchBase &&
+            n.status !== "running" && edges.some(e => e.from === id && e.to === n.id)))) return;
+      const existing = exploreTarget(id);
+      if (existing === null) return;
+      let next = Math.max(0, ...nodes.map(n => n.id)) + 1;
+      const result = [...nodes];
+      const wires = [...edges];
+      const place = (node: CanvasNode) => {
+        node.y = freeSlot(result, node.x, node.y, node.width, estimatedHeight(node));
+        result.push(node);
+        return node;
+      };
+      const gen = existing ? nodes.find(n => n.id === existing.to) : place({
+        id: next++, kind: "generate", x: brief.x + Math.max(brief.width, 320) + 96, y: brief.y,
+        width: EXPLORATION_CARD_WIDTH, status: "idle", directions: [], source: "待探索", keepIdx: 0, borrowIdx: 0,
+      });
+      if (!gen || gen.disabled || gen.status === "running" || gen.branchBase || gen.exploreView === "matrix")
+        return notify("请先选择可编辑的普通探索节点");
+      const wire = (source: CanvasNode) => {
+        const check = connection(result, wires, source.id, gen.id);
+        if (check.error || check.replace) return false;
+        wires.push({ from: source.id, to: gen.id, ...(source.kind === "asset" ? { imageRole: "main" as const } : {}) });
+        return true;
+      };
+      if (!existing && !wire(brief)) return;
+      const upstream = collectUpstreamNodes(result, wires, gen.id);
+      const plan = planBrief(brief, gen, upstream);
+      const slot = { x: brief.x, y: brief.y + Math.max(340, estimatedHeight(brief) + 50), width: 320 };
+      const needsMain = plan.needsAsset && !wires.some(e => e.to === gen.id && !e.dimension &&
+        result.some(n => n.id === e.from && ["asset", "edit", "generate", "mix", "model3d"].includes(n.kind)));
+      if (needsMain && !wire(place({ ...slot, id: next++, kind: "asset", role: "作为主图", name: "未上传主图" }))) return;
+      if (useMemory) {
+        const memory = agentNotes?.memory;
+        if (!memory) return notify("请先在风格拆解卡记住项目 DNA");
+        if (wires.some(e => e.to === gen.id && result.some(n => n.id === e.from && n.kind === "dna")))
+          return notify("已连接风格拆解，保留现有连线");
+        const d = structuredClone(memory.design);
+        if (!wire(place({ ...slot, id: next++, kind: "dna", name: "项目 DNA", status: "ready",
+          projectDnaSnapshot: true, decomposition: d, dnaActiveDims: [...memory.dimensions],
+          colors: d.palette.colors, lockColor: d.palette.lockColor, tags: d.texture.moodTags,
+          analyzedLayouts: d.layout.skeleton ? [d.layout.skeleton] : undefined,
+        }))) return;
+      }
+      const changed = wires.length !== edges.length;
+      if (!changed && automatic) return;
+      set(s => ({
+        ...(changed ? { ...pushHistory(), nodes: result, edges: wires } : {}),
+        ...(!automatic ? { selectedIds: [gen.id], lastAddedNode: { id: gen.id, seq: (s.lastAddedNode?.seq ?? 0) + 1 } } : {}),
+      }));
+      if (changed && existing) scheduleDownstreamExplore([gen.id], false);
+      if (changed) notify(needsMain ? "已连接需求和探索，请上传要修改的主图" : "已连接探索，确认后再生成");
     },
 
     startExploreFromBrief: (id) => {

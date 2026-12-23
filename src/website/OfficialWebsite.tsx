@@ -161,7 +161,11 @@ export function OfficialWebsite({
   };
 
   const start = (
-    <button type="button" className="site-pill site-start" onClick={goWorkspace}>
+    <button
+      type="button"
+      className="site-pill site-start"
+      onClick={userName ? goWorkspace : goLogin}
+    >
       开始使用 Formo
     </button>
   );
@@ -202,15 +206,17 @@ export function OfficialWebsite({
           ))}
         </nav>
         {userName ? (
-          <span className="site-login">{userName}</span>
+          <>
+            <span className="site-login">{userName}</span>
+            <button type="button" className="site-pill" onClick={goWorkspace}>
+              进入工作台
+            </button>
+          </>
         ) : (
-          <button type="button" className="site-login" onClick={goLogin}>
-            登录
+          <button type="button" className="site-pill ml-auto" onClick={goLogin}>
+            登录 / 注册
           </button>
         )}
-        <button type="button" className="site-pill" onClick={goWorkspace}>
-          进入工作台
-        </button>
       </header>
       <main>
         <section className="site-hero">

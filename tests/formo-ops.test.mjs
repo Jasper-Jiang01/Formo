@@ -13,7 +13,7 @@ import { client, receive, SessionExpired, login } from "../server/ops/weixin.ts"
 const now = Date.parse("2026-12-20T01:01:00Z");
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "formo-readonly-"));
-  const env = { ALTERA_USAGE_DB: join(dir, "usage.sqlite"), ALTERA_DAILY_PLATFORM_UNITS: "100" };
+  const env = { ALTERA_USAGE_DB: join(dir, "usage.sqlite"), ALTERA_DAILY_PLATFORM_UNITS: "100", ALTERA_DAILY_GUEST_UNITS: "15" };
   const budget = new Budget(env.ALTERA_USAGE_DB, env);
   const metrics = new MetricsStore(env.ALTERA_USAGE_DB);
   t.after(() => {

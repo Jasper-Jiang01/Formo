@@ -115,6 +115,7 @@ test("Authing OIDC auth gracefully reports unconfigured env and builds PKCE URL"
       nonce: "nonce-xyz",
       codeChallenge: "challenge-123",
       channel: "wechat",
+      prompt: "login",
     }),
   );
   assert.equal(url.searchParams.get("response_type"), "code");
@@ -122,6 +123,7 @@ test("Authing OIDC auth gracefully reports unconfigured env and builds PKCE URL"
   assert.equal(url.searchParams.get("code_challenge"), "challenge-123");
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
   assert.equal(url.searchParams.get("login_hint"), "wechat");
+  assert.equal(url.searchParams.get("prompt"), "login");
 });
 
 test("server OidcVerifier validates RS256 JWT via JWKS and rejects invalid tokens", async () => {

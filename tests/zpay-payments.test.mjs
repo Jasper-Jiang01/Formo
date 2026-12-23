@@ -30,6 +30,7 @@ test("signZpayParams & verifyZpaySign follow Epay/Zpay MD5 rules", () => {
 test("Budget permanent wallet supplements daily free quota and refunds cleanly on failure", () => {
   const budget = new Budget(":memory:", {
     ALTERA_DAILY_GUEST_UNITS: "40",
+    ALTERA_WELCOME_CREDITS: "0",
     ALTERA_DAILY_PLATFORM_UNITS: "500",
     ALTERA_MAX_TASK_UNITS: "120",
   });
@@ -100,6 +101,10 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     }
+    if (new URL(url).searchParams.get("act") === "order") {
+      return Response.json({ code: 1, pid, out_trade_no: new URL(url).searchParams.get("out_trade_no"),
+        money: "9.90", type: "alipay", status: 0 });
+    }
     throw new Error(`Unexpected fetch URL: ${url}`);
   };
 
@@ -110,7 +115,8 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
       ZPAY_PID: pid,
       ZPAY_PKEY: pkey,
       ZPAY_CHANNELS: "alipay,wxpay",
-      ALTERA_DAILY_GUEST_UNITS: "40",
+      ALTERA_DAILY_GUEST_UNITS: "0",
+      ALTERA_WELCOME_CREDITS: "15",
     },
     {
       file: ":memory:",
@@ -139,9 +145,9 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
     assert.equal(caps.payments?.enabled, true);
     assert.equal(caps.payments?.provider, "zpay");
     assert.deepEqual(caps.payments?.channels, ["alipay", "wxpay"]);
-    assert.equal(caps.usage.available, 40);
+    assert.equal(caps.usage.available, 15);
 
-    // 2. Create payment order for pack-starter (¥9.9 -> 100 credits).
+    // 2. Create payment order for pack-starter (¥9.9 -> 80 credits).
     const createRes = await fetch(`${base}/payments/create`, {
       method: "POST",
       headers: {
@@ -153,7 +159,7 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
     });
     assert.equal(createRes.status, 200);
     const created = await createRes.json();
-    assert.equal(created.credits, 100);
+    assert.equal(created.credits, 80);
     assert.equal(created.amount, 9.9);
     assert.equal(created.qrImage, "https://zpayz.cn/qrcode/demo.png");
     assert.ok(lastZpayBody.includes(`pid=${pid}`));
@@ -182,7 +188,7 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
     assert.equal(badRes.status, 400);
     assert.equal(await badRes.text(), "fail");
 
-    // 5. Valid webhook settles order and credits 100 permanent credits.
+    // 5. Valid webhook settles order and credits 80 permanent credits.
     const okParams = {
       pid,
       out_trade_no: created.orderId,
@@ -202,7 +208,7 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
     assert.equal(dupRes.status, 200);
     assert.equal(await dupRes.text(), "success");
 
-    // 7. Status is now paid and user balance increased by exactly 100 (40 + 100 = 140).
+    // 7. Status is now paid and user balance increased by exactly 80 (15 welcome + 80 = 95).
     const paidRes = await fetch(`${base}/payments/status?orderId=${created.orderId}`, {
       headers: { Authorization: "Bearer user-token" },
     });
@@ -213,9 +219,39 @@ test("End-to-end Zpay order creation, webhook settlement, idempotency, and statu
       headers: { Authorization: "Bearer user-token" },
     });
     const usage = await usageRes.json();
-    assert.equal(usage.purchasedBalance, 100);
-    assert.equal(usage.available, 140);
+    assert.equal(usage.purchasedBalance, 95);
+    assert.equal(usage.available, 95);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("One-time welcome credits (15) are granted once and do NOT refill on the next day", () => {
+  const budget = new Budget(":memory:", {
+    ALTERA_DAILY_GUEST_UNITS: "0",
+    ALTERA_WELCOME_CREDITS: "15",
+    ALTERA_DAILY_PLATFORM_UNITS: "500",
+  });
+  try {
+    const user = "oidc:new-user";
+    const day1 = Date.parse("2026-12-22T04:00:00Z");
+    const day2 = day1 + 24 * 3600 * 1000;
+    assert.equal(budget.usage(user, day1).available, 15);
+    const rec = {
+      user,
+      id: "33333333-3333-4333-8333-333333333333",
+      task: "generate",
+      hash: "h3",
+      units: 15,
+      upper: 15,
+      model: "test-model",
+    };
+    budget.reserve(rec, day1);
+    budget.finish(rec, "ready", 15, 15, "test-model", false);
+    assert.equal(budget.usage(user, day1).available, 0);
+    // Next day: still 0 — no daily free refill!
+    assert.equal(budget.usage(user, day2).available, 0);
+  } finally {
+    budget.close();
   }
 });

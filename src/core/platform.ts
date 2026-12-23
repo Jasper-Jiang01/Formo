@@ -35,6 +35,9 @@ export type Usage = {
   spent?: number;
   /** Permanent purchased credit balance that does not reset daily. */
   purchasedBalance?: number;
+  dailyRemaining?: number;
+  monthlyRemaining?: number;
+  monthlyLimit?: number;
   resetsAt: string;
   recent: {
     id: string;
@@ -656,7 +659,9 @@ export interface CreatedPaymentOrder {
 
 export interface PaymentOrderStatus {
   orderId: string;
-  status: "pending" | "paid" | "failed";
+  status: "pending" | "paid" | "failed" | "expired";
+  createdAt: number;
+  warning?: string;
   credits: number;
   amount: number;
   channel: PaymentChannel;
@@ -701,8 +706,32 @@ export async function fetchPaymentOrderStatus(
     if (!res.ok) {
       return { error: json.error || `查询订单状态失败（HTTP ${res.status}）` };
     }
+    if (json.orderId !== orderId || !["pending", "paid", "expired", "failed"].includes(json.status))
+      return { error: "订单状态不匹配，请重新查询" };
     return { status: json };
   } catch {
     return { error: "网络异常，暂时无法查询支付状态" };
   }
+}
+
+export interface PaymentHistory {
+  orders: PaymentOrderStatus[];
+  ledger: {
+    id: number;
+    kind: "welcome" | "recharge" | "grant" | "hold" | "refund";
+    ref?: string | null;
+    jobStatus?: string | null;
+    time: number;
+    delta: number;
+    balance: number;
+  }[];
+}
+
+export async function fetchPaymentHistory(): Promise<PaymentHistory> {
+  const response = await fetch("/api/v1/payments/history", {
+    headers: await authHeaders(), redirect: "error", cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) throw new Error("无法读取积分记录");
+  return response.json();
 }

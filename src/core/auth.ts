@@ -255,6 +255,7 @@ export function buildOidcAuthorizeUrl(params: {
   nonce: string;
   codeChallenge: string;
   channel?: OidcLoginChannel;
+  prompt?: "login" | "select_account" | "consent" | "none";
 }): string {
   const url = new URL(params.authorizationEndpoint);
   url.searchParams.set("client_id", params.clientId);
@@ -265,6 +266,9 @@ export function buildOidcAuthorizeUrl(params: {
   url.searchParams.set("nonce", params.nonce);
   url.searchParams.set("code_challenge", params.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
+  if (params.prompt) {
+    url.searchParams.set("prompt", params.prompt);
+  }
   if (params.channel && params.channel !== "unified") {
     url.searchParams.set("login_hint", params.channel);
   }
@@ -274,6 +278,7 @@ export function buildOidcAuthorizeUrl(params: {
 export async function startOidcLogin(
   channel: OidcLoginChannel = "unified",
   signal?: AbortSignal,
+  options?: { prompt?: "login" | "select_account" | "consent" | "none" },
 ): Promise<LoginResult> {
   const config = getAuthConfig();
   if (!config) {
@@ -311,6 +316,8 @@ export async function startOidcLogin(
       nonce,
       codeChallenge,
       channel,
+      // Always prompt for fresh login so switching accounts never silently reuses the prior IdP SSO cookie.
+      prompt: options?.prompt ?? "login",
     });
     window.location.assign(authorizeUrl);
     return {};

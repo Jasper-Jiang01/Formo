@@ -59,7 +59,8 @@ try {
     }
     const cap = await (await api("capabilities")).json();
     assert.equal(cap.authRequired,true);
-    assert.equal(cap.usage.limit,40);
+    assert.equal(cap.usage.limit,0);
+    assert.equal((await fetch(origin+"/readyz")).status,200);
     assert.equal(cap.tier.id,"free");
     assert.equal((await api("explorations",{})).status,401);
     assert.equal((await api("shares",{})).status,401);

@@ -25,7 +25,7 @@ function makeSignedJwt(
 }
 
 test("M2.2: Budget persists job results for idempotent reconnect recovery and prunes after 24h", () => {
-  const budget = new Budget(":memory:", { ALTERA_DAILY_GUEST_UNITS: "40" });
+  const budget = new Budget(":memory:", { ALTERA_DAILY_GUEST_UNITS: "40", ALTERA_WELCOME_CREDITS: "0" });
   try {
     const t0 = Date.parse("2026-12-21T08:00:00Z");
     const rec = {
@@ -68,7 +68,7 @@ test("M2.2: Budget persists job results for idempotent reconnect recovery and pr
 });
 
 test("M2.2: Multi-image batch hold survives 11 minutes and recoverInterrupted clears stale running rows", () => {
-  const budget = new Budget(":memory:", { ALTERA_DAILY_GUEST_UNITS: "40" });
+  const budget = new Budget(":memory:", { ALTERA_DAILY_GUEST_UNITS: "40", ALTERA_WELCOME_CREDITS: "0" });
   try {
     const t0 = Date.parse("2026-12-21T08:00:00Z");
     const rec = {

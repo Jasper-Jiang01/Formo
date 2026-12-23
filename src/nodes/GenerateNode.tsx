@@ -1,3 +1,4 @@
+import { DirectionReview } from "./DirectionReview.tsx";
 import { ArtworkTools } from "./ArtworkTools.tsx";
 import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
@@ -655,6 +656,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   : (isVisualMode ? "单击选稿，双击编辑副本" : "选中一稿，借用配色或版式")}
             </div>}
 
+            {desktop && !node.stale && !node.disabled && !isBusy && hasDirections && selectedDirections.length <= 1 && (
+              <DirectionReview key={directions[selectedIndex]?.id ?? "summary"} node={node} index={selectedIndex} />
+            )}
             {estimate?.imageNotice && (
               <p className="mx-4 mb-2 text-xs text-ink-2">{estimate.imageNotice}</p>
             )}

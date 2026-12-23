@@ -1,8 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
+import { Budget } from "./budget.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { createPlatform } from "./platform.ts";
+import { createPlatform, storagePath } from "./platform.ts";
 
 export function serveHealth(
   req: IncomingMessage,
@@ -16,21 +15,23 @@ export function serveHealth(
     return true;
   }
   if (req.url === "/readyz") {
-    const dbPath = env?.ALTERA_USAGE_DB?.trim() || path.resolve(process.cwd(), "runtime/usage.sqlite");
+
     let dbOk = true;
     let detail = "ok";
     try {
-      if (dbPath !== ":memory:" && fs.existsSync(dbPath)) {
+      const dbPath = storagePath(env?.ALTERA_USAGE_DB);
+      if (dbPath !== ":memory:") {
         const db = new DatabaseSync(dbPath, { readOnly: true });
         try {
-          db.prepare("SELECT 1").get();
+          db.prepare("SELECT balance FROM credit_wallets LIMIT 1").get();
+          db.prepare("SELECT next_check FROM payment_orders LIMIT 1").get();
         } finally {
           db.close();
         }
       }
-    } catch (err) {
+    } catch {
       dbOk = false;
-      detail = err instanceof Error ? err.message : "sqlite_unavailable";
+      detail = "sqlite_unavailable";
     }
     res.writeHead(dbOk ? 200 : 503, {
       "Content-Type": "application/json",
@@ -47,10 +48,12 @@ export function serveHealth(
 export function createAiServer(
   env: Record<string, string>, options?: Parameters<typeof createPlatform>[1],
 ) {
-  const handler = createPlatform(env, options);
+  const file = options?.file ?? storagePath(env.ALTERA_USAGE_DB);
+  const owned = options?.budget ? undefined : new Budget(file, env);
+  const handler = createPlatform(env, { ...options, file, budget: options?.budget ?? owned });
   const prefix = "/api/v1";
-  return createServer((req, res) => {
-    if (serveHealth(req, res, env)) return;
+  const server = createServer((req, res) => {
+    if (serveHealth(req, res, { ALTERA_USAGE_DB: file })) return;
     if (!req.url?.startsWith(prefix + "/")) {
       res.writeHead(404, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end('{"error":"未知接口"}');
@@ -59,4 +62,6 @@ export function createAiServer(
     req.url = req.url.slice(prefix.length);
     handler(req, res);
   });
+  server.once("close", () => owned?.close());
+  return server;
 }

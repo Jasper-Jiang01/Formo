@@ -3077,3 +3077,87 @@ test("同一张主图的多个探索分支可独立改用途，支持撤销", ()
   assert.equal(wire(a).imageRole, "main");
   assert.equal(wire(b).imageRole, undefined);
 });
+
+test("Agent · 自动连线仅新增需要的卡，不偷用其他主图，整组可撤销", () => {
+  cloud(true);
+  const brief = { id: 1, kind: "brief", width: 320, x: 0, y: 0, text: "把原图背景换成草地" };
+  const unrelated = { id: 9, kind: "asset", width: 320, x: 420, y: 0, role: "作为主图", image: "unrelated" };
+  S.setState({ nodes: [brief, unrelated], edges: [], selectedIds: [1] });
+  state().wireBrief(1, false, true);
+  const target = find(10);
+  assert.equal(target.kind, "generate");
+  assert.ok(target.y > unrelated.y);
+  assert.equal(find(11).kind, "asset");
+  assert.equal(find(11).image, undefined);
+  assert.deepEqual(state().edges, [{ from: 1, to: 10 }, { from: 11, to: 10, imageRole: "main" }]);
+  state().wireBrief(1, false, true);
+  assert.equal(state().nodes.length, 4);
+  assert.equal(calls.length, 0);
+  state().undo();
+  assert.deepEqual(state().nodes.map(n => n.id), [1, 9]);
+  assert.deepEqual(state().edges, []);
+});
+
+test("Agent · 海报只搭建探索，复用已有连线，遇到分支不做猜测", () => {
+  cloud(true);
+  S.setState({ nodes: [find(1)], edges: [], selectedIds: [1] });
+  state().wireBrief(1);
+  assert.deepEqual(state().nodes.map(n => n.kind), ["brief", "generate"]);
+  state().wireBrief(1);
+  assert.equal(state().nodes.length, 2);
+  const edges = [...state().edges, { from: 1, to: 3 }];
+  S.setState({ nodes: [...state().nodes, { ...find(2), id: 3 }], edges, selectedIds: [1] });
+  state().wireBrief(1);
+  assert.match(state().toast, /多个探索/);
+  assert.equal(state().edges, edges);
+  assert.equal(calls.length, 0);
+});
+
+test("Agent · 项目 DNA 只存激活风格，不带原始主体，手动连入后仍可独立复用", async () => {
+  const { buildLocalDecomposition } = await import(source("core/designDeconstruct.ts"));
+  const { collectUpstreamNodes } = await import(source("store/graphHelpers.ts"));
+  const design = buildLocalDecomposition({ analyzedColors: ["#AB1155", "#154589"], analyzedPaletteName: "私有色系" });
+  design.subject.cutoutImage = "private-cutout";
+  design.subject.label = "private-subject";
+  const card = { kind: "dna", id: 9, width: 320, x: 120, y: 1000, decomposition: design, dnaActiveDims: ["palette"] };
+  S.setState({ nodes: [find(1), card], edges: [], selectedIds: [1] });
+  state().saveProjectDna(9);
+  const notes = state().agentNotes;
+  assert.deepEqual(notes.memory.dimensions, ["palette"]);
+  assert.doesNotMatch(JSON.stringify(notes), /private-/);
+  state().wireBrief(1);
+  assert.equal(collectUpstreamNodes(state().nodes, state().edges, 10).some(n => n.kind === "dna"), false);
+  state().wireBrief(1, true);
+  const copy = collectUpstreamNodes(state().nodes, state().edges, 10).find(n => n.kind === "dna");
+  assert.deepEqual(copy.colors, ["#AB1155", "#154589"]);
+  assert.notEqual(copy.id, 9);
+  assert.equal(calls.length, 0);
+  const data = { ...workspace(Date.now(), state().nodes), edges: state().edges, graphVersion: 2, agentNotes: notes };
+  await saveWorkspaceToIndexedDb(data, "agent-private");
+  const restored = await loadWorkspaceFromIndexedDb("agent-private");
+  assert.equal(restored.agentNotes.memory.design.palette.name, "私有色系");
+  assert.equal(await loadWorkspaceFromIndexedDb("agent-other"), null);
+  const recipe = JSON.stringify(buildRecipeFile("模板", state().nodes, state().edges));
+  assert.doesNotMatch(recipe, /私有色系|private-cutout|agentNotes|projectDnaSnapshot/);
+  state().saveProjectDna();
+  assert.equal(state().agentNotes.memory, undefined);
+  assert.equal(find(copy.id).decomposition.palette.name, "私有色系");
+});
+
+test("Agent · 反馈可撤回，仅在对应方向明确换版时附带，不改变邻稿", async () => {
+  await state().runExplore(6);
+  const [a,b] = gen().directions;
+  state().rateDirection(6, a.id, "color");
+  state().rateDirection(6, a.id, "color");
+  assert.equal(state().agentNotes.feedback.length, 0);
+  state().rateDirection(6, a.id, "layout");
+  assert.equal(calls.length, 0);
+  cloud();
+  await state().retryDirectionSlot(6, 0);
+  assert.match(JSON.stringify(calls), /重新安排视觉重心/);
+  assert.equal(gen().directions[1].id, b.id);
+  assert.notEqual(gen().directions[0].id, a.id);
+  calls.length = 0;
+  await state().retryDirectionSlot(6, 1);
+  assert.doesNotMatch(JSON.stringify(calls), /重新安排视觉重心/);
+});

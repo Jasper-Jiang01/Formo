@@ -73,6 +73,8 @@ export function parseMoneyToCents(raw: string | number | undefined | null): numb
   return Number(yuan) * 100 + Number(dec.padEnd(2, "0"));
 }
 
+export class ZpayOrderRejected extends Error {}
+
 export async function createZpayOrder(
   config: ZpayConfig,
   params: {
@@ -102,6 +104,8 @@ export async function createZpayOrder(
   const form = new URLSearchParams(payload);
   const response = await transport(`${config.apiBase}/mapi.php`, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: form.toString(),
   });
@@ -111,7 +115,8 @@ export async function createZpayOrder(
   const data = (await response.json()) as Record<string, unknown>;
   if (Number(data.code) !== 1) {
     const msg = typeof data.msg === "string" && data.msg.trim() ? data.msg.trim() : "创建支付订单失败";
-    throw new Error(msg);
+    if (data.code != null) throw new ZpayOrderRejected(msg);
+    throw new Error("支付网关响应异常");
   }
   const payUrl =
     (typeof data.payurl === "string" && data.payurl.trim()) ||

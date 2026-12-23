@@ -1201,6 +1201,7 @@ export const useCanvasStore = create<CanvasState>()(
             set({
               projectName: saved.projectName || "月球漫游",
               nodes: restoredNodes,
+              agentNotes: saved.agentNotes,
               creativeTask: saved.creativeTask,
               edges: saved.edges,
               groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
@@ -1228,6 +1229,7 @@ export const useCanvasStore = create<CanvasState>()(
           useCanvasStore.temporal.getState().clear();
           set({
             projectId,
+            agentNotes: undefined,
             creativeTask: undefined,
             hydrated: false,
             loading: true,
@@ -1293,6 +1295,7 @@ export const useCanvasStore = create<CanvasState>()(
               projectId,
               projectName: resolvedName,
               nodes: restoredNodes,
+              agentNotes: saved.agentNotes,
               creativeTask: saved.creativeTask,
               edges: saved.edges,
               groups: pruneGroupsForNodes(saved.groups ?? [], restoredNodes),
@@ -1499,6 +1502,7 @@ function currentWorkspace(state: CanvasState): PersistedWorkspace {
     schema: "altera.workspace.v1",
     graphVersion: 2,
     projectName: state.projectName,
+    agentNotes: state.agentNotes,
     creativeTask: state.creativeTask,
     nodes: settledNodes(state.nodes),
     edges: state.edges,
@@ -1551,7 +1555,7 @@ useCanvasStore.subscribe((state, previous) => {
     (node.materialResult !== previous.nodes[index]?.materialResult ||
       node.mutationResult !== previous.nodes[index]?.mutationResult ||
       node.stale !== previous.nodes[index]?.stale));
-  const immediate = state.creativeTask !== previous.creativeTask || imageCommitted || state.edges !== previous.edges ||
+  const immediate = state.agentNotes !== previous.agentNotes || state.creativeTask !== previous.creativeTask || imageCommitted || state.edges !== previous.edges ||
     state.groups !== previous.groups ||
     state.collections !== previous.collections || state.techniques !== previous.techniques;
   if (

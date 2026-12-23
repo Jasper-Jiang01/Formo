@@ -591,7 +591,7 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
   const next = nodes.map((n) => {
     if (n.kind !== "dna") return n;
     const sources = dnaSources(n.id, nodes, edges);
-    if (!sources.size && n.sourceRef) return n;
+    if (!sources.size && (n.sourceRef || n.projectDnaSnapshot)) return n;
     const images = dnaImages(sources);
     const cache = n.dnaAnalysis;
     const retained = cache && Object.keys(cache).some((key) => !images.has(key))
@@ -694,6 +694,7 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
     return {
       ...n,
       status: "ready" as const,
+      projectDnaSnapshot: undefined,
       dnaActiveDims: activeDims,
       dnaOverrides: overrides,
       dnaAnalysis: retained,

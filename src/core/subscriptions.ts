@@ -24,7 +24,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTier> = 
     badge: "Free",
     allowedQualities: ["fast"],
     maxDirections: 3,
-    monthlyUnits: 120,
+    monthlyUnits: 0,
     dailyLimit: 0,
     maxTask: 30,
     maxConcurrency: 1,
@@ -36,18 +36,18 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTier> = 
     allowedQualities: ["fast", "balanced", "high"],
     maxDirections: MAX_DIRECTIONS,
     monthlyUnits: 1200,
-    dailyLimit: 200,
+    dailyLimit: 40,
     maxTask: 150,
     maxConcurrency: 3,
   },
   team: {
     id: "team",
-    label: "Team 团队版",
+    label: "Studio 团队版",
     badge: "Team",
     allowedQualities: ["fast", "balanced", "high"],
     maxDirections: MAX_DIRECTIONS,
-    monthlyUnits: 5000,
-    dailyLimit: 800,
+    monthlyUnits: 3600,
+    dailyLimit: 60,
     maxTask: 300,
     maxConcurrency: 6,
   },
@@ -57,6 +57,7 @@ export const FREE_MAX_DIRECTIONS = SUBSCRIPTION_TIERS.free.maxDirections;
 
 export function parseSubscriptionTier(raw?: string): SubscriptionTierId | undefined {
   const clean = raw?.trim().toLowerCase();
+  if (clean === "studio") return "team";
   if (clean === "free" || clean === "pro" || clean === "team") return clean;
   return undefined;
 }

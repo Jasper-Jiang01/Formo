@@ -69,6 +69,7 @@ export interface CanvasState extends CreativeGraphActions {
     estimate?: number;
     resolve: (allow: boolean, chosen?: number[]) => void;
   }) | null;
+  agentNotes?: import("../core/agentAssist.ts").AgentNotes;
   creativeTask?: import("../core/creativeTask.ts").CreativeTask;
   projectId: string;
   projectName: string;
@@ -232,6 +233,9 @@ export interface CanvasState extends CreativeGraphActions {
   lockBriefSnippet: (id: number, snippet: string) => void;
   unlockBriefSnippet: (id: number, snippet: string) => void;
   polishBrief: (id: number, style?: BriefPolishStyle, snippet?: string) => Promise<void>;
+  wireBrief: (id: number, useMemory?: boolean, automatic?: boolean) => void;
+  saveProjectDna: (id?: number) => void;
+  rateDirection: (nodeId: number, directionId: string, reason: import("../core/agentAssist.ts").Feedback) => void;
   startExploreFromBrief: (id: number) => void;
   setMixSelection: (id: number, kind: "borrow" | "keep", idx: number) => void;
   clearCrossMix: () => void;

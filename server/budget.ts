@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { SUBSCRIPTION_TIERS } from "../src/core/subscriptions.ts";
+import { SUBSCRIPTION_TIERS, type SubscriptionTierId } from "../src/core/subscriptions.ts";
 import { limit } from "./catalog.ts";
 import type { CloudTask, Usage } from "../src/core/platform.ts";
 import type { BudgetRepository } from "./storage.ts";
@@ -19,6 +19,8 @@ export interface Reservation {
   id: string;
   task: CloudTask;
   hash: string;
+  tier?: SubscriptionTierId;
+  freeHelper?: boolean;
   units: number;
   upper: number;
   model: string;
@@ -55,6 +57,7 @@ export class Budget implements BudgetRepository {
   concurrency: number;
   secret: string;
   unlimitedUsers: Set<string>;
+  onSweep?: () => Promise<void>;
   private sweepTimer?: ReturnType<typeof setInterval>;
   constructor(path: string, env: Record<string, string>) {
     this.db = new DatabaseSync(path);
@@ -82,6 +85,10 @@ export class Budget implements BudgetRepository {
  CREATE INDEX IF NOT EXISTS by_day ON jobs(day,user);
  CREATE TABLE IF NOT EXISTS calls(user TEXT,id TEXT,model TEXT,units INTEGER,ms INTEGER,status INTEGER,input INTEGER,output INTEGER);
  CREATE TABLE IF NOT EXISTS credit_wallets(user TEXT PRIMARY KEY,balance INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS credit_ledger(
+ id INTEGER PRIMARY KEY,user TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT,delta INTEGER NOT NULL,
+ balance INTEGER NOT NULL,time INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS ledger_user ON credit_ledger(user,id);
  CREATE TABLE IF NOT EXISTS payment_orders(
  id TEXT PRIMARY KEY,user TEXT NOT NULL,provider TEXT NOT NULL,channel TEXT NOT NULL,
  pack_id TEXT NOT NULL,credits INTEGER NOT NULL,amount_cents INTEGER NOT NULL,
@@ -95,6 +102,26 @@ export class Budget implements BudgetRepository {
     if (!cols.some((c) => c.name === "wallet_deducted")) {
       this.db.exec("ALTER TABLE jobs ADD COLUMN wallet_deducted INTEGER DEFAULT 0;");
     }
+    if (!cols.some((c) => c.name === "monthly_deducted")) {
+      this.db.exec("ALTER TABLE jobs ADD COLUMN monthly_deducted INTEGER NOT NULL DEFAULT 0");
+    }
+    const orderCols = this.db.prepare("PRAGMA table_info(payment_orders)").all();
+    if (!orderCols.some(c => c.name === "next_check")) {
+      this.db.exec("ALTER TABLE payment_orders ADD COLUMN next_check INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!orderCols.some(c => c.name === "last_check")) {
+      this.db.exec("ALTER TABLE payment_orders ADD COLUMN last_check INTEGER NOT NULL DEFAULT 0");
+    }
+    // Preserve old orders, including any historical duplicates. A receipt can only be
+    // associated with one order from now on, including before notification arrives.
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS pending_checks ON payment_orders(status,next_check);
+      CREATE TABLE IF NOT EXISTS payment_receipts(
+        provider TEXT,trade_no TEXT,order_id TEXT UNIQUE,PRIMARY KEY(provider,trade_no));
+      INSERT OR IGNORE INTO payment_receipts SELECT provider,trim(trade_no),id
+        FROM payment_orders WHERE trim(trade_no)<>'' ORDER BY paid_at IS NULL,paid_at;
+      CREATE INDEX IF NOT EXISTS jobs_user_day ON jobs(user,day);
+    `);
     this.db
       .prepare("INSERT OR IGNORE INTO config VALUES ('sign',?)")
       .run(randomBytes(32).toString("hex"));
@@ -103,8 +130,9 @@ export class Budget implements BudgetRepository {
       this.sweepTimer = setInterval(() => {
         try {
           this.releaseExpired(Date.now());
+          void this.onSweep?.().catch(() => console.warn("[payments] 查单任务中断，将重试"));
         } catch {
-          // Ignore errors if DB was closed by caller.
+          console.warn("[budget] 清理过期任务失败，将重试");
         }
       }, SWEEP_INTERVAL_MS);
       this.sweepTimer.unref?.();
@@ -117,24 +145,34 @@ export class Budget implements BudgetRepository {
     }
     this.db.close();
   }
-  recoverInterrupted() {
-    const now = Date.now();
-    this.db.exec("BEGIN IMMEDIATE");
+  // SAVEPOINT works both standalone (timer, usage) and inside reserve's transaction.
+  private atomic<T>(fn: () => T): T {
+    this.db.exec("SAVEPOINT wallet_change");
     try {
-      const interrupted = this.db
-        .prepare("SELECT user, SUM(COALESCE(wallet_deducted,0)) AS refund FROM jobs WHERE status='running' AND COALESCE(wallet_deducted,0)>0 GROUP BY user")
-        .all() as Array<{ user: string; refund: number }>;
-      for (const row of interrupted) {
-        this.adjustWallet(row.user, Number(row.refund), now);
-      }
-      this.db
-        .prepare("UPDATE jobs SET status='unknown',units=0,wallet_deducted=0 WHERE status='running'")
-        .run();
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
+      const value = fn();
+      this.db.exec("RELEASE wallet_change");
+      return value;
+    } catch (error) {
+      this.db.exec("ROLLBACK TO wallet_change; RELEASE wallet_change");
+      throw error;
     }
+  }
+  private releaseJobs(now: number, all: boolean) {
+    this.atomic(() => {
+      const rows = this.db.prepare(`SELECT user,id,wallet_deducted FROM jobs
+        WHERE status='running' AND (? OR time < CASE WHEN task IN ('generate','edit') AND exposure>1
+          THEN ? ELSE ? END)`).all(+all, now - MULTI_IMAGE_HOLD_TTL_MS, now - SINGLE_TASK_HOLD_TTL_MS);
+      const release = this.db.prepare(`UPDATE jobs SET status='unknown',units=0,wallet_deducted=0,monthly_deducted=0
+        WHERE user=? AND id=? AND status='running'`);
+      for (const row of rows) {
+        if (release.run(String(row.user), String(row.id)).changes === 1 && Number(row.wallet_deducted) > 0) {
+          this.adjustWallet(String(row.user), Number(row.wallet_deducted), now, "refund", String(row.id));
+        }
+      }
+    });
+  }
+  recoverInterrupted() {
+    this.releaseJobs(Date.now(), true);
   }
   session(raw?: string) {
     const mac = (id: string) => createHmac("sha256", this.secret).update(id).digest("hex");
@@ -152,30 +190,22 @@ export class Budget implements BudgetRepository {
     };
   }
   releaseExpired(now: number) {
-    const multiCutoff = now - MULTI_IMAGE_HOLD_TTL_MS;
-    const singleCutoff = now - SINGLE_TASK_HOLD_TTL_MS;
-    const expiredWallets = this.db
-      .prepare(
-        "SELECT user, SUM(COALESCE(wallet_deducted,0)) AS refund FROM jobs WHERE status='running' AND COALESCE(wallet_deducted,0)>0 AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?)) GROUP BY user",
-      )
-      .all(multiCutoff, singleCutoff) as Array<{ user: string; refund: number }>;
-    for (const row of expiredWallets) {
-      this.adjustWallet(row.user, Number(row.refund), now);
-    }
-    this.db
-      .prepare(
-        "UPDATE jobs SET status='unknown',units=0,wallet_deducted=0 WHERE status='running' AND ((task IN ('generate','edit') AND exposure>1 AND time<?) OR ((task NOT IN ('generate','edit') OR exposure<=1) AND time<?))",
-      )
-      .run(multiCutoff, singleCutoff);
+    this.releaseJobs(now, false);
     this.db
       .prepare("UPDATE jobs SET result=NULL WHERE result IS NOT NULL AND time<?")
       .run(now - RESULT_RETENTION_MS);
   }
+  private recordChange(user: string, kind: string, delta: number, now: number, ref?: string) {
+    this.db.prepare("INSERT INTO credit_ledger(user,kind,ref,delta,balance,time) VALUES (?,?,?,?,?,?)")
+      .run(user, kind, ref ?? null, delta, this.walletBalance(user), now);
+  }
   ensureWelcomeCredits(user: string, now = Date.now()) {
-    if (this.welcomeCredits <= 0) return;
-    this.db
-      .prepare("INSERT OR IGNORE INTO credit_wallets(user,balance,updated_at) VALUES (?,?,?)")
-      .run(user, this.welcomeCredits, now);
+    if (!user.startsWith("oidc:") || this.welcomeCredits <= 0) return;
+    this.atomic(() => {
+      const added = this.db.prepare("INSERT OR IGNORE INTO credit_wallets(user,balance,updated_at) VALUES (?,?,?)")
+        .run(user, this.welcomeCredits, now);
+      if (added.changes === 1) this.recordChange(user, "welcome", this.welcomeCredits, now);
+    });
   }
   walletBalance(user: string): number {
     const row = this.db
@@ -183,18 +213,19 @@ export class Budget implements BudgetRepository {
       .get(user) as { balance?: number } | undefined;
     return Math.max(0, Number(row?.balance ?? 0));
   }
-  private adjustWallet(user: string, delta: number, now = Date.now()) {
+  private adjustWallet(user: string, delta: number, now: number, kind: string, ref?: string) {
     if (!delta) return;
     this.db
       .prepare(
         "INSERT INTO credit_wallets(user,balance,updated_at) VALUES (?,MAX(0,?),?) ON CONFLICT(user) DO UPDATE SET balance=MAX(0,balance+?),updated_at=?",
       )
       .run(user, delta, now, delta, now);
+    this.recordChange(user, kind, delta, now, ref);
   }
   grantCredits(user: string, amount: number, now = Date.now()): number {
     this.ensureWelcomeCredits(user, now);
     const clean = Math.max(0, Math.floor(amount));
-    if (clean > 0) this.adjustWallet(user, clean, now);
+    if (clean > 0) this.atomic(() => this.adjustWallet(user, clean, now, "grant"));
     return this.walletBalance(user);
   }
   createPaymentOrder(order: Omit<PaymentOrder, "status" | "paidAt" | "tradeNo">): PaymentOrder {
@@ -236,11 +267,37 @@ export class Budget implements BudgetRepository {
       paidAt: typeof row.paid_at === "number" ? row.paid_at : undefined,
     };
   }
+  recentOrders(user: string) {
+    return this.db.prepare("SELECT id FROM payment_orders WHERE user=? ORDER BY created_at DESC, rowid DESC LIMIT 30")
+      .all(user).map(row => this.getPaymentOrder(String(row.id))!);
+  }
+  recentCredits(user: string) {
+    return this.db.prepare(`SELECT l.id,l.kind,l.ref,l.delta,l.balance,l.time,j.status AS jobStatus
+      FROM credit_ledger l LEFT JOIN jobs j ON l.kind='hold' AND j.user=l.user AND j.id=l.ref
+      WHERE l.user=? ORDER BY l.id DESC LIMIT 50`).all(user);
+  }
+  bindReceipt(orderId: string, tradeNo: string) {
+    if (!tradeNo.trim() || tradeNo !== tradeNo.trim()) return false;
+    return this.atomic(() => {
+      const order = this.getPaymentOrder(orderId);
+      if (!order || order.status === "failed" || (order.tradeNo && order.tradeNo !== tradeNo)) return false;
+      this.db.prepare("INSERT OR IGNORE INTO payment_receipts VALUES (?,?,?)").run(order.provider, tradeNo, orderId);
+      const owner = this.db.prepare("SELECT order_id FROM payment_receipts WHERE provider=? AND trade_no=?")
+        .get(order.provider, tradeNo);
+      if (owner?.order_id !== orderId) return false;
+      this.db.prepare("UPDATE payment_orders SET trade_no=? WHERE id=?").run(tradeNo, orderId);
+      return true;
+    });
+  }
+  failOrder(id: string) {
+    this.db.prepare("UPDATE payment_orders SET status='failed' WHERE id=? AND status='pending'").run(id);
+  }
   markOrderPaidAndCredit(
     orderId: string,
     tradeNo: string,
     paidAmountCents: number,
     now = Date.now(),
+    channel?: string,
   ): { ok: true; alreadyPaid: boolean; order: PaymentOrder } | { ok: false; reason: string } {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -253,15 +310,24 @@ export class Budget implements BudgetRepository {
         this.db.exec("ROLLBACK");
         return { ok: false, reason: "amount_mismatch" };
       }
+      if (order.provider !== "zpay" || (channel !== undefined && order.channel !== channel) ||
+          !this.bindReceipt(orderId, tradeNo)) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "receipt_mismatch" };
+      }
       if (order.status === "paid") {
         this.db.exec("COMMIT");
         return { ok: true, alreadyPaid: true, order };
       }
-      this.db
+      const updated = this.db
         .prepare("UPDATE payment_orders SET status='paid',trade_no=?,paid_at=? WHERE id=? AND status='pending'")
         .run(tradeNo, now, orderId);
+      if (updated.changes !== 1) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid_status" };
+      }
       this.ensureWelcomeCredits(order.user, now);
-      this.adjustWallet(order.user, order.credits, now);
+      this.adjustWallet(order.user, order.credits, now, "recharge", orderId);
       this.db.exec("COMMIT");
       return {
         ok: true,
@@ -283,13 +349,26 @@ export class Budget implements BudgetRepository {
   grantUnlimited(user: string): void {
     this.unlimitedUsers.add(user.trim().toLowerCase());
   }
-  usage(user: string, now = Date.now()): Usage {
+  private allowances(user: string, now: number, tier?: SubscriptionTierId) {
+    const plan = user.startsWith("oidc:") && tier ? SUBSCRIPTION_TIERS[tier] : undefined;
+    const daily = plan?.dailyLimit || this.personal;
+    const monthly = plan?.monthlyUnits ?? 0;
+    const dayNumber = day(now);
+    const firstDay = dayNumber - new Date(dayNumber * DAY).getUTCDate() + 1;
+    const used = this.db.prepare(`SELECT
+      SUM(CASE WHEN day=? THEN units-COALESCE(wallet_deducted,0)-monthly_deducted ELSE 0 END) AS daily,
+      SUM(monthly_deducted) AS monthly FROM jobs WHERE user=? AND day BETWEEN ? AND ?`)
+      .get(dayNumber, user, firstDay, dayNumber)!;
+    return { daily, monthly, dailyRemaining: Math.max(0, daily - Number(used.daily)),
+      monthlyRemaining: Math.max(0, monthly - Number(used.monthly)) };
+  }
+  usage(user: string, now = Date.now(), tier?: SubscriptionTierId): Usage {
     this.releaseExpired(now);
     this.ensureWelcomeCredits(user, now);
     const d = day(now);
     const sums = this.db
       .prepare(
-        "SELECT SUM(units) AS used,SUM(CASE WHEN status='running' THEN units ELSE 0 END) AS held,SUM(units - COALESCE(wallet_deducted,0)) AS daily_used,SUM(COALESCE(wallet_deducted,0)) AS wallet_used FROM jobs WHERE user=? AND day=?",
+        "SELECT SUM(units) AS used,SUM(CASE WHEN status='running' THEN units ELSE 0 END) AS held,SUM(COALESCE(wallet_deducted,0)+monthly_deducted) AS wallet_used FROM jobs WHERE user=? AND day=?",
       )
       .get(user, d)!;
     const recent = this.db
@@ -299,18 +378,17 @@ export class Budget implements BudgetRepository {
       .all(user, d);
     const unlimited = this.isUnlimited(user);
     const purchased = this.walletBalance(user);
-    const dailyUsed = Number(sums.daily_used) || 0;
-    const walletUsed = Number(sums.wallet_used) || 0;
-    const dailyRemaining = Math.max(0, this.personal - dailyUsed);
-    const totalAvailable = dailyRemaining + purchased;
-    const totalLimit = this.personal + purchased + walletUsed;
+    const { daily, monthly, dailyRemaining, monthlyRemaining } = this.allowances(user, now, tier);
+    const totalAvailable = dailyRemaining + monthlyRemaining + purchased;
+    const totalLimit = daily + monthlyRemaining + purchased + Number(sums.wallet_used);
     return {
       limit: unlimited ? 999999 : totalLimit,
       available: unlimited ? 999999 : totalAvailable,
       held: Number(sums.held) || 0,
       spent: (Number(sums.used) || 0) - (Number(sums.held) || 0),
       purchasedBalance: purchased,
-      resetsAt: new Date((d + 1) * DAY - 8 * 3600000).toISOString(),
+      dailyRemaining, monthlyRemaining, monthlyLimit: monthly,
+      resetsAt: daily ? new Date((d + 1) * DAY - 8 * 3600000).toISOString() : "",
       recent: recent.map((r) => ({
         id: String(r.id),
         time: Number(r.time),
@@ -363,7 +441,7 @@ export class Budget implements BudgetRepository {
           previous.hash !== r.hash ? "请求编号与内容不匹配" : "此任务已经受理，请查看用量记录",
         );
       const unlimited = this.isUnlimited(r.user);
-      if (r.units > this.maxTask || r.units < 1)
+      if (r.freeHelper ? r.units !== 0 || r.task !== "plan" : r.units > this.maxTask || r.units < 1)
         throw new Rejected(429, "超过单次任务上限，请减少方向数");
       // Never retry an interrupted request. Release user holds after the longest possible run.
       this.releaseExpired(now);
@@ -379,24 +457,23 @@ export class Budget implements BudgetRepository {
       if (Number(global.used) + r.upper > this.global)
         throw new Rejected(429, "平台今日试用预算已用完，本机工具仍可用");
       let walletHold = 0;
-      if (!unlimited) {
+      let monthlyHold = 0;
+      if (!unlimited && !r.freeHelper) {
         this.ensureWelcomeCredits(r.user, now);
-        const dailyRow = db
-          .prepare("SELECT SUM(units - COALESCE(wallet_deducted,0)) AS daily_used FROM jobs WHERE user=? AND day=?")
-          .get(r.user, d) as { daily_used?: number };
-        const dailyRemaining = Math.max(0, this.personal - (Number(dailyRow?.daily_used) || 0));
+        const { dailyRemaining, monthlyRemaining } = this.allowances(r.user, now, r.tier);
         const purchased = this.walletBalance(r.user);
-        const available = dailyRemaining + purchased;
+        const available = dailyRemaining + monthlyRemaining + purchased;
         if (available < r.units)
           throw new Rejected(429, "今日可用积分不足，仍可使用本机编辑", { cost: r.units, available });
-        walletHold = Math.max(0, r.units - dailyRemaining);
+        monthlyHold = Math.min(monthlyRemaining, Math.max(0, r.units - dailyRemaining));
+        walletHold = Math.max(0, r.units - dailyRemaining - monthlyHold);
         if (walletHold > 0) {
-          this.adjustWallet(r.user, -walletHold, now);
+          this.adjustWallet(r.user, -walletHold, now, "hold", r.id);
         }
       }
       db.prepare(
-        "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model,wallet_deducted) VALUES (?,?,?,?,?,?,?,?,'running',?,?)",
-      ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model, walletHold);
+        "INSERT INTO jobs(user,id,day,time,task,hash,units,exposure,status,model,wallet_deducted,monthly_deducted) VALUES (?,?,?,?,?,?,?,?,'running',?,?,?)",
+      ).run(r.user, r.id, d, now, r.task, r.hash, r.units, r.upper, r.model, walletHold, monthlyHold);
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -437,25 +514,27 @@ export class Budget implements BudgetRepository {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const existing = this.db
-        .prepare("SELECT units, COALESCE(wallet_deducted,0) AS wallet_deducted FROM jobs WHERE user=? AND id=? AND status='running'")
-        .get(r.user, r.id) as { units?: number; wallet_deducted?: number } | undefined;
+        .prepare("SELECT units, monthly_deducted, COALESCE(wallet_deducted,0) AS wallet_deducted FROM jobs WHERE user=? AND id=? AND status='running'")
+        .get(r.user, r.id) as { units?: number; monthly_deducted?: number; wallet_deducted?: number } | undefined;
       if (!existing) {
         this.db.exec("COMMIT");
         return;
       }
       const originalUnits = Number(existing.units) || 0;
       const originalWallet = Number(existing.wallet_deducted) || 0;
-      const dailyHold = Math.max(0, originalUnits - originalWallet);
-      const finalWallet = Math.min(originalWallet, Math.max(0, units - dailyHold));
+      const monthlyHold = Number(existing.monthly_deducted) || 0;
+      const dailyHold = Math.max(0, originalUnits - originalWallet - monthlyHold);
+      const finalMonthly = Math.min(monthlyHold, Math.max(0, units - dailyHold));
+      const finalWallet = Math.min(originalWallet, Math.max(0, units - dailyHold - finalMonthly));
       const refund = originalWallet - finalWallet;
       if (refund > 0) {
-        this.adjustWallet(r.user, refund, Date.now());
+        this.adjustWallet(r.user, refund, Date.now(), "refund", r.id);
       }
       this.db
         .prepare(
-          "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=?,result=?,wallet_deducted=? WHERE user=? AND id=? AND status='running'",
+          "UPDATE jobs SET status=?,units=?,exposure=?,model=?,backup=?,result=?,wallet_deducted=?,monthly_deducted=? WHERE user=? AND id=? AND status='running'",
         )
-        .run(status, units, exposure, model, +backup, serialized, finalWallet, r.user, r.id);
+        .run(status, units, exposure, model, +backup, serialized, finalWallet, finalMonthly, r.user, r.id);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");

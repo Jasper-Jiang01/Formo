@@ -48,7 +48,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
 
   const service = useCanvasStore((s) => s.service);
   const needsLogin = needsCloudAuth(service);
-  const usage = service?.maxTask && !needsLogin ? service.usage : undefined;
+  const usage = service && !needsLogin ? service.usage : undefined;
   const unlimited = isUnlimitedCredits(usage?.available);
   const creditLimit = usage?.limit && usage.limit > 0 ? usage.limit : 0;
   const creditAvailable = usage ? Math.max(0, usage.available) : 0;
@@ -67,7 +67,7 @@ export function Topbar({ starting, revealed = true, onFit, onBackToWorkspace, us
   const creditTooltip = usage
     ? unlimited
       ? "当前账号享有无限积分额度"
-      : `今日剩余积分 ${creditAvailable} / ${creditLimit}（已用 ${creditUsed}${usage.held ? ` · 进行中 ${usage.held}` : ""}）`
+      : `可用积分 ${creditAvailable} / ${creditLimit}（已用 ${creditUsed}${usage.held ? ` · 进行中 ${usage.held}` : ""}）`
     : needsLogin ? "登录后查看积分" : "查看积分额度";
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);

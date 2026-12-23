@@ -23,6 +23,8 @@ import { useCanvasStore } from "@/store/canvasStore.ts";
 
 export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps) {
   const { node } = data;
+  const saveDna = useCanvasStore(s => s.saveProjectDna);
+  const hasMemory = useCanvasStore(s => Boolean(s.agentNotes?.memory));
   const images = useCanvasStore(useShallow((s) =>
     [...dnaImages(dnaSources(node.id, s.nodes, s.edges)).values()],
   ));
@@ -149,6 +151,13 @@ export const DnaNode = memo(function DnaNode({ data, selected }: AlteraNodeProps
       }
       toolbarActions={
         <>
+          {hasPopulatedDna && (
+            <button type="button" className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-ink-2 hover:bg-fill-hover hover:text-ink"
+              title="仅保存风格特征到本机项目，在需求卡上手动连入，不保存原图"
+              onClick={() => saveDna(node.id)}>
+              <Dna size={13} />{hasMemory ? "替换项目 DNA" : "记住项目 DNA"}
+            </button>
+          )}
           {swatches.length > 0 && (
             <button
               type="button"

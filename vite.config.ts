@@ -140,11 +140,11 @@ function createAiProxyMiddleware(env: Record<string, string>): Connect.NextHandl
  */
 function alteraAiProxy(env: Record<string, string>): Plugin {
   const middleware = createAiProxyMiddleware(env);
-  const platform = env.ALTERA_USE_API_SERVICE === "1" ? null : createPlatform(env);
   const mountPlatform = (middlewares: Connect.Server) => {
-    if (!platform) return;
+    if (env.ALTERA_USE_API_SERVICE === "1") return;
+    const platform = createPlatform(env);
     middlewares.use((req, res, next) => {
-      if (!serveHealth(req, res)) next();
+      if (!serveHealth(req, res, env)) next();
     });
     middlewares.use("/api/v1", platform);
   };
@@ -172,7 +172,7 @@ function alteraAiProxy(env: Record<string, string>): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const proxy = env.ALTERA_USE_API_SERVICE === "1"
-    ? { "^/(api/v1/|healthz$)": { target: "http://127.0.0.1:" + apiPort(env.ALTERA_API_PORT), changeOrigin: false } }
+    ? { "^/(api/v1/|healthz$|readyz$)": { target: "http://127.0.0.1:" + apiPort(env.ALTERA_API_PORT), changeOrigin: false } }
     : undefined;
   return {
     plugins: [react(), tailwindcss(), alteraAiProxy(env)],

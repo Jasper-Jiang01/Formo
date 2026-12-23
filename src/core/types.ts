@@ -273,6 +273,7 @@ export interface CanvasNode {
   geneBindings?: import("./geneBindings.ts").GeneBinding[];
   /** Active populated dimensions on a standalone `dna` node (empty = blank waiting for connection) */
   dnaActiveDims?: DnaDimension[];
+  projectDnaSnapshot?: boolean;
   /** Only edits made on this card. Inherited traits continue to follow their wires. */
   dnaOverrides?: DesignDecomposition["dnaTraits"];
   /** Model fields keyed by the current source image. Never store image bytes on the card. */

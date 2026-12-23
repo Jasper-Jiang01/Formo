@@ -10,6 +10,7 @@ import {
 } from "@core/platform.ts";
 import { Clock3, History, Image, Info, ScanEye, WandSparkles, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/index.ts";
+import { PaymentRecords } from "./PaymentRecords.tsx";
 import { Recharge, Membership } from "./CreditRecharge.tsx";
 
 const clock = new Intl.DateTimeFormat("zh-CN", {
@@ -68,7 +69,7 @@ export function CreditOverview({
           />
         ))}
       </svg>
-      <div className="text-xs font-medium text-ink-2">今日可用积分</div>
+      <div className="text-xs font-medium text-ink-2">当前可用积分</div>
       <div className="mt-1.5 flex items-baseline gap-2 text-ink">
         <strong className="text-[28px] leading-8 sm:text-[34px] sm:leading-10 font-semibold tracking-tight tabular-nums">
           {usage ? (unlimited ? "无限" : number(usage.available)) : "—"}
@@ -95,7 +96,7 @@ export function CreditOverview({
           <div className="mt-2 sm:mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-2 tabular-nums">
             {spent !== undefined && (
               <span>
-                已用 <b className="font-medium text-ink">{number(spent)}</b>
+                今日已用 <b className="font-medium text-ink">{number(spent)}</b>
               </span>
             )}
             <span>
@@ -107,9 +108,12 @@ export function CreditOverview({
                 <b className="font-medium text-ink">{number(usage.purchasedBalance || 0)}</b>
               </span>
             )}
+            {!unlimited && Boolean(usage.monthlyLimit) && (
+              <span>本月剩余 {number(usage.monthlyRemaining ?? 0)} · 每月 1 日刷新</span>
+            )}
             {!unlimited && Number.isFinite(reset) && (
               <span className="inline-flex items-center gap-1.5 sm:ml-auto" title="北京时间">
-                <Clock3 size={13} /> 每日 {clock.format(reset)} 重置
+                <Clock3 size={13} /> 日额度剩余 {number(usage.dailyRemaining ?? usage.available)} · 每日 {clock.format(reset)} 重置
               </span>
             )}
           </div>
@@ -231,6 +235,7 @@ const tabs = [
   { id: "packs", name: "充值积分" },
   { id: "history", name: "使用记录" },
   { id: "rules", name: "计费规则" },
+  { id: "orders", name: "充值记录" },
   ...(import.meta.env.VITE_ENABLE_PURCHASES === "1"
     ? [{ id: "membership", name: "会员方案" }]
     : []),
@@ -242,12 +247,14 @@ export function CreditSections({
   quality,
   login,
   onRefresh,
+  onLogin,
 }: {
   usage?: Usage;
   service?: Capabilities;
   quality: Quality;
   login: boolean;
   onRefresh?: () => Promise<void>;
+  onLogin?: () => void;
 }) {
   const id = useId();
   const unlimited = isUnlimitedCredits(usage?.available);
@@ -303,12 +310,20 @@ export function CreditSections({
               当前账号享有无限积分，无需充值。
             </p>
           ) : (
-            <Recharge login={login} payments={service?.payments} onPaid={onRefresh} />
+            <>
+              <Recharge key={String(service?.authenticated)} login={!service?.authenticated} payments={service?.payments} onPaid={onRefresh} />
+              {!login && !service?.authenticated && onLogin && (
+                <Button className="mt-2 w-full" onClick={onLogin}>去登录</Button>
+              )}
+            </>
           )}
         </div>
         {active === "history" && <UsageList usage={usage} login={login} />}
         {active === "rules" && <CostGuide service={service} quality={quality} />}
-        {active === "membership" && <Membership tier={service?.tier?.id} login={login} />}
+        {active === "orders" && (service?.authenticated
+          ? <PaymentRecords onPaid={onRefresh} />
+          : <p className="py-8 text-center text-sm text-muted">登录后查看充值记录</p>)}
+        {active === "membership" && <Membership tier={service?.tier?.id} login={!service?.authenticated} />}
       </div>
     </>
   );

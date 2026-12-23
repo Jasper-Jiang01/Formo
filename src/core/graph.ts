@@ -21,7 +21,7 @@ export const GENE_KINDS = new Set<Kind>(
 // Blank-canvas menus share an order. Editing starts from a source card or wire.
 export type AddEntry = Kind | "inspiration";
 export const ADD_GROUPS: { title: string; items: AddEntry[] }[] = [
-  { title: "常用", items: ["asset", "style", "brief", "palette", "generate", "mix"] },
+  { title: "常用", items: ["asset", "style", "brief", "palette", "generate"] },
   { title: "灵感玩法", items: ["inspiration", "mutation"] },
   { title: "设计资产", items: ["dna"] },
   { title: "3D 与材质", items: ["model3d", "material"] },
@@ -36,7 +36,7 @@ export function addEntryMeta(entry: AddEntry) {
 // Desktop starts with inputs and creation. Image operations live beside their sources.
 export const DESKTOP_ADD_GROUPS: typeof ADD_GROUPS = [
   { title: "创作素材", items: ["asset", "brief", "style", "palette"] },
-  { title: "创意生成", items: ["generate", "mix"] },
+  { title: "创意生成", items: ["generate"] },
 ];
 export const DESKTOP_TOOLS: AddEntry[] = ["model3d", "mockup"];
 export const DESKTOP_ACTIONS: AddEntry[] = ["inspiration", "mutation", "material", "dna"];

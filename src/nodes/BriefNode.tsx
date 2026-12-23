@@ -16,6 +16,13 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
   const attachBriefDocument = useCanvasStore((s) => s.attachBriefDocument);
   const removeBriefDocument = useCanvasStore((s) => s.removeBriefDocument);
   const polishBrief = useCanvasStore((s) => s.polishBrief);
+  const wireBrief = useCanvasStore(s => s.wireBrief);
+  const memory = useCanvasStore(s => s.agentNotes?.memory);
+  const saveDna = useCanvasStore(s => s.saveProjectDna);
+  const connected = useCanvasStore(s => s.edges.some(e => e.from === node.id &&
+    s.nodes.some(n => n.id === e.to && n.kind === "generate")));
+  const edited = useRef(false);
+  const [autoWire, setAutoWire] = useState(true);
   const startExploreFromBrief = useCanvasStore((s) => s.startExploreFromBrief);
   const selectNode = useCanvasStore((s) => s.selectNode);
   const duplicateNode = useCanvasStore((s) => s.duplicateNode);
@@ -201,6 +208,12 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
       quickExtendTitle="基于此需求开始探索"
     >
       <div
+        onBlur={event => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          if (!edited.current || isComposingRef.current) return;
+          edited.current = false;
+          if (autoWire) wireBrief(node.id, false, true);
+        }}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -225,8 +238,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
             </div>
           </div>
         ) : (
-          <>
-            <div className="flex flex-1 flex-col gap-3">
+          <div className="flex flex-1 flex-col gap-3">
               {doc && (
                 <BriefDocumentCard
                   doc={doc}
@@ -247,6 +259,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 onCompositionEnd={(e) => {
                   isComposingRef.current = false;
                   const val = e.currentTarget.value;
+                  edited.current = true;
                   lastCommittedRef.current = val;
                   setDraftText(val);
                   updateBriefText(node.id, val);
@@ -255,8 +268,17 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                   const val = e.target.value;
                   setDraftText(val);
                   if (!isComposingRef.current) {
+                    edited.current = true;
                     lastCommittedRef.current = val;
                     updateBriefText(node.id, val);
+                  }
+                }}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !isComposingRef.current) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    edited.current = false;
+                    wireBrief(node.id);
                   }
                 }}
                 onSelect={syncSelection}
@@ -264,6 +286,28 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                 onMouseUp={syncSelection}
                 className="nodrag nopan w-full flex-1 resize-none bg-transparent text-[13.5px] leading-relaxed text-node-ink placeholder:text-node-ink-2/55 focus:outline-none"
               />
+              {hasContent && !isBusy && !node.disabled && (
+                <div className="nodrag nopan flex flex-wrap items-center justify-between gap-2 border-t border-node-border pt-2 text-[11px] text-node-ink-2">
+                  <label className="flex cursor-pointer items-center gap-1.5" title="离开需求卡后自动连线，不会调用模型">
+                    <input type="checkbox" className="accent-current" checked={autoWire}
+                      onChange={e => setAutoWire(e.target.checked)} />
+                    自动连线
+                  </label>
+                  <button type="button" className="rounded-lg bg-node-chip px-2.5 py-1.5 font-medium text-node-ink hover:bg-node-chip-hover"
+                    title="⌘ / Ctrl + Enter · 只搭建，不扣积分"
+                    onClick={() => { edited.current = false; wireBrief(node.id); }}>
+                    {connected ? "查看探索" : "搭建探索"} →
+                  </button>
+                  {memory && <div className="flex w-full items-center justify-between gap-1">
+                    <button type="button" className="text-node-accent hover:underline"
+                      title={memory.design.palette.name || memory.design.layout.summary}
+                      onClick={() => { edited.current = false; wireBrief(node.id, true); }}>
+                      连入项目 DNA · {memory.dimensions.length} 项
+                    </button>
+                    <button type="button" className="hover:text-node-ink" onClick={() => saveDna()}>忘记</button>
+                  </div>}
+                </div>
+              )}
               {!isBusy && !doc && !hasText && (
                 <button
                   type="button"
@@ -277,8 +321,7 @@ export const BriefNode = memo(function BriefNode({ data, selected }: AlteraNodeP
                   随机灵感
                 </button>
               )}
-            </div>
-          </>
+          </div>
         )}
       </div>
     </NodeFrame>

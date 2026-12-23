@@ -1,3 +1,5 @@
+import { SUBSCRIPTION_TIERS } from "./subscriptions.ts";
+
 export interface MembershipPlan {
   id: "free" | "pro" | "studio";
   name: string;
@@ -36,12 +38,12 @@ export const MEMBERSHIP_PLANS: MembershipPlan[] = [
     tagline: "轻度灵感验证与本地工作流",
     monthlyPrice: 0,
     yearlyMonthlyPrice: 0,
-    monthlyCredits: 0,
-    dailyFreeCredits: 0,
-    maxDirections: 3,
+    monthlyCredits: SUBSCRIPTION_TIERS.free.monthlyUnits,
+    dailyFreeCredits: SUBSCRIPTION_TIERS.free.dailyLimit,
+    maxDirections: SUBSCRIPTION_TIERS.free.maxDirections,
     features: [
       "新用户注册一次性赠送 15 积分（永久有效）",
-      "单次最多发散 3 个方向",
+      `单次最多发散 ${SUBSCRIPTION_TIERS.free.maxDirections} 个方向`,
       "标准出图队列",
       "本地取色、排版与导出 0 积分",
     ],
@@ -53,14 +55,14 @@ export const MEMBERSHIP_PLANS: MembershipPlan[] = [
     tagline: "适合独立设计师日常高频出图",
     monthlyPrice: 39,
     yearlyMonthlyPrice: 29,
-    monthlyCredits: 1200,
-    dailyFreeCredits: 40,
-    maxDirections: 9,
+    monthlyCredits: SUBSCRIPTION_TIERS.pro.monthlyUnits,
+    dailyFreeCredits: SUBSCRIPTION_TIERS.pro.dailyLimit,
+    maxDirections: SUBSCRIPTION_TIERS.pro.maxDirections,
     highlighted: true,
     features: [
-      "每月 1,200 积分（约出图 1,200 张）",
-      "叠加每日赠送 40 积分",
-      "单次最多发散 9 个方向",
+      `每月 ${SUBSCRIPTION_TIERS.pro.monthlyUnits} 积分，张数按实际模型报价计算`,
+      `叠加每日赠送 ${SUBSCRIPTION_TIERS.pro.dailyLimit} 积分`,
+      `单次最多发散 ${SUBSCRIPTION_TIERS.pro.maxDirections} 个方向`,
       "优先出图队列 + 商业使用授权",
     ],
   },
@@ -71,13 +73,13 @@ export const MEMBERSHIP_PLANS: MembershipPlan[] = [
     tagline: "适合设计团队与批量视觉探索",
     monthlyPrice: 99,
     yearlyMonthlyPrice: 75,
-    monthlyCredits: 3600,
-    dailyFreeCredits: 60,
-    maxDirections: 12,
+    monthlyCredits: SUBSCRIPTION_TIERS.team.monthlyUnits,
+    dailyFreeCredits: SUBSCRIPTION_TIERS.team.dailyLimit,
+    maxDirections: SUBSCRIPTION_TIERS.team.maxDirections,
     features: [
-      "每月 3,600 积分（约出图 3,600 张）",
-      "叠加每日赠送 60 积分",
-      "单次最多发散 12 个方向",
+      `每月 ${SUBSCRIPTION_TIERS.team.monthlyUnits} 积分，张数按实际模型报价计算`,
+      `叠加每日赠送 ${SUBSCRIPTION_TIERS.team.dailyLimit} 积分`,
+      `单次最多发散 ${SUBSCRIPTION_TIERS.team.maxDirections} 个方向`,
       "极速专属通道 + 商业授权 + 批量导出",
     ],
   },
@@ -123,9 +125,9 @@ export const CREDIT_PACKS: CreditPack[] = [
 ];
 
 export const CREDIT_COST_RULES: CreditCostRule[] = [
-  { action: "快速 / 均衡生图与编辑", costLabel: "5 积分 / 张", note: "按实际成功张数结算，失败自动退还" },
-  { action: "高质量精修生图", costLabel: "10 积分 / 张", note: "旗舰画质模型，保留主体结构与光影细节" },
-  { action: "创意规划 / 读图分析", costLabel: "1–2 积分 / 次", note: "文字发散规划 1 积分，参考图深度分析 2 积分" },
+  { action: "快速 / 均衡生图与编辑", costLabel: "默认 5 积分 / 张", note: "按实际成功张数结算，失败自动退还" },
+  { action: "高质量精修生图", costLabel: "参考 10 积分 / 张", note: "实际扣费以当前模型报价为准" },
+  { action: "创意规划 / 读图分析", costLabel: "按模型报价", note: "多步规划按实际执行步数结算" },
   { action: "取色 / 排版 / SVG·PNG 导出", costLabel: "0 积分", note: "本地即时完成，永久免费" },
 ];
 

@@ -1,3 +1,4 @@
+import type { SubscriptionTierId } from "../src/core/subscriptions.ts";
 import type { Usage } from "../src/core/platform.ts";
 import type { Reservation } from "./budget.ts";
 
@@ -6,7 +7,7 @@ export type MaybePromise<T> = T | Promise<T>;
 export interface BudgetRepository {
   readonly maxTask: number;
   session(raw?: string): MaybePromise<{ user: string; cookie?: string }>;
-  usage(user: string, now?: number): MaybePromise<Usage>;
+  usage(user: string, now?: number, tier?: SubscriptionTierId): MaybePromise<Usage>;
   status(user: string, id: string): MaybePromise<Record<string, unknown> | undefined>;
   getCachedResult?(user: string, id: string, hash: string): MaybePromise<Record<string, unknown> | undefined>;
   reserve(r: Reservation, now?: number): MaybePromise<void>;

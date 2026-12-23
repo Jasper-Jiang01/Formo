@@ -2,9 +2,17 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("altera_auth_session_v1", JSON.stringify({
+      user: { id: "credit-fixture", name: "积分测试" }, accessToken: "fixture", expiresAt: Date.now() + 3600000,
+    }));
+  });
+});
+
 async function openCredits(
   page: Page,
-  options: { login?: boolean; unlimited?: boolean; offline?: boolean } = {},
+  options: { login?: boolean; unlimited?: boolean; offline?: boolean; payment?: boolean } = {},
 ) {
   const posts: string[] = [];
   const offer = { model: "studio", provider: "Test", version: "1", units: 4 };
@@ -23,6 +31,7 @@ async function openCredits(
   };
   await page.route("**/api/**", (route) => {
     if (route.request().method() === "POST") posts.push(route.request().url());
+    if (options.payment && route.request().url().includes("/payments/")) return route.fallback();
     if (options.offline || !route.request().url().includes("/capabilities"))
       return route.fulfill({ status: 503 });
     return route.fulfill({
@@ -34,9 +43,10 @@ async function openCredits(
         },
         tier: { id: "free", label: "免费体验", allowedQualities: ["fast"], maxDirections: 3 },
         authRequired: options.login,
-        authenticated: false,
+        authenticated: !options.login,
+        payments: options.payment ? { enabled: true, channels: ["alipay"] } : undefined,
         usage,
-        maxTask: 30,
+        maxTask: options.payment ? 0 : 30,
       },
     });
   });
@@ -68,7 +78,7 @@ test("我的积分直接展示四档充值包，切换套餐及查看明细不�
   const packs = dialog.getByRole("radio");
   await expect(packs).toHaveCount(4);
   await expect(packs.first()).toBeChecked();
-  await dialog.getByText("¥49", { exact: true }).first().click();
+  await dialog.getByText("¥39", { exact: true }).first().click();
   await expect(packs.nth(1)).toBeChecked();
   await expect(dialog).toContainText("创作加油包");
   await dialog.screenshot({ path: info.outputPath("credits.png") });
@@ -77,9 +87,9 @@ test("我的积分直接展示四档充值包，切换套餐及查看明细不�
     await copy.click();
     await expect(dialog).toContainText("尚未扣款");
     expect(await page.evaluate(() => sessionStorage.getItem("copied"))).toContain(
-      "1,000 积分（含赠 150）· ¥49",
+      "350 积分（含赠 30）· ¥39",
     );
-    await dialog.getByText("¥129", { exact: true }).first().click();
+    await dialog.getByText("¥99", { exact: true }).first().click();
     await expect(copy).toBeVisible();
   } else
     await expect(dialog.getByRole("link", { name: "前往充值" })).toHaveAttribute(
@@ -190,4 +200,42 @@ test("工作台左栏可直接进入充值，不需要先打开个人菜单", as
   await expect(dialog.getByRole("radio")).toHaveCount(4);
   await dialog.getByRole("button", { name: "关闭" }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test("关闭 AI 也能查单，旧订单延迟到账不会让新订单显示成功", async ({ page }) => {
+  const order = { credits: 80, amount: 9.9, channel: "alipay", packName: "轻量体验包", createdAt: Date.now() };
+  let created = 0;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/payments/create", route =>
+    route.fulfill({ json: { ...order, orderId: "FM" + ++created, payUrl: "https://example.invalid" } }));
+  await page.route("**/payments/status?*", async route => {
+    const orderId = new URL(route.request().url()).searchParams.get("orderId");
+    if (orderId === "FM1") await wait;
+    await route.fulfill({ json: { ...order, orderId, status: orderId === "FM1" ? "paid" : "pending" } });
+  });
+  await page.route("**/payments/history", route => route.fulfill({ json: {
+    orders: [{ ...order, orderId: "FM1", status: "paid" }, { ...order, orderId: "FM2", status: "pending" }],
+    ledger: [{ id: 1, time: Date.now(), delta: 80, balance: 95, kind: "recharge" }],
+  } }));
+  const { dialog } = await openCredits(page, { payment: true });
+  await expect(dialog.getByRole("meter")).toBeVisible();
+  const pay = dialog.getByRole("button", { name: /使用支付宝支付/ });
+  await pay.click();
+  const requested = page.waitForRequest("**/payments/status?orderId=FM1");
+  await dialog.getByText("已付款，刷新状态").click();
+  await requested;
+  await dialog.getByText("返回重选").click();
+  await pay.click();
+  await expect(dialog).toContainText("FM2");
+  const response = page.waitForResponse("**/payments/status?orderId=FM1");
+  release();
+  await response;
+  await dialog.getByText("已付款，刷新状态").click();
+  await expect(dialog).toContainText("暂未确认到账");
+  await expect(dialog).not.toContainText("支付成功");
+  await dialog.getByRole("tab", { name: "充值记录" }).click();
+  await expect(dialog).toContainText("80 积分 · ¥9.9 · 已到账");
+  await expect(dialog).toContainText("+80 · 余额 95");
+  await expect(dialog.getByText("核实到账")).toHaveCount(1);
 });

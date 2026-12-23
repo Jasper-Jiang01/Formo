@@ -18,6 +18,7 @@
     "test:beta:e2e": "vite build --outDir runtime/beta-dist && playwright test --config playwright.beta.config.ts",
     "lint": "biome lint src server e2e",
     "lint:fix": "biome lint --write src server e2e",
+    "eval:agent": "node scripts/eval-agent.mjs && node scripts/eval-golden.mjs && node scripts/eval-image-golden.mjs --dry-run --out eval-out/agent/images && node scripts/agent-scorecard.mjs",
     "eval:models": "node scripts/evaluate-models.mjs",
     "eval:images": "node --env-file-if-exists=.env.local scripts/eval-image-models.mjs",
     "eval:golden": "node scripts/eval-golden.mjs",

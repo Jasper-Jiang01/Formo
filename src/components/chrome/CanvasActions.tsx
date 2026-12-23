@@ -4,7 +4,6 @@ import type { CanvasNode, DirectionItem } from "@core/types.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUpRight,
-  Blend,
   Frame,
   Check,
   ChevronDown,
@@ -175,8 +174,6 @@ export function CanvasActions() {
       <div className="canvas-action-bar altera-glass" role="group" aria-label="多方向操作">
         <span className="px-3 text-xs text-muted">已选 {items.length} 个方向</span>
         <CompareButton items={items}/>
-        {items.length === 2 && <button type="button" title={"用 " + items[0]!.label + " 的画面和版式，搭配 " + items[1]!.label + " 的配色"}
-          onClick={() => create("mix", [node.id])}><Blend/>混搭</button>}
       </div>
     );
   }

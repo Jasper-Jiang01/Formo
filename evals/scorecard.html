@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Formo · 作品对照评测</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:0;color:#f3f1e9;background:#100f0e;font:14px/1.6 system-ui,sans-serif}
+main{width:min(1080px,94vw);margin:32px auto}header,nav,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #363430;padding-bottom:20px}strong{font-size:19px}
+small,p{color:#bdbab0}h1{font-size:clamp(22px,3vw,32px);margin:14px 0 4px}p{margin:5px 0}
+button,select,input,.pick{font:inherit;background:#292824;border:1px solid #45433e;color:inherit;padding:8px 12px;border-radius:9px;min-width:0}
+button,.pick,select{cursor:pointer}button:hover,.pick:hover{background:#3d3b34}button:disabled{opacity:.4}
+nav{margin-top:24px}nav select{flex:1}#progress,.score{color:#d2eaae;font-variant-numeric:tabular-nums}
+section{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:22px auto}article{min-width:0;border-radius:18px;border:1px solid #383732;padding:18px;background:#1b1a18}
+.stage{display:grid;place-items:center;min-height:240px;background:#11110f;border-radius:10px;margin:12px 0;overflow:hidden}
+.stage img{max-width:100%;max-height:380px;grid-area:1/1}.stage:has(img[src]) span{display:none}
+input[type=number]{width:100px}.bar{justify-content:space-between}.score{margin-top:14px}
+input[type=file]{display:block;max-width:100%;font-size:12px;margin:8px 0 14px;padding:4px}
+#load{display:inline-block}#colors{display:flex;gap:6px;margin-top:10px}i{width:30px;height:10px;border-radius:5px}
+@media(max-width:760px){section{grid-template-columns:1fr}}
+</style>
+<main>
+<header><strong>Formo　/　作品对照评测</strong><div class="bar">
+<label>恢复评分 <input id="load" type="file" accept=".json"></label><button id="save">导出评分</button></div></header>
+<nav><button id="prev">上一个</button><select id="tasks" aria-label="选择任务"></select><button id="next">下一个</button></nav>
+<h1 id="title"></h1><div id="prompt"></div><p id="goal"></p><p id="checks"></p><div id="colors"></div>
+<section></section>
+<div class="bar"><b id="progress"></b><button id="reveal">记录模型名称</button></div>
+<p>先用同一需求各生成一轮，再对照评分。缺少必留信息、改错主体或输出不可用时，选「硬性要求未通过」。</p>
+<p>只统计两侧都已评分的任务。采纳成本包含未采纳任务的积分。图片仅在本页预览，切换任务时释放。关闭前请导出评分。</p>
+</main>
+<template>
+<article>
+  <div class="bar"><strong></strong><input hidden type="text" maxlength="80" placeholder="模型或策略名称"></div>
+  <div class="stage"><span>选择本地作品进行预览</span><img alt=""></div>
+  <input type="file" accept="image/png,image/jpeg,image/webp">
+  <div class="bar"><select><option value="">未评分</option><option value="use">直接采纳</option>
+  <option value="revise">还需调整</option><option value="fail">硬性要求未通过</option></select>
+  <label>消耗积分 <input type="number" min="0" step="1" placeholder="未填"></label></div>
+  <div class="score"></div>
+</article>
+</template>
+<script>
+const tasks=/*TASKS*/[];
+const el=id=>document.getElementById(id);
+let index=0;
+const sides=["A","B"];
+let ratings={}, names=["",""];
+const panels=sides.map((side,i)=>{
+  const card=document.querySelector("template").content.firstElementChild.cloneNode(true);
+  document.querySelector("section").append(card);
+  card.querySelector("strong").textContent="方案 "+side;
+  const [name,file,cost]=card.querySelectorAll("input"),select=card.querySelector("select"),image=card.querySelector("img");
+  for(const [input,title] of [[name,"模型"],[file,"选择作品"],[cost,"消耗积分"],[select,"评价"]]) input.setAttribute("aria-label",side+" "+title);
+  name.oninput=()=>names[i]=name.value;
+  const clear=()=>{if(image.src)URL.revokeObjectURL(image.src);image.removeAttribute("src")};
+  file.onchange=()=>{clear();if(file.files[0])image.src=URL.createObjectURL(file.files[0])};
+  select.onchange=cost.oninput=()=>{
+    const row=ratings[tasks[index].id]??=[{},{}];
+    row[i]={verdict:select.value,cost:cost.value!=="" && cost.validity.valid ? Number(cost.value):null};
+    summarize();
+  };
+  return {name,file,cost,select,clear,score:card.querySelector(".score")};
+});
+tasks.forEach((t,i)=>el("tasks").add(new Option((i+1)+" / "+tasks.length+"　"+t.title,String(i))));
+function summarize(){
+  const paired=tasks.map(t=>ratings[t.id]).filter(row=>row?.[0].verdict && row[1].verdict);
+  el("progress").textContent="已对照 "+paired.length+" / "+tasks.length+" 项";
+  panels.forEach((p,i)=>{
+    const rows=paired.map(row=>row[i]), n=rows.length, used=rows.filter(r=>r.verdict==="use").length;
+    const cost=used && rows.every(r=>Number.isSafeInteger(r.cost)) ? (rows.reduce((sum,r)=>sum+r.cost,0)/used).toFixed(1)+" 分":"—";
+    p.score.textContent=n ? "采纳 "+used+"/"+n+"　硬性未通过 "+rows.filter(r=>r.verdict==="fail").length+"　每份采纳 "+cost:"等待双方评分";
+  });
+}
+function show(i){
+  index=i;const t=tasks[i];el("tasks").value=String(i);
+  el("prev").disabled=i===0;el("next").disabled=i===tasks.length-1;
+  el("title").textContent=t.title;el("prompt").textContent=t.title===t.text?"":t.text;
+  el("goal").textContent=t.goal+(t.ratio?" · "+t.ratio:"");el("checks").textContent="核对重点　"+t.checks;
+  el("colors").replaceChildren(...(t.colors||[]).map(hex=>{const dot=document.createElement("i");dot.style.background=hex;dot.title=hex;return dot}));
+  panels.forEach((p,j)=>{const r=ratings[t.id]?.[j];p.clear();p.file.value="";p.name.value=names[j];p.select.value=r?.verdict||"";p.cost.value=r?.cost??""});
+  summarize();
+}
+el("tasks").onchange=e=>show(Number(e.target.value));el("prev").onclick=()=>show(index-1);el("next").onclick=()=>show(index+1);
+el("reveal").onclick=()=>{for(const p of panels)p.name.hidden=!p.name.hidden;el("reveal").textContent=panels[0].name.hidden?"记录模型名称":"隐藏模型名称"};
+el("save").onclick=()=>{
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,names,ratings},null,2)],{type:"application/json"}));
+  a.download="formo-review.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+el("load").onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const data=JSON.parse(await file.text());
+    if(data.version!==1 || !Array.isArray(data.names) || data.names.length!==2 || !data.names.every(n=>typeof n==="string") ||
+       !data.ratings || Array.isArray(data.ratings) || typeof data.ratings!=="object")throw Error();
+    for(const [key,row] of Object.entries(data.ratings)){
+      if(!tasks.some(t=>t.id===key)||!Array.isArray(row)||row.length!==2||!row.every(r=>r && typeof r==="object" &&
+        ["","use","revise","fail"].includes(r.verdict??"") && (r.cost==null||Number.isSafeInteger(r.cost)&&r.cost>=0))) throw Error();
+    }
+    if(Object.keys(ratings).length&&!confirm("用文件中的评分覆盖当前记录？"))return;
+    names=data.names;ratings=data.ratings;show(index);
+  }catch{alert("无法读取，请使用本页导出的评分文件。")}finally{e.target.value=""}
+};
+show(0);
+</script>
+</html>

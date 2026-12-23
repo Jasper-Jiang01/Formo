@@ -187,6 +187,7 @@ flowchart LR
 在工作台右上角 **模型配置** 中可随时切换：
 
 - **仅本机**：排版、OKLab 取色、局部精修、混搭预览与 SVG/PNG 导出，零 API 费用。
+- [积分、充值与补账部署说明](docs/12-内测上线部署清单.md#积分与充值)
 - **平台云端（3 档路由）**：支持 `fast` / `balanced` / `high` 三档自动路由与主备故障转移，含每日积分预算保护与无限额度白名单。
 - **开发者（BYOK / 本机模型）**：支持填写自有密钥或连接本机 Ollama / LM Studio，兼容任意 OpenAI 协议端点。
 
@@ -202,7 +203,8 @@ ALTERA_USAGE_DB=/data/altera-usage.sqlite
 
 # 额度与权限
 ALTERA_AUTH_REQUIRED=0
-ALTERA_DAILY_GUEST_UNITS=60
+ALTERA_DAILY_GUEST_UNITS=0
+ALTERA_WELCOME_CREDITS=15
 ALTERA_DAILY_PLATFORM_UNITS=600
 ALTERA_MAX_TASK_UNITS=120
 ALTERA_UNLIMITED_USERS=            # 逗号分隔的用户 ID 或手机号

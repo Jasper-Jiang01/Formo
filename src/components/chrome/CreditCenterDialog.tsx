@@ -30,7 +30,7 @@ export function CreditCenterDialog({
 }: CreditCenterProps) {
   const [refreshing, setRefreshing] = useState(false);
   const login = needsCloudAuth(service);
-  const usage = !login && service?.maxTask ? service.usage : undefined;
+  const usage = !login && service ? service.usage : undefined;
 
   useEffect(() => {
     void refresh();
@@ -69,7 +69,7 @@ export function CreditCenterDialog({
             <RefreshCw size={15} className={refreshing ? "motion-safe:animate-spin" : undefined} />
           </Button>
           <DialogDescription className="sr-only">
-            查看今日余额、充值积分、查询使用记录和计费规则。
+            查看积分余额、充值积分、查询使用记录和计费规则。
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-6 sm:pb-6">
@@ -85,6 +85,7 @@ export function CreditCenterDialog({
             service={service}
             quality={quality}
             login={login}
+            onLogin={onLogin}
             onRefresh={refresh}
           />
         </div>

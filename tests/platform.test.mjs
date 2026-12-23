@@ -48,7 +48,7 @@ async function fixture(t, env = both, callback = ok) {
     calls.push({ url, ...options });
     return callback(calls.length, options);
   };
-  const server = createAiServer({ ALTERA_DAILY_GUEST_UNITS: "40", ...env }, { file: ":memory:", transport });
+  const server = createAiServer({ ALTERA_DAILY_GUEST_UNITS: "40", ALTERA_WELCOME_CREDITS: "0", ...env }, { file: ":memory:", transport });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -287,7 +287,7 @@ test("锁定单次、每日、平台预算和并发，运行中的占用可查�
   assert.equal(global.calls.length, 1);
 });
 test("意外中断后释放过期预留，保留请求编号和平台风险用量，按北京时间换日", () => {
-  const b = new Budget(":memory:", { ALTERA_DAILY_PLATFORM_UNITS: "1", ALTERA_DAILY_GUEST_UNITS: "40" });
+  const b = new Budget(":memory:", { ALTERA_DAILY_PLATFORM_UNITS: "1", ALTERA_DAILY_GUEST_UNITS: "40", ALTERA_WELCOME_CREDITS: "0" });
   try {
     const time = Date.parse("2026-12-13T15:53:00Z");
     const rec = { id: "a", task: "plan", user: "guest", hash: "x", model: "m", units: 1, upper: 1 };
