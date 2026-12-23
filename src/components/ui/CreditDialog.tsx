@@ -125,7 +125,7 @@ export function CreditDialog({
                     className={`w-full rounded-xl border border-line bg-well object-contain ${photos.length > 2 ? "h-20" : "h-28"}`}
                   />
                   <figcaption className="mt-1.5 truncate text-center text-[11px] leading-4 text-ink-2">
-                    {label}
+                    {photos.length > 1 && `图 ${index + 1} · `}{label}
                     {caption && <span className="text-muted"> · {caption}</span>}
                   </figcaption>
                 </figure>

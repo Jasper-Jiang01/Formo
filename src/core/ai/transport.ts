@@ -1,3 +1,4 @@
+import type { WorkflowTask } from "./workflowTask.ts";
 import type { AnalysisTask, DirectionTask, StyleDnaTask } from "./contracts.ts";
 import {
   adaptChatPayload,
@@ -103,7 +104,7 @@ export async function postProxy(
 export async function sendPlatformChat(
   platform: PlatformConfig,
   task: "plan" | "vision",
-  input: AnalysisTask | StyleDnaTask | DirectionTask | BriefTask,
+  input: AnalysisTask | StyleDnaTask | DirectionTask | BriefTask | WorkflowTask,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const response = await dispatchPlatform(platform, task, input, signal);

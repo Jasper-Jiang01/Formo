@@ -1,3 +1,4 @@
+import { workflowPayload, workflowResult, workflowTask } from "../../src/core/ai/workflowTask.ts";
 import { z } from "zod";
 import { jsonrepair } from "jsonrepair";
 import {
@@ -41,6 +42,12 @@ function directions(input: DirectionTask, quality: Quality) {
 }
 
 export function prepareChat(task: "plan" | "vision", body: Record<string, unknown>, quality: Quality) {
+  if (body.operation === "workflow") {
+    const parsed = workflowTask.safeParse(body);
+    if (!parsed.success || task !== (parsed.data.images ? "vision" : "plan"))
+      throw new Rejected(400, "工作流需求、缩略图或任务类型无效");
+    return { payload: workflowPayload(parsed.data), schema: workflowResult(parsed.data) };
+  }
   if (body.operation === "organize" || body.operation === "polish" || body.operation === "palette") {
     const parsed = briefTaskSchema.safeParse(body);
     if (task !== "plan" || !parsed.success) throw new Rejected(400, "需求输入无效或过长");

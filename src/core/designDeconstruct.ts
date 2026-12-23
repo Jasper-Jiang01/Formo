@@ -601,7 +601,12 @@ export function syncDnaNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
     const results = new Map<CanvasNode, DesignDecomposition | null>();
     for (const [dim, src] of sources) {
       if (!results.has(src)) results.set(src, cardAnalysis(src, retained));
-      const decomp = results.get(src);
+      let decomp = results.get(src);
+      // Explicitly planned composition uses the measured focus only, never a suggested poster layout.
+      if (dim === "composition" && decomp?.source === "local" && src.analyzedFocus &&
+          edges.some(e => e.to === n.id && e.from === src.id && e.workflowSlot && e.dimension === dim)) {
+        decomp = { ...decomp, layout: { ...decomp.layout, focalPoint: src.analyzedFocus, summary: localComposition(src) } };
+      }
       if (decomp) dimSourceMap.set(dim, { src, decomp });
     }
     const activeDims = DNA_DIMENSION_ORDER.filter((dim) => dimSourceMap.has(dim));

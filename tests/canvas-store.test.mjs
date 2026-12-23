@@ -3161,3 +3161,420 @@ test("Agent · 反馈可撤回，仅在对应方向明确换版时附带，不�
   await state().retryDirectionSlot(6, 1);
   assert.doesNotMatch(JSON.stringify(calls), /重新安排视觉重心/);
 });
+
+test("Agent · 参考图不能充当待编辑主图，已有参考线与其他节点保持原样", () => {
+  cloud(true);
+  const brief = { id: 1, kind: "brief", text: "把原图背景换成草地", x: 0, y: 0, width: 320 };
+  const ref = { id: 2, kind: "asset", image: "private-reference", role: "作为主图", x: 0, y: 550, width: 320 };
+  const edge = { from: 2, to: 3, imageRole: "reference" };
+  S.setState({ nodes: [brief, ref, { id: 3, kind: "generate", x: 500, y: 0, width: 668 }],
+    edges: [{ from: 1, to: 3 }, edge], selectedIds: [1] });
+  state().wireBrief(1, false, true);
+  assert.equal(find(2).role, "作为主图");
+  assert.deepEqual(state().edges[1], edge);
+  assert.equal(find(4).image, undefined);
+  assert.deepEqual(state().edges[2], { from: 4, to: 3, imageRole: "main" });
+  assert.equal(calls.length, 0);
+});
+
+const workflowPrompt = "帮我提取第一张图片的配色，参考第二张图片的构图，给第三张产品图生成三个不同风格的方案。";
+const workflowPhotos = [1, 2, 3].map((id) => ({
+  id, kind: "asset", role: "只作参考", referenceOnly: true, image: "private-photo-" + id,
+  name: "private-name-" + id, x: 0, y: id * 500, width: 320, analyzedSize: [500, 500],
+  analyzedColors: ["#99000" + id, "#117733"], analyzedLock: "#99000" + id, analyzedFocus: "重心偏左" + id,
+}));
+const { planWorkflow } = await import(source("core/workflowPlan.ts"));
+const { collectExploreInputs } = await import(source("store/explorationPipeline.ts"));
+const inputsFor = (id) => collectExploreInputs(state().nodes, state().edges, find(id), new Set());
+
+test("一句话流程 · 序号、配色、构图、主图及方向数量实际进入探索，单步撤销不改原图", async () => {
+  cloud(true);
+  S.setState({ nodes: workflowPhotos, edges: [] });
+  const id = await state().buildWorkflow(workflowPrompt, planWorkflow(workflowPrompt), [1,2,3]);
+  assert.equal(find(id).directionCount, 3);
+  assert.equal(find(id).mode, "visual");
+  assert.equal(state().edges.length, 6);
+  assert.deepEqual(state().nodes.slice(0,3), workflowPhotos);
+  assert.deepEqual(state().nodes.find(n => n.kind === "dna").dnaActiveDims, ["composition"]);
+  const result = inputsFor(id);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.data.img, "private-photo-3");
+  assert.deepEqual(result.data.pal.colors, workflowPhotos[0].analyzedColors);
+  assert.match(result.data.dnaInstruction, /重心偏左2/);
+  assert.doesNotMatch(JSON.stringify(result.data.photos), /private-photo-[12]/);
+  assert.equal(calls.length, 0);
+  const data = { ...workspace(Date.now(), state().nodes), edges: state().edges, graphVersion: 2 };
+  await saveWorkspaceToIndexedDb(data, "workflow");
+  const restored = await loadWorkspaceFromIndexedDb("workflow");
+  assert.deepEqual(restored.edges, state().edges);
+  assert.doesNotMatch(JSON.stringify(buildRecipeFile("模板", state().nodes, state().edges)), /private-|workflowSlot|帮我提取/);
+  state().undo();
+  assert.deepEqual(state().nodes, workflowPhotos);
+  assert.equal(state().edges.length, 0);
+});
+
+test("一句话流程 · 未选图只建编号空位，上传后取色一次，重复提交不新增，缺图禁止请求", async () => {
+  cloud(true);
+  const brief = { id: 4, kind: "brief", text: workflowPrompt, x: 600, y: 0, width: 320 };
+  S.setState({ nodes: [...workflowPhotos, brief], edges: [] });
+  state().wireBrief(4, false, true);
+  const graph = state().edges;
+  assert.equal(graph.length, 6);
+  assert.ok(graph.every(e => e.from > 3));
+  const id = graph.find(e => e.from === 4).to;
+  assert.match(inputsFor(id).error, /上传图 1/);
+  await state().runExplore(id);
+  assert.equal(calls.length, 0);
+  state().wireBrief(4);
+  assert.deepEqual(state().edges, graph);
+  for (const photo of workflowPhotos) {
+    const assetId = graph.find(e => e.workflowSlot === photo.id).from;
+    const { image, analyzedColors, analyzedFocus, analyzedSize } = photo;
+    state().updateNode(assetId, { image, analyzedColors, analyzedFocus, analyzedSize });
+  }
+  const result = inputsFor(id);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.data.img, "private-photo-3");
+  assert.deepEqual(result.data.pal.colors, workflowPhotos[0].analyzedColors);
+  state().updateNode(graph.find(e => e.workflowSlot === 1).from, { analyzedColors: ["#000000"] });
+  assert.deepEqual(inputsFor(id).data.pal.colors, workflowPhotos[0].analyzedColors);
+  state().updateBriefText(4, workflowPrompt.replace("三个", "两个"));
+  state().wireBrief(4, false, true);
+  assert.equal(find(id).directionCount, 2);
+  assert.deepEqual(state().edges, graph);
+  assert.equal(calls.length, 0);
+});
+
+test("一句话流程 · 需求卡复用空探索和指明的图片，冲突或无效来源不会产生半条链路", () => {
+  const brief = { id: 4, kind: "brief", text: workflowPrompt, x: 600, y: 0, width: 320 };
+  const target = { id: 5, kind: "generate", x: 1100, y: 0, width: 660 };
+  const edges = [{from: 4, to: 5}];
+  S.setState({ nodes: [...workflowPhotos, brief, target], edges });
+  state().wireBrief(4, false, true, [1, 2, 8888]);
+  assert.equal(state().edges, edges);
+  assert.equal(state().nodes.length, 5);
+  state().wireBrief(4, false, true, [3, 1, 2]);
+  assert.equal(inputsFor(5).data.img, "private-photo-2");
+  assert.deepEqual(inputsFor(5).data.pal.colors, workflowPhotos[2].analyzedColors);
+  assert.match(inputsFor(5).data.dnaInstruction, /重心偏左1/);
+  assert.equal(state().nodes.length, 7);
+  const wires = state().edges;
+  state().updateBriefText(4, "图一和图二都作为主图，图三取色，生成三个方向");
+  state().wireBrief(4);
+  assert.equal(state().edges, wires);
+  assert.equal(calls.length, 0);
+});
+
+test("一句话流程 · 普通海报按需求设置方向数和画幅，窄屏入口沿用原逻辑", () => {
+  const brief = { id: 1, kind: "brief", text: "设计4版 9:16 活动海报，标题「三张照片」", x: 0, y: 0, width: 320 };
+  S.setState({ nodes: [brief], edges: [] });
+  state().wireBrief(1, false, true);
+  assert.equal(find(2).ratio, "9:16");
+  assert.equal(find(2).directionCount, 4);
+  state().undo();
+  state().wireBrief(1, false, true, false);
+  assert.equal(find(2).directionCount, undefined);
+  assert.equal(find(2).ratio, undefined);
+});
+
+test("一句话流程 · 多维度只连一张拆解卡，未分析的语义特征拦截生成", async () => {
+  cloud(true);
+  S.setState({ nodes: workflowPhotos, edges: [] });
+  const prompt = "图1做主图，图2参考材质和光影，图3提取配色，做3版海报";
+  const id = await state().buildWorkflow(prompt, planWorkflow(prompt), [1,2,3]);
+  assert.equal(state().nodes.filter(n => n.kind === "dna").length, 1);
+  assert.match(inputsFor(id).error, /光影|材质/);
+  await state().runExplore(id);
+  assert.equal(calls.length, 0);
+});
+
+const perfumeGoal = "帮我给这款香水做一组高级、有呼吸感的电商宣传图，突出瓶身的通透感。";
+const perfumePlan = {
+  mode: "visual", count: 3, ratio: "4:5", axis: "style", divergence: "faithful",
+  protectProduct: true, slots: [{role: "main", dimensions: []}],
+};
+const perfumeBrief = {kind: "brief", id: 1, text: perfumeGoal, x: 600, y: 0, width: 320};
+
+test("AI 规划 · 复杂需求直接规划一次并保留主体，支持一步撤销", async () => {
+  cloud(true);
+  S.setState({ nodes: [perfumeBrief], edges: [] });
+  respond = () => reply(perfumePlan);
+  state().wireBrief(1, false, true);
+  assert.equal(state().approval, null);
+  await tick();
+  assert.equal(calls.length, 1);
+  const req = JSON.parse(calls[0].body.messages[1].content);
+  assert.equal(req.operation, "workflow");
+  assert.equal(req.imageCount, 0);
+  assert.equal(req.text, perfumeGoal);
+  const target = state().nodes.find(n => n.kind === "generate");
+  assert.equal(target.productProtectionMode, "ai_preserve");
+  assert.equal(target.exploreDimension, "style");
+  assert.equal(target.divergence, "faithful");
+  assert.equal(target.directionCount, 3);
+  assert.equal(target.ratio, "4:5");
+  assert.equal(target.aiWorkflow, true);
+  assert.match(inputsFor(target.id).error, /上传图 1/);
+  assert.equal(state().edges.length, 2);
+  state().wireBrief(1);
+  assert.equal(state().approval, null);
+  assert.equal(calls.length, 1);
+  state().undo();
+  assert.deepEqual(state().nodes, [perfumeBrief]);
+});
+
+test("AI 规划 · 关闭读图时只发送文字和图片数量，按模型分工生成可用色板和构图，无生图调用", async () => {
+  cloud(true);
+  S.setState({ nodes: workflowPhotos, edges: [] });
+  respond = () => reply({...perfumePlan, slots: [
+    {role:"traits",dimensions:["composition"]}, {role:"main",dimensions:[]}, {role:"traits",dimensions:["palette"]},
+  ]});
+  const run = state().planCreativeWorkflow({prompt: perfumeGoal, sources:[1,2,3], main:2, textOnly:true});
+  assert.equal(state().approval, null);
+  const id = await run;
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(JSON.stringify(calls[0].body), /private-|image_url|data:image/);
+  const inputs = inputsFor(id);
+  assert.equal(inputs.ok, true, inputs.error);
+  assert.equal(inputs.data.img, "private-photo-2");
+  assert.match(inputs.data.dnaInstruction, /重心偏左1/);
+  assert.deepEqual(inputs.data.pal.colors, workflowPhotos[2].analyzedColors);
+  assert.deepEqual(state().nodes.slice(0, 3), workflowPhotos);
+});
+
+test("AI 规划 · 用户改写需求后丢弃过期响应，错误结果不落图且可本地搭建", async () => {
+  cloud(true);
+  S.setState({ nodes: [perfumeBrief], edges: [] });
+  const deferred = Promise.withResolvers();
+  respond = () => deferred.promise;
+  const task = state().planCreativeWorkflow({briefId: 1, prompt: perfumeGoal, sources:[]});
+  await tick();
+  state().updateBriefText(1, "另一条需求");
+  deferred.resolve(reply(perfumePlan));
+  assert.equal(await task, undefined);
+  assert.equal(state().planningWorkflow, undefined);
+  assert.equal(state().nodes.length, 1);
+  state().updateBriefText(1, perfumeGoal);
+  respond = () => reply({...perfumePlan, action:"delete", slots:[]});
+  state().wireBrief(1);
+  await tick();
+  assert.match(state().toast, /无效/);
+  assert.equal(state().nodes.length, 1);
+  state().toastAction.onClick();
+  assert.equal(state().nodes.filter(n => n.kind === "generate").length, 1);
+  assert.equal(calls.length, 2);
+});
+
+test("AI 规划 · 已明确的图片分工、简单任务和离线环境不弹规划确认", () => {
+  for (const [text, online] of [[workflowPrompt, true], ["画一张咖啡海报", true], [perfumeGoal, false]]) {
+    S.setState({nodes:[{...perfumeBrief,text}],edges:[],aiConfig:initial.aiConfig});
+    if (online) cloud(true);
+    state().wireBrief(1, false, true);
+    assert.equal(state().approval, null);
+    assert.ok(state().nodes.some(n => n.kind === "generate"));
+  }
+  assert.equal(calls.length,0);
+});
+
+const { readFileSync: readWorkflowImage } = await import("node:fs");
+const visualInputs = workflowPhotos.map((node, i) => ({
+  ...node, image: "data:image/jpeg;base64," + readWorkflowImage("public-assets/website/previews/" +
+    ["poppy", "alps", "bloom"][i] + ".jpg").toString("base64"),
+}));
+const visualPlan = { ...perfumePlan, slots: [
+  {role: "traits", dimensions: ["lighting", "composition"], observed: {lighting: ["暖色侧光"], composition:"上方留白", material:"不应带入"}},
+  {role: "main", dimensions: []},
+  {role: "traits", dimensions: ["palette"]},
+] };
+
+test("读图规划 · 直接发送选中图片并保留顺序，按实际维度复用观察，单次请求", async () => {
+  cloud(true);
+  S.setState({ nodes: visualInputs, edges: [] });
+  respond = () => reply({workflow:visualPlan});
+  const expected = [find(3).image,find(1).image,find(2).image];
+  const run = state().planCreativeWorkflow({prompt:perfumeGoal, sources:[3,1,2]});
+  assert.equal(state().approval, null);
+  const id = await run;
+  assert.equal(calls.length,1);
+  const [system, message] = calls[0].body.messages;
+  assert.match(system.content,/不要默认第一张/);
+  assert.deepEqual(message.content.filter(v => v.type === "image_url").map(v => v.image_url.url),expected);
+  assert.doesNotMatch(message.content[0].text,/data:image|private-name/);
+  assert.equal(find(id).visionWorkflow,true);
+  const result = inputsFor(id);
+  assert.equal(result.ok,true,result.error);
+  assert.equal(result.data.img,find(1).image);
+  assert.deepEqual(result.data.pal.colors,find(2).analyzedColors);
+  assert.match(result.data.dnaInstruction,/暖色侧光/);
+  assert.match(result.data.dnaInstruction,/上方留白/);
+  assert.doesNotMatch(result.data.dnaInstruction,/不应带入/);
+  assert.deepEqual(state().nodes.slice(0,3),visualInputs);
+  assert.doesNotMatch(JSON.stringify(buildRecipeFile("模板",state().nodes,state().edges)),/data:image|暖色侧光|上方留白|private-name/);
+  state().updateNode(3,{image:"new-picture"});
+  assert.match(inputsFor(id).error,/光影/);
+});
+
+test("读图规划 · 进行中更换图片会拒绝落图，不产生错误连线", async () => {
+  cloud(true);
+  S.setState({ nodes:visualInputs, edges:[] });
+  const deferred = Promise.withResolvers();
+  respond = () => deferred.promise;
+  const stale = state().planCreativeWorkflow({ prompt:perfumeGoal, sources:[2] });
+  await tick();
+  state().updateNode(2, { image:find(3).image });
+  deferred.resolve(reply({workflow:perfumePlan}));
+  await assert.rejects(stale,/素材/);
+  assert.equal(state().edges.length,0);
+});
+
+test("读图规划 · 仅提供视觉模型时走视觉任务，失败不偷偷改用文字任务", async () => {
+  cloud(true);
+  const vision = { provider:"test",model:"vl",units:4,version:"v1" };
+  S.setState({ nodes:visualInputs, edges:[], aiConfig:{ ...state().aiConfig, platform:{
+    quality:"balanced",routes:{vision},maxTask:10,
+  }}});
+  respond = () => Response.json({error:"读图服务不可用"},{status:503});
+  const run = state().planCreativeWorkflow({prompt:perfumeGoal,sources:[3,1]});
+  assert.equal(state().approval, null);
+  await assert.rejects(run,/读图服务不可用/);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].task,"vision");
+  assert.equal(calls[0].body.images.length,2);
+  assert.equal(state().edges.length,0);
+});
+
+test("需求卡自动规划 · 原图与成稿保留，新分支继承锁定内容并可一步撤销", async () => {
+  cloud(true);
+  const brief = { ...perfumeBrief, id: 4, text: "我会给你一个主图", lockedFacts: {title: "原题"}, lockedSnippets: ["原文"] };
+  const gen = {id: 5, kind: "generate", x: 1100, y: 0, width: 600, directions: [{ id: "original", label: "A" }]};
+  const nodes = [...visualInputs, brief, gen];
+  const edges = [{from:4,to:5}, {from:2,to:5,imageRole:"main"}];
+  S.setState({nodes,edges});
+  respond = () => reply(perfumePlan);
+  state().wireBrief(4, false, false, { manual: true, fork: true, planningImages: [2], mainId: 2 });
+  assert.equal(state().approval, null);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(state().nodes.slice(0, nodes.length), nodes);
+  assert.deepEqual(state().edges.slice(0, edges.length), edges);
+  const next = state().nodes.find(n => n.aiWorkflow);
+  const copy = state().nodes.find(n => n.kind === "brief" && n.id !== brief.id);
+  assert.deepEqual(copy.lockedFacts, brief.lockedFacts);
+  assert.deepEqual(copy.lockedSnippets, brief.lockedSnippets);
+  assert.deepEqual(state().edges.filter(e => e.to === next.id).map(e => e.from), [copy.id, 2]);
+  state().undo();
+  assert.deepEqual(state().nodes, nodes);
+  assert.deepEqual(state().edges, edges);
+});
+
+const sheep = "我想要一个小绵羊的各种风格，包括3d，扁平，贴纸风";
+test("指定画风 · 模型只返回探索时补全共享主图与三个可选参考，文字也能启动", async () => {
+  cloud(true);
+  S.setState({nodes:[{...perfumeBrief,text:sheep}],edges:[]});
+  respond = () => reply({ ...perfumePlan, protectProduct:false, axis:"smart", slots:[] });
+  state().wireBrief(1, false, true);
+  assert.equal(state().approval, null);
+  await tick();
+  const target = state().nodes.find(n => n.kind === "generate");
+  assert.equal(target.exploreDimension,"style");
+  assert.equal(target.directionCount,3);
+  assert.deepEqual(target.styleDirections,["3D","扁平","贴纸"]);
+  const inputs = state().edges.filter(e => e.to === target.id && e.imageRole);
+  assert.deepEqual(inputs.map(e => e.imageRole),["main","reference","reference","reference"]);
+  assert.deepEqual(inputs.map(e => e.styleIndex),[undefined,0,1,2]);
+  assert.equal(calls.length,1);
+  const empty = inputsFor(target.id);
+  assert.ok(empty.ok,empty.error);
+  assert.equal(empty.data.requiresSource,false);
+  const {styleTransferJob,explorationImagePrompt} = await import(source("store/explorationPipeline.ts"));
+  for (const [i,name] of target.styleDirections.entries()) {
+    const job = styleTransferJob({...empty.data, gen:target, multiImageSupported:true});
+    const prompt = explorationImagePrompt(empty.data,target,job,i,"glass",2);
+    assert.match(prompt,/小绵羊/);
+    assert.ok(prompt.includes(name),prompt);
+    for (const other of target.styleDirections.filter(s => s !== name))
+      assert.ok(!prompt.includes(other),prompt);
+  }
+  for (const [i,node] of visualInputs.entries()) patch(inputs[i].from,{image:node.image});
+  const filled = inputsFor(target.id);
+  assert.ok(filled.ok,filled.error);
+  assert.equal(filled.data.img,visualInputs[0].image);
+  assert.deepEqual(filled.data.photos.filter(p=>!p.required).map(p=>p.styleIndex),[0,1]);
+  assert.ok(!filled.data.styleCache);
+  assert.equal(calls.length,1);
+});
+
+test("指定画风 · 离线自动连线也支持逐个风格，不调用模型", () => {
+  S.setState({nodes:[{...perfumeBrief,text:sheep}],edges:[]});
+  state().wireBrief(1, false, true);
+  assert.equal(state().nodes.filter(n=>n.kind==="asset").length,4);
+  assert.equal(calls.length,0);
+});
+
+test("材质任务 · 仅明确要求换材质时另连转换节点，不执行生图", () => {
+  S.setState({nodes:[{...perfumeBrief,text:"设计一只小绵羊，生成后再换成玻璃材质"}],edges:[]});
+  state().wireBrief(1,false,true);
+  const output = state().nodes.find(n=>n.kind==="generate");
+  const finish = state().nodes.find(n=>n.kind==="material");
+  assert.equal(finish.materialSettings.preset,"glass");
+  assert.ok(state().edges.some(e=>e.from===output.id&&e.to===finish.id));
+  assert.equal(calls.length,0);
+});
+
+test("模型编排 · 关键词调用一次，按模型生成两支、混搭、精修和样机，可整体撤销",async () => {
+  cloud(true);
+  const brief = {...perfumeBrief,text:"品牌周边，瓶身，礼赠方案"};
+  S.setState({nodes:[brief],edges:[]});
+  const steps = [
+    {kind:"mutation",from:0}, {kind:"material",from:0,preset:"ceramic"},
+    {kind:"mix",from:[1,2]}, {kind:"edit",from:3}, {kind:"mockup",from:4,scene:"magazine"},
+  ];
+  respond = () => reply({...perfumePlan,protectProduct:false,slots:[],steps});
+  state().wireBrief(1,false,false,{manual:true,planningImages:[]});
+  assert.equal(state().approval, null);
+  await tick();
+  assert.equal(calls.length,1);
+  const [root,explore,variant,finish,mix,edit,preview] = state().nodes;
+  assert.deepEqual(state().nodes.map(n=>n.kind),["brief","generate","mutation","material","mix","edit","mockup"]);
+  assert.equal(finish.materialSettings.preset,"ceramic");
+  assert.equal(preview.mockup.sceneId,"magazine");
+  assert.deepEqual(state().edges.map(e=>[e.from,e.to]),[
+    [root.id,explore.id],[explore.id,variant.id],[explore.id,finish.id],[variant.id,mix.id],
+    [finish.id,mix.id],[mix.id,edit.id],[edit.id,preview.id],
+  ]);
+  assert.deepEqual(explore.directions,[]);
+  state().undo();
+  assert.deepEqual(state().nodes,[brief]);
+  assert.deepEqual(state().edges,[]);
+});
+
+test("模型编排 · 图号分工只选了第二张时保留空位和原图，额外步骤仍由模型规划",async () => {
+  cloud(true);
+  const brief = {...perfumeBrief,id:4,text:"图1取色，图2做主图，生成三个方向"};
+  S.setState({nodes:[...visualInputs,brief],edges:[]});
+  respond = () => reply({...perfumePlan,slots:[],protectProduct:false,steps:[{kind:"edit",from:0}]});
+  state().wireBrief(4,false,false,{manual:true,planningImages:[],fixedBindings:[undefined,2]});
+  assert.equal(state().approval, null);
+  await tick();
+  assert.equal(calls.length,1);
+  assert.ok(state().edges.some(e=>e.from===2 && e.imageRole==="main" && e.workflowSlot===2));
+  assert.ok(state().nodes.some(n=>n.kind==="palette"&&n.pendingSample));
+  assert.ok(state().nodes.some(n=>n.kind==="edit"));
+});
+
+test("设计需求 · 英文画幅下两版各自上墙，绑定 A、B 并只请求一次规划", async () => {
+  cloud(true);
+  const brief = {...perfumeBrief,text:"Create two 4:5 posters. Show each on a street wall."};
+  S.setState({nodes:[brief],edges:[]});
+  const steps = [1,2].map(direction=>({kind:"mockup",scene:"street_wall",from:0,direction}));
+  respond = () => reply({...perfumePlan,mode:"poster",count:2,protectProduct:false,slots:[],steps});
+  state().wireBrief(1,false,false,{manual:true,planningImages:[]});
+  await tick();
+  assert.equal(calls.length,1);
+  const [,gen,a,b] = state().nodes;
+  assert.deepEqual([gen.mode,gen.directionCount,gen.ratio,gen.directions],["poster",2,"4:5",[]]);
+  assert.deepEqual([a.upstreamDirectionLabel,b.upstreamDirectionLabel],["A","B"]);
+  assert.deepEqual(state().edges.map(e=>[e.from,e.to]),[[1,gen.id],[gen.id,a.id],[gen.id,b.id]]);
+  state().undo();
+  assert.deepEqual(state().nodes,[brief]);
+});

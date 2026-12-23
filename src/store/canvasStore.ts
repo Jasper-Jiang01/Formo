@@ -1,3 +1,4 @@
+import { sampleWorkflowPalettes } from "@core/workflowPlan.ts";
 import { canvasStarter } from "./canvasStarter.ts";
 import { inspirationText, rollInspiration } from "@core/inspiration.ts";
 import { createAutosave } from "./autosave.ts";
@@ -118,7 +119,7 @@ export const useCanvasStore = create<CanvasState>()(
           if (patch === state || (!patch.nodes && !patch.edges)) return patch;
           const nodes = patch.nodes ?? state.nodes;
           const edges = patch.edges ?? state.edges;
-          let synced = normalizeDirectionLabels(nodes);
+          let synced = sampleWorkflowPalettes(normalizeDirectionLabels(nodes), edges);
           let previous = patch.projectId !== undefined || patch.hydrated !== undefined || patch.projectName !== undefined
             ? synced : state.nodes;
           // Settle the DAG before publishing. A changed preview can feed another tool

@@ -77,7 +77,7 @@ export type ImageOptions = {
   ratio?: string;
   frame?: FrameMode;
   mask?: string;
-  styleImages?: { image: string; scope: string }[];
+  styleImages?: { image: string; scope: string; styleIndex?: number }[];
   intent?: EditIntent;
   onProgress?: (completed: number, total: number) => void;
   onImageReady?: (index: number, result: ImageResult) => void;
@@ -168,6 +168,9 @@ export async function generateImages(
       const slice = prompts.slice(offset, offset + DIRECTION_BATCH_SIZE);
       const batchResults = await generateImages(slice, cfg, sourceImage, signal, {
         ...options,
+        styleImages: options.styleImages?.flatMap(ref => ref.styleIndex == null ? [ref] :
+          ref.styleIndex >= offset && ref.styleIndex < offset + slice.length
+            ? [{ ...ref, styleIndex: ref.styleIndex - offset }] : []),
         requestId: undefined,
         onProgress: options.onProgress
           ? (doneInBatch) => options.onProgress?.(offset + doneInBatch, prompts.length)
@@ -186,7 +189,10 @@ export async function generateImages(
     const innerOptions: ImageOptions = { ...options, onProgress: undefined, onImageReady: undefined };
     return Promise.all(
       prompts.map((prompt, idx) =>
-        generateImageWithAi(prompt, cfg, sourceImage, signal, innerOptions).then((res) => {
+        generateImageWithAi(prompt, cfg, sourceImage, signal, {
+          ...innerOptions,
+          styleImages: innerOptions.styleImages?.filter(ref => ref.styleIndex == null || ref.styleIndex === idx),
+        }).then((res) => {
           completed += 1;
           options.onImageReady?.(idx, res);
           options.onProgress?.(completed, prompts.length);
@@ -278,6 +284,8 @@ export async function generateImages(
           ...params,
           ...(sourceImage && mode === "original" && !options.acceptNewFrame ? { preserveAspect: true } : {}),
           ...(extraStyles?.length ? { styleImages: extraStyles } : {}),
+          ...(extraStyles?.length && requests.length > 1 && options.styleImages?.some(r => r.styleIndex != null)
+            ? { styleTargets: options.styleImages.slice(0, extraStyles.length).map(r => r.styleIndex ?? null) } : {}),
           ...(sourceImage && !multipart && options.intent ? { intent: options.intent } : {}),
           prompts: requests,
         },

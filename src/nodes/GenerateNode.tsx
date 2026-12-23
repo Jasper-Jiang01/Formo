@@ -235,6 +235,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
     >
       {(incoming.length > 0 || matrixMode || breedMode || node.matrix) && (
         <div className="nodrag nopan flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 text-[11px] text-node-ink-2" aria-label="探索输入">
+          {desktop && !!preview?.styleDirections?.length && (
+            <div className="flex w-full flex-wrap gap-1.5 pb-1" aria-label="画风分配">
+              {preview.styleDirections.slice(0,count).map((style,i) => (
+                <span key={style} className="rounded-lg bg-node-accent/10 px-2.5 py-1 text-node-accent">{directionLabel(i)} · {style}</span>
+              ))}
+            </div>
+          )}
           {!!incoming.length && <span className="text-node-ink-2/70">输入</span>}
           {incoming.map((edge, index) => {
             const src = sources[index];
@@ -259,7 +266,9 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
             return (
               <span key={edgeKey} title={borrowed ? name + " · " + borrowed : name}
                 className="inline-flex min-w-0 items-center gap-1 rounded-full bg-node-chip px-2.5 py-1">
-                <span className="max-w-36 truncate">{sourceLabel}{name}</span>
+                <span className="max-w-36 truncate">{sourceLabel}
+                  {edge.imageRole === "reference" && edge.styleIndex != null && src.image && directionLabel(edge.styleIndex) + " · "}{name}
+                </span>
                 {showAssetRole && (
                   <Popover.Root
                     open={roleMenuEdgeKey === edgeKey}
@@ -639,6 +648,8 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                 <p className="text-[12.5px] font-medium text-ink-2">
                   {!desktop ? "连接主图、参考或关键词后点击开始探索"
                     : conflict ? "请先确认哪张图片作为主图"
+                    : preview?.styleDirections?.length
+                      ? hasMainImage ? "共享主图，按指定画风分别探索" : "可直接按文字探索。上传主图能帮助各个方向保持主体一致。"
                     : !hasMainImage && emptyAsset
                     ? (preview ? "可按现有风格探索，也可先上传主图" : "请在主图节点上传图片")
                     : missingInput ? (briefNode ? "填写设计需求，或连接一张主图" : "从主图或需求节点的右侧圆点拖线到这里")

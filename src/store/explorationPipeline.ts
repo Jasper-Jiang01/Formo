@@ -1,3 +1,4 @@
+import { workflowInputs, workflowMissingInput } from "@core/workflowPlan.ts";
 import { DIRECTION_BATCH_SIZE, MAX_DIRECTIONS } from "../core/subscriptions.ts";
 import { sceneDirection } from "../core/sceneDirections.ts";
 import {
@@ -8,6 +9,7 @@ import {
   directionLocks,
   withExplorationSettings,
 } from "../core/explorationSettings.ts";
+import { namedStyles, styleInstruction } from "../core/styleDirections.ts";
 import { computeStyleSourceHash } from "../core/styleSourceHash.ts";
 import { configForImageReferences, configForTask, multiImageEdit, quote, quoteExploreRun, type CreditBreakdownItem, type EditIntent } from "../core/platform.ts";
 import { supportsMultiImageModel } from "../core/ai/providerAdapters.ts";
@@ -208,7 +210,10 @@ export function explorationImagePrompt(
     weights: gen.breedConfig?.weights,
     divergence: gen.divergence,
   });
-  const request = scene
+  const name = inputs.styleDirections?.[slot];
+  const request = name && !scene
+    ? styleInstruction(instruction, inputs.styleDirections!, slot, version)
+    : scene
     ? [instruction, version > 1 ? "New take " + version + ". Vary the backdrop details within this staging." : ""].filter(Boolean).join("\n")
     : visualRequest(instruction, slot, treatment, version, {
         dnaDimensions: inputs.dnaDimensions,
@@ -221,6 +226,10 @@ export function explorationImagePrompt(
       });
   return imageInstruction(request, scope, !!img, slot, {
     ...job.styleContext,
+    ...(name && {
+      styleRefCount: job.styleRefs.filter(p => p.styleIndex == null || p.styleIndex === slot).length,
+      styleRefScopes: job.styleRefs.filter(p => p.styleIndex == null || p.styleIndex === slot).map(p => p.scope),
+    }),
     dnaDimensions: inputs.dnaDimensions,
     scenePrompt: scene?.prompt,
   });
@@ -430,6 +439,7 @@ export function shouldSkipVisualPlanner(
 }
 
 export interface ExploreInputs {
+  styleDirections?: string[];
   upstream: CanvasNode[];
   brief?: CanvasNode;
   pal?: CanvasNode;
@@ -496,6 +506,24 @@ export function collectExploreInputs(
   fileReads: { has(id: number): boolean },
 ): { ok: true; data: ExploreInputs } | { ok: false; error: string } {
   let upstream = collectUpstreamNodes(nodes, edges, gen.id);
+  const pending = workflowMissingInput(nodes, edges, gen.id);
+  if (pending) return { ok: false, error: pending };
+  // Empty optional uploads cannot force an edit. A style-specific photo must not
+  // influence the shared palette, semantic hints or composite DNA of other outputs.
+  const connected = workflowInputs(nodes, edges, gen.id).filter(e => e.to === gen.id);
+  const scopedPhotos: ReferencePhoto[] = [];
+  const styleDirections = gen.styleDirections && gen.exploreDimension === "style" && gen.mode !== "poster"
+    ? namedStyles(upstream.find(n => n.kind === "brief")?.text ?? "", gen.styleDirections) : undefined;
+  if (connected.length) upstream = upstream.filter(n => {
+    const edge = connected.find(e => e.from === n.id);
+    if (edge?.optionalInput && !n.image) return false;
+    if (edge?.imageRole !== "reference" || edge.styleIndex == null || !n.image) return true;
+    const index = edge.styleIndex;
+    const name = styleDirections?.[index];
+    if (name && index < directionPlan(gen).count)
+      scopedPhotos.push({image:n.image, required:false, styleIndex:index, scope:directionLabel(index) + " · " + name + "风格参考"});
+    return false;
+  });
   const breedPair = gen.exploreDimension === "breed"
     ? collectBreedParents(upstream, gen.breedConfig, gen.upstreamDirectionLabel) : undefined;
   if (breedPair) {
@@ -679,6 +707,8 @@ export function collectExploreInputs(
     (breed && isVisual
       ? photos[0]?.image
       : undefined);
+  if (scopedPhotos.length && !effectiveImg)
+    return {ok:false, error:"已添加分方向参考图，请先上传共享主图，或移除参考图后按文字探索"};
   const effectiveRequiresSource = breed || directAssetFallback ? Boolean(effectiveImg) : requiresSource;
   if (isVisual && effectiveRequiresSource && !effectiveImg) {
     return {
@@ -703,7 +733,7 @@ export function collectExploreInputs(
   const composite = boards.length > 1 || (style && effectivePhotos.some(
     (p) => p.image !== effectiveImg && !style.images?.includes(p.image),
   ));
-  const styleCache = composite ? gen : style;
+  const styleCache = scopedPhotos.length ? undefined : composite ? gen : style;
   const palette = isVisual && effectiveImg && gen.frameMode !== "extend" && (pal || gen.geneBindings)
     ? compileDesignIR([...(pal ? [pal] : []), ...boards, ...(main ? [main] : [])],
         { isVisual: true, brief, geneBindings: gen.geneBindings }).palette
@@ -736,7 +766,8 @@ export function collectExploreInputs(
       colorAsset,
       compAsset,
       planRefs,
-      photos: effectivePhotos.map((photo) => {
+      styleDirections,
+      photos: [...scopedPhotos, ...effectivePhotos.map((photo) => {
         if (photo.image === effectiveImg) return photo;
         const board = boards.some((n) => n.images?.includes(photo.image));
         const member = upstream.some((n) => n.kind === "asset" && n.image === photo.image &&
@@ -744,7 +775,7 @@ export function collectExploreInputs(
         return board || member
           ? { ...photo, scope: photo.scope.replace("只作参考", "情绪板") }
           : photo;
-      }),
+      })],
       baseColors,
       accent,
       semanticPalette,

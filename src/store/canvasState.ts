@@ -69,6 +69,7 @@ export interface CanvasState extends CreativeGraphActions {
     estimate?: number;
     resolve: (allow: boolean, chosen?: number[]) => void;
   }) | null;
+  planningWorkflow?: number;
   agentNotes?: import("../core/agentAssist.ts").AgentNotes;
   creativeTask?: import("../core/creativeTask.ts").CreativeTask;
   projectId: string;
@@ -99,7 +100,7 @@ export interface CanvasState extends CreativeGraphActions {
   hydrated: boolean;
   loading: boolean;
   promptFocusTick: number;
-  lastAddedNode: { id: number; seq: number; assistant?: boolean } | null;
+  lastAddedNode: { id: number; seq: number; assistant?: boolean; workflow?: boolean } | null;
   editingNodeId: number | null;
   pendingEdit: (CanvasNode & { parentId: number }) | null;
   saveError: string | null;
@@ -233,7 +234,9 @@ export interface CanvasState extends CreativeGraphActions {
   lockBriefSnippet: (id: number, snippet: string) => void;
   unlockBriefSnippet: (id: number, snippet: string) => void;
   polishBrief: (id: number, style?: BriefPolishStyle, snippet?: string) => Promise<void>;
-  wireBrief: (id: number, useMemory?: boolean, automatic?: boolean) => void;
+  wireBrief: (id: number, useMemory?: boolean, automatic?: boolean, bindings?: (number | undefined)[] | {
+    planningImages: number[]; fixedBindings?: (number | undefined)[]; manual?: boolean; fork?: boolean; mainId?: number;
+  } | false, localOnly?: boolean) => void;
   saveProjectDna: (id?: number) => void;
   rateDirection: (nodeId: number, directionId: string, reason: import("../core/agentAssist.ts").Feedback) => void;
   startExploreFromBrief: (id: number) => void;

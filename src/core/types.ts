@@ -273,6 +273,8 @@ export interface CanvasNode {
   geneBindings?: import("./geneBindings.ts").GeneBinding[];
   /** Active populated dimensions on a standalone `dna` node (empty = blank waiting for connection) */
   dnaActiveDims?: DnaDimension[];
+  /** An empty planner palette samples once, then becomes an independent snapshot. */
+  pendingSample?: boolean;
   projectDnaSnapshot?: boolean;
   /** Only edits made on this card. Inherited traits continue to follow their wires. */
   dnaOverrides?: DesignDecomposition["dnaTraits"];
@@ -317,6 +319,9 @@ export interface CanvasNode {
   tags?: string[];
   strength?: string;
   // Explore (generate)
+  aiWorkflow?: boolean;
+  visionWorkflow?: boolean;
+  styleDirections?: string[];
   mode?: ExploreMode;
   /** Ordinary exploration gallery vs variable comparison matrix (Formo P0.4+) */
   exploreView?: "normal" | "matrix";
@@ -373,6 +378,11 @@ export interface CanvasNode {
 }
 
 export interface CanvasEdge {
+  /** One-based image position explicitly assigned in the workflow, local to this connection. */
+  workflowSlot?: number;
+  workflowStep?: boolean;
+  optionalInput?: boolean;
+  styleIndex?: number;
   /** Explicit role for this asset → exploration only. */
   imageRole?: "main" | "reference";
   from: number;

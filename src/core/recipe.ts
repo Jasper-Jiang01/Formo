@@ -173,6 +173,9 @@ function checkGraph(
       target = ids.get(to);
     if (!source || !target) return false;
     if (from === to) return false;
+    if (edge.workflowSlot !== undefined && (!Number.isInteger(edge.workflowSlot) ||
+        edge.workflowSlot < 1 || edge.workflowSlot > 4 || source.kind !== "asset" ||
+        !["generate", "palette", "dna"].includes(target.kind))) return false;
     if (edge.imageRole !== undefined && (dimension || source.kind !== "asset" || target.kind !== "generate" ||
         (edge.imageRole !== "main" && edge.imageRole !== "reference"))) return false;
     if (isRetiredSeries(target) || isRetiredSeries(source)) {

@@ -1,6 +1,7 @@
+export { planWorkflowWithAi } from "./ai/workflow.ts";
 export * from "./aiConfig.ts";
 export { extractDirectionsPayload, extractJsonObject } from "./ai/jsonParse.ts";
-export { testAiConnection, type AiCallOutcome } from "./ai/transport.ts";
+export { compressForVlm, testAiConnection, type AiCallOutcome } from "./ai/transport.ts";
 export {
   analyzeImageWithVlm,
   computeStyleSourceHash,

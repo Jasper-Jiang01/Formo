@@ -1,7 +1,8 @@
+import { liveWorkflowSummary } from "@core/workflowPlan.ts";
 import type { CreativeTask } from "@core/creativeTask.ts";
 import { directionLabel } from "@core/explorationSettings.ts";
 import { getMockupScene } from "@core/mockupEngine.ts";
-import type { CanvasNode } from "@core/types.ts";
+import type { CanvasEdge, CanvasNode } from "@core/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { continueCreativeTask, focusCreativeNode, saveTask } from "@/store/creativeRuntime.ts";
 import type { MockupPreview } from "@/store/mockupPreview.ts";
@@ -56,6 +57,7 @@ export function describeCreativeTask(
     gen,
     output,
     nodes,
+    edges,
     processing,
     streams,
     previews,
@@ -66,6 +68,7 @@ export function describeCreativeTask(
     gen?: CanvasNode;
     output?: CanvasNode;
     nodes: CanvasNode[];
+    edges: CanvasEdge[];
     processing: boolean;
     streams?: Record<number, string>;
     previews: (string | undefined)[];
@@ -217,7 +220,7 @@ export function describeCreativeTask(
         ? gen.lastRunMeta?.error || "请检查画布输入后重试"
         : task.awaitingRun
           ? "上次任务已中断，请先核对生成记录。"
-          : (gen.mode === "poster" ? "海报设计" : "纯视觉") +
+          : liveWorkflowSummary(nodes, edges, gen) ?? (gen.mode === "poster" ? "海报设计" : "纯视觉") +
             " · " +
             (gen.ratio || "自适应") +
             " · " +

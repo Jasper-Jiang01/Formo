@@ -8,7 +8,7 @@ const facts = z.strictObject({
   badge: z.string().max(256).optional(),
   cta: z.string().max(256).optional(),
 });
-const jpeg = z.string().max(1_400_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
+export const jpeg = z.string().max(1_400_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
 export const analysisTask = z.strictObject({ operation: z.literal("analyze"), image: jpeg });
 export const styleDnaTask = z.strictObject({
   operation: z.literal("style_dna"),

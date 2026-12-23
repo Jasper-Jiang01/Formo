@@ -23,7 +23,7 @@ export function AssistantInputChip({
   setMain: Flow["setMain"];
   onRemove: () => void;
 }) {
-  const main = input.role === "主图";
+  const main = !input.autoRole && input.role === "主图";
   const action = main ? "仅作风格参考" : "设为主图";
   return (
     <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-line bg-surface-2 p-1 text-[11px]">
@@ -37,8 +37,10 @@ export function AssistantInputChip({
         <Layers className="ml-1 size-4 shrink-0 text-muted" />
       )}
       <div className="min-w-0">
-        <div className="max-w-[92px] truncate text-ink-2">{input.name}</div>
-        {input.canSetMain ? (
+        <div className="max-w-[92px] truncate text-ink-2">{input.position && !input.assignment && "图 " + input.position + " · "}{input.name}</div>
+        {input.assignment ? (
+          <span className="font-medium text-ink">{input.assignment}</span>
+        ) : input.canSetMain ? (
           <Tooltip label={action}>
             <button
               type="button"
@@ -47,7 +49,7 @@ export function AssistantInputChip({
               className="flex items-center gap-1 font-medium text-ink hover:underline"
             >
               <span className={`size-1.5 rounded-full ${main ? "bg-jade" : "bg-muted"}`} />
-              {main ? "主图 · 保留主体" : "风格参考"}
+              {input.autoRole ? "AI 判断用途" : main ? "主图 · 保留主体" : "风格参考"}
               <ArrowLeftRight className="size-2.5 text-muted" />
             </button>
           </Tooltip>

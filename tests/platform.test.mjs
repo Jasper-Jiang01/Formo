@@ -1010,3 +1010,92 @@ test("图片结算按实际字节去重，原样 JPEG 不扣费，同型号方�
   assert.equal((await f.get()).available, before - 5);
   assert.equal(JSON.parse(f.calls.at(-1).body).preserveAspect, undefined);
 });
+
+test("AI 工作流规划按文本任务计费，拒绝客户端提示和越权操作，错误分工不结算", async t => {
+  const body = { operation: "workflow", text: "为这款香水做一组产品图", imageCount: 1, main: 1, count: 3, limit: 4 };
+  const plan = { mode: "visual", count: 3, ratio: null, axis: "style", divergence: "balanced",
+    protectProduct: true, slots: [{ role: "main", dimensions: [] }] };
+  const responses = [plan, {...plan, count: 5}, {...plan, slots: []}, {...plan, execute: true}, {clarify: "main"}];
+  const f = await fixture(t, both, i =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(responses[i-1]) } }] }));
+  for (const request of [f.job("plan",{...body, messages:legacyMessages}), f.job("vision",body),
+    f.job("plan",{...body,imageCount:5}),f.job("plan",{...body,main:2})])
+    assert.equal((await f.post(request)).status,400);
+  assert.equal(f.calls.length,0);
+  const valid = await f.post(f.job("plan",body));
+  assert.equal(valid.status,200,JSON.stringify(valid.data));
+  const payload = JSON.parse(f.calls[0].body);
+  assert.match(payload.messages[0].content,/工作流规划/);
+  assert.ok(payload.max_tokens >= 1200);
+  for (let i=0;i<3;i++) assert.equal((await f.post(f.job("plan",body))).status,502);
+  const clarify = await f.post(f.job("plan",body));
+  assert.equal(clarify.status,422);
+  assert.match(clarify.data.error,/哪张是主图/);
+  assert.equal(f.calls.length,5);
+  assert.equal((await f.get()).available,39);
+});
+
+test("读图工作流 · 校验缩略图、任务和分工，单次视觉报价，追问与无效结果不扣积分", async t => {
+  const {readFileSync} = await import("node:fs");
+  const jpeg = name => "data:image/jpeg;base64," + readFileSync("public-assets/website/previews/" + name + ".jpg").toString("base64");
+  const images = [jpeg("alps"),jpeg("poppy")];
+  const input = {operation:"workflow",text:"分析这些图片，做一组产品图",imageCount:2,images,main:2,count:3,limit:4};
+  const main = {role:"main",dimensions:[]};
+  const ref = {role:"traits",dimensions:["lighting"],observed:{lighting:"左侧柔光"}};
+  const result = {mode:"visual",count:3,ratio:null,axis:"style",divergence:"balanced",protectProduct:true,slots:[ref,main]};
+  const replies = [result, {clarify:"roles"}, {...result,slots:[main,ref]}];
+  const f = await fixture(t,both,i => Response.json({choices:[{message:{content:JSON.stringify({workflow:replies[i-1]})}}]}));
+  for (const request of [
+    f.job("plan",input),f.job("vision",{...input,images:[]}),f.job("vision",{...input,images:images.slice(1)}),
+    f.job("vision",{...input,images:[images[0],jpeg("street-poster")]}),
+    f.job("vision",{...input,images:[images[0],"https://example.invalid/image.jpg"]}),
+    f.job("vision",{...input,messages:legacyMessages}),
+  ]) assert.equal((await f.post(request)).status,400);
+  assert.equal(f.calls.length,0);
+  const valid = await f.post(f.job("vision",input));
+  assert.equal(valid.status,200,JSON.stringify(valid.data).slice(0,200));
+  const request = JSON.parse(f.calls[0].body);
+  assert.equal(request.model,f.cap.catalog.balanced.vision.model);
+  assert.ok(request.max_tokens >= 2000);
+  const parts = request.messages[1].content;
+  assert.deepEqual(parts.filter(c => c.type === "image_url").map(c => c.image_url.url),images);
+  assert.deepEqual(parts.slice(1).filter(c => c.type === "text").map(c => c.text),["图 1","图 2"]);
+  assert.doesNotMatch(parts[0].text,/base64/);
+  assert.doesNotMatch(JSON.stringify(valid.data),/base64/);
+  assert.equal((await f.post(f.job("vision",input))).status,422);
+  assert.equal((await f.post(f.job("vision",input))).status,502);
+  assert.equal((await f.get()).available,40-f.cap.catalog.balanced.vision.units);
+});
+
+test("指定画风 · 多图批次仅向每个方向发送属于它的参考图，越界在扣费前拦截", async t => {
+  const f = await fixture(t, { ...both, ARK_API_KEY: "test-only" },
+    () => Response.json({data:[{b64_json:img}]}));
+  const a = "data:image/png;base64,YWJj";
+  const b = "data:image/png;base64,YWJk";
+  const payload = {image:png, styleImages:[a,b], prompts:["3D","flat","sticker"]};
+  assert.equal((await f.post(f.job("edit",{...payload,styleTargets:[0,3]}))).status,400);
+  assert.equal(f.calls.length,0);
+  await f.post(f.job("edit",{...payload,styleTargets:[0,2]}));
+  const images = new Map(f.calls.map(call => {
+    const {prompt,image}=JSON.parse(call.body);
+    return [prompt,image];
+  }));
+  assert.deepEqual(images.get("3D"),[png,a]);
+  assert.equal(images.get("flat"),png);
+  assert.deepEqual(images.get("sticker"),[png,b]);
+});
+
+test("模型编排 · 结算前拒绝非法步骤，追问不扣积分，串联方案只计一次",async t => {
+  const input = {operation:"workflow",text:"春日品牌包装",imageCount:0,limit:3};
+  const plan = {mode:"visual",count:2,ratio:null,axis:"concept",divergence:"balanced",protectProduct:false,slots:[]};
+  const responses = [
+    {...plan,steps:[{kind:"edit",from:1}]}, {clarify:"goal"},
+    {...plan,steps:[{kind:"edit",from:0},{kind:"mockup",from:1,scene:"coffee_cup"}]},
+  ];
+  const f = await fixture(t,both,i=>Response.json({choices:[{message:{content:JSON.stringify(responses[i-1])}}]}));
+  assert.equal((await f.post(f.job("plan",input))).status,502);
+  assert.equal((await f.post(f.job("plan",input))).status,422);
+  assert.equal((await f.get()).available,40);
+  assert.equal((await f.post(f.job("plan",input))).status,200);
+  assert.equal((await f.get()).available,39);
+});

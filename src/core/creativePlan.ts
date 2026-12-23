@@ -121,14 +121,20 @@ function imageRole(text: string, imageCount?: number) {
   if (/(?:只|仅)(?:作为?|用来|做)?(?:参考|风格)|\bstyle only\b/i.test(text)) return null;
 }
 
-function countOf(text: string) {
+export function countOf(text: string, styleCount = 0): number | undefined {
+  if (styleCount > 1) {
+    const each = text.match(/(?:每(?:种|个)(?:风格|画风|方向)?|各)\s*(?:画|做|来|出)?\s*(\d+|十[一二]?|[一二两三四五六七八九])\s*(?:张|版|幅|款)/);
+    if (each) return styleCount * numberOf(each[1]!);
+    return countOf(text.replace(/一组|多个方向|几张|多版|多款/g, "")) ?? styleCount;
+  }
   // Ignore input ordinals and quantities of objects in the picture, e.g. “参考第二张图，保留两只羊”.
-  const outputs = text.replace(
-    /(?:第|参考|上传|这|那|用|保留|选择|选中)\s*(?:\d+|十[一二]?|[一二两三四五六七八九])\s*(?:张|版|幅)/g,
+  // A ratio between a quantity and a noun (e.g. "two 4:5 posters") is not a count.
+  const outputs = text.replace(/(?<!\d)\d+\s*[:：比]\s*\d+(?!\d)/g, " ").replace(
+    /(?:第|参考|上传|这|那|用|保留|选择|选中|选定|选好|挑选)\s*(?:\d+|十[一二]?|[一二两三四五六七八九])\s*(?:张|版|幅)/g,
     "",
   );
   const count = outputs.match(
-    /(\d+|十[一二]?|[一二两三四五六七八九])\s*(?:张|版|幅|套方案|款|(?:种|个)?(?:不同的?)?(?:方形|正方形|横版|竖版)?(?:插画|设计|视觉|海报|创意|风格)?(?:方向|方案|图案|版本|变体))|\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:different\s+)?(?:square\s+)?(?:images?|options?|versions?|variations?|directions?|posters?|designs?|concepts?)\b/i,
+    /(\d+|十[一二]?|[一二两三四五六七八九])\s*(?:张|版|幅|套方案|款|(?:种|个)?(?:不同的?)?(?:方形|正方形|横版|竖版)?(?:插画|设计|视觉|海报|创意|风格的?)?(?:方向|方案|图案|版本|变体))|\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:different\s+)?(?:square\s+)?(?:images?|options?|versions?|variations?|directions?|posters?|designs?|concepts?)\b/i,
   );
   // Preserve explicit counts above the user's limit for the normal quote guard.
   if (count) return Math.max(1, numberOf(count[1] ?? count[2]!));
@@ -143,7 +149,7 @@ function countOf(text: string) {
     : undefined;
 }
 
-function ratioOf(text: string) {
+export function ratioOf(text: string) {
   const ratio = text
     .replace(/\s*[:：比]\s*/g, ":")
     .match(/(?:^|[^\d])(1:1|3:4|4:5|16:9|9:16)(?!\d)/)?.[1];
@@ -167,6 +173,11 @@ function separateOutput(masked: string) {
     if (countOf(head) || create.test(head) || poster.test(head) || edit.test(head)) return start;
   }
   return masked.length;
+}
+
+export function creativeMode(text: string, mode?: string) {
+  return !noCopy.test(text) && (mode === "poster" || (mode !== "visual" && poster.test(text)))
+    ? "poster" : "visual";
 }
 
 /** Only deterministic canvas instructions are handled here. Leave other requests to chat/tools. */
@@ -250,10 +261,8 @@ export function parseCreativePlan(text: string, context: CreativeContext): Creat
   const prompt = raw.slice(0, start).trim();
   const primary = masked.slice(0, prompt.length);
   const count = countOf(primary);
-  const isPoster =
-    !noCopy.test(primary) &&
-    (context.mode === "poster" || (context.mode !== "visual" && poster.test(primary)));
-  result.mode = isPoster ? "poster" : "visual";
+  result.mode = creativeMode(primary, context.mode);
+  const isPoster = result.mode === "poster";
   result.prompt = prompt;
   result.count = count ?? 1;
   result.draft = draftOnly.test(command);

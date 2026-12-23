@@ -1,3 +1,9 @@
+import { MUTATION_WIDTH, mutationState } from "@core/mutation.ts";
+import { DEFAULT_MATERIAL } from "@core/material.ts";
+import { directionLabel } from "@core/explorationSettings.ts";
+import { fingerprintParts, imageFingerprint } from "@core/inputSignature.ts";
+import { requestWorkflow, type PlannerRequest } from "./workflowPlanner.ts";
+import { slotLabel, workflowInputs, type WorkflowPlan } from "@core/workflowPlan.ts";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { briefFields, extractBriefFacts } from "@core/briefFacts.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
@@ -30,6 +36,8 @@ type OutputOptions = { scene?: MockupSceneId };
 type Extension = OutputOptions & { sourceId: number; direction?: number; replaceId?: number };
 
 export interface CreativeGraphActions {
+  planCreativeWorkflow(request: PlannerRequest): Promise<number | undefined>;
+  buildWorkflow(prompt: string, plan: WorkflowPlan, sources: (number | File)[]): Promise<number>;
   importCreativeAssets(files: File[]): Promise<number[]>;
   buildCreativeGraph(input: {
     prompt: string;
@@ -85,24 +93,22 @@ function draft(ctx: ActionContext, fresh = false) {
     createdIds.push(node.id);
     return node;
   }
-  function wire(from: CanvasNode, to: CanvasNode, imageRole?: CanvasEdge["imageRole"]) {
-    const check = connection(nodes, edges, from.id, to.id);
+  function wire(from: CanvasNode, to: CanvasNode, imageRole?: CanvasEdge["imageRole"], fields: Pick<CanvasEdge, "dimension" | "workflowSlot" | "workflowStep" | "optionalInput" | "styleIndex"> = {}) {
+    const check = connection(nodes, edges, from.id, to.id, fields.dimension);
     if (check.error) throw new Error(check.error);
     if (check.replace) throw new Error("同类输入过多，请只选择一个来源");
-    edges.push({ from: from.id, to: to.id, ...(imageRole && { imageRole }) });
+    edges.push({ from: from.id, to: to.id, ...fields, ...(imageRole && { imageRole }) });
   }
-  function publish(id: number) {
-    ctx.set({
-      ...ctx.pushHistory(),
-      nodes,
-      edges,
+  function publish(id: number, automatic = false, workflow?: "brief" | "assistant") {
+    const focus = automatic ? {} : {
       selectedIds: [id],
-      lastAddedNode: { id, seq: (state.lastAddedNode?.seq ?? 0) + 1, assistant: true },
+      lastAddedNode: { id, seq: (state.lastAddedNode?.seq ?? 0) + 1, assistant: workflow !== "brief", ...(workflow && { workflow: true }) },
       selectedDirections: [],
       selectedLayer: null,
       selectedGroupId: null,
       drawerOpen: false,
-    });
+    };
+    ctx.set({ ...ctx.pushHistory(), nodes, edges, ...focus });
   }
   return { nodes, edges, createdIds, add, wire, publish };
 }
@@ -137,6 +143,38 @@ export function createCreativeGraphActions(ctx: ActionContext): CreativeGraphAct
   }
 
   return {
+    planCreativeWorkflow(request) {
+      const { prompt, sources, automatic, briefId } = request;
+      return requestWorkflow(ctx, request, prepare, (plan, target, images) => {
+        const d = draft(ctx, briefId == null && sources.every(s => typeof s !== "number"));
+        let cursor = 0;
+        const inputs = sources.map(s => typeof s === "number" ? s : images[cursor++]!);
+        // Explicitly bound slots keep their original ordinals, including gaps.
+        const fixed = request.assigned;
+        const boundInputs: (number | ImageInput | undefined)[] = [];
+        if (fixed) {
+          plan.slots = fixed.slots.map((slot, index) => {
+            boundInputs[slot.index - 1] = fixed.bindings[index];
+            const observed = plan.slots.find(s => s.index === slot.index)?.observation;
+            return observed ? {...slot, observation:observed} : slot;
+          });
+        }
+        const genId = assembleWorkflow(ctx, plan, prompt, fixed ? boundInputs : inputs, { ...target, automatic }, d);
+        ctx.notify("AI 已搭建工作流，检查输入后再生成");
+        return genId;
+      });
+    },
+
+    async buildWorkflow(prompt, plan, sources) {
+      if (sources.length && (sources.length > plan.slots.length || plan.slots.some(s => !s.optional && s.index > sources.length)))
+        throw new Error("请按图号核对素材数量");
+      const images = await prepare(sources);
+      const d = draft(ctx, sources.every(s => typeof s !== "number"));
+      let cursor = 0;
+      const inputs = sources.map(s => typeof s === "number" ? s : images[cursor++]!);
+      return assembleWorkflow(ctx, plan, prompt, inputs, {}, d);
+    },
+
     async importCreativeAssets(files) {
       if (!files.length) return [];
       const images = await prepare(files);
@@ -331,4 +369,164 @@ function extend(
     editId: base.kind === "edit" ? base.id : undefined,
     createdIds: d.createdIds,
   };
+}
+
+type BriefTarget = { brief?: CanvasNode; gen?: CanvasNode; forkFrom?: CanvasNode; automatic?: boolean };
+
+// All edits are staged in one draft. No generation or model analysis is triggered here.
+export function assembleWorkflow(
+  ctx: ActionContext,
+  plan: WorkflowPlan,
+  prompt: string,
+  inputs: (number | ImageInput | undefined)[],
+  { brief, gen, forkFrom, automatic }: BriefTarget,
+  d = draft(ctx),
+) {
+  const { slots, mode, ratio } = plan;
+  const origin = brief || forkFrom ? "brief" : "assistant";
+  const count = plan.count ?? gen?.directionCount ?? (brief ? 3 : 1);
+  const max = Math.min(12, ctx.get().aiConfig.platform?.tier?.maxDirections ?? 12);
+  if (!Number.isInteger(count) || count < 1 || count > max)
+    throw new Error("单次最多探索 " + max + " 个方向，请减少数量");
+  const prior = gen ? workflowInputs(d.nodes, d.edges, gen.id) : [];
+  const incoming = gen ? d.edges.filter(e => e.to === gen.id && e.from !== brief?.id) : [];
+  if (gen && (gen.disabled || gen.status === "running" || gen.branchBase || gen.exploreView === "matrix"))
+    throw new Error("请先选择可编辑的普通探索节点");
+  if (gen && prior.length) {
+    // A repeated blur or click must never duplicate a branch or replace hand-edited wires.
+    const matches = slots.every(s => {
+      const wires = prior.filter(e => e.workflowSlot === s.index);
+      const bound = inputs[s.index - 1];
+      if (bound && wires.some(e => e.from !== bound)) return false;
+      return (!(s.main || s.reference) || wires.some(e => e.to === gen.id && e.imageRole === (s.main ? "main" : "reference"))) &&
+        s.dimensions.every(dim => wires.some(e => dim === "palette"
+          ? d.nodes.some(n => n.id === e.to && n.kind === "palette")
+          : e.dimension === dim && incoming.some(out => out.from === e.to && out.dimension === dim)));
+    }) && prior.length === slots.reduce((n,s) => n + s.dimensions.length + Number(s.main || s.reference), 0);
+    if (!matches) throw new Error("已保留原有连线。图片分工有变化，请新建设计需求或手动调整连线");
+    const changed = (plan.count && count !== gen.directionCount) || (ratio && ratio !== gen.ratio) || mode !== gen.mode;
+    if (changed && gen.directions?.length) throw new Error("已保留现有作品，请在探索中调整设置或新建设计需求");
+    if (changed) {
+      d.nodes[d.nodes.indexOf(gen)] = { ...gen, mode, imageTask: mode, directionCount: count, ratio: ratio ?? gen.ratio,
+        frameMode: ratio ? "crop" : gen.frameMode };
+      d.publish(gen.id, automatic);
+    } else if (!automatic) {
+      ctx.set({ selectedIds: [gen.id], lastAddedNode: { id: gen.id, seq: (ctx.get().lastAddedNode?.seq ?? 0) + 1 } });
+    }
+    return gen.id;
+  }
+  if (gen?.directions?.length) throw new Error("已保留现有作品，请新建设计需求搭建流程");
+  if (incoming.length) {
+    if (incoming.some(e => e.dimension || !d.nodes.some(n => n.id === e.from && n.kind === "asset")) ||
+        incoming.some((e,i) => !slots.some(s => s.index === i + 1) || (inputs[i] && inputs[i] !== e.from)))
+      throw new Error("已有其他输入，已保留原有连线。请新建设计需求搭建流程");
+    // Only the assets already directly attached to this empty exploration, in wire order.
+    incoming.forEach((e,i) => {
+      inputs[i] = e.from;
+      d.edges.splice(d.edges.indexOf(e), 1);
+    });
+  }
+  const refs = slots.flatMap(slot => {
+    const value = inputs[slot.index - 1];
+    return typeof value === "number" ? [sourceNode(d.nodes, value)] : [];
+  });
+  if (refs.some(n => n.kind !== "asset" || n.role === "Logo"))
+    throw new Error("请选择主图或参考图片作为工作流素材");
+  if (new Set(refs).size !== refs.length) throw new Error("图片重复，请用同一个图号描述要借用的多项特征");
+  const x = brief?.x ?? forkFrom?.x ?? Math.max(584, ...refs.map(rightOf));
+  const y = brief?.y ?? forkFrom?.y ?? (refs.length ? Math.min(...refs.map(n => n.y)) : 120);
+  if (!brief) {
+    brief = d.add({ kind: "brief", x, y, width: 320, text: prompt,
+      lockedSnippets: forkFrom?.lockedSnippets?.slice(),
+      lockedFacts: forkFrom?.lockedFacts ? { ...forkFrom.lockedFacts } : mode === "poster" ? extractBriefFacts(prompt) : undefined });
+    Object.assign(brief, briefFields(brief));
+  }
+  const primary = slots.find(s => s.main);
+  const source = primary && inputs[primary.index - 1];
+  const assetMode = typeof source === "number" ? sourceNode(d.nodes, source) : undefined;
+  // Explicit user protection choices always take precedence, even on a shared asset.
+  const mayProtect = (n?: CanvasNode) => n?.subjectProtection == null &&
+    (!n?.productProtectionMode || n.productProtectionMode === "auto");
+  const settings: Partial<CanvasNode> = {
+    ...(plan.styles && { styleDirections: plan.styles, exploreDimension: "style" }),
+    ...(plan.axis ? {
+      aiWorkflow: true, visionWorkflow: plan.vision, exploreDimension: plan.axis, divergence: plan.divergence,
+      ...(plan.protectProduct && primary && mayProtect(assetMode) && mayProtect(gen) &&
+        { productProtectionMode: "ai_preserve" as const }),
+    } : {}),
+    mode, imageTask: mode, directionCount: count, ratio: ratio ?? gen?.ratio,
+    frameMode: (!ratio && !gen?.ratio && mode === "visual" && slots.some(s => s.main) ? "original" : "crop") as CanvasNode["frameMode"] };
+  let target: CanvasNode;
+  if (!gen) {
+    target = d.add({ kind: "generate", x: x + 548, y: brief.y + (plan.styles?.length ? 260 : 0), width: EXPLORATION_CARD_WIDTH,
+      source: "待探索", directions: [], borrowIdx: 0, keepIdx: 0, status: "idle", ...settings });
+    d.wire(brief, target);
+  } else {
+    target = { ...gen, ...settings };
+    d.nodes[d.nodes.indexOf(gen)] = target;
+  }
+  let dna: CanvasNode | undefined;
+  const toolY = brief.y + 414;
+  for (const slot of slots) {
+    const input = inputs[slot.index - 1];
+    const pos = plan.styles?.length
+      ? slot.main ? { x:x-440, y:brief.y+330 } : { x, y:brief.y+540 }
+      : { x:x-540, y };
+    const source = typeof input === "number" ? sourceNode(d.nodes, input)
+      : d.add(input ? asset(input, pos.x, pos.y, slot.main) : {
+        kind: "asset", ...pos, width: 320, name: slotLabel(slot, plan.styles),
+        role: slot.main ? "作为主图" : "只作参考", referenceOnly: !slot.main,
+      });
+    const workflowSlot = slot.index;
+    if (slot.main || slot.reference)
+      d.wire(source, target, slot.main ? "main" : "reference", { workflowSlot,
+        ...(slot.optional && !input && { optionalInput: true }),
+        ...(slot.styleIndex != null && { styleIndex: slot.styleIndex }),
+      });
+    for (const dimension of slot.dimensions) {
+      if (dimension === "palette") {
+        const palette = d.add({ kind: "palette", x, y: toolY, width: 428,
+          name: "图 " + workflowSlot + " · 提取配色", colors: [], pendingSample: true });
+        d.wire(source, palette, undefined, { workflowSlot });
+        d.wire(palette, target);
+      } else {
+        dna ??= d.add({ kind: "dna", x, y: toolY, width: 380, status: "idle", name: "风格拆解" });
+        d.wire(source, dna, undefined, { dimension, workflowSlot });
+        d.wire(dna, target, undefined, { dimension });
+      }
+    }
+    // Cache only on the new DNA card, tied to the original image rather than its thumbnail.
+    if (dna && plan.vision && source.image && slot.observation) {
+      const key = fingerprintParts([imageFingerprint(source.image)]);
+      dna.dnaAnalysis ??= {};
+      dna.dnaAnalysis[key] = { ...dna.dnaAnalysis[key], ...slot.observation };
+    }
+  }
+  const steps: NonNullable<WorkflowPlan["steps"]> = plan.steps?.length ? plan.steps :
+    (plan.material ? [{kind:"material", preset:plan.material, from:0}] : []);
+  const outputs = [target];
+  for (const step of steps) {
+    const refs = Array.isArray(step.from) ? step.from : [step.from];
+    const parents = refs.map(index => {
+      const n = outputs[index];
+      if (!n) throw new Error("规划步骤缺少上游节点");
+      return n;
+    });
+    const output = d.add({
+      kind: step.kind, status:"idle",
+      x: Math.max(...parents.map(rightOf)), y: Math.min(...parents.map(n => n.y)),
+      width: { material:380, mutation:MUTATION_WIDTH, edit:320, mix:360, mockup:480 }[step.kind],
+      ...(step.kind === "mockup" && {mockup:createDefaultMockupState(step.scene)}),
+      ...(step.kind === "mutation" && {mutation:mutationState()}),
+      ...(step.kind === "material" && {materialSettings:{...DEFAULT_MATERIAL,preset:step.preset}}),
+      ...(step.kind !== "mix" && step.from === 0 && {
+        upstreamDirectionLabel: step.kind === "mockup"
+          ? (step.direction ? directionLabel(step.direction - 1) : undefined) : "A",
+      }),
+    });
+    for (const parent of parents) d.wire(parent,output,undefined,{workflowStep:true});
+    outputs.push(output);
+  }
+  d.publish(target.id, automatic && !plan.axis, origin);
+  return target.id;
 }

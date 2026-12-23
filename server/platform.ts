@@ -1,3 +1,4 @@
+import { workflowClarification } from "../src/core/ai/workflowTask.ts";
 import { ShareRepository } from "./shares.ts";
 import { prepareChat, responseFormat, validatedContent, type ChatPlan } from "./prompts/v1.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -97,12 +98,17 @@ function prepare(task: CloudTask, input: Dict, quality: Quality): { path: string
   );
   valid(new Set(prompts).size === prompts.length, "请勿提交相同方向");
   const extraStyles = Array.isArray(styleImages) && styleImages.length ? styleImages : undefined;
-  const bodies: Dict[] = prompts.map((prompt) => {
+  const targets = input.styleTargets;
+  valid(targets === undefined || (extraStyles && Array.isArray(targets) && targets.length === extraStyles.length &&
+    targets.every(t => t === null || (Number.isInteger(t) && t >= 0 && t < prompts.length))),
+    "参考图方向与请求不符");
+  const bodies: Dict[] = prompts.map((prompt, index) => {
+    const selected = extraStyles?.filter((_, i) => !Array.isArray(targets) || targets[i] === null || targets[i] === index);
     const forbidText = /Do not add any text/.test(String(prompt));
     return {
       prompt,
       ...(image ? { image } : {}),
-      ...(extraStyles ? { styleImages: extraStyles } : {}),
+      ...(selected?.length ? { styleImages: selected } : {}),
       ...(multipart
         ? { mask }
         : {
@@ -1109,6 +1115,9 @@ export function createPlatform(
         );
       }
       const work = prepare(task, body, quality);
+      const workflow = (task === "plan" || task === "vision") && body.operation === "workflow";
+      if (workflow && !tierAllowsDirectionCount(tierId, body.limit as number))
+        throw new Rejected(403, "探索方向数超过当前方案上限");
       const requestedDirections =
         task === "plan" || task === "vision"
           ? typeof body.directionCount === "number"
@@ -1343,8 +1352,18 @@ export function createPlatform(
         if (typeof body.image === "string") seen.add(imageIdentity(body.image));
         const originalSize = body.preserveAspect === true && typeof body.image === "string"
           ? imageDataUrlDimensions(body.image) : null;
+        let clarification: string | undefined;
         const items = answers.map((answer) => {
           if (!answer.value) return { error: answer.error };
+          // A follow-up question is not a completed workflow. Record the provider attempt,
+          // release the reservation, and only send a locally authored question to the client.
+          if (workflow && "choices" in answer.value && answer.value.choices) {
+            const { workflow: validated } = JSON.parse(answer.value.choices[0]!.message.content);
+            if (validated.clarify) {
+              clarification = workflowClarification(validated.clarify);
+              return { error: clarification };
+            }
+          }
           if ("data" in answer.value && answer.value.data) {
             const file = answer.value.data[0]!;
             const token = "url" in file ? imageIdentity(file.url) : imageIdentity(file.b64_json, true);
@@ -1404,7 +1423,7 @@ export function createPlatform(
           error: !successful ? (items[0] as { error?: string })?.error ?? "没有有效结果" : undefined,
         });
         if (!successful)
-          return send(502, {
+          return send(clarification ? 422 : 502, {
             error: (items[0] as { error?: string })?.error ?? "没有有效结果",
             requestId: id,
           });

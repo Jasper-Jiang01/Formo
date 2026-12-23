@@ -246,7 +246,12 @@ export function NodeFrame({
         const target = e.target as HTMLElement | null;
         if (!target?.closest("input, textarea, [contenteditable='true']")) {
           const active = document.activeElement as HTMLElement | null;
-          if (active && active.matches("input, textarea, [contenteditable='true']")) {
+          // Let the browser focus controls inside the same brief. Forcing blur here
+          // loses relatedTarget and runs auto-wire before the planner button click.
+          const editor = node.kind === "brief" && active?.closest("[data-brief-editor]");
+          const withinBrief = editor && target && editor.contains(target) &&
+            target.closest("button, select, label");
+          if (!withinBrief && active && active.matches("input, textarea, [contenteditable='true']")) {
             active.blur();
           }
           // Do not trigger a synchronous selection re-render when the user is clicking

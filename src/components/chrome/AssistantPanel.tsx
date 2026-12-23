@@ -1474,6 +1474,13 @@ export function AssistantPanel({
                 otherAttachments.length > 0 ||
                 showContext) && (
                 <div className="flex max-h-[min(134px,22dvh)] flex-wrap items-center gap-1.5 overflow-y-auto border-b border-line/60 px-2.5 py-2">
+                  {inputs.length > 0 && flow.offerVision && (
+                    <label className="flex w-full cursor-pointer items-center gap-1.5 text-[11px] text-ink-2">
+                      <input type="checkbox" className="accent-current" checked={!flow.textOnly}
+                        onChange={e => flow.setTextOnly(!e.target.checked)} />
+                      读图规划 · {flow.textOnly ? "仅按文字规划" : "确认后发送缩略图"}
+                    </label>
+                  )}
                   {inputs.map((input) => (
                     <AssistantInputChip
                       key={input.id}

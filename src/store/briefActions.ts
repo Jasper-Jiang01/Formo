@@ -1,3 +1,7 @@
+import { needsWorkflowPlanner, plannerAvailable } from "@core/workflowRouting.ts";
+import { countOf, parseCreativePlan, ratioOf } from "@core/creativePlan.ts";
+import { planWorkflow, workflowSummary } from "@core/workflowPlan.ts";
+import { assembleWorkflow } from "./creativeGraph.ts";
 import { planBrief, rememberStyle } from "@core/agentAssist.ts";
 import { EXPLORATION_CARD_WIDTH } from "@core/canvasGroups.ts";
 import { connection } from "@core/graph.ts";
@@ -400,16 +404,79 @@ export function createBriefActions(context: ActionContext): Actions {
       notify(memory ? "已记住本项目的风格，可在需求卡上选择使用" : "已清除项目记忆，已连线的副本保留");
     },
 
-    wireBrief: (id, useMemory = false, automatic = false) => {
+    wireBrief: (id, useMemory = false, automatic = false, bindings = [], localOnly = false) => {
       const { nodes, edges, agentNotes } = get();
       const brief = nodes.find(n => n.id === id && n.kind === "brief");
       if (!brief || brief.disabled || brief.status === "running" || fileReads.has(id) ||
           (!brief.text?.trim() && brief.document?.status !== "ready")) return;
-      if (automatic && edges.some(e => e.from === id) && (edges.filter(e => e.from === id).length !== 1 ||
-          !nodes.some(n => n.kind === "generate" && !n.directions?.length && !n.disabled && !n.branchBase &&
-            n.status !== "running" && edges.some(e => e.from === id && e.to === n.id)))) return;
-      const existing = exploreTarget(id);
+      if (automatic) {
+        const outgoing = edges.filter(e => e.from === id);
+        if (outgoing.length > 1) return;
+        const target = nodes.find(n => n.id === outgoing[0]?.to);
+        if (target && (target.kind !== "generate" || target.directions?.length || target.disabled ||
+          target.branchBase || target.status === "running" || target.exploreView === "matrix")) return;
+      }
+      const options = bindings && !Array.isArray(bindings) ? bindings : undefined;
+      const manual = !!options?.manual && !automatic && !localOnly && !useMemory;
+      const fork = manual && options?.fork;
+      const existing = fork ? undefined : exploreTarget(id);
       if (existing === null) return;
+      const target = nodes.find(n => n.id === existing?.to);
+      const fixed = options?.fixedBindings && manual ? planWorkflow(brief.text ?? "") : undefined;
+      const assigned = fixed && !("error" in fixed) ? {
+        slots: fixed.slots, bindings: fixed.slots.map(slot => options?.fixedBindings?.[slot.index - 1]),
+      } : undefined;
+      const full = assigned?.bindings.every((id, i) => id != null && assigned.slots[i]?.index === i + 1);
+      const sources = full && assigned && plannerAvailable(get().aiConfig,"vision")
+        ? assigned.bindings.filter((id): id is number => id != null) : options?.planningImages ?? [];
+      const readImages = sources.length > 0 && plannerAvailable(get().aiConfig, "vision") &&
+        (manual || !automatic || needsWorkflowPlanner(brief.text ?? "", undefined, 2));
+      if (automatic && sources.length && !readImages) return;
+      if (sources.length && !readImages) return notify("读图条件已变化，请重新选择图片或使用本地搭建");
+      if (manual && !readImages && !plannerAvailable(get().aiConfig)) return notify("请先选择图片或启用文字规划模型");
+      const workflow = Array.isArray(bindings) && !useMemory &&
+        planWorkflow(brief.text ?? "", undefined, !readImages && !target?.aiWorkflow,
+          !readImages && !target?.aiWorkflow && (localOnly || !plannerAvailable(get().aiConfig)));
+      if (workflow && Array.isArray(bindings)) {
+        if ("error" in workflow) return notify(workflow.error);
+        try {
+          assembleWorkflow(context, workflow, brief.text!, [...bindings], {
+            brief, gen: nodes.find(n => n.id === existing?.to), automatic,
+          });
+          notify(workflowSummary(workflow) + "，确认后再生成");
+        } catch (error) {
+          notify(error instanceof Error ? error.message : "流程搭建失败，请检查图片分工");
+        }
+        return;
+      }
+      if (bindings && !useMemory && target?.aiWorkflow) {
+        if (!automatic) set(s => ({ selectedIds: [target.id], lastAddedNode: { id: target.id, seq: (s.lastAddedNode?.seq ?? 0) + 1 } }));
+        return;
+      }
+      if (bindings && !useMemory && !localOnly && !brief.inspiration && !brief.document &&
+          (manual || readImages || (needsWorkflowPlanner(brief.text ?? "") && plannerAvailable(get().aiConfig))) &&
+          (!target || (!target.directions?.length && !target.branchBase && target.exploreView !== "matrix" &&
+            !edges.some(e => e.to === target.id && e.from !== brief.id)))) {
+        const prompt = brief.text!;
+        const revision = context.getRevision();
+        const main = sources.length ? parseCreativePlan(prompt, {
+          hasImages: true, imageCount: sources.length, hasTask: false,
+        })?.main : undefined;
+        const pinned = options?.mainId == null ? -1 : sources.indexOf(options.mainId);
+        void get().planCreativeWorkflow({ briefId: id, prompt, sources, automatic, fork, assigned,
+          main: main === undefined && pinned >= 0 ? pinned + 1 : main == null ? main : main + 1 }).catch(error => {
+          if (revision !== context.getRevision() || get().nodes.find(n => n.id === id)?.text !== prompt) return;
+          if (sources.length || fork) return notify(error instanceof Error ? error.message : "规划失败，请检查需求和图片");
+          notify(error instanceof Error ? error.message : "工作流规划失败", {
+            label: "本地搭建",
+            onClick: () => {
+              if (revision === context.getRevision() && get().nodes.find(n => n.id === id)?.text === prompt)
+                get().wireBrief(id, false, false, [], true);
+            },
+          });
+        });
+        return;
+      }
       let next = Math.max(0, ...nodes.map(n => n.id)) + 1;
       const result = [...nodes];
       const wires = [...edges];
@@ -434,8 +501,14 @@ export function createBriefActions(context: ActionContext): Actions {
       const upstream = collectUpstreamNodes(result, wires, gen.id);
       const plan = planBrief(brief, gen, upstream);
       const slot = { x: brief.x, y: brief.y + Math.max(340, estimatedHeight(brief) + 50), width: 320 };
-      const needsMain = plan.needsAsset && !wires.some(e => e.to === gen.id && !e.dimension &&
-        result.some(n => n.id === e.from && ["asset", "edit", "generate", "mix", "model3d"].includes(n.kind)));
+      // A reference-only wire may point to an asset that is the main image elsewhere.
+      const needsMain = plan.needsAsset && !wires.some(edge => {
+        if (edge.to !== gen.id || edge.dimension || edge.imageRole === "reference") return false;
+        const source = result.find(n => n.id === edge.from);
+        if (!source) return false;
+        if (source.kind !== "asset") return ["edit", "generate", "mix", "model3d"].includes(source.kind);
+        return edge.imageRole === "main" || source.role === "作为主图" || source.role === "已有原稿";
+      });
       if (needsMain && !wire(place({ ...slot, id: next++, kind: "asset", role: "作为主图", name: "未上传主图" }))) return;
       if (useMemory) {
         const memory = agentNotes?.memory;
@@ -449,7 +522,21 @@ export function createBriefActions(context: ActionContext): Actions {
           analyzedLayouts: d.layout.skeleton ? [d.layout.skeleton] : undefined,
         }))) return;
       }
-      const changed = wires.length !== edges.length;
+      // Explicit output settings also apply to ordinary, unfinished text-only briefs.
+      const content = bindings && !useMemory && (automatic || !existing) && !gen.directions?.length
+        ? brief.text?.replace(/[「“"【][^」”"】]*[」”"】]/g, "") : undefined;
+      const count = content ? countOf(content) : undefined;
+      const ratio = content ? ratioOf(content) : undefined;
+      const validCount = count && count <= directionPlan(gen, get().aiConfig).limit ? count : undefined;
+      const settingsChanged = Boolean((validCount && validCount !== gen.directionCount) ||
+        (ratio && ratio !== gen.ratio));
+      if (settingsChanged) {
+        result[result.indexOf(gen)] = { ...gen,
+          ...(validCount ? { directionCount: validCount } : {}),
+          ...(ratio ? { ratio, frameMode: "crop" } : {}),
+        };
+      }
+      const changed = wires.length !== edges.length || settingsChanged;
       if (!changed && automatic) return;
       set(s => ({
         ...(changed ? { ...pushHistory(), nodes: result, edges: wires } : {}),

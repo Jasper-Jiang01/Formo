@@ -16,13 +16,14 @@ section{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:22px auto}art
 .stage{display:grid;place-items:center;min-height:240px;background:#11110f;border-radius:10px;margin:12px 0;overflow:hidden}
 .stage img{max-width:100%;max-height:380px;grid-area:1/1}.stage:has(img[src]) span{display:none}
 input[type=number]{width:100px}.bar{justify-content:space-between}.score{margin-top:14px}
-input[type=file]{display:block;max-width:100%;font-size:12px;margin:8px 0 14px;padding:4px}
-#load{display:inline-block}#colors{display:flex;gap:6px;margin-top:10px}i{width:30px;height:10px;border-radius:5px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.pick:focus-within{outline:2px solid #d2eaae}.stage{cursor:pointer}.stage:focus-within{outline:2px solid #d2eaae}
+.stage:hover{background:#22211f}#colors{display:flex;gap:6px;margin-top:10px}i{width:30px;height:10px;border-radius:5px}
 @media(max-width:760px){section{grid-template-columns:1fr}}
 </style>
 <main>
 <header><strong>Formo　/　作品对照评测</strong><div class="bar">
-<label>恢复评分 <input id="load" type="file" accept=".json"></label><button id="save">导出评分</button></div></header>
+<label class="pick">恢复评分 <input id="load" type="file" accept=".json"></label><button id="save">导出评分</button></div></header>
 <nav><button id="prev">上一个</button><select id="tasks" aria-label="选择任务"></select><button id="next">下一个</button></nav>
 <h1 id="title"></h1><div id="prompt"></div><p id="goal"></p><p id="checks"></p><div id="colors"></div>
 <section></section>
@@ -33,8 +34,7 @@ input[type=file]{display:block;max-width:100%;font-size:12px;margin:8px 0 14px;p
 <template>
 <article>
   <div class="bar"><strong></strong><input hidden type="text" maxlength="80" placeholder="模型或策略名称"></div>
-  <div class="stage"><span>选择本地作品进行预览</span><img alt=""></div>
-  <input type="file" accept="image/png,image/jpeg,image/webp">
+  <label class="stage" title="点击选择或替换作品"><span>＋ 选择本地作品</span><img alt=""><input type="file" accept="image/png,image/jpeg,image/webp"></label>
   <div class="bar"><select><option value="">未评分</option><option value="use">直接采纳</option>
   <option value="revise">还需调整</option><option value="fail">硬性要求未通过</option></select>
   <label>消耗积分 <input type="number" min="0" step="1" placeholder="未填"></label></div>

@@ -239,7 +239,9 @@ export function createExplorationActions(context: ActionContext): Actions {
       if (isVisual && gen.frameMode === "extend" && !img) return finishRetry("扩图需要主图", false);
       let run;
       try {
-        run = exploreRequest(base, collected.data, gen, true);
+        run = exploreRequest(base, { ...collected.data,
+          photos: collected.data.photos.filter(p => p.styleIndex == null || p.styleIndex === promptSlot),
+        }, gen, true);
       } catch (e) {
         return finishRetry((e as Error).message);
       }

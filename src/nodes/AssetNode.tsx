@@ -429,7 +429,7 @@ export const AssetNode = memo(function AssetNode({ data, selected }: AlteraNodeP
                   <ImagePlus className="h-5 w-5" />
                 </span>
                 <div className="text-[14px] font-medium text-node-ink">
-                  {isDragging ? `松开以添加${label}` : "拖入图片，或按 ⌘V 粘贴"}
+                  {isDragging ? `松开以添加${label}` : node.name?.startsWith("图 ") ? node.name : "拖入图片，或按 ⌘V 粘贴"}
                 </div>
                 <div className="mt-1 text-[11.5px] text-node-ink-2">
                   JPG、PNG、WebP · 每张图生成一个节点

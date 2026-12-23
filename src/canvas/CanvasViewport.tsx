@@ -48,7 +48,7 @@ import {
   DEFAULT_GRID_SIZE,
   type NodeBox,
 } from "@core/canvasAlignment.ts";
-import { estimatedHeight, isNodeOutsideViewport } from "@/store/graphHelpers.ts";
+import { computeSafeFitViewport, estimatedHeight, isNodeOutsideViewport } from "@/store/graphHelpers.ts";
 import { indexNodes } from "@/store/graphIndex.ts";
 import { contentNodes } from "@/store/positions.ts";
 import type { Kind } from "@core/types.ts";
@@ -121,7 +121,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
   const setHoveredEdge = useCanvasStore((s) => s.setHoveredEdge);
   const clearHoveredEdge = useCanvasStore((s) => s.clearHoveredEdge);
 
-  const { screenToFlowPosition, flowToScreenPosition, getNodes, getInternalNode, getViewport, setCenter } =
+  const { screenToFlowPosition, flowToScreenPosition, getNodes, getInternalNode, getViewport, setCenter, setViewport } =
     useReactFlow();
   const [highlightedNodeId, setHighlightedNodeId] = useState<number | null>(null);
 
@@ -152,7 +152,22 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
         sx2 > window.innerWidth - marginX ||
         sy1 < marginTop ||
         sy2 > window.innerHeight - marginBottom;
-      if (lastAddedNode.assistant) {
+      if (lastAddedNode.workflow && desktop) {
+        // Frame the newly built workflow, including upload slots and intermediate cards.
+        const graph = useCanvasStore.getState();
+        const ids = new Set([node.id]);
+        for (const id of ids) {
+          for (const edge of graph.edges) {
+            if (edge.to === id) ids.add(edge.from);
+            if (edge.from === id && edge.workflowStep) ids.add(edge.to);
+          }
+        }
+        const members = graph.nodes.filter(n => ids.has(n.id));
+        const viewport = computeSafeFitViewport(
+          members, window.innerWidth - (lastAddedNode.assistant ? 440 : 0), window.innerHeight,
+        );
+        if (viewport) void setViewport(viewport, { duration: 260 });
+      } else if (lastAddedNode.assistant) {
         const bounds = creativeBounds(node, window.innerWidth, window.innerHeight);
         void setCenter(node.x + bounds.x, node.y + bounds.y, { zoom: bounds.zoom, duration: 260 });
       } else if (clipped) {
@@ -162,7 +177,7 @@ export function CanvasViewport({ starting = false, children }: React.PropsWithCh
       }
     }
     return () => window.clearTimeout(clearTimer);
-  }, [lastAddedNode, getNodes, getInternalNode, getViewport, setCenter]);
+  }, [lastAddedNode, getNodes, getInternalNode, getViewport, setCenter, setViewport, desktop]);
   const { optionsStore } = useReactFlowStoreApi();
   const importImages = useCanvasStore((s) => s.importImages);
   useEffect(() => {

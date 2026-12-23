@@ -1,3 +1,6 @@
+import { asksForWorkflow, needsWorkflowPlanner, plannerAvailable } from "@core/workflowRouting.ts";
+import { useDesktopCanvas } from "@/canvas/useDesktopCanvas.ts";
+import { planWorkflow, slotLabel } from "@core/workflowPlan.ts";
 import { type CreativePlan, parseCreativePlan } from "@core/creativePlan.ts";
 import { type CreativeTask, liveCreativeTask } from "@core/creativeTask.ts";
 import { directionLabel } from "@core/explorationSettings.ts";
@@ -24,6 +27,9 @@ interface Input {
   image?: string;
   role: "主图" | "风格" | "素材";
   canSetMain: boolean;
+  assignment?: string;
+  autoRole?: boolean;
+  position?: number;
   attachmentId?: string;
   nodeId?: number;
   file?: File;
@@ -79,9 +85,15 @@ function selectedIndex(id: number) {
   return nodeById(id)?.directions?.findIndex((d) => d.id === selected[0]!.directionId);
 }
 export function useCreativeTask(dock: Dock, mentioned: number[]) {
+  const desktop = useDesktopCanvas();
   const project = useCanvasStore((s) => s.projectId);
+  const planning = useCanvasStore(s => s.planningWorkflow === -1);
+  const canPlan = useCanvasStore(s => plannerAvailable(s.aiConfig));
+  const canSee = useCanvasStore(s => plannerAvailable(s.aiConfig, "vision"));
+  const [textOnly, setTextOnly] = useState(false);
   const nodes = useCanvasStore((s) => contentNodes(s.nodes));
   const selected = useCanvasStore((s) => s.selectedIds);
+  const edges = useCanvasStore((s) => s.edges);
   const ref = useCanvasStore((s) => s.creativeTask);
   const saved = useMemo(() => liveCreativeTask(ref, nodes), [ref, nodes]);
   const gen = nodes.find((n) => n.id === saved?.genId);
@@ -105,6 +117,35 @@ export function useCreativeTask(dock: Dock, mentioned: number[]) {
       ? { ...i, canSetMain: preset?.canSetMain !== false, role: mainId === i.id ? "主图" : "风格" }
       : i,
   );
+  const photos = inputs.filter(i => i.file || nodeById(i.nodeId)?.kind === "asset");
+  const withPhotos = desktop && canSee && photos.length > 0;
+  const explicitRequest = (text: string) => desktop && (canPlan || withPhotos) &&
+    dock.choice !== "edit" && dock.choice !== "style" && asksForWorkflow(text);
+  const localWorkflow = (text:string) => desktop && !explicitRequest(text) &&
+    planWorkflow(text, dock.choice, !withPhotos || photos.length < 2, !canPlan && !photos.length);
+  const preview = localWorkflow(dock.phrase);
+  const wantsPlanner = (text: string, plan: CreativePlan | null) =>
+    desktop && (canPlan || withPhotos) &&
+    (explicitRequest(text) || (needsWorkflowPlanner(text, dock.choice, withPhotos ? photos.length : 0) &&
+      (!plan || (plan.intent === "explore" && !plan.scene && plan.direction == null)))) &&
+    inputs.every(i => photos.includes(i) || (!mentioned.includes(i.nodeId!) && !i.image));
+  const parse = (text: string) => {
+    const imageCount = inputs.filter((i) => i.canSetMain || i.role === "主图").length;
+    return parseCreativePlan(text, {
+      hasImages: imageCount > 0, imageCount,
+      hasTask: !!saved || inputs.some((i) => nodeById(i.nodeId)?.kind === "generate"),
+      mode: dock.choice,
+    });
+  };
+  const offerVision = withPhotos && !preview && wantsPlanner(dock.phrase, parse(dock.phrase));
+  const displayInputs = inputs.map(i => {
+    const position = photos.indexOf(i) + 1;
+    if (!desktop || !position) return i;
+    const slot = preview && !("error" in preview) && preview.slots.find(s => s.index === position);
+    return { ...i, assignment: slot ? slotLabel(slot) : undefined,
+      autoRole: offerVision && !textOnly && override?.key !== key,
+      position: photos.length > 1 ? position : undefined };
+  });
   const busy = processing || gen?.status === "running";
   const previews = useMemo(() => gen?.directions?.map(thumbnail) ?? [], [gen?.directions]);
   const clearUploads = () => dock.attachedImages.forEach((i) => dock.removeAttachedImage(i.id));
@@ -417,13 +458,62 @@ export function useCreativeTask(dock: Dock, mentioned: number[]) {
   }
   function submit(text: string) {
     if (!text || busy) return false;
-    const imageCount = inputs.filter((i) => i.canSetMain || i.role === "主图").length;
-    const plan = parseCreativePlan(text, {
-      hasImages: imageCount > 0,
-      imageCount,
-      hasTask: !!saved || inputs.some((i) => nodeById(i.nodeId)?.kind === "generate"),
-      mode: dock.choice,
-    });
+    const workflow = localWorkflow(text);
+    if (workflow) {
+      const clarify = (detail: string) => setNotice({
+        prompt: text, stage: "clarify", title: "请核对图片分工", detail, directions: [],
+        actions: [action("修改需求", () => {
+          setNotice(null);
+          dock.setPhrase(text);
+          dock.inputRef.current?.focus();
+        }, true)],
+      });
+      if ("error" in workflow) clarify(workflow.error);
+      else if (photos.length && (photos.length !== workflow.slots.length ||
+          workflow.slots.some(s => s.index > photos.length)))
+        clarify("当前有 " + photos.length + " 张图。请按上传或引用顺序给每张图指定用途，或移除多余图片。");
+      else if (inputs.some(i => i.nodeId && mentioned.includes(i.nodeId) && !photos.includes(i)))
+        clarify("请只引用主图或参考图片，按顺序标明图号。");
+      else perform(text, async () => {
+        const genId = await state().buildWorkflow(text, workflow, photos.map(i => i.file ?? i.nodeId!));
+        if (state().projectId !== project) return;
+        clearUploads();
+        saveTask({ prompt: text, genId, sourceId: genId });
+      });
+      return true;
+    }
+    const plan = parse(text);
+    if (wantsPlanner(text, plan)) {
+      const pinned = override?.key === key ? photos.findIndex(i => i.id === override.main) + 1 : undefined;
+      const main = pinned === 0 ? null : pinned ??
+        (plan?.main == null ? plan?.main : photos.length ? plan.main + 1 : undefined);
+      const sources = photos.map(i => i.file ?? i.nodeId!);
+      perform(text, async () => {
+        try {
+          const genId = await state().planCreativeWorkflow({ prompt: text, sources, choice: dock.choice, main, textOnly });
+          if (state().projectId !== project) return;
+          if (genId != null) {
+            clearUploads();
+            saveTask({ prompt: text, genId, sourceId: genId });
+            return;
+          }
+          dock.setPhrase(text);
+        } catch (error) {
+          if (state().projectId !== project) return;
+          const card = errorCard(text, error);
+          card.title = "未搭建工作流";
+          card.actions = [action("修改需求", () => {
+            setNotice(null);
+            dock.setPhrase(text);
+            dock.inputRef.current?.focus();
+          }, true)];
+          if (plan && photos.length <= 1) card.actions.push(action("本地搭建", () =>
+            start({ ...plan, draft: true }, text, photos)));
+          setNotice(card);
+        }
+      });
+      return true;
+    }
     if (!plan) return false;
     start(plan, text);
     return true;
@@ -446,12 +536,14 @@ export function useCreativeTask(dock: Dock, mentioned: number[]) {
   }
 
   const task =
-    notice ??
+    (planning ? { ...errorCard(dock.phrase, "只规划节点和连线，生图需另行确认"), stage: "building" as const,
+      title: withPhotos && !textOnly ? "AI 读图规划" : "AI 正在规划工作流" } : notice) ??
     (saved
       ? describeCreativeTask(saved, {
           gen,
           output,
           nodes,
+          edges,
           processing,
           streams,
           previews,
@@ -471,7 +563,9 @@ export function useCreativeTask(dock: Dock, mentioned: number[]) {
     setNotice(null);
   };
   return {
-    inputs,
+    inputs: displayInputs,
+    offerVision: offerVision && canPlan,
+    textOnly, setTextOnly,
     task,
     busy,
     submit,

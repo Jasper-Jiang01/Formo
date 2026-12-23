@@ -20,7 +20,7 @@ export const defaultStyleBoardDimensions: BorrowDimension[] = [
 ];
 export const dimensionKeys = Object.keys(BORROW_DIMENSION_META) as BorrowDimension[];
 export type ImageInput = ReferenceSettings & { image: string; role?: string };
-export type ReferencePhoto = { image: string; scope: string; required: boolean };
+export type ReferencePhoto = { image: string; scope: string; required: boolean; styleIndex?: number };
 export type DropTarget = { boardId: number } | { x: number; y: number; startWithImage?: boolean };
 
 export function asReference(a: AnalyzedImage): ImageInput {
