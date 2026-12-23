@@ -21,7 +21,7 @@ export function createEditorActions(context: ActionContext): Actions {
     get, set, pushHistory, notify, cancel, scheduleDownstreamExplore,
   } = context;
   return {
-    openImageEdit: (sourceId, instruction = "", directionId, scope) => {
+    openImageEdit: (sourceId, instruction = "", directionId, scope, targetNodeId) => {
       const node = get().nodes.find((n) => n.id === sourceId);
       const image = node && editSource(node, directionId);
       if (!image || !node) return notify("请选择可用的原图或已有图片方向");
@@ -29,6 +29,7 @@ export function createEditorActions(context: ActionContext): Actions {
         imageEdit: {
           sourceId,
           directionId,
+          targetNodeId,
           image,
           name: node.name || "画布图片 #" + sourceId,
           instruction,
@@ -68,12 +69,6 @@ export function createEditorActions(context: ActionContext): Actions {
         !size.every((v) => v > 0 && Number.isSafeInteger(v))
       )
         return notify("图片无效，已保留原稿");
-      const id = Math.max(0, ...nodes.map((n) => n.id)) + 1;
-      const x = parent.x + parent.width + 72;
-      const y = Math.max(
-        parent.y,
-        ...nodes.filter((n) => Math.abs(n.x - x) < 280).map((n) => n.y + 490),
-      );
       const artwork: ArtworkSpec = {
         mode: "visual",
         nativeSize: size,
@@ -92,6 +87,46 @@ export function createEditorActions(context: ActionContext): Actions {
         cta: "",
         idea: "",
       };
+      const plannedTarget =
+        session.targetNodeId != null
+          ? nodes.find((n) => n.id === session.targetNodeId && n.kind === "edit")
+          : undefined;
+      if (plannedTarget) {
+        const dir =
+          parent.kind === "generate" && session.directionId
+            ? parent.directions?.find((d) => d.id === session.directionId)
+            : undefined;
+        const updatedTarget: CanvasNode = {
+          ...plannedTarget,
+          artwork,
+          status: "ready",
+          stale: false,
+          reason: (remote ? "模型编辑" : "本机调整") + " · 来自 #" + parent.id,
+          editLink: {
+            sourceId: parent.id,
+            ...(dir ? { directionId: dir.id, label: dir.label } : {}),
+          },
+          origins: snapshotOrigin(parent, nodes, session.directionId),
+        };
+        set({
+          ...pushHistory(),
+          nodes: nodes.map((n) => (n.id === plannedTarget.id ? updatedTarget : n)),
+          ...focusNodePatch(get().lastAddedNode, plannedTarget.id),
+          imageEdit: null,
+        });
+        notify("已将精修结果写回工作流节点，正在继续下游预览");
+        const activeRun = get().workflowRun;
+        if (activeRun && activeRun.steps.some((s) => s.nodeId === plannedTarget.id)) {
+          void get().resumeWorkflowRun();
+        }
+        return;
+      }
+      const id = Math.max(0, ...nodes.map((n) => n.id)) + 1;
+      const x = parent.x + parent.width + 72;
+      const y = Math.max(
+        parent.y,
+        ...nodes.filter((n) => Math.abs(n.x - x) < 280).map((n) => n.y + 490),
+      );
       const task = get().creativeTask;
       const copy: CanvasNode = {
         id,

@@ -115,7 +115,7 @@ function describeGraph({ nodes, edges }, images) {
     count: gen?.directionCount ?? null,
     ratio: gen?.ratio ?? null,
     styles: gen?.styleDirections ?? null,
-    axis: gen?.axis ?? null,
+    axis: gen?.exploreDimension ?? null,
     divergence: gen?.divergence ?? null,
     protectProduct: gen?.productProtectionMode ?? null,
     nodeCount: nodes.length,
@@ -152,6 +152,7 @@ function verifyGraph(id, state, images) {
     summary.edges.join() !== wanted.join() ||
     summary.visitedCount !== summary.nodeCount ||
     summary.directionsCount ||
+    !summary.axis ||
     (["roles", "product"].includes(id) && summary.protectProduct !== "ai_preserve")
   ) {
     return { ok: false, error: "画布不符 " + description, summary, description };
@@ -279,6 +280,10 @@ async function check([id, text, photos = []]) {
       record.description = decoded.clarify;
       return record;
     }
+    record.rawModel = {
+      axis: parsed.workflow?.axis ?? null,
+      protectProduct: parsed.workflow?.protectProduct ?? null,
+    };
     record.stage = "assemble";
     const brief = { id: 1, kind: "brief", x: 0, y: 0, width: 320, text };
     const images = photos.map((_, i) => ({

@@ -3,6 +3,7 @@ import { DEFAULT_MATERIAL } from "@core/material.ts";
 import { directionLabel } from "@core/explorationSettings.ts";
 import { fingerprintParts, imageFingerprint } from "@core/inputSignature.ts";
 import { requestWorkflow, type PlannerRequest } from "./workflowPlanner.ts";
+import { PRODUCT_SUBJECT_RE, PRODUCT_SWAP_NOTE_RE } from "@core/productProtection.ts";
 import { slotLabel, workflowInputs, type WorkflowPlan } from "@core/workflowPlan.ts";
 import { computeAssetCardWidth } from "@core/assetTransforms.ts";
 import { briefFields, extractBriefFacts } from "@core/briefFacts.ts";
@@ -447,11 +448,12 @@ export function assembleWorkflow(
   // Explicit user protection choices always take precedence, even on a shared asset.
   const mayProtect = (n?: CanvasNode) => n?.subjectProtection == null &&
     (!n?.productProtectionMode || n.productProtectionMode === "auto");
+  const hasProductEvidence = PRODUCT_SUBJECT_RE.test(prompt) || PRODUCT_SWAP_NOTE_RE.test(prompt);
   const settings: Partial<CanvasNode> = {
     ...(plan.styles && { styleDirections: plan.styles, exploreDimension: "style" }),
     ...(plan.axis ? {
       aiWorkflow: true, visionWorkflow: plan.vision, exploreDimension: plan.axis, divergence: plan.divergence,
-      ...(plan.protectProduct && primary && mayProtect(assetMode) && mayProtect(gen) &&
+      ...(plan.protectProduct && hasProductEvidence && primary && mayProtect(assetMode) && mayProtect(gen) &&
         { productProtectionMode: "ai_preserve" as const }),
     } : {}),
     mode, imageTask: mode, directionCount: count, ratio: ratio ?? gen?.ratio,

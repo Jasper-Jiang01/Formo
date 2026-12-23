@@ -33,6 +33,7 @@ import { type BriefPolishStyle } from "@core/briefDocument.ts";
 import { type DeconstructIntent } from "@core/designDeconstruct.ts";
 import { type QualityReport } from "@core/imageQuality.ts";
 import type { CreativeGraphActions } from "./creativeGraph.ts";
+import type { WorkflowRunActions } from "./workflowRunActions.ts";
 
 export interface ApprovalOptions {
   title: string;
@@ -45,7 +46,7 @@ export interface ApprovalOptions {
   alreadyConfirmed?: boolean;
 }
 
-export interface CanvasState extends CreativeGraphActions {
+export interface CanvasState extends CreativeGraphActions, WorkflowRunActions {
   viewVersion: (id: number, version: number) => void;
   imageEdit: EditSession | null;
   openImageEdit: (
@@ -53,6 +54,7 @@ export interface CanvasState extends CreativeGraphActions {
     instruction?: string,
     directionId?: string,
     scope?: EditScope,
+    targetNodeId?: number,
   ) => void;
   closeImageEdit: () => void;
   saveImageEdit: (

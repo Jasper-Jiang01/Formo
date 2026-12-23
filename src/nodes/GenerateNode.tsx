@@ -28,6 +28,7 @@ import { useExplorePreview } from "./useExplorePreview.ts";
 import { canvasRequest, directionPlan } from "@/store/explorationPipeline.ts";
 
 import { NodeFrame } from "@/nodes/NodeFrame.tsx";
+import { WorkflowPreflightDialog } from "@/components/chrome/WorkflowPreflightDialog.tsx";
 import type { AlteraNodeProps } from "@/nodes/types.ts";
 import { useCanvasStore } from "@/store/canvasStore.ts";
 import { inputConflict, createInputSelector, inferExploreMode, primaryInputs } from "@/store/graphHelpers.ts";
@@ -58,6 +59,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const streamingImages = useCanvasStore((s) => s.streamingImages[node.id]);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
   const runExplore = useCanvasStore((s) => s.runExplore);
+  const startWorkflowRun = useCanvasStore((s) => s.startWorkflowRun);
   const cancelExplore = useCanvasStore((s) => s.cancelExplore);
   const adoptToEdit = useCanvasStore((s) => s.adoptToEdit);
   const updateNode = useCanvasStore((s) => s.updateNode);
@@ -73,6 +75,10 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
   const [galleryView, setGalleryView] = useState<"auto" | "compact" | "full">("auto");
   const [onlySelected, setOnlySelected] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const hasWorkflowChain = useCanvasStore(
+    (s) => Boolean(node.aiWorkflow) || s.edges.some((e) => e.from === node.id),
+  );
   const aiConfig = useCanvasStore((s) => s.aiConfig);
   const aiEnabled = aiConfig.enabled;
   const { count, limit: maxDirections, error: countError } = directionPlan(node, aiConfig);
@@ -814,7 +820,7 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                   </Popover.Root>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
@@ -827,6 +833,15 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
                         ? "0 积分 · 本地"
                         : `预计 ${estimatedCredits} 积分`}
                   </button>
+                  {hasWorkflowChain && !isBusy && (
+                    <button
+                      type="button"
+                      onClick={() => setPreflightOpen(true)}
+                      className="nodrag nopan inline-flex h-[40px] shrink-0 items-center justify-center rounded-[14px] border border-line-strong bg-surface-2 px-3.5 text-[12.5px] font-medium whitespace-nowrap text-ink transition hover:bg-fill-hover"
+                    >
+                      检查并运行
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isBusy || conflict || missingInput}
@@ -864,6 +879,13 @@ export const GenerateNode = memo(function GenerateNode({ data, selected }: Alter
         )}
       </>}
       </>}
+      {preflightOpen && (
+        <WorkflowPreflightDialog
+          entryNodeId={node.id}
+          onClose={() => setPreflightOpen(false)}
+          onConfirmStart={() => void startWorkflowRun(node.id)}
+        />
+      )}
     </NodeFrame>
   );
 });

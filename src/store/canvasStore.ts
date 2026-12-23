@@ -67,6 +67,7 @@ import { createCommandActions } from "./commandActions.ts";
 import { createCreativeGraphActions } from "./creativeGraph.ts";
 import { createExportActions } from "./exportActions.ts";
 import { createEditorActions } from "./editorActions.ts";
+import { createWorkflowRunActions } from "./workflowRunActions.ts";
 import { createGroupActions } from "./groupActions.ts";
 import { createTechniqueActions } from "./techniqueActions.ts";
 import { EXPLORATION_CARD_WIDTH,pruneGroupsForNodes } from "@core/canvasGroups.ts";
@@ -374,6 +375,7 @@ export const useCanvasStore = create<CanvasState>()(
         ...createCreativeGraphActions(context),
         ...createExportActions(context),
         ...createEditorActions(context),
+        ...createWorkflowRunActions(context),
         ...createGroupActions(context),
         ...createTechniqueActions(context),
         projectId: "default",

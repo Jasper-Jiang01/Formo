@@ -17,6 +17,8 @@ export type EditScope = "subject" | "background" | "region" | "both";
 export interface EditSession {
   sourceId: number;
   directionId?: string;
+  /** Optional planned edit node ID to write refined results back in place instead of spawning an orphan copy. */
+  targetNodeId?: number;
   image: string;
   name: string;
   instruction: string;

@@ -10,6 +10,7 @@ import { CanvasViewport } from "@/canvas/CanvasViewport.tsx";
 import { BottomDock } from "@/components/chrome/BottomDock.tsx";
 import { LeftRail } from "@/components/chrome/LeftRail.tsx";
 import { ImageApproval, MixPanel, ReviewDialog } from "@/components/chrome/CanvasPanels.tsx";
+import { WorkflowRunBar } from "@/components/chrome/WorkflowRunBar.tsx";
 import { Topbar } from "@/components/chrome/Topbar.tsx";
 import { AlteraLogoLoader } from "@/components/ui/AlteraLogoLoader.tsx";
 import { watchPageLifecycle } from "@/store/autosave.ts";
@@ -412,6 +413,7 @@ function WorkspaceShell({
           </Suspense>
 
           <MixPanel />
+          <WorkflowRunBar />
           <ImageApproval onOpenAuth={onOpenAuth} />
           <CreditShortfallHost onRecharge={openCreditPacks} />
           <ReviewDialog />
