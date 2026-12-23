@@ -26,6 +26,7 @@
 [![Node >= 22.18](https://img.shields.io/badge/Node-%3E%3D22.18-111110?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 
 <p>
+  <a href="https://formo-gamma.vercel.app/"><strong>🌐 Live Demo</strong></a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#self-hosting-with-docker">Docker Self-Host</a> ·
   <a href="https://github.com/Jasper-Jiang01/Formo/discussions">Discussions</a> ·
