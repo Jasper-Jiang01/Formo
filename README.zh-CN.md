@@ -38,7 +38,7 @@
 
 <br />
 
-![Formo 节点画布预览](docs/assets/formo-canvas.png)
+![Formo 实机演示：工作台进入画布、三方向探索与混搭卡原图滑块对比](docs/assets/formo-demo.gif)
 
 </div>
 

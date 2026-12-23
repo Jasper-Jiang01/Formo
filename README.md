@@ -38,7 +38,7 @@
 
 <br />
 
-![Formo Design-Native Node Canvas](docs/assets/formo-canvas.png)
+![Formo Live Demo — Design-Native Node Canvas & Interactive Before/After Swipe Remix](docs/assets/formo-demo.gif)
 
 </div>
 
