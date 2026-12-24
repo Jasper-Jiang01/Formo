@@ -43,4 +43,4 @@ npm run build
 - Keep PRs focused on a single bug fix or feature.
 - Add or update unit tests in `tests/` for core domain changes (`src/core/` or `src/features/exploration/`).
 - Include before/after screenshots or a short screen recording for UI/canvas changes.
-- Update relevant documentation under `docs/` if node types, shortcuts, or configuration change.
+- Update `README.md` / `README.zh-CN.md` if node types, shortcuts, or configuration change.

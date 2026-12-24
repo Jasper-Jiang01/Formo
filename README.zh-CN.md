@@ -3,9 +3,9 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/formo-logo/Formo-white.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/formo-logo/Formo-ink.svg" />
-  <img alt="Formo" src="docs/assets/formo-logo/Formo-ink.svg" height="48" />
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/Formo-white.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/Formo-ink.svg" />
+  <img alt="Formo" src=".github/assets/Formo-ink.svg" height="48" />
 </picture>
 
 <h3>面向品牌与视觉设计师的 AI 视觉实验室</h3>
@@ -39,7 +39,7 @@
 
 <br />
 
-![Formo 实机演示：工作台进入画布、三方向探索与混搭卡原图滑块对比](docs/assets/formo-demo.gif)
+![Formo 实机演示：工作台进入画布、三方向探索与混搭卡原图滑块对比](.github/assets/formo-demo.gif)
 
 </div>
 
@@ -58,12 +58,12 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/formo-website.png" alt="Formo 品牌官网与作品画廊" />
+      <img src=".github/assets/formo-website.png" alt="Formo 品牌官网与作品画廊" />
       <br />
       <sub><strong>作品画廊与跨稿混搭演示</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/formo-workspace.png" alt="Formo 设计工作台与 Design DNA" />
+      <img src=".github/assets/formo-workspace.png" alt="Formo 设计工作台与 Design DNA" />
       <br />
       <sub><strong>设计工作台</strong> · 基因拆解与场景模板</sub>
     </td>
@@ -162,7 +162,7 @@ npm test            # 668 项 Node 原生单元测试
 npm run build       # Vite 生产构建
 ```
 
-更多工程不变量与详细配置，请参考 [AGENTS.md](AGENTS.md)、[CONTRIBUTING.md](CONTRIBUTING.md) 与 [AI 模型接入指南](docs/05-AI模型接入.md)。
+更多工程不变量与贡献规范，请参考 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 </details>
 

@@ -3,9 +3,9 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/formo-logo/Formo-white.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/formo-logo/Formo-ink.svg" />
-  <img alt="Formo" src="docs/assets/formo-logo/Formo-ink.svg" height="48" />
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/Formo-white.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/Formo-ink.svg" />
+  <img alt="Formo" src=".github/assets/Formo-ink.svg" height="48" />
 </picture>
 
 <h3>Your Design-Native AI Brand Visual Lab</h3>
@@ -39,7 +39,7 @@
 
 <br />
 
-![Formo Live Demo — Design-Native Node Canvas & Interactive Before/After Swipe Remix](docs/assets/formo-demo.gif)
+![Formo Live Demo — Design-Native Node Canvas & Interactive Before/After Swipe Remix](.github/assets/formo-demo.gif)
 
 </div>
 
@@ -58,12 +58,12 @@ Most AI tools are either one-shot slot machines or engineering-heavy model graph
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/formo-website.png" alt="Formo Landing & Interactive Gallery" />
+      <img src=".github/assets/formo-website.png" alt="Formo Landing & Interactive Gallery" />
       <br />
       <sub><strong>Interactive Gallery & Remix Showcase</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/formo-workspace.png" alt="Formo Workspace & Design DNA" />
+      <img src=".github/assets/formo-workspace.png" alt="Formo Workspace & Design DNA" />
       <br />
       <sub><strong>Design Workspace</strong> · Design DNA & Templates</sub>
     </td>
@@ -162,7 +162,7 @@ npm test            # 668 Node unit tests
 npm run build       # Production Vite bundle
 ```
 
-For full engineering invariants and architecture docs, see [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/05-AI模型接入.md](docs/05-AI模型接入.md).
+For full engineering invariants and contribution guidelines, see [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 </details>
 
